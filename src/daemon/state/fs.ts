@@ -1,8 +1,8 @@
 // The filesystem as the state store uses it: the seam the crash-safety tests replace with a fault-injecting,
-// call-recording double (docs/plans/agent-persistence.md A3). Every directory is made mode 0700 and every file 0600
+// call-recording double (docs/plans/archive/agent-persistence.md A3). Every directory is made mode 0700 and every file 0600
 // (R2); the pointer is replaced with writePrivateFile (write, fsync, rename).
 
-import { constants } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 
 import { writePrivateFile } from '../private-file/index.js';
@@ -20,9 +20,16 @@ interface StateEntry {
   readonly kind: 'directory' | 'file' | 'symlink' | 'other';
 }
 
+/** A part of a file: from `start` to `end`, both inclusive, as node:fs's createReadStream counts them. */
+export interface ByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 /**
  * The filesystem as the state store uses it: the seam the crash-safety tests replace with a fault-injecting,
- * call-recording double (tests/helpers/state-fakes.ts; agent-persistence A3).
+ * call-recording double (tests/helpers/state-fakes.ts; agent-persistence A3). Every read and write of the store goes
+ * through it, a restore's and an erase's streaming of a stored tar included.
  */
 export interface StateFs {
   /** Creates one directory, mode 0700, failing (EEXIST) if anything is there: a generation is never written twice. */
@@ -33,10 +40,18 @@ export interface StateFs {
   createFile(path: string): Promise<StateFile>;
   /** fsyncs a directory, so the entries made or removed in it survive a crash. */
   fsyncDir(path: string): Promise<void>;
-  /** Replaces a file whole: written to a unique temporary beside it, fsynced, then renamed over it (writePrivateFile). */
+  /**
+   * Replaces a file whole: written to a unique temporary beside it, fsynced, then renamed over it (writePrivateFile).
+   * A failure after the rename — only the directory's sync — rejects with ReplacedNotSynced, the file already replaced.
+   */
   replaceFile(path: string, content: string): Promise<void>;
   /** A file's bytes, or undefined when there is none. */
   readFile(path: string): Promise<Buffer | undefined>;
+  /**
+   * A file's bytes in chunks as they are read — those of `range`, or the whole file — never loaded whole: a stored
+   * tar may be 64 MiB. A missing file fails the iteration.
+   */
+  stream(path: string, range?: ByteRange): AsyncIterable<Uint8Array>;
   /** A directory's entries, not following links; undefined when there is none. */
   list(path: string): Promise<StateEntry[] | undefined>;
   /** A file's size, not following links. */
@@ -107,6 +122,7 @@ export const nodeStateFs: StateFs = {
       throw error;
     }
   },
+  stream: (path, range) => createReadStream(path, { ...range, highWaterMark: 1 << 20 }),
   list: async (path) => {
     let entries;
     try {

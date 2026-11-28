@@ -1,6 +1,6 @@
 {
   "id": "note-room",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Knows the meeting's room.",
   "prompt": "you know the room of the meeting, and you add it to the notice on the blackboard.",
   "model": "pico-v2-q8_0",

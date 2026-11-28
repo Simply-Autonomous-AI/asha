@@ -4,10 +4,27 @@ The detail behind [AGENTS.md](../AGENTS.md) §2 (§1, §3) and §3.
 
 ## The gate
 
-The gate is `npm run check` (lint → unused code → format check → typecheck → secret scan →
-unit → integration → build → demo selection → agents → eval → routing); work is
-not done until it is green. The secret scan, `npm run scan:secrets`, needs
-gitleaks 8.30.1 to below 9 (`brew install gitleaks`; tools/oss/secrets.mts). The demo selection, `npm run demos:select`, records
+The gate is `npm run check`, thirteen steps (lint → unused code → format check → typecheck → secret scan →
+unit → integration → build → demo selection → agents → the film crew team → eval → routing); work is
+not done until it is green. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
+fixture suites (`film-crew-fixture`, `video-generation-fixture`) under a 310 min bound, three times their 103 min in
+studio run 24, and `test:agents` leaves them out (the owner's answer of 2026-11-26, record `crew-suites-gate-bound`, option (a)). An agent runs it as `npm run -s check:quiet` (`-s` leaves out npm's banner): a line
+per step and, for a failure, its digest and the path of its log. A person runs `npm run check`, which streams every
+step and times it, with a table of times at the end, or `npm run check:report`, which also opens a live page; all
+three are one runner, `tools/gate/` (docs/testing/index.html#gate). The film crew's default check is
+`npm run -s check:quick` — lanes 1 and 2, the unit and contract lane and the mock integration lane, with the
+static checks, finishing within 20 minutes and naming the lanes it runs (docs/plans/film-crew-v2.md R3); it is not
+the gate and proves no rung's end-to-end run, so `npm run check` still runs at each rung's completion. Its steps'
+bounds guard a hang, so they add to 34 minutes, not 20: lint's is 20 minutes, 2.4 times the 499 s `npm run lint`
+alone took on the dev Mac at a load of 25 to 107 (209 s at 11 to 14, 260 s at 14 to 25, 2026-11-27; the studio's
+is 132 s; it was 5 minutes until then), the unit suite's 8 and the integration suite's 6 (`tools/gate/steps.mts`). The secret scan, `npm run scan:secrets`, needs
+gitleaks 8.30.1 to below 9 (`brew install gitleaks`; tools/oss/secrets.mts). The unit suite, `npm test`,
+needs Homebrew's Python 3.14 at `/opt/homebrew/bin/python3.14` (`brew install python@3.14`): the decision
+model's interpreter, which `tests/unit/dependencies.test.ts` compiles `decider/launch.py` under, and which the
+product itself installs only with the decision model. The modeler_3d checker's tests — its checker, rasterizer and
+preparer, kept after the retired team (`tests/unit/modeler-3d-checks.test.ts`) — run its Python under `python3.14 -I`, which also needs numpy and
+Pillow in Homebrew's own site-packages (`brew install numpy pillow`; `-I` ignores the user site, so a
+`pip install --user` does not count) — a test of that file names the formulae when either is missing. The demo selection, `npm run demos:select`, records
 which pattern demos a change repeats (docs/testing/index.html#selection).
 
 The linter and the formatter, `npm run lint` and `npm run format:check`
@@ -27,7 +44,8 @@ Two tiers run real agents, and both are part of the gate:
 
 - `npm run test:agents`, the agent suite (`tests/agents/`): single-agent and
   multi-agent scenarios, with real agents in their containers, through
-  `./asha`, the daemon and the real model;
+  `./asha`, the daemon and the real model — all but the film crew team's two,
+  which `npm run test:film-crew-team` runs, the gate's step after it;
 - `npm run eval` (`tests/eval/`): the `./asha` CLI end to end.
 
 `npm run eval:routing` measures each model's per-message decisions without
@@ -48,9 +66,131 @@ and integration suites refuse any connection but loopback, and module tests run
 against fakes (extension-modules R17, R20); a vendor is reached only by the
 opt-in `npm run live:modules`.
 
+## Model-loading runs on the studio
+
+*(The owner, 2026-11-03: "Run all GPU intensive workflows on the studio
+server." It followed an eval on the dev Mac on 2026-11-02 that shared the GPU
+with two llama-servers left by a killed daemon, so its timings were void.)* On
+the owner's machines — the dev Mac (an M4 Pro, 48 GiB) and the studio (an M3
+Ultra, plan `studio-gate`) — every run that loads a model runs on the studio,
+never on the dev Mac. **One exception** *(the owner, 2026-11-25, record
+`ladder-measure-on-dev-mac`)*: a model ladder's small rung — one whose peak
+fits a 48 GiB machine — is measured once on the dev Mac when it is entered and
+again whenever it changes (plan `model-ladder`, R22). That run loads the one
+model and nothing else, and is a measurement, never gate evidence. That is: the gate whole (`npm run check`, whose
+`test:agents`, `test:film-crew-team`, `eval` and `eval:routing:gate` steps load one), `npm run
+test:agents`, `npm run test:film-crew-team`, `npm run eval`, `npm run eval:routing`, `npm run eval:studio`,
+`npm run demos:record`, a probe that serves a model,
+`./asha` with a daemon that serves one, and a review loop's warm-up of a
+locally served model (`sdlc/`). The steps that load none — lint, unused code,
+format, typecheck, the secret scan, the unit and integration suites, the build,
+`demos:select` and the docs — run anywhere. Elsewhere, one machine runs all of
+it, as this file describes.
+
+Until `npm run check:studio` (plan `studio-gate`) is built, a studio run is by
+hand: from a checkout there synced from a commit of this one, `.git` included
+and never while a commit is being made, so its commit and dirty flag are that
+commit's; the run detached there, so a lost connection does not end it; and
+only its recorded results (`tests/agents/results/`, the evals' `results/`)
+brought back and committed here, as any run's are. The studio's GPU is shared
+with another project, whose lock marks it in use: start no model-loading run
+while it is held, and check again before each — the wait is by hand, and an
+asha run does not take that lock itself (debt D147). A reviewer or helper agent
+follows the same rule: its model-loading run on the dev Mac is void as
+evidence, though a finding it reads from the code stands.
+
+**One model-loading run on the studio's GPU at a time** *(the owner,
+2026-11-26, record `studio-gpu-sharing`, option (a); the owner had said earlier
+that day: "Not every ASHA job run requires all the memory of the host. You
+should be able to run some steps concurrently.")*. At most one model-loading
+run uses the GPU at a time, whether or not it takes the lock (an asha run takes
+none, debt D147); the lock, where a run takes it, marks one in use. Work that
+loads no model — compiles, downloads, the unit and integration lanes, VM
+creation — takes no lock and runs beside a model-loading run, and beside
+other such work, whenever the studio's memory and CPU fit, each recording what
+ran beside it. The evidence: a second generating model on the GPU cut the film
+crew's 27B from 21 to 2 tokens a second in its run 21, so a run beside another
+one would measure the sharing, not the model.
+
+**The studio's run queue** *(2026-11-25)*. A studio run is queued in the
+queue that lives on the studio, in the `ds41-q4-gguf` checkout in the owner's home
+folder there:
+`bgqueue-enqueue.sh --name <name> --expected <s> --bound <s> --cwd <checkout>
+-- <command…>` queues one task, and `bgqueue-go.sh` runs every queued task in
+name order, detached, with `--no-stop` and `--no-restart` for a test of the
+queue itself. The queue stops the DeepSeek 4.1 server that this harness's own
+sessions are served from before the first task and restarts it after the last,
+and it **keeps it down while any task runs**: a guard stops within five seconds
+any `llama.cpp-deepseek41` server that appears mid-run, because a video pack's
+`animate` peaks at about 66 GiB and a server raised beside it has the OS kill
+the module (code 137, surfacing as `module_unavailable` — the eleventh run of
+D1, `docs/film-crew/demo-01-baseline-clip.md`). This queue is internal
+tooling, not asha's product surface: it is named here and nowhere under
+`docs/`.
+
+**asha does not use that folder** *(the owner, 2026-11-25, record
+`studio-tests-before-asha-scheduler`: "ASHA needs to manage its own lifecycle
+management of model servers coming up and down for ASHA's use as needed. The
+[studio folder's] scripts, server, and models should NOT be used by
+ASHA at all. If ASHA tries to start and that server is busy running, then ASHA
+likely won't have the resources to run most flows and we should see
+failures.")*. asha's own code never reads, starts or stops anything there, and
+the work that builds asha's own model serving — plans `asha-vm`,
+`model-ladder`, `model-builds`, `resource-scheduler` and
+`model-training-team` — does not queue its runs in that queue: a model-loading
+step runs only when it fits in the memory free beside that server as it
+stands, and one that does not fit fails or waits for a window the owner gives
+(option a of that record). The queue above stays the film crew's runs' own, as
+that record's chosen option says.
+
+**asha's own admission** *(plan `resource-scheduler`, since 2026-11-26)*. The
+daemon now refuses, by itself, a model-loading start that does not fit beside
+what it can see: a tenant declared with `asha --set-tenant`, and any other
+process it has seen at over 1 GiB, are counted as not free, and the start fails
+`insufficient_resources` naming them
+([Models](../docs/architecture/models.md#admission)). It sees no foreign use of
+the GPU — only memory — so the lock above stays a hand rule for runs made
+outside asha, and a run beside the tenant is still recorded with its
+neighbours.
+
+**The studio's permanent tenant** *(the owner, 2026-11-03)*. The other
+project's model server — a llama-server serving its own model — is a permanent
+tenant of the studio's GPU: it neither takes nor waits for the lock, and an
+asha run works around it. Never stop, restart or reconfigure it; it is not
+asha's, though the agent suite's margin check names every llama-server not its
+own, the tenant always among them, and says to stop them. Its load is
+intermittent and nothing measures it yet, so a studio run's timings may carry
+its contention, and no run can show they do not. A timing failure — a missed
+bound, or the agent suite's slow-call margin — is therefore reported red, as
+any failure is, with the tenant named as a possible cause; it is never fixed by
+loosening the bound, and a re-run that passes is reported beside it, never in
+its place. The same case red in two runs is the code's to explain. Its first
+measured cost, at `9bbe8bac` on 2026-11-03: an agent-suite chat call of
+48,637 ms against the 45,000 ms margin, and the real Text-to-Image workflow
+871 s against 331 s at `239a0d08` without the tenant (debt D147).
+
+**The studio's DeepSeek tenant and the video runs** *(the owner, 2026-11-07,
+for `docs/plans/video-generation.md` R22; written 2026-11-15)*. A second
+llama-server on the studio, serving DeepSeek 4.1 (`llama.cpp-deepseek41`,
+201–228 GiB resident when up), is not asha's either: no harness code, test or
+agent stops, signals, restarts or reconfigures it. The video team's launch
+holds 227 GiB (19 + the `video` floor's 199 + asha's own VM's 9), 291 GiB
+while the studio's 64 GiB shared `default` VM also runs (asha-vm R10; 314 with
+colima's 96 before asha's VM, 2026-11-26), and its `vace`
+rung needs 283 GiB on its own (312 before its experts became Q8_0,
+2026-11-17), so it cannot run beside that tenant: **the
+owner stops it** before the video plan's studio runs (P1, the video agent
+suites, D3 and the studio evals), by this grant. The studio tests' preflight
+(`tests/studio/video-preflight.ts`) never stops it: it refuses to start,
+naming the tenant as the likely holder and the owner's action, while any
+llama-server is up but the permanent tenant above and a Pico eval server, and
+records `vm_stat` and `ps -o pid,rss,command` for every llama-server not the
+harness's before and after the run. A P1 run with it up is void for its
+times; its footprints, being the process's own, stand.
+
 ## One full gate at a time
 
-Only one full gate runs at a time on this Mac: two agent suites on one GPU slow
+Only one full gate runs at a time on one machine: two agent suites on one GPU slow
 model calls past their bounds (debt D19), and a unit or integration run (the
 docs guard included) beside an agent suite slows its timed launches past theirs
 (the `01f037a` failure, docs/testing). `/tmp/asha-agent-suite.lock` enforces

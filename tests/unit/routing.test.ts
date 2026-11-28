@@ -1,5 +1,5 @@
 // The routing eval's own logic, without a model: the held-out set's shape
-// (docs/plans/channel-instructions.md, R10 and A9), what a run records (R6,
+// (docs/plans/archive/channel-instructions.md, R10 and A9), what a run records (R6,
 // A6), its arguments and the gate's verdict (R9), and that the channel layer
 // carries no case's text (R3, A2).
 
@@ -34,7 +34,7 @@ import {
   takenOutUnder,
   versionLine,
 } from '../../evals/routing/record.js';
-import { MAX_CORRECTIONS, MAX_ROUNDS, helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { MAX_CORRECTIONS, MAX_ROUNDS, helloWorldTurn } from '../../images/default-image/src/agent.js';
 import { HELLO_WORLD_PERSONA } from '../helpers/recipes.js';
 import {
   callInstructions,
@@ -49,6 +49,7 @@ import { Definitions } from '../../src/daemon/definitions/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import type { ConversationMessage, ToolDefinition } from '../../src/shared/protocol.js';
+import { STEPS } from '../../tools/gate/steps.mjs';
 import { FakeFetch, FakeRunner, json } from '../helpers/fakes.js';
 import { sseResponse } from '../helpers/llama-stream.js';
 
@@ -646,6 +647,44 @@ describe('what a routing attempt records (R6, A6)', () => {
     expect(attempt.problem).toBe('model call failed (upstream_error): HTTP 503: {"error":"loading"}');
   });
 
+  const attemptOn = (fetch: FakeFetch['fetch'], request: ReturnType<typeof helloWorldTurn>) =>
+    runAttempt({
+      fetch,
+      endpoint: ENDPOINT,
+      chatDefaults: {},
+      toolCallStart: '<tool_call>\n',
+      request,
+      message: caseMessage(AGENT_QUESTION),
+      roster: ROSTER,
+      maxRounds: MAX_ROUNDS,
+      maxCorrections: MAX_CORRECTIONS,
+    });
+  const questionTurn = (): ReturnType<typeof helloWorldTurn> =>
+    helloWorldTurn(caseMessage(AGENT_QUESTION), AGENT_QUESTION.handle, AGENT_QUESTION.others, HELLO_WORLD_PERSONA);
+
+  it('records a tool call the model cannot act on as the problem: a model miss, not a failed run', async () => {
+    const stub = new FakeFetch(() => completion([], 'I would say things.'));
+    const { attempt } = await attemptOn(stub.fetch, questionTurn());
+    expect([attempt.actions, attempt.rounds, attempt.problem]).toEqual([
+      null,
+      [{ toolCalls: [], text: 'I would say things.', toolResults: [] }],
+      "the model's tool call cannot be acted on: the model answered with text instead of a tool call: I would say things.",
+    ]);
+  });
+
+  it("fails the attempt on any other throw from decide(), a defect in the harness, never scoring it as the model's", async () => {
+    const stub = new FakeFetch(() => completion([{ id: 'r', name: 'reply', arguments: { text: 'Hi' } }]));
+    const turn = questionTurn();
+    const launch: ToolDefinition = {
+      type: 'function',
+      function: { name: 'launch_agent', description: 'Launches an agent.', parameters: { type: 'object' } },
+    };
+    await expect(attemptOn(stub.fetch, { ...turn, tools: [...(turn.tools ?? []), launch] })).rejects.toThrow(
+      "decide() was offered launch_agent with no way to launch and rebuild the turn: a defect in the agent's handler",
+    );
+    expect(stub.requests).toEqual([]);
+  });
+
   it('refuses to record a request body that would not serialise back to the bytes sent', () => {
     expect(recordedRequest('{"a":1}')).toEqual({ a: 1 });
     expect(() => recordedRequest('{"a": 1}')).toThrow('does not round-trip');
@@ -782,26 +821,30 @@ describe("the runner's arguments and the gate's verdict (R9, R10)", () => {
     const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
       scripts: Record<string, string>;
     };
-    expect(present(scripts['check'], "scripts['check']").split(' && ')).toEqual([
+    // The gate's steps are listed once, in tools/gate/steps.mts (docs/plans/gate-modes.md R8); `build` is the only one that builds.
+    expect(STEPS.map((step) => step.name)).toEqual([
       // The linter and the formatter first (docs/plans/lint-format.md R10 (a)), before the typecheck.
-      'npm run lint',
+      'lint',
       // Exports, files and dependencies nothing uses, right after the linter (2026-10-17).
-      'npm run lint:unused',
-      'npm run format:check',
-      'npm run typecheck',
+      'lint:unused',
+      'format:check',
+      'typecheck',
       // The secret scan right after the typecheck (docs/plans/oss-release.md R5).
-      'npm run scan:secrets',
-      'npm test',
-      'npm run test:integration',
-      // The demo selector (docs/plans/demo-selector.md R10): after a build, before the agent suite, no build of its own.
-      'npm run build',
-      'npm run demos:select',
-      'npm run test:agents',
-      'npm run eval',
-      'npm run eval:routing:gate',
+      'scan:secrets',
+      'test',
+      'test:integration',
+      // The demo selector (docs/plans/archive/demo-selector.md R10): after a build, before the agent suite, no build of its own.
+      'build',
+      'demos:select',
+      'test:agents',
+      // The film crew team's two suites, out of `test:agents` (the owner's answer to `crew-suites-gate-bound`, 2026-11-26).
+      'test:film-crew-team',
+      'eval',
+      'eval:routing:gate',
     ]);
+    expect(STEPS.filter((step) => step.command.includes('build')).map((step) => step.name)).toEqual(['build']);
     expect(scripts['demos:select']).toBe('node dist/evals/patterns/select.js');
-    // No build of its own (enterprise-targets R7): it runs what `npm run eval` built just before it.
+    // No build of its own (enterprise-targets R7): it runs on the `dist/` the build step made.
     const [node, entry, ...argv] = present(scripts['eval:routing:gate'], "scripts['eval:routing:gate']").split(' ');
     expect([node, entry]).toEqual(['node', 'dist/evals/routing/run.js']);
     expect(parseArgs(argv)).toEqual({

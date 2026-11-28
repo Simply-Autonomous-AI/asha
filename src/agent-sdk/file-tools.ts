@@ -1,7 +1,7 @@
-// The four file tools (docs/plans/agent-tools.md R9): list_files, read_file,
+// The four file tools (docs/plans/archive/agent-tools.md R9): list_files, read_file,
 // write_file and append_file, acting only inside two roots — /workspace, the
 // agent's own directory, and /channel, the file space the channel's agents
-// share (docs/plans/agent-files.md R4, R5: a Docker volume mounted in every
+// share (docs/plans/archive/agent-files.md R4, R5: a Docker volume mounted in every
 // agent container of the channel; `channelSpace: null`, in tests only, makes
 // every /channel path `no_channel_space`).
 //
@@ -20,7 +20,7 @@
 // both — it closes the same race, and the tests prove it.)
 //
 // Writes, appends and new directories are made only from inside the directory the walk checked (debt D20, paid by
-// docs/plans/agent-files.md R5): one synchronous step changes the process's working directory to it, proves with
+// docs/plans/archive/agent-files.md R5): one synchronous step changes the process's working directory to it, proves with
 // stat('.') that it is the very directory the walk checked (same device and inode), and only then creates, writes or
 // renames by a name relative to it — the equivalent of openat and renameat, which Node does not expose, and on every
 // platform (macOS has no path through a directory's descriptor). A folder on the path swapped for a link before the
@@ -58,8 +58,8 @@ import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { present } from '../shared/assert-present.js';
-import { SPACE_MAX_BYTES, SPACE_MAX_ENTRIES } from '../shared/files.js';
 import { byKey } from '../shared/order.js';
+import type { SpaceBounds } from '../shared/protocol.js';
 import {
   WORKSPACE_MAX_BYTES,
   WORKSPACE_MAX_FILES,
@@ -83,7 +83,7 @@ const MAX_READ_BYTES = 8 * 1024;
 /** The largest file a write or an append may leave (R9). */
 const MAX_FILE_BYTES = 256 * 1024;
 
-interface SpaceBounds {
+interface RootBounds {
   /** The most it may hold of what `counts` names. */
   readonly maxFiles: number;
   readonly maxBytes: number;
@@ -97,28 +97,47 @@ interface SpaceBounds {
 }
 
 /** /workspace: 256 files and 16 MiB, the recipe's documents included (R9). */
-const WORKSPACE_BOUNDS: SpaceBounds = {
+const WORKSPACE_BOUNDS: RootBounds = {
   maxFiles: WORKSPACE_MAX_FILES,
   maxBytes: WORKSPACE_MAX_BYTES,
   counts: 'files',
   full: 'workspace_full',
 };
-/** /channel: docs/plans/agent-files.md R11's 1,000 entries and 256,000,000 bytes (SPACE_MAX_ENTRIES, SPACE_MAX_BYTES). */
-const CHANNEL_BOUNDS: SpaceBounds = {
-  maxFiles: SPACE_MAX_ENTRIES,
-  maxBytes: SPACE_MAX_BYTES,
-  counts: 'entries',
-  full: 'space_full',
-};
+/**
+ * /channel: the space's bytes and entries as the daemon last gave them (docs/plans/film-crew.md R32) — agent-files
+ * R11's 256,000,000 bytes and 1,000 entries until an allowance raises them — read at each write, so a raise is
+ * enforced from the next one.
+ */
+function channelBounds(now: Pick<SpaceBounds, 'bytes' | 'entries'>): RootBounds {
+  return { maxFiles: now.entries, maxBytes: now.bytes, counts: 'entries', full: 'space_full' };
+}
 
 const WORKSPACE_PATH = '/workspace';
 const CHANNEL_PATH = '/channel';
+/** Where a team's private spaces are mounted, each at `<this>/<name>` (model-training-team R29). */
+const SPACES_PATH = '/spaces';
 
 export interface FileToolsProps {
   /** The directory /workspace names: `/workspace` itself in a container, a temporary directory in tests. */
   readonly workspace: string;
   /** The directory /channel names, or null while no channel space is mounted (every /channel path is no_channel_space). */
   readonly channelSpace: string | null;
+  /**
+   * The channel space's bytes and entries bounds as the agent's stream last gave them (docs/plans/film-crew.md R32):
+   * its welcome's, then each `bounds` event's. Read at every write.
+   */
+  readonly channelBounds: () => Pick<SpaceBounds, 'bytes' | 'entries'>;
+  /**
+   * The team's spaces mounted in this agent's container (docs/plans/model-training-team.md R29), each at
+   * `/spaces/<name>`, `dir` the folder that names (`/spaces/<name>` itself in a container), within its own bytes and
+   * entries as the channel's space is within its own. None by default: every `/spaces/…` path is outside the roots.
+   */
+  readonly spaces?: readonly {
+    readonly name: string;
+    readonly dir: string;
+    readonly bytes: number;
+    readonly entries: number;
+  }[];
   /** The agent's handle, for the audit record. */
   readonly handle: string;
   readonly log: AgentLog;
@@ -135,7 +154,7 @@ export interface FileToolsProps {
   readonly beforeMkdir?: (realPath: string) => Promise<void>;
 }
 
-type Root = { readonly name: string; readonly dir: string; readonly bounds: SpaceBounds };
+type Root = { readonly name: string; readonly dir: string; readonly bounds: RootBounds };
 type Resolved = { readonly root: Root; readonly parts: readonly string[]; readonly virtual: string };
 type Failure = { readonly ok: false; readonly reason: ToolFailureReason };
 type Walked = { readonly ok: true; readonly path: string; readonly final: Stats | null };
@@ -496,7 +515,10 @@ class FileTools {
   /** A tool's path, resolved lexically to its root and the components below it. */
   private resolve(path: string): Resolved | Failure {
     if (path.includes('\0')) return fail('invalid_arguments');
-    const located = locateRoot(path);
+    const located = locateRoot(
+      path,
+      (this.props.spaces ?? []).map((space) => `${SPACES_PATH}/${space.name}`),
+    );
     if (!located.ok) return located;
     const parts = normalizeParts(located.rest);
     if (parts === undefined) return fail('path_outside_workspace');
@@ -506,16 +528,53 @@ class FileTools {
 
   /** The root a resolved path's name is, built from the agent's own props. */
   private rootFor(rootName: string): Root {
-    return rootName === WORKSPACE_PATH
-      ? { name: WORKSPACE_PATH, dir: this.props.workspace, bounds: WORKSPACE_BOUNDS }
-      : { name: CHANNEL_PATH, dir: present(this.props.channelSpace, 'channel space'), bounds: CHANNEL_BOUNDS };
+    if (rootName === WORKSPACE_PATH)
+      return { name: WORKSPACE_PATH, dir: this.props.workspace, bounds: WORKSPACE_BOUNDS };
+    if (rootName === CHANNEL_PATH)
+      return {
+        name: CHANNEL_PATH,
+        dir: present(this.props.channelSpace, 'channel space'),
+        bounds: channelBounds(this.props.channelBounds()),
+      };
+    const space = present(
+      this.props.spaces?.find((s) => `${SPACES_PATH}/${s.name}` === rootName),
+      `the mounted space ${rootName} locateRoot found`,
+    );
+    return { name: rootName, dir: space.dir, bounds: channelBounds(space) };
   }
 }
 
-/** The path's root (`/workspace` by default, else `/workspace` or `/channel` named explicitly) and what follows it. */
-function locateRoot(path: string): { readonly ok: true; readonly rootName: string; readonly rest: string } | Failure {
+/**
+ * Why `path`, a `/channel/…` path `look_at` names (docs/plans/nonneural-3d-modeler.md R10, as amended by film-crew
+ * decision 92), is no file the model can be shown — `no_channel_space` with none mounted, `path_outside_workspace` for
+ * a link on the way, `not_found` for nothing there, `not_a_file` for a folder, or an expected errno's reason — and
+ * undefined when it names a regular file. By the file tools' walk, so look_at refuses what read_file would. A path the
+ * caller has not checked is a defect: it throws.
+ */
+export async function channelFileProblem(
+  channelSpace: string | null,
+  path: string,
+): Promise<ToolFailureReason | undefined> {
+  const parts = path.startsWith(`${CHANNEL_PATH}/`) ? normalizeParts(path.slice(CHANNEL_PATH.length)) : undefined;
+  if (parts === undefined || parts.length === 0)
+    throw new Error(`channelFileProblem: ${path} is no /channel/ path below the root (its caller checks that)`);
+  if (channelSpace === null) return 'no_channel_space';
+  const outcome = await asToolFailure(async () => {
+    const walked = await walkFrom(channelSpace, parts);
+    if (!walked.ok) return failed(walked.reason);
+    if (walked.final === null) return failed('not_found');
+    return walked.final.isFile() ? ok(null) : failed('not_a_file');
+  });
+  return outcome.ok ? undefined : outcome.reason;
+}
+
+/** The path's root (`/workspace` by default, else `/workspace`, `/channel` or a mounted `/spaces/<name>` named explicitly) and what follows it. */
+function locateRoot(
+  path: string,
+  spaces: readonly string[],
+): { readonly ok: true; readonly rootName: string; readonly rest: string } | Failure {
   if (!path.startsWith('/')) return { ok: true, rootName: WORKSPACE_PATH, rest: path };
-  const root = [WORKSPACE_PATH, CHANNEL_PATH].find((r) => path === r || path.startsWith(`${r}/`));
+  const root = [WORKSPACE_PATH, CHANNEL_PATH, ...spaces].find((r) => path === r || path.startsWith(`${r}/`));
   if (root === undefined) return fail('path_outside_workspace');
   return { ok: true, rootName: root, rest: path.slice(root.length) };
 }
@@ -557,10 +616,15 @@ async function walkStep(
  * non-directory component on the way is not_found, and a missing last component is `final: null`.
  */
 async function walk(resolved: Resolved): Promise<Failure | Walked> {
-  let current = resolved.root.dir;
+  return walkFrom(resolved.root.dir, resolved.parts);
+}
+
+/** {@link walk} from the directory `dir`, over `parts`. */
+async function walkFrom(dir: string, parts: readonly string[]): Promise<Failure | Walked> {
+  let current = dir;
   let stats: Stats | null = await lstat(current);
-  for (const [i, part] of resolved.parts.entries()) {
-    const last = i === resolved.parts.length - 1;
+  for (const [i, part] of parts.entries()) {
+    const last = i === parts.length - 1;
     current = join(current, part);
     const step = await walkStep(current, last);
     if (!step.ok) return step;

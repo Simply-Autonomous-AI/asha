@@ -14,11 +14,11 @@
 <nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Dynamic Spawning Demo</nav>
 <h1>P19 · Dynamic spawning of workers</h1>
 <p class="lede">A lead brings a new worker onto the channel when it needs one, and calls it in the same turn.</p>
-<div class="facts"><span>written 2026-10-02</span><span>status: <span class="badge built">built</span> 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/spawner/team.json"><code>teams/spawner/</code></a></span><span>test: <a href="../../tests/agents/p19-spawning.test.ts"><code>tests/agents/p19-spawning.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-3.md</code>, its runs</span></div><div class="callout summary">
+<div class="facts"><span>written 2026-10-02</span><span>status: <span class="badge built">built</span> 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/spawner/team.json"><code>teams/spawner/</code></a></span><span>test: <a href="../../tests/agents/p19-spawning.test.ts"><code>tests/agents/p19-spawning.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-3.md</code>, its runs</span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
 <li>Scenario: <code>p19-a</code>, as <code>docs/plans/orchestration-patterns.md</code> specifies it.</li>
-<li>Built: its three recorded runs on the pinned model passed, then one under the bound they set, at <code>2168282</code> (runs (<code>docs/plans/patterns-phase-3.md</code>)); its checker's every claim is also unit-tested on fixtures.</li>
+<li>Built: its three recorded runs on the pinned model passed, then one under the bound they set, at <code>2168282</code> (runs (<code>docs/plans/archive/patterns-phase-3.md</code>)); its checker's every claim is also unit-tested on fixtures.</li>
 <li>Models: <code>lead</code> on <code>qwen3-8b-q4_k_m</code>.</li>
 <li>The team has one member, <code>lead</code>, whose recipe grants it <code>launch: {&quot;recipes&quot;: [&quot;helper&quot;], &quot;maxPerConversation&quot;: 1}</code>; <code>helper.json</code> sits in the folder, no member's (<a href="../architecture/channel.html#launching">launching</a>).</li>
 <li>lead-1 calls <code>launch_agent</code>; once helper-1 is online, the turn's next request is rebuilt with helper-1 on the roster, so the same turn can <code>consult</code> it. helper-1 is stopped when the conversation settles. The chat shows the launch as it begins, <code>lead-1: launching a new helper agent</code>, before helper-1 joins and greets (since 2026-10-16, <code>docs/plans/demo-scene-refresh.md</code> R14).</li>
@@ -104,7 +104,7 @@
 </section>
 <section id="run">
 <h2>Run it</h2>
-<p>Launch the team, then send the scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 21,000 ms, set from its first three recorded runs (<code>docs/plans/patterns-phase-3.md</code> R4) — the largest request, p19-a's 13,934 ms at <code>869a0d2</code>, times 1.5 (20,901), rounded up to a whole second; the cap is 45,000 ms.</p>
+<p>Launch the team, then send the scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 21,000 ms, set from its first three recorded runs (<code>docs/plans/archive/patterns-phase-3.md</code> R4) — the largest request, p19-a's 13,934 ms at <code>869a0d2</code>, times 1.5 (20,901), rounded up to a whole second; the cap is 45,000 ms.</p>
 <pre><code class="language-asha-run">./asha --launch team=spawner
 # bound: 21000 ms
 # p19-a

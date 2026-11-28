@@ -1,6 +1,6 @@
-// P20's checkers. p20-a's (docs/plans/patterns-phase-5.md, Scenarios): the commands of a supervisor waiting on its
+// P20's checkers. p20-a's (docs/plans/archive/patterns-phase-5.md, Scenarios): the commands of a supervisor waiting on its
 // call when the daemon stops, and of its relaunch, over p20-a's slice of the daemon log and the team folder.
-// p20-b's (docs/plans/agent-persistence.md A8, "Long-running supervisor"; orchestration-patterns R12, R13; its member
+// p20-b's (docs/plans/archive/agent-persistence.md A8, "Long-running supervisor"; orchestration-patterns R12, R13; its member
 // moved into teams/resume/ as `tasker` by patterns-phase-5 R13):
 // one checker over the run's records — the CLI transcripts of the four tasks and of the relaunch, the daemon log of
 // both daemon runs, the supervisor's `tool.file_written` records of tasks.json in each run, and the persisted

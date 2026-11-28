@@ -91,7 +91,7 @@ export function parseDoc(tier: Tier, text: string, file: string, dropped: (count
     raw = JSON.parse(text);
   } catch (error) {
     // The parse error's name and where, never its message: Node's quotes the input, which holds users' IDs and words
-    // (docs/plans/agent-persistence.md R15). The position is found here, since Node 22's message may not carry one.
+    // (docs/plans/archive/agent-persistence.md R15). The position is found here, since Node 22's message may not carry one.
     if (!(error instanceof SyntaxError)) throw error;
     throw new MemoryFileInvalid(file, `not JSON (SyntaxError at position ${String(jsonErrorPosition(text))})`);
   }

@@ -1,6 +1,7 @@
 {
   "id": "approval",
   "description": "P15, human approval gate: a clerk that posts an announcement to the board only after the user approves it.",
+  "entry": "clerk",
   "members": [
     {
       "name": "clerk",

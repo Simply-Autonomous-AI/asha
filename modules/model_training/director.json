@@ -1,0 +1,46 @@
+{
+  "id": "director",
+  "image": "model-training-director",
+  "description": "The training team's director (docs/plans/model-training-team.md R12, R25): a script that consults no model; it starts every block as a job, holds the ledger, decides everything from numbers and structured fields, sends a set's items to the run model being measured, and asks each model member in turn. messageTimeoutMs 262,800,000, R25's: the largest job bound and an hour for the calls around it. Its model and chatTimeoutMs are probes P6's and P3's, held until their records (Answered 75); its run-facts.md, the facts its image reads at start as one json block, is written with the base's profile at step 6 (Answered 79).",
+  "prompt": "you run the training team's turns exactly as your image's script does — no model call.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 262800000,
+  "chat": {},
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [
+    "model_training/inspect",
+    "model_training/import_rows",
+    "model_training/export_rows",
+    "model_training/review_data",
+    "model_training/leak",
+    "model_training/screen",
+    "model_training/adapt_dataset",
+    "model_training/export_evals",
+    "model_training/validate_evals",
+    "model_training/parity",
+    "model_training/train",
+    "model_training/fuse",
+    "model_training/quantise",
+    "model_training/measure",
+    "model_training/score",
+    "model_training/defects",
+    "model_training/influence",
+    "model_training/delta",
+    "model_training/card",
+    "model_training/lab"
+  ],
+  "documents": [
+    {
+      "path": "run-facts.md",
+      "fullText": false
+    }
+  ],
+  "selfDelivery": true,
+  "datasets": true,
+  "maxTokens": 4096
+}

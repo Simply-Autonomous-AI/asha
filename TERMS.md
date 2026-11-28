@@ -1,6 +1,6 @@
 # asha Terms of Service
 
-Effective 2026-10-18.
+Effective [EFFECTIVE DATE].
 
 These terms are an agreement between you and SimplyAutonomous.AI, LLC, a Texas limited liability company ("the
 Company", "we", "us"), about asha, the Autonomous Simple Harness for Agents: its source code, its releases, its
@@ -56,6 +56,10 @@ You are responsible for that:
   modules connect to outside services (such as AWS or Tavily) with your own accounts. Each has its own licence, terms,
   privacy policy and charges, which are between you and that provider. See
   [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
+- **Cloud Connect is optional, and the website's terms govern it.** asha contacts the Company only if you run
+  `asha --login` to bind a machine to your SimplyAutonomous.AI account. That connection is governed by the
+  SimplyAutonomous.AI Terms of Use (https://simplyautonomous.ai/terms) and Privacy Policy, and you are responsible
+  for the machines you bind.
 
 ## 4. No warranty, and no liability
 
@@ -104,8 +108,9 @@ to 5, 7 and 10 continue after you stop using asha.
   and the Company agree to those courts' jurisdiction.
 - **The whole agreement.** These terms, [LICENSE](./LICENSE) and any separate licence agreement you have signed with
   the Company are the whole agreement between you and the Company about asha. A signed licence agreement governs where
-  it differs from these terms.
+  it differs from these terms. If you turn on Cloud Connect, the SimplyAutonomous.AI Terms of Use also govern that
+  connection.
 - **Severability.** If any part of these terms cannot be enforced, the rest still applies, and that part applies as
   far as the law allows.
 - **No waiver.** If the Company does not enforce a part of these terms at once, it may still enforce it later.
-- **Contact.** SimplyAutonomous.AI, LLC, admin@simplyautonomous.ai.
+- **Contact.** SimplyAutonomous.AI, LLC, 5900 Balcones Dr Suite 21007, Austin, TX 78731; admin@simplyautonomous.ai.

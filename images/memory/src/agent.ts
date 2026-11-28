@@ -11,18 +11,21 @@
 //   semantic and procedural by meaning).
 // assemble: the recalled memory into the agent's per-agent block, at the start
 //   of the incoming message (never the system prompt, which every agent of the
-//   recipe shares — docs/plans/prompt-prefix.md R7), and the session window as
+//   recipe shares — docs/plans/archive/prompt-prefix.md R7), and the session window as
 //   real chat turns before the incoming message.
 // decide / act: the shared channel layer.
 // remember: the write component of each tier, queued after the agent has
 //   answered and not awaited — never for a call's question or a gather,
-//   whose words are an agent's (docs/plans/agent-calls.md R20) — the next message from the same user waits for it,
+//   whose words are an agent's (docs/plans/archive/agent-calls.md R20) — the next message from the same user waits for it,
 //   and so does the agent's exit on SIGTERM (it is registered as background work).
 
 import {
   ASK_USER,
   CONSULT,
   PASS,
+  ModelCallFailed,
+  passReason,
+  passStatus,
   REPLY,
   REPLY_WITH_FILES,
   SEND_MESSAGE,
@@ -39,7 +42,10 @@ import { writerOf } from './memory/session.js';
 /** The base name this agent joins the channel under; the channel numbers it (memo-1, …). */
 export const NAME = 'memo';
 
-/** 1,024 since agent calls (docs/plans/agent-calls.md R20; probe P2), as for hello-world. */
+/**
+ * The most a turn asks for: 1,024 since agent calls (docs/plans/archive/agent-calls.md R20; probe P2), as for the default image.
+ * A recipe's smaller `maxTokens` lowers it, since the daemon refuses a call asking for more; a larger one leaves it.
+ */
 export const MAX_TOKENS = 1_024;
 const MAX_ROUNDS = 3;
 const MAX_CORRECTIONS = 2;
@@ -116,25 +122,51 @@ export function memoryAgent(props: MemoryAgentProps): DeliveryHandler {
       guidance: context.guidance,
       tools: context.tools.definitions,
       ...(context.nestedCalls ? { nestedCalls: true } : {}),
+      // Its consults name one member each (docs/plans/nonneural-3d-modeler.md R15a), as hello-world's persona does.
+      ...(context.singleConsult ? { singleConsult: true } : {}),
+      ...(context.answerSchema === undefined ? {} : { answerSchema: context.answerSchema }),
     };
+    const maxTokens = Math.min(context.maxTokens, MAX_TOKENS);
     const request = withMemory(
-      channelTurn({ handle: context.handle, others, persona, message, maxTokens: MAX_TOKENS, memory: recall.context }),
+      channelTurn({ handle: context.handle, others, persona, message, maxTokens, memory: recall.context }),
       recall.history,
       scope.user,
     );
     // One working status for the turn, whether reply_with_files (posted inside decide) or act() says it first.
     const poster = turnPoster(delivery, context);
-    const calls = await decide({
-      model: context.model,
-      request,
-      message,
-      roster,
-      maxRounds: MAX_ROUNDS,
-      maxCorrections: MAX_CORRECTIONS,
-      tools: context.tools,
-      replyWithFiles: poster.replyWithFiles,
-    });
-    for (const call of calls.filter((c) => c.name === PASS)) console.log(`pass: ${String(call.arguments['reason'])}`);
+    let calls: Awaited<ReturnType<typeof decide>>;
+    try {
+      calls = await decide({
+        model: context.model,
+        request,
+        message,
+        roster,
+        maxRounds: MAX_ROUNDS,
+        maxCorrections: MAX_CORRECTIONS,
+        singleConsult: context.singleConsult,
+        ...(context.answerSchema === undefined ? {} : { answerSchema: context.answerSchema }),
+        tools: context.tools,
+        replyWithFiles: poster.replyWithFiles,
+      });
+    } catch (error) {
+      // A failed model call — a truncated tool call among them (agent-calls R20; the modeler-3d runs of
+      // 2026-11-01) — fails this turn, not the member: the user is told, and the next message still has its
+      // assistant. The turn is not remembered (nothing was answered); exitOnFailure keeps exiting at once on
+      // every defect that is not the model's own failure class.
+      if (error instanceof ModelCallFailed) {
+        console.log(`model call failed: ${error.reason}`);
+        await context.post({
+          conversation: delivery.message.conversation,
+          kind: 'status',
+          text: 'the model call failed — say it again',
+        });
+        return;
+      }
+      throw error;
+    }
+    // The pass printed as the conversation says it, through the SDK's own text: a reason that is not a string is a
+    // bare `pass`, never `pass: [object Object]` (lint-format R11).
+    for (const call of calls.filter((c) => c.name === PASS)) console.log(passStatus(passReason(call)));
     await act(calls, others, delivery, context, poster);
     const response = responseOf(calls);
     // A call's question and a gather are not remembered: their words are an agent's, not the user's (R20). The turn
@@ -152,7 +184,7 @@ export function memoryAgent(props: MemoryAgentProps): DeliveryHandler {
       // agent told to stop waits for the write to reach disk (serveAgent's drain) instead of losing it.
       context.background(
         'memory.remember',
-        props.memory.remember(scope, turn).then(() => props.memory.settled(scope)),
+        props.memory.remember(scope, turn, context.maxTokens).then(() => props.memory.settled(scope)),
       );
     }
   };

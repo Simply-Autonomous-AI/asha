@@ -1,4 +1,4 @@
-// The state store's tar reader and writer (docs/plans/agent-persistence.md R11). A snapshot of an agent's /memory or
+// The state store's tar reader and normaliser (docs/plans/archive/agent-persistence.md R11). A snapshot of an agent's /memory or
 // /workspace arrives from `docker cp <container>:/<asset> -` as a tar stream; TarNormaliser reads it as it streams,
 // accepts only directories and regular files under the asset's root with no `..`, `.` or empty part and no absolute
 // name, counts the asset's bounds (R6) entry by entry and stops at the first one over, and writes out a normalised
@@ -7,15 +7,22 @@
 // content onto the host. Written here rather than with a dependency (PRINCIPLES §7), like the documents' archive.
 
 import { createHash, type Hash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 
 import { present } from '../../shared/assert-present.js';
+import { headerFor, padOf, TAR_BLOCK } from '../../shared/tar-write.js';
 
-/** A tar block: every header and every entry's padded data is a whole number of them. */
-export const TAR_BLOCK = 512;
-
-/** Who owns every restored entry: the user every agent image runs as (debt D34 records the assumption). */
-export const STATE_OWNER = { uid: 1000, gid: 1000 } as const;
+// The writer, one for the harness and its images, is src/shared/tar-write.ts (docs/plans/coding-team.md Answered 36):
+// the normaliser writes its headers with it, and its names are re-exported here for the files that import them here.
+export {
+  STATE_OWNER,
+  TAR_BLOCK,
+  padOf,
+  tarDirectory,
+  tarEntryHeader,
+  tarFile,
+  tarHardLink,
+  tarSymlink,
+} from '../../shared/tar-write.js';
 
 /** One entry of a normalised tar: a directory, or a file with its size and sha256. Names carry no trailing `/`. */
 export type TarEntry =
@@ -82,6 +89,8 @@ export interface TarHeader {
   readonly size: number;
   readonly mode: number;
   readonly mtime: number;
+  /** A link entry's target (`typeflag` 1 or 2), a pax `linkpath` applied: the name the link points at; undefined otherwise. */
+  readonly linkname?: string;
 }
 
 /** A tar that is not well formed: the entry it was at, and what is wrong. */
@@ -119,6 +128,8 @@ export class TarParser {
   /** The name a pax `path` or GNU `L` gives the next entry. */
   private nextName: string | undefined;
   private nextSize: number | undefined;
+  /** The link target a pax `linkpath` gives the next entry. */
+  private nextLinkname: string | undefined;
   private lastName = '';
   private ended = false;
   private failed: TarFormatFailure | undefined;
@@ -238,14 +249,17 @@ export class TarParser {
       this.extended = { kind: type, left: size, pad: padOf(size), parts: [] };
       return undefined;
     }
+    const linkname = type === '1' || type === '2' ? (this.nextLinkname ?? cString(h, 157, 100)) : undefined;
     this.nextName = undefined;
     this.nextSize = undefined;
+    this.nextLinkname = undefined;
     const failure = await this.reader.entry({
       name,
       type,
       size,
       mode: octal(h, 100, 8) ?? 0,
       mtime: octal(h, 136, 12) ?? 0,
+      ...(linkname === undefined ? {} : { linkname }),
     });
     if (failure !== undefined) return failure;
     this.data = { left: size, pad: padOf(size) };
@@ -274,6 +288,8 @@ export class TarParser {
     }
     const path = records.get('path');
     if (path !== undefined) this.nextName = path;
+    const linkpath = records.get('linkpath');
+    if (linkpath !== undefined) this.nextLinkname = linkpath;
     const size = records.get('size');
     if (size !== undefined) {
       if (!/^\d{1,15}$/.test(size))
@@ -401,9 +417,16 @@ export class TarNormaliser implements TarReader {
     return undefined;
   }
 
+  /**
+   * An entry's data: dropped while skipping, else written. The parser passes data only after `entry` returned undefined
+   * for an entry with bytes, which is a skip or a regular file opened; data with neither would follow a header written
+   * promising bytes, so it fails loudly rather than leave a corrupt tar (PRINCIPLES §9; the cleanup review's
+   * R2-DESIGN-040: it was dropped silently).
+   */
   async data(chunk: Buffer): Promise<void> {
-    if (this.skipping || this.file === undefined) return;
-    this.file.hash.update(chunk);
+    if (this.skipping) return;
+    const file = present(this.file, 'the regular file this data belongs to');
+    file.hash.update(chunk);
     await this.props.write(chunk);
   }
 
@@ -485,129 +508,15 @@ function paxRecords(body: Buffer): Map<string, string> | undefined {
 }
 
 /**
- * A normalised ustar header: owner 1000, mode 0755 (a directory or an executable) or 0644, `mtime` in seconds.
- * A directory's name gets its trailing `/`. A name over 100 bytes is split into a prefix of at most 155 bytes and
- * a name of at most 100 at a `/`; when it cannot be, undefined — or, with `pax`, a pax extended header naming it
- * followed by the header with a placeholder name. Never truncated.
+ * The entries of a tar the store wrote, read back from its file through `read` — the store's own filesystem, so
+ * StateStore.stream (for R13's missing documents and R16's subset check): each file's size and sha256. A stored tar
+ * that does not read as one is a corrupt store and throws.
  */
-function headerFor(
-  name: string,
-  kind: 'directory' | 'file' | 'executable',
-  size: number,
-  mtime: number,
-  pax = false,
-): Buffer | undefined {
-  const full = kind === 'directory' ? `${name}/` : name;
-  let prefix = '';
-  let rest = full;
-  if (Buffer.byteLength(full) > 100) {
-    const split = splitUstar(full);
-    if (split === undefined) {
-      if (!pax) return undefined;
-      const record = paxRecord('path', full);
-      const extended = ustarHeader(`PaxHeaders/${placeholder(full)}`, '', 'x', 0o644, record.byteLength, mtime);
-      return Buffer.concat([
-        extended,
-        record,
-        Buffer.alloc(padOf(record.byteLength)),
-        ustarHeader(
-          placeholder(full),
-          '',
-          kind === 'directory' ? '5' : '0',
-          kind === 'file' ? 0o644 : 0o755,
-          size,
-          mtime,
-        ),
-      ]);
-    }
-    [prefix, rest] = split;
-  }
-  return ustarHeader(rest, prefix, kind === 'directory' ? '5' : '0', kind === 'file' ? 0o644 : 0o755, size, mtime);
-}
-
-/** One pax record, `<length> <key>=<value>\n`, its length counting itself. */
-function paxRecord(key: string, value: string): Buffer {
-  const body = ` ${key}=${value}\n`;
-  let length = Buffer.byteLength(body) + 1;
-  while (String(length).length + Buffer.byteLength(body) !== length)
-    length = String(length).length + Buffer.byteLength(body);
-  return Buffer.from(`${length.toString()}${body}`, 'utf8');
-}
-
-/** A ustar-safe stand-in for a name a pax header carries: its last characters, whole, at most 100 bytes (ASCII-safe readers show it). */
-function placeholder(full: string): string {
-  const chars = Array.from(present(full.replace(/\/$/, '').split('/').at(-1), 'last path segment'));
-  while (Buffer.byteLength(chars.join('')) > 99) chars.shift();
-  return chars.join('') + (full.endsWith('/') ? '/' : '');
-}
-
-/** One 512-byte ustar header, owner 1000, checksum computed. */
-function ustarHeader(name: string, prefix: string, type: string, mode: number, size: number, mtime: number): Buffer {
-  const h = Buffer.alloc(TAR_BLOCK);
-  const num = (value: number, offset: number, length: number): void => {
-    h.write(`${value.toString(8).padStart(length - 1, '0')}\0`, offset, length, 'ascii');
-  };
-  h.write(name, 0, 100, 'utf8');
-  num(mode, 100, 8);
-  num(STATE_OWNER.uid, 108, 8);
-  num(STATE_OWNER.gid, 116, 8);
-  num(size, 124, 12);
-  num(Math.max(0, Math.min(mtime, 0o77777777777)), 136, 12);
-  h.write('        ', 148, 8, 'ascii');
-  h.write(type, 156, 1, 'ascii');
-  h.write('ustar\0', 257, 6, 'ascii');
-  h.write('00', 263, 2, 'ascii');
-  h.write(prefix, 345, 155, 'utf8');
-  let sum = 0;
-  for (const byte of h) sum += byte;
-  h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
-  return h;
-}
-
-/**
- * A normalised header for a directory or a regular file (owner 1000, 0755 or 0644), a pax extended header first
- * when its name cannot be held by ustar: the channel file space's archives (agent-files R3a), whose names may be 255
- * bytes in an upload's folder. The file's data and padding (`padOf`) follow it.
- */
-export function tarEntryHeader(name: string, kind: 'directory' | 'file', size: number, mtime: number): Buffer {
-  return present(headerFor(name, kind, size, mtime, true), 'pax tar header');
-}
-
-/** The zero bytes after `size` bytes of data, to the block. */
-export const padOf = (size: number): number => (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK;
-
-/** Splits a name at the last `/` that leaves a prefix of at most 155 bytes and a name of at most 100. */
-function splitUstar(full: string): [string, string] | undefined {
-  // A directory's trailing / stays with its name: the split is at a / before it.
-  for (let i = full.length - 2; i > 0; i -= 1) {
-    if (full[i] !== '/') continue;
-    const prefix = full.slice(0, i);
-    const rest = full.slice(i + 1);
-    if (Buffer.byteLength(rest) > 100) return undefined;
-    if (Buffer.byteLength(prefix) <= 155) return [prefix, rest];
-  }
-  return undefined;
-}
-
-/** A normalised directory entry (owner 1000, 0755), for the documents R13 adds to a restored /workspace. */
-export function tarDirectory(name: string, mtime: number): Buffer {
-  const h = headerFor(name, 'directory', 0, mtime);
-  if (h === undefined) throw new Error(`tarDirectory: "${name}" cannot be held by a ustar header`);
-  return h;
-}
-
-/** A normalised regular file entry (owner 1000, 0644) with its data, padded to the block. */
-export function tarFile(name: string, content: Uint8Array, mtime: number): Buffer {
-  const h = headerFor(name, 'file', content.byteLength, mtime);
-  if (h === undefined) throw new Error(`tarFile: "${name}" cannot be held by a ustar header`);
-  return Buffer.concat([h, Buffer.from(content), Buffer.alloc(padOf(content.byteLength))]);
-}
-
-/**
- * The entries of a tar the store wrote, read back from its file (for R13's missing documents and R16's subset
- * check): each file's size and sha256. A stored tar that does not read as one is a corrupt store and throws.
- */
-export async function readStoredEntries(file: string, root: string): Promise<TarEntry[]> {
+export async function readStoredEntries(
+  file: string,
+  root: string,
+  read: (file: string) => AsyncIterable<Uint8Array>,
+): Promise<TarEntry[]> {
   const normaliser = new TarNormaliser({
     root,
     maxFiles: Number.MAX_SAFE_INTEGER,
@@ -615,15 +524,11 @@ export async function readStoredEntries(file: string, root: string): Promise<Tar
     maxEntries: Number.MAX_SAFE_INTEGER,
     write: () => Promise.resolve(),
   });
-  const stream = createReadStream(file, { highWaterMark: 1 << 20 });
-  try {
-    for await (const chunk of stream) {
-      const failure = await normaliser.push(chunk as Buffer);
-      if (failure !== undefined)
-        throw new Error(`stored tar ${file} does not read back: ${failure.entry}: ${failure.detail}`);
-    }
-  } finally {
-    stream.destroy();
+  // A throw leaves the loop, which ends the read (its iterator's return destroys a node:fs stream).
+  for await (const chunk of read(file)) {
+    const failure = await normaliser.push(chunk);
+    if (failure !== undefined)
+      throw new Error(`stored tar ${file} does not read back: ${failure.entry}: ${failure.detail}`);
   }
   const result = normaliser.finish();
   if (!result.ok) throw new Error(`stored tar ${file} does not read back: ${result.entry}: ${result.detail}`);

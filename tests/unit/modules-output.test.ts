@@ -1,12 +1,13 @@
 // What reaches the model and the log from a module or a plugin (docs/plans/extension-modules.md R10 (a), R33, R35;
 // A10, A24, A30): src/daemon/modules/redact.ts and cut.ts.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   captureText,
   cutResult,
   MAX_CAPTURE_BYTES,
+  MAX_REDACT_DEPTH,
   MAX_RESULT_JSON_BYTES,
   redact,
   redactValue,
@@ -47,6 +48,21 @@ describe('redact (R33, R35)', () => {
     });
     const value = { a: SECRET };
     expect(redactValue(value, [])).toBe(value);
+  });
+
+  it('redactValue answers a value nested past its bound with a typed failure, and every depth at or under it (the s2 review R1-SECURITY-003)', () => {
+    // A hostile-but-legal ≤1 MiB answer line: the recursive form overflowed the stack here and escaped the module
+    // host's stdout listener, taking the daemon down (R34 makes it the module's failure, never the daemon's).
+    const build = (levels: number): unknown => {
+      let v: unknown = 'leaf';
+      for (let i = 0; i < levels; i += 1) v = { v };
+      return v;
+    };
+    expect(() => redactValue(build(10_000), [SECRET])).toThrow(
+      `a value nested deeper than ${String(MAX_REDACT_DEPTH)} levels`,
+    );
+    // Every level at or under the bound is walked and redacted as usual.
+    expect(JSON.stringify(redactValue(build(MAX_REDACT_DEPTH - 1), [SECRET]))).toContain('leaf');
   });
 
   it("captureText redacts a secret cut at the capture's end before it adds the cut's marker (B-14)", () => {
@@ -101,6 +117,39 @@ describe('cutResult (R10 (a), R33)', () => {
   it('counts JSON escapes: a string of quotes and control characters still fits', () => {
     const out = cutResult({ stdout: '"\u0001'.repeat(10_000) });
     expect(resultBytes(out)).toBeLessThanOrEqual(MAX_RESULT_JSON_BYTES);
+  });
+
+  it('answers a flat result of many short fields at once, cutting nothing and falling to {result_cut, partial} (the s2 review R1-DESIGN-001)', () => {
+    // The old form re-selected the field it had just cut — its marker was still the longest string — so a
+    // dictionary of short values was never shrunk: strings.length rounds, each three full stringifies of the whole
+    // object, up to ~30 minutes of blocked daemon event loop on one 1 MiB answer. Now: one pass, each field cut at
+    // most once, the fallback as soon as nothing is worth cutting.
+    const out: Record<string, unknown> = {};
+    for (let i = 0; i < 20_000; i += 1) out[`k${String(i)}`] = 'ok';
+    let stringifyCalls = 0;
+    const stringify = JSON.stringify;
+    vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
+      stringifyCalls += 1;
+      return stringify(value, replacer, space);
+    });
+    try {
+      const cut = cutResult(out) as { result_cut: string; partial: string };
+      expect(Object.keys(cut).sort((a, b) => a.localeCompare(b))).toEqual(['partial', 'result_cut']);
+      expect(/^\d+ bytes cut$/.exec(cut.result_cut)).not.toBeNull();
+      expect(resultBytes(cut)).toBeLessThanOrEqual(MAX_RESULT_JSON_BYTES);
+      // One jsonBytes over the input, one per cut-worthy field at most, the final fits checks: O(fields), never
+      // O(fields²) stringifies of the whole.
+      expect(stringifyCalls).toBeLessThan(60);
+    } finally {
+      vi.mocked(JSON.stringify).mockRestore();
+    }
+    // The same shape with one big field among them: the big one is cut, the small ones left alone.
+    const mixed: Record<string, unknown> = { big: 'x'.repeat(20_000) };
+    for (let i = 0; i < 500; i += 1) mixed[`s${String(i)}`] = 'ok';
+    const cutMixed = cutResult(mixed) as { big: string; s0: string };
+    expect(resultBytes(cutMixed)).toBeLessThanOrEqual(MAX_RESULT_JSON_BYTES);
+    expect(cutMixed.big.endsWith('bytes cut]')).toBe(true);
+    expect(cutMixed.s0).toBe('ok');
   });
 
   it('never splits a character: multi-byte text is cut on a whole character', () => {

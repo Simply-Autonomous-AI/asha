@@ -1,6 +1,7 @@
 {
   "id": "critic-loop",
   "description": "P8, generator–critic: a writer revises its sentence until its critic accepts it, at most three rounds.",
+  "entry": "writer",
   "members": [
     {
       "name": "writer",

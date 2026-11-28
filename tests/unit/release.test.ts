@@ -1,364 +1,517 @@
-// The release script (tools/release/pack.mts, `npm run release`), run for real
-// against a temporary git repository, and the guard that src/ has no install-mode
-// branch. Plan: docs/plans/brew-install.md, R2–R4, R6, R8–R12, R14; A9, A11. Its check of
-// the local tap's trust is in release-tap.test.ts, run beside this file: one of its cases
-// waits out the release's 30 s bound on brew. The fixture: tests/helpers/release-fixture.ts.
+// The release's preconditions (tools/release/preconditions.mts, which `npm run release`, tools/release/pack.mts, runs
+// first), in-process over a scripted spawnSync and filesystem, each refusal with its exact call list; the formula; and
+// the guard that src/ has no install-mode branch. Plan: docs/plans/archive/brew-install.md, R2–R4, R6, R8–R12, R14; A9, A11.
+// The release and its build run for real, against a temporary git repository, in
+// tests/integration/release.test.ts (the unit-test review's R1-LAT-004: they need the real npm, git and tar); the
+// check of the local tap's trust run for real is in tests/integration/release-tap.test.ts.
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { copyAgentPackages } from '../../src/daemon/images/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
-import {
-  ENTRIES,
-  LEAKED_BY_NPM_RUN,
-  REPO_ROOT,
-  VERSION,
-  formula,
-  git,
-  useReleaseFixture,
-  write,
-} from '../helpers/release-fixture.js';
+import { ENTRIES as PACKED, ReleaseRefused, tarballProblem } from '../../tools/release/checks.mjs';
+import type { SpawnText } from '../../tools/release/checks.mjs';
+import { unappliedDecisionsRefusal } from '../../tools/release/decisions.mjs';
+import { PUBLIC_FORMULA, PUBLIC_REPOSITORY, publicTarballUrl, renderFormula } from '../../tools/release/formula.mjs';
+import { checkPreconditions } from '../../tools/release/preconditions.mjs';
+import { ENTRIES, REPO_ROOT } from '../helpers/release-fixture.js';
 
-const { cache, repos, npmEnv, makeRepo, release } = useReleaseFixture();
+const ROOT = '/repo';
+const HEAD = 'c0ffee0000000000000000000000000000000001';
+const TAGGED = 'c0ffee0000000000000000000000000000000002';
+/** Every git the preconditions run: bounded at 600 s, in the root, with the caller's environment. */
+const GIT = { cwd: ROOT, env: process.env, encoding: 'utf8', timeout: 600_000 };
+/** Homebrew's trust, read-only and bounded at 30 s (debt-paydown-2 R9). */
+const BREW_CALL = [
+  'brew',
+  ['trust', '--json=v1'],
+  {
+    cwd: ROOT,
+    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ANALYTICS: '1', HOMEBREW_NO_ENV_HINTS: '1' },
+    encoding: 'utf8',
+    timeout: 30_000,
+  },
+];
+const STATUS_CALL = ['git', ['status', '--porcelain'], GIT];
+const TAG_CALL = ['git', ['rev-parse', '--verify', '--quiet', 'refs/tags/v1.2.3^{commit}'], GIT];
+const HEAD_CALL = ['git', ['rev-parse', 'HEAD'], GIT];
+const LS_FILES_CALL = [
+  'git',
+  [
+    'ls-files',
+    '--',
+    'modules/*/module.json',
+    ':(exclude)teams/suite-*',
+    ':(exclude)images/suite-*',
+    ':(exclude)recipes/suite-*',
+    ':(exclude)modules/suite_*',
+  ],
+  GIT,
+];
+const showCall = (path: string): unknown[] => ['git', ['show', `HEAD:${path}`], GIT];
+/** The engines the harness ships, each verified against upstream by verify.mts (model-builds R5). */
+const ENGINES_CALL = ['git', ['ls-files', '--', ':(glob)engines/*.json'], GIT];
+const VERIFY_ARGS = [
+  '--experimental-strip-types',
+  '--disable-warning=ExperimentalWarning',
+  '/repo/tools/engines/verify.mts',
+  'llama-cpp-1.0.0',
+];
+const VERIFY_CALL = [process.execPath, VERIFY_ARGS, GIT];
+const VERIFY_LINE = [process.execPath, ...VERIFY_ARGS].join(' ');
+const PACKAGE_READ = ['read', '/repo/package.json'];
+const QUEUE_READ = ['read', '/repo/decisions/queue.json'];
+const OUT_EXISTS = ['exists', '/repo/build/release/v1.2.3'];
+
+function exited(status: number, stdout: string): SpawnSyncReturns<string> {
+  return { pid: 4242, output: [null, stdout, ''], stdout, stderr: '', status, signal: null };
+}
+
+/** A tree every precondition passes: nothing trusted by name, clean, tagged at HEAD, no queue, one pack, no release. */
+const PASSING: Readonly<Record<string, SpawnSyncReturns<string>>> = {
+  'brew trust --json=v1': exited(0, '{"taps":[],"formulae":[],"casks":[],"commands":[]}'),
+  'git status --porcelain': exited(0, ''),
+  'git rev-parse --verify --quiet refs/tags/v1.2.3^{commit}': exited(0, `${HEAD}\n`),
+  'git rev-parse HEAD': exited(0, `${HEAD}\n`),
+  'git ls-files -- modules/*/module.json :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
+    exited(0, 'modules/tavily/module.json\n'),
+  'git show HEAD:modules/tavily/module.json': exited(0, '{ "id": "tavily" }\n'),
+  'git ls-files -- :(glob)engines/*.json': exited(0, 'engines/llama-cpp-1.0.0.json\n'),
+  [VERIFY_LINE]: exited(0, 'llama-cpp-1.0.0 b1b770d9 verified 2026-11-26\n'),
+};
+
+/**
+ * checkPreconditions over a scripted spawnSync (its answers by command line, PASSING's unless overridden), files and
+ * existing paths: what it returned or the ReleaseRefused message it threw, every child it ran, and every read. Its
+ * collaborators can only run and read, so a refusal's lists are all it did: no build ran and nothing was written.
+ */
+function preconditions(
+  script: {
+    readonly answers?: Readonly<Record<string, SpawnSyncReturns<string>>>;
+    readonly files?: Readonly<Record<string, string>>;
+    readonly existing?: readonly string[];
+  } = {},
+): { outcome: unknown; calls: unknown[][]; reads: string[][] } {
+  const answers = { ...PASSING, ...script.answers };
+  const files: Record<string, string> = {
+    '/repo/package.json': '{ "name": "x", "version": "1.2.3" }\n',
+    ...script.files,
+  };
+  const calls: unknown[][] = [];
+  const reads: string[][] = [];
+  const spawn: SpawnText = (command, args, options) => {
+    calls.push([command, args, options]);
+    const line = [command, ...args].join(' ');
+    const answer = answers[line];
+    if (answer === undefined) throw new Error(`no answer scripted for ${line}`);
+    return answer;
+  };
+  const readFile = (path: string): string => {
+    reads.push(['read', path]);
+    const text = files[path];
+    if (text === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+    return text;
+  };
+  const exists = (path: string): boolean => {
+    reads.push(['exists', path]);
+    return (script.existing ?? []).includes(path);
+  };
+  let outcome: unknown;
+  try {
+    outcome = { returned: checkPreconditions(ROOT, { spawn, readFile, exists }) };
+  } catch (error) {
+    if (!(error instanceof ReleaseRefused)) throw error;
+    outcome = { refused: error.message };
+  }
+  return { outcome, calls, reads };
+}
+
+/** The calls and reads of every precondition up to the existing-output check, in order. */
+const ALL_CALLS = [
+  BREW_CALL,
+  STATUS_CALL,
+  TAG_CALL,
+  HEAD_CALL,
+  LS_FILES_CALL,
+  showCall('modules/tavily/module.json'),
+  ENGINES_CALL,
+  VERIFY_CALL,
+];
+const ALL_READS = [PACKAGE_READ, QUEUE_READ, OUT_EXISTS];
 
 describe('npm run release (tools/release/pack.mts)', () => {
-  it('ships every directory the daemon reads its definitions from (Definitions in src/daemon/definitions/index.ts)', () => {
-    const source = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'daemon', 'definitions', 'index.ts'),
-      'utf8',
+  it('ships every directory the daemon reads its definitions from (Definitions in src/daemon/definitions/index.ts, the packs in packs.ts)', () => {
+    const sources = ['index.ts', 'packs.ts'].map((f) =>
+      readFileSync(
+        join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'daemon', 'definitions', f),
+        'utf8',
+      ),
     );
     const read = [
       ...new Set(
-        [...source.matchAll(/join\(this\.root, '([a-z]+)'/g)].map((m) => present(m[1], "the directory name's group")),
+        sources.flatMap((source) =>
+          [...source.matchAll(/join\((?:this\.)?root(?:Dir)?, '([a-z]+)'/g)].map((m) =>
+            present(m[1], "the directory name's group"),
+          ),
+        ),
       ),
     ].sort(byCodeUnit);
     // Found by the same pattern that would find a new one: a directory added there and not shipped fails here.
-    expect(read).toEqual(['catalogue', 'images', 'recipes', 'teams']);
+    expect(read).toEqual(['catalogue', 'engines', 'images', 'ladders', 'modules', 'recipes', 'teams']);
     expect(read.filter((dir) => !ENTRIES.includes(dir))).toEqual([]);
   });
 
-  it("fails when the build left out the portal's compiled modules, naming what is missing (docs/plans/portal.md R17)", () => {
-    const repo = makeRepo();
-    // A build that compiles everything but the page.
-    const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')) as { scripts: { build: string } };
-    pkg.scripts.build = pkg.scripts.build.replace(
-      ";f.mkdirSync('dist/portal-build/src/portal',{recursive:true});f.writeFileSync('dist/portal-build/src/portal/app.js','built\\n')",
-      '',
-    );
-    write(repo, 'package.json', `${JSON.stringify(pkg, null, 2)}\n`);
-    git(repo, 'commit', '--quiet', '--all', '-m', 'no portal build');
-    git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
-    const result = release(repo);
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toMatch(/lacks the portal's dist\/portal-build\/src\/portal\/app\.js/);
+  it('checks the tap trust, the tree, the tag, the decisions, the notices, the engines and the output in that order, returning the version, commit and where to write', () => {
+    expect(preconditions()).toEqual({
+      outcome: {
+        returned: {
+          version: '1.2.3',
+          commit: HEAD,
+          releases: '/repo/build/release',
+          out: '/repo/build/release/v1.2.3',
+        },
+      },
+      calls: ALL_CALLS,
+      reads: ALL_READS,
+    });
+  });
+
+  it('refuses a tap Homebrew trusts by name before any other check, writing nothing', () => {
+    const result = preconditions({
+      answers: {
+        'brew trust --json=v1': exited(0, '{"taps":["simplyautonomous/tap"],"formulae":[],"casks":[],"commands":[]}'),
+      },
+    });
+    expect(result).toEqual({
+      outcome: {
+        refused: [
+          'Homebrew trusts the local tap by name (simplyautonomous/tap): a same-name tap cloned from GitHub would be trusted too (debt D12). Trust it by its folder instead (docs/deployments/index.md#release):',
+          '  HOMEBREW_NO_AUTO_UPDATE=1 brew untrust --tap simplyautonomous/tap',
+          '  git -C "$(brew --repository simplyautonomous/tap)" remote add origin "$(brew --repository simplyautonomous/tap)"   # once, when the tap has no remote yet',
+          '  HOMEBREW_NO_AUTO_UPDATE=1 brew trust --tap simplyautonomous/tap',
+        ].join('\n'),
+      },
+      calls: [BREW_CALL],
+      reads: [],
+    });
   });
 
   it('refuses a dirty working tree, writing nothing', () => {
-    const repo = makeRepo();
-    write(repo, 'stray.txt', 'uncommitted\n');
-    const result = release(repo);
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe('release: the working tree is not clean (git status --porcelain):\n?? stray.txt\n');
-    expect(existsSync(join(repo, 'build'))).toBe(false);
-    expect(existsSync(join(repo, 'dist'))).toBe(false);
+    expect(preconditions({ answers: { 'git status --porcelain': exited(0, '?? stray.txt\n') } })).toEqual({
+      outcome: { refused: 'the working tree is not clean (git status --porcelain):\n?? stray.txt' },
+      calls: [BREW_CALL, STATUS_CALL],
+      reads: [PACKAGE_READ],
+    });
   });
 
   it('refuses a modified tracked file, writing nothing', () => {
-    const repo = makeRepo();
-    write(repo, 'LICENSE', 'changed\n');
-    const result = release(repo);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe('release: the working tree is not clean (git status --porcelain):\n M LICENSE\n');
-    expect(existsSync(join(repo, 'build'))).toBe(false);
+    expect(preconditions({ answers: { 'git status --porcelain': exited(0, ' M LICENSE\n') } })).toEqual({
+      outcome: { refused: 'the working tree is not clean (git status --porcelain):\n M LICENSE' },
+      calls: [BREW_CALL, STATUS_CALL],
+      reads: [PACKAGE_READ],
+    });
   });
 
   it('refuses when HEAD is not the commit tagged v<version>, writing nothing', () => {
-    const repo = makeRepo();
-    write(repo, 'LICENSE', 'changed\n');
-    git(repo, 'commit', '--quiet', '-am', 'after the tag');
-    const head = git(repo, 'rev-parse', 'HEAD');
-    const tagged = git(repo, 'rev-parse', `v${VERSION}^{commit}`);
-    const result = release(repo);
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe(`release: HEAD (${head}) is not the commit tagged v${VERSION} (${tagged})\n`);
-    expect(existsSync(join(repo, 'build'))).toBe(false);
-    expect(existsSync(join(repo, 'dist'))).toBe(false);
+    expect(
+      preconditions({
+        answers: { 'git rev-parse --verify --quiet refs/tags/v1.2.3^{commit}': exited(0, `${TAGGED}\n`) },
+      }),
+    ).toEqual({
+      outcome: { refused: `HEAD (${HEAD}) is not the commit tagged v1.2.3 (${TAGGED})` },
+      calls: [BREW_CALL, STATUS_CALL, TAG_CALL, HEAD_CALL],
+      reads: [PACKAGE_READ],
+    });
   });
 
   it('refuses when there is no tag v<version>, writing nothing', () => {
-    const repo = makeRepo();
-    git(repo, 'tag', '-d', `v${VERSION}`);
-    const result = release(repo);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe(`release: there is no tag v${VERSION} (package.json version ${VERSION})\n`);
-    expect(existsSync(join(repo, 'build'))).toBe(false);
-  });
-
-  it('builds, writes the tarball and the formula, promotes the run directory, and prints the four values', () => {
-    const repo = makeRepo();
-    const commit = git(repo, 'rev-parse', 'HEAD');
-    const result = release(repo);
-    expect(result.stderr).not.toMatch(/^release:/m);
-    expect(result.status).toBe(0);
-
-    const out = join(repo, 'build', 'release', `v${VERSION}`);
-    const tarball = join(out, `asha-${VERSION}.tar.gz`);
-    const sha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex');
-    const url = `file://${tarball}`;
-    expect(result.stdout).toBe(`version: ${VERSION}\ncommit: ${commit}\nsha256: ${sha256}\nurl: ${url}\n`);
-
-    // The run directory was promoted: only v<version>/ remains, holding exactly the two files.
-    expect(readdirSync(join(repo, 'build', 'release'))).toEqual([`v${VERSION}`]);
-    expect(readdirSync(out).sort(byCodeUnit)).toEqual([`asha-${VERSION}.tar.gz`, 'asha.rb']);
-
-    // One top-level directory, holding exactly the seven entries of R2, and the built code.
-    const entries = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n');
-    expect(entries.filter((entry) => !entry.startsWith(`asha-${VERSION}/`))).toEqual([]);
-    const topLevel = new Set(
-      entries
-        .map((entry) => present(entry.split('/')[1], `${entry}: no path segment after the top directory`))
-        .filter((name) => name !== ''),
-    );
-    expect([...topLevel].sort(byCodeUnit)).toEqual(ENTRIES);
-    expect(entries).toContain(`asha-${VERSION}/dist/src/cli/main.js`);
-    expect(entries).toContain(`asha-${VERSION}/images/agent/Dockerfile`);
-    // Exactly the committed files and the build: ignored files in the checkout are left out.
-    expect(entries.filter((entry) => !entry.endsWith('/')).sort(byCodeUnit)).toEqual(
-      [
-        'LICENSE',
-        'README.md',
-        'THIRD_PARTY_LICENSES.md',
-        'asha',
-        'catalogue/model.json',
-        // The decision model's launcher (docs/plans/decider-tool.md R3).
-        'decider/launch.py',
-        // What an installation stages agent images from (debt-paydown R11).
-        'dist/agent-packages/node_modules/dep/index.js',
-        'dist/agent-packages/node_modules/dep/package.json',
-        'dist/agent-packages/node_modules/sub/lib.js',
-        'dist/agent-packages/node_modules/sub/package.json',
-        'dist/agent-packages/package-lock.json',
-        'dist/agent-packages/package.json',
-        'dist/images/agent/src/main.js',
-        'dist/portal-build/src/portal/app.js',
-        'dist/src/cli/main.js',
-        'harness-images/module-base/Dockerfile',
-        'images/agent/Dockerfile',
-        'modules/tavily/module.json',
-        'node_modules/dep/index.js',
-        'node_modules/dep/package.json',
-        'node_modules/sub/lib.js',
-        'node_modules/sub/package.json',
-        'package-lock.json',
-        'package.json',
-        'portal/index.html',
-        'recipes/hello.json',
-        'teams/demo/team.json',
-      ].map((file) => `asha-${VERSION}/${file}`),
-    );
-
-    // The packages are the registry's: not the checkout's edited file, and none of its stray files (listed above).
-    const read = (file: string): string =>
-      execFileSync('tar', ['-xOzf', tarball, `asha-${VERSION}/${file}`], { encoding: 'utf8' });
-    expect(read('node_modules/dep/index.js')).toBe('module.exports = 1;\n');
-    expect(read('node_modules/sub/lib.js')).toBe('module.exports = 2;\n');
-
-    expect(readFileSync(join(out, 'asha.rb'), 'utf8')).toBe(formula({ url, sha256, commit }));
-  });
-
-  // Debt D15: an installation stages agent images from its own node_modules and lockfile, so the release must hold
-  // exactly what staging needs. Unpack it and run staging's own copy against it.
-  it('unpacks to an installation that staging can copy the agent packages from', async () => {
-    const repo = makeRepo();
-    expect(release(repo).status).toBe(0);
-    const unpacked = realpathSync(mkdtempSync(join(tmpdir(), 'asha-unpacked-')));
-    repos.push(unpacked);
-    execFileSync('tar', [
-      '-xzf',
-      join(repo, 'build', 'release', `v${VERSION}`, `asha-${VERSION}.tar.gz`),
-      '-C',
-      unpacked,
-    ]);
-    const installation = join(unpacked, `asha-${VERSION}`);
-    const staged = join(unpacked, 'staged');
-    // What an installation stages from (debt-paydown R11): dist/agent-packages/, shipped inside dist/.
-    expect(await copyAgentPackages(join(installation, 'dist', 'agent-packages'), staged)).toEqual([
-      'node_modules/dep',
-      'node_modules/sub',
-    ]);
-    expect(readdirSync(join(staged, 'node_modules')).sort(byCodeUnit)).toEqual(['dep', 'sub']);
-  });
-
-  it("ships the lockfile's version of a package the checkout has installed at another", () => {
-    const repo = makeRepo();
-    write(repo, 'node_modules/sub/package.json', '{"name":"sub","version":"2.0.1"}\n');
-    expect(release(repo).status).toBe(0);
-    const tarball = join(repo, 'build', 'release', `v${VERSION}`, `asha-${VERSION}.tar.gz`);
-    const shipped = execFileSync('tar', ['-xOzf', tarball, `asha-${VERSION}/node_modules/sub/package.json`], {
-      encoding: 'utf8',
+    expect(
+      preconditions({ answers: { 'git rev-parse --verify --quiet refs/tags/v1.2.3^{commit}': exited(1, '') } }),
+    ).toEqual({
+      outcome: { refused: 'there is no tag v1.2.3 (package.json version 1.2.3)' },
+      calls: [BREW_CALL, STATUS_CALL, TAG_CALL],
+      reads: [PACKAGE_READ],
     });
-    expect(shipped).toBe('{"name":"sub","version":"2.0.0"}\n');
   });
 
-  // `npm run --silent release` (the documented command) and `npm run release --dry-run` pass npm_config_loglevel and
-  // npm_config_dry_run to every npm the script starts, its build's included; the install must not inherit them
-  // (adversarial review of d231ad0).
-  for (const [label, extraEnv] of [
-    ['', {}],
-    [' under npm run --silent --dry-run', LEAKED_BY_NPM_RUN],
-  ] as const) {
-    it(`fails at its build, writing no release, when the npm cache lacks a locked package, naming npm ci as the fix${label}`, () => {
-      const repo = makeRepo();
-      const result = release(repo, cache.noSub, extraEnv);
-      expect(result.status).toBe(1);
-      expect(result.stdout).toBe('');
-      // The build's agent-packages step refused (debt-paydown R10), so the build failed, and the release with it.
-      expect(result.stderr.split('\n')).toContain(
-        'build: the npm cache does not hold an intact copy of https://registry.invalid/sub/-/sub-2.0.0.tgz, which package-lock.json locks; run npm ci in the checkout, then retry',
-      );
-      expect(result.stderr).toMatch(/npm run build exited 1/);
-      expect(existsSync(join(repo, 'build'))).toBe(false);
+  // The v0.2.7 escape's earliest check (PRINCIPLES §21): it shipped decider/ with the owner's answer to
+  // `decider-release` answered and not applied. The decision itself is tested below, as a plain function.
+  it('refuses while the committed decision queue holds an answered record, naming it, writing nothing', () => {
+    const queue = JSON.stringify({
+      schemaVersion: 1,
+      decisions: [
+        { id: 'ship-it', priority: 1, question: 'Ship?', status: 'answered', answer: { choice: 'a' } },
+        { id: 'done', priority: 2, question: 'Done?', status: 'applied', answer: { choice: 'a' }, appliedNote: 'x' },
+      ],
     });
-  }
-
-  it('releases under npm run --silent --dry-run, its agent packages from the build', () => {
-    const repo = makeRepo();
-    const result = release(repo, cache.full, LEAKED_BY_NPM_RUN);
-    expect(result.stderr).not.toMatch(/^release:/m);
-    expect(result.status).toBe(0);
-    const tarball = join(repo, 'build', 'release', `v${VERSION}`, `asha-${VERSION}.tar.gz`);
-    const shipped = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
-      .split('\n')
-      .filter((entry) => entry.startsWith(`asha-${VERSION}/node_modules/`) && !entry.endsWith('/'));
-    expect(shipped.toSorted(byCodeUnit)).toEqual(
-      ['dep/index.js', 'dep/package.json', 'sub/lib.js', 'sub/package.json'].map(
-        (file) => `asha-${VERSION}/node_modules/${file}`,
-      ),
-    );
+    expect(preconditions({ files: { '/repo/decisions/queue.json': queue } })).toEqual({
+      outcome: {
+        refused:
+          'decisions/queue.json holds owner decisions answered and not applied: ship-it. Apply each to its plan or page and mark it applied first (docs/project/workflows.md#decisions)',
+      },
+      calls: [BREW_CALL, STATUS_CALL, TAG_CALL, HEAD_CALL],
+      reads: [PACKAGE_READ, QUEUE_READ],
+    });
   });
 
-  it('fails at its build, writing no release, when the lockfile marks an agent package dev', () => {
-    const repo = makeRepo();
-    const lock = JSON.parse(readFileSync(join(repo, 'package-lock.json'), 'utf8')) as {
-      packages: Record<string, { dev?: boolean }>;
+  it("throws a queue's read failure other than a missing file as it is, running nothing after it", () => {
+    const denied = Object.assign(new Error('EACCES: /repo/decisions/queue.json'), { code: 'EACCES' });
+    const calls: unknown[][] = [];
+    const spawn: SpawnText = (command, args, options) => {
+      calls.push([command, args, options]);
+      return present(PASSING[[command, ...args].join(' ')], `an answer for ${command}`);
     };
-    present(lock.packages['node_modules/sub'], "lock.packages['node_modules/sub']").dev = true;
-    write(repo, 'package-lock.json', `${JSON.stringify(lock, null, 2)}\n`);
-    git(repo, 'commit', '--quiet', '-am', 'sub is dev');
-    git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
-    const result = release(repo);
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr.split('\n')).toContain(
-      'build: package-lock.json: node_modules/sub is marked dev, but an agent image needs it at run time',
-    );
-    expect(existsSync(join(repo, 'build'))).toBe(false);
+    // Each read and existence check recorded, as preconditions() records them: the failing read is the queue's.
+    const reads: string[][] = [];
+    const readFile = (path: string): string => {
+      reads.push(['read', path]);
+      if (path === '/repo/package.json') return '{ "version": "1.2.3" }';
+      throw denied;
+    };
+    const exists = (path: string): boolean => {
+      reads.push(['exists', path]);
+      return false;
+    };
+    let thrown: unknown;
+    try {
+      checkPreconditions(ROOT, { spawn, readFile, exists });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(denied);
+    expect(calls).toEqual([BREW_CALL, STATUS_CALL, TAG_CALL, HEAD_CALL]);
+    expect(reads).toEqual([PACKAGE_READ, QUEUE_READ]);
   });
 
-  it('refuses a second release of the same version, leaving the first untouched', () => {
-    const repo = makeRepo();
-    expect(release(repo).status).toBe(0);
-    const out = join(repo, 'build', 'release', `v${VERSION}`);
-    const before = readFileSync(join(out, `asha-${VERSION}.tar.gz`));
+  // R1-DESIGN-009 (the code review of text-to-image step 4): a pack with a notice is not released before the licence
+  // agreement that shows it is built (tools/oss/notices.mts); a suite pack, which no release ships, is left out of the
+  // listing by the exclude pathspecs git is given (LS_FILES_CALL), so it is never read.
+  it('refuses while a shipped pack carries a notice, naming it, writing nothing', () => {
+    expect(
+      preconditions({
+        answers: {
+          'git ls-files -- modules/*/module.json :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
+            exited(0, 'modules/pack_x/module.json\nmodules/tavily/module.json\n'),
+          'git show HEAD:modules/pack_x/module.json': exited(0, '{ "id": "pack_x", "notice": "unscreened" }\n'),
+        },
+      }),
+    ).toEqual({
+      outcome: {
+        refused:
+          'the pack(s) pack_x carry a notice the first-run licence agreement must show, which is not built (docs/plans/licence-agreement.md R8): leave each out of the tree shipped, or build the agreement first',
+      },
+      calls: [
+        BREW_CALL,
+        STATUS_CALL,
+        TAG_CALL,
+        HEAD_CALL,
+        LS_FILES_CALL,
+        showCall('modules/pack_x/module.json'),
+        showCall('modules/tavily/module.json'),
+      ],
+      reads: [PACKAGE_READ, QUEUE_READ],
+    });
+  });
 
-    const again = release(repo);
-    expect(again.status).toBe(1);
-    expect(again.stdout).toBe('');
-    expect(again.stderr).toBe(`release: ${out} already exists; a release is never overwritten\n`);
-    expect(readdirSync(join(repo, 'build', 'release'))).toEqual([`v${VERSION}`]);
-    expect(readFileSync(join(out, `asha-${VERSION}.tar.gz`)).equals(before)).toBe(true);
+  // model-builds R5, A6: verify.mts run for every engine the harness ships, after the notices; a failure, or a network
+  // that does not answer, refuses the release naming the engine, before the output is looked for.
+  it('engines: refuses when verify.mts reports an engine that differs, or a network that did not answer, naming it', () => {
+    const refusals = [
+      'llama-cpp-1.0.0: commit: b1b770d9 is not a commit of ggml-org/llama.cpp\n',
+      'llama-cpp-1.0.0: network: https://api.github.com/repos/ggml-org/llama.cpp did not answer: fetch failed\n',
+    ].map((stderr) => {
+      const verify = { pid: 4242, output: [null, '', stderr], stdout: '', stderr, status: 1, signal: null };
+      return preconditions({ answers: { [VERIFY_LINE]: verify } });
+    });
+    expect(refusals).toEqual([
+      {
+        outcome: {
+          refused:
+            'the engine llama-cpp-1.0.0 does not verify against upstream (npm run engines:verify -- llama-cpp-1.0.0): commit: b1b770d9 is not a commit of ggml-org/llama.cpp',
+        },
+        calls: ALL_CALLS,
+        reads: [PACKAGE_READ, QUEUE_READ],
+      },
+      {
+        outcome: {
+          refused:
+            'the engine llama-cpp-1.0.0 cannot be verified, the network did not answer (npm run engines:verify -- llama-cpp-1.0.0): network: https://api.github.com/repos/ggml-org/llama.cpp did not answer: fetch failed',
+        },
+        calls: ALL_CALLS,
+        reads: [PACKAGE_READ, QUEUE_READ],
+      },
+    ]);
+  });
+
+  // The in-process form of the second release's refusal, which runs for real in tests/integration/release.test.ts.
+  it('refuses when build/release/v<version> already exists, after every other check, writing nothing', () => {
+    expect(preconditions({ existing: ['/repo/build/release/v1.2.3'] })).toEqual({
+      outcome: { refused: '/repo/build/release/v1.2.3 already exists; a release is never overwritten' },
+      calls: ALL_CALLS,
+      reads: ALL_READS,
+    });
   });
 });
 
-describe("npm run build's agent-packages step (tools/agent-packages/build.mts; debt-paydown R10, R11, A9)", () => {
-  /** Runs the fixture's `npm run build`, with npm's environment as a caller's npm run leaves it. */
-  function build(
-    repo: string,
-    npmCache: string,
-    extraEnv: NodeJS.ProcessEnv = {},
-  ): { status: number | null; stderr: string } {
-    const result = spawnSync('npm', ['run', 'build'], {
-      cwd: repo,
-      env: npmEnv(npmCache, extraEnv),
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
-    if (result.error) throw result.error;
-    return { status: result.status, stderr: result.stderr };
-  }
-  const filesUnder = (dir: string): string[] =>
-    execFileSync('find', ['.', '-type', 'f'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort(byCodeUnit);
+describe('the decision the release waits on: unappliedDecisionsRefusal (tools/release/decisions.mts)', () => {
+  const queue = (...decisions: unknown[]): string => JSON.stringify({ schemaVersion: 1, decisions });
 
-  it('fills dist/agent-packages from a clean install: the locked packages as published, their lockfile beside them, no install folder left', () => {
-    const repo = makeRepo();
-    const result = build(repo, cache.full);
-    expect(result.status, result.stderr).toBe(0);
-    const out = join(repo, 'dist', 'agent-packages');
-    expect(readdirSync(join(repo, 'dist')).sort(byCodeUnit)).toEqual([
-      'agent-packages',
-      'images',
-      'portal-build',
-      'src',
-    ]);
-    expect(filesUnder(out)).toEqual([
-      './node_modules/dep/index.js',
-      './node_modules/dep/package.json',
-      './node_modules/sub/lib.js',
-      './node_modules/sub/package.json',
-      './package-lock.json',
-      './package.json',
-    ]);
-    // The registry's file, not the checkout's edited one; the checkout's .DS_Store and .env are not there (listed above).
-    expect(readFileSync(join(out, 'node_modules', 'dep', 'index.js'), 'utf8')).toBe('module.exports = 1;\n');
-    expect(readFileSync(join(out, 'package-lock.json'), 'utf8')).toBe(
-      readFileSync(join(repo, 'package-lock.json'), 'utf8'),
+  it('needs no wait with no queue (the public export holds none), an empty one, or no record answered', () => {
+    expect([
+      unappliedDecisionsRefusal(undefined),
+      unappliedDecisionsRefusal(queue()),
+      unappliedDecisionsRefusal(
+        queue(
+          { id: 'a', status: 'pending' },
+          { id: 'b', status: 'applied' },
+          { id: 'c' },
+          { id: 'd', status: 'other' },
+        ),
+      ),
+    ]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("names every answered record, in the file's order, and says to apply each first", () => {
+    expect(
+      unappliedDecisionsRefusal(
+        queue({ id: 'one', status: 'answered' }, { id: 'two', status: 'applied' }, { id: 'three', status: 'answered' }),
+      ),
+    ).toBe(
+      'decisions/queue.json holds owner decisions answered and not applied: one, three. Apply each to its plan or page and mark it applied first (docs/project/workflows.md#decisions)',
     );
   });
 
-  // Moved here from the release's tests (debt-paydown R11): `npm run --silent build --dry-run` passes
-  // npm_config_dry_run and npm_config_loglevel to the step's npm ci, which must not inherit them.
-  it('installs the agent packages under npm run --silent --dry-run', () => {
-    const repo = makeRepo();
-    const result = build(repo, cache.full, LEAKED_BY_NPM_RUN);
-    expect(result.status, result.stderr).toBe(0);
-    expect(filesUnder(join(repo, 'dist', 'agent-packages', 'node_modules'))).toEqual([
-      './dep/index.js',
-      './dep/package.json',
-      './sub/lib.js',
-      './sub/package.json',
+  it('refuses a queue it cannot read, naming what is wrong: a check that cannot read the queue never passes', () => {
+    const notAQueue = 'decisions/queue.json cannot be read: it is not {"schemaVersion": 1, "decisions": [...]}';
+    expect([
+      unappliedDecisionsRefusal('{"schemaVersion": 1,'),
+      unappliedDecisionsRefusal('null'),
+      unappliedDecisionsRefusal('[]'),
+      unappliedDecisionsRefusal(JSON.stringify({ schemaVersion: 2, decisions: [] })),
+      unappliedDecisionsRefusal(JSON.stringify({ schemaVersion: 1, decisions: {} })),
+      unappliedDecisionsRefusal(queue({ id: 'a', status: 'applied' }, null)),
+      unappliedDecisionsRefusal(queue({ id: 'a' }, { id: '', status: 'answered' })),
+      unappliedDecisionsRefusal(queue({ status: 'answered' })),
+    ]).toEqual([
+      'decisions/queue.json cannot be read: it is not JSON',
+      notAQueue,
+      notAQueue,
+      notAQueue,
+      notAQueue,
+      'decisions/queue.json cannot be read: its record 1 has no id',
+      'decisions/queue.json cannot be read: its record 1 has no id',
+      'decisions/queue.json cannot be read: its record 0 has no id',
     ]);
-  });
-
-  it('fails the build when the npm cache lacks a locked package, naming it and npm ci as the fix', () => {
-    const repo = makeRepo();
-    const result = build(repo, cache.noSub);
-    expect(result.status).not.toBe(0);
-    expect(result.stderr.split('\n')).toContain(
-      'build: the npm cache does not hold an intact copy of https://registry.invalid/sub/-/sub-2.0.0.tgz, which package-lock.json locks; run npm ci in the checkout, then retry',
-    );
-    expect(existsSync(join(repo, 'dist', 'agent-packages'))).toBe(false);
   });
 });
 
 describe('the formula template (tools/release/asha.rb.in)', () => {
+  const TEMPLATE = join(REPO_ROOT, 'tools', 'release', 'asha.rb.in');
+
+  // Against ENTRIES itself, the list the release packs (tools/release/checks.mts), not a copy of it: an entry added
+  // there and left out of the formula fails here. decider/, which the daemon reads from the package root
+  // (src/daemon/decider/layout.ts), was packed and never installed until 2026-10-23 (the cleanup review's R2-SEM-038).
+  it('installs into libexec every top-level entry the release packs, each once, and nothing else', () => {
+    const INSTALL = /^ {4}libexec\.install ((?:"[^"]+", )*"[^"]+")$/;
+    const COPY = /^ {4}cp "([^"]+)", libexec$/;
+    const lines = readFileSync(TEMPLATE, 'utf8').split('\n');
+    const installed = lines.flatMap((line) => {
+      const names = INSTALL.exec(line)?.[1];
+      if (names !== undefined) return names.split(', ').map((name) => name.slice(1, -1));
+      const copied = COPY.exec(line)?.[1];
+      return copied === undefined ? [] : [copied];
+    });
+    // A line that installs into libexec in another form is not read above, so it is named instead.
+    const unread = lines.filter(
+      (line) =>
+        (line.includes('libexec.install') || line.endsWith(', libexec')) && !INSTALL.test(line) && !COPY.test(line),
+    );
+    expect({ installed: installed.toSorted(byCodeUnit), unread }).toEqual({
+      installed: [...PACKED].sort(byCodeUnit),
+      unread: [],
+    });
+  });
+
+  // model-builds R21, A23: an engine is compiled on the machine that needs it, so the one build tool Homebrew
+  // provides, cmake, arrives with the installation, and the release generates no formula for an engine. The formula
+  // the release writes is this template with only its {{key}} placeholders replaced (tools/release/pack.mts).
+  it('engine formula: depends on cmake exactly once, names no asha-engine-, and tools/release/ holds no engine template', () => {
+    const template = readFileSync(TEMPLATE, 'utf8');
+    expect(template.split('\n').filter((line) => line === '  depends_on "cmake"')).toHaveLength(1);
+    expect(template.match(/depends_on "cmake"/g)).toHaveLength(1);
+    expect(template.includes('asha-engine-')).toBe(false);
+    const templates = readdirSync(join(REPO_ROOT, 'tools', 'release')).filter((name) => name.endsWith('.rb.in'));
+    expect(templates).toEqual(['asha.rb.in']);
+  });
+
   // brew audit --strict rejects a line over 118 characters. A 119-character comment passed every test here and
   // failed the audit of the v0.1.0 release (2026-09-27), so the limit is checked where it is cheapest.
   it('has no line longer than brew audit --strict allows (118 characters)', () => {
-    const lines = readFileSync(join(REPO_ROOT, 'tools', 'release', 'asha.rb.in'), 'utf8').split('\n');
+    const lines = readFileSync(TEMPLATE, 'utf8').split('\n');
     const long = lines
       .map((line, i) => `${String(i + 1)}: ${String(line.length)}`)
       .filter((_, i) => present(lines[i], `lines[${String(i)}]`).length > 118);
     expect(long).toEqual([]);
+  });
+});
+
+// The public tap's formula (the owner's answer console-public-tap-release (a), 2026-11-27; oss-release R31 as amended):
+// the same template as the local tap's, its url the GitHub Release's tarball, written beside the local one at the
+// path the tap repository keeps it.
+describe('the public formula (tools/release/formula.mts)', () => {
+  it("names the published repository package.json names, the organization Simply-Autonomous-AI's asha", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { repository?: unknown };
+    expect({ constant: PUBLIC_REPOSITORY, pkg: pkg.repository }).toEqual({
+      constant: 'https://github.com/Simply-Autonomous-AI/asha',
+      pkg: 'https://github.com/Simply-Autonomous-AI/asha',
+    });
+  });
+
+  it('points at the tag v<version> Release asset asha-<version>.tar.gz', () => {
+    expect(publicTarballUrl('0.2.8')).toBe(
+      'https://github.com/Simply-Autonomous-AI/asha/releases/download/v0.2.8/asha-0.2.8.tar.gz',
+    );
+    expect(publicTarballUrl('10.0.12')).toBe(
+      'https://github.com/Simply-Autonomous-AI/asha/releases/download/v10.0.12/asha-10.0.12.tar.gz',
+    );
+  });
+
+  it('refuses a version that is not major.minor.patch, naming it', () => {
+    expect(
+      ['', '0.2', 'v0.2.8', '0.2.8-rc.1', '0.2.8/../x', '0.2.8 '].map((version) => {
+        try {
+          return publicTarballUrl(version);
+        } catch (error) {
+          return (error as Error).message;
+        }
+      }),
+    ).toEqual([
+      'the release version "" is not major.minor.patch, so it names no Release asset',
+      'the release version "0.2" is not major.minor.patch, so it names no Release asset',
+      'the release version "v0.2.8" is not major.minor.patch, so it names no Release asset',
+      'the release version "0.2.8-rc.1" is not major.minor.patch, so it names no Release asset',
+      'the release version "0.2.8/../x" is not major.minor.patch, so it names no Release asset',
+      'the release version "0.2.8 " is not major.minor.patch, so it names no Release asset',
+    ]);
+  });
+
+  it("is kept at the tap repository's own path, Formula/asha.rb, under the release's tap/ folder", () => {
+    expect(PUBLIC_FORMULA).toBe('tap/Formula/asha.rb');
+  });
+
+  it('replaces every {{key}} with its value, and refuses a key the release does not supply, naming the template', () => {
+    expect(renderFormula('url "{{url}}"\nsha256 "{{sha256}}" {{url}}\n', { url: 'u', sha256: 's' }, 't.rb.in')).toBe(
+      'url "u"\nsha256 "s" u\n',
+    );
+    expect(() => renderFormula('{{url}} {{version}}', { url: 'u' }, 't.rb.in')).toThrow(
+      new Error('t.rb.in names {{version}}, which the release does not supply'),
+    );
   });
 });
 
@@ -369,7 +522,30 @@ describe('install mode (R3, R9)', () => {
    * path, the same however asha was installed, not a switch on that. Any other match, or a change to the line, fails;
    * so does the line's removal, so the exception goes with it.
    */
-  const EXCEPTED = ["src/daemon/decider/layout.ts:export const DECIDER_PYTHON = '/opt/homebrew/bin/python3.14';"];
+  // The decider's Python named by its path (decider-tool R2), and the host environments' interpreters named by
+  // theirs (3d-modeler R7: a venv's interpreter is Homebrew's, named by path, never found on PATH) — the owner's
+  // answer to decision release-guard-decider-python (a) covers the first; the second is 3d-modeler R7's own rule.
+  // The keg-to-prefix lines are step 8's (3d-modeler P3's re-run): the sandbox's entitlements admit the Homebrew
+  // prefix, not the keg alone — torch's stdlib imports dlopen sibling-keg dylibs — and the prefix is derived from
+  // the venv's own keg, never a hardcoded path or a switch on it. The engine store's two lines are model-builds R8's
+  // own rule: cmake named by its absolute path in Homebrew's prefix, and Homebrew's two prefixes passed to the
+  // configure to be ignored — a host tool's fixed path and a build flag, the same however asha was installed.
+  const EXCEPTED = [
+    "src/daemon/python/venv.ts:const PYTHON_313_BIN = '/opt/homebrew/bin/python3.13';",
+    "src/daemon/python/venv.ts:const PYTHON_314_BIN = '/opt/homebrew/bin/python3.14';",
+    'src/daemon/python/bundle.ts:export function homebrewPrefixOf(keg: string): string {',
+    "src/daemon/python/bundle.ts:  const at = keg.indexOf('/Cellar/');",
+    'src/daemon/python/bundle.ts:  if (at <= 0) throw new Error(`${keg} is not a Homebrew Cellar keg, so no prefix can be derived`);',
+    "src/daemon/decider/layout.ts:export const DECIDER_PYTHON = '/opt/homebrew/bin/python3.14';",
+    // compose.ts's import names verifyBundle too (resource-scheduler R17), so it is one name a line; its entitlements
+    // are one function for the servers and the jobs (R36).
+    'src/daemon/compose.ts:  homebrewPrefixOf,',
+    "src/daemon/compose.ts:        homebrewPrefixOf(await kegOfVenv(env.venv)) + '/',",
+    "src/daemon/modules/install.ts:import { homebrewPrefixOf, hostBundleOf, kegOfVenv, realDir, renderEntitlements } from '../python/bundle.js';",
+    "src/daemon/modules/install.ts:        homebrewPrefixOf(await kegOfVenv(venv)) + '/',",
+    "src/daemon/engine-store/index.ts:  '-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local',",
+    "src/daemon/engine-store/index.ts:const CMAKE_CANDIDATES: readonly string[] = ['/opt/homebrew/bin/cmake', '/usr/local/bin/cmake'];",
+  ];
 
   it('src/ has no install-mode branch and no Homebrew path but the one excepted line: grep -rnE finds nothing else', () => {
     // grep exits 1 for no match, 0 for matches, 2 for an error: 2 fails.
@@ -384,9 +560,42 @@ describe('install mode (R3, R9)', () => {
     // Compared without the line number, so the line may move within its file; reported with it.
     const textOf = (line: string): string => line.replace(/^([^:]+):\d+:/, '$1:');
     expect(matches.filter((line) => !EXCEPTED.includes(textOf(line)))).toEqual([]);
+    // Sorted: grep -r walks folders in the filesystem's order, which differs between checkouts.
     expect(
-      matches.map(textOf),
+      matches.map(textOf).sort(byCodeUnit),
       'grep must find exactly the excepted line, once: none means remove its exception',
-    ).toEqual(EXCEPTED);
+    ).toEqual([...EXCEPTED].sort(byCodeUnit));
+  });
+});
+
+describe('the release tarball and the demo suite pack (3d-modeler R19, A17; image_generation since nonneural-3d-modeler-removal)', () => {
+  const NAME = 'asha-1.0.0';
+
+  it('a listing holding modules/suite_image_generation/ is refused: the demo suite pack never ships', () => {
+    const problem = tarballProblem(
+      [
+        `${NAME}/modules/image_generation/module.json`,
+        `${NAME}/modules/suite_image_generation/module.json`,
+        `${NAME}/modules/suite_image_generation/checks/fixture.py`,
+      ],
+      NAME,
+    );
+    expect(problem).toBe(
+      `holds the agent suite's test-only files: ${NAME}/modules/suite_image_generation/module.json, ${NAME}/modules/suite_image_generation/checks/fixture.py`,
+    );
+  });
+
+  it('a listing holding the reference pack modules/image_generation/ but no suite pack is fine', () => {
+    expect(
+      tarballProblem(
+        [
+          `${NAME}/modules/image_generation/module.json`,
+          `${NAME}/modules/tavily/module.json`,
+          `${NAME}/portal/index.html`,
+          `${NAME}/dist/portal-build/src/portal/app.js`,
+        ],
+        NAME,
+      ),
+    ).toBeUndefined();
   });
 });

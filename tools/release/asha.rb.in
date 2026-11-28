@@ -9,14 +9,19 @@ class Asha < Formula
   # (LICENSE's second Required Notice line; docs.brew.sh, Licence Guidelines, read 2026-10-12).
   license :cannot_represent
 
+  # An engine (model-builds R21) is compiled at the first launch that needs it; cmake is the build tool it needs.
+  depends_on "cmake"
   depends_on "colima"
   depends_on "docker"
   depends_on "llama.cpp"
   depends_on "node"
 
   def install
-    libexec.install "asha", "catalogue", "dist", "harness-images", "images", "modules", "node_modules"
-    libexec.install "package-lock.json", "package.json", "portal", "recipes", "teams"
+    libexec.install "asha", "catalogue", "decider", "dist", "engines", "harness-images", "images", "ladders"
+    libexec.install "modules"
+    libexec.install "node_modules", "package-lock.json", "package.json", "portal", "recipes", "teams"
+    # The README and the third-party licences the tarball carries (oss-release R30) stay with the code they describe.
+    libexec.install "README.md", "THIRD_PARTY_LICENSES.md"
     # Homebrew moves a LICENSE left in the build directory to the keg's root; this copy stays in libexec.
     cp "LICENSE", libexec
     # node first; then Homebrew's bin, so colima, docker and llama-server resolve

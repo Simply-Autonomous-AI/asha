@@ -67,7 +67,7 @@ export interface AgentMemoryProps {
 export interface Recall extends Recalled {
   /** The current session's latest turns, oldest first, to replay as chat turns. */
   readonly history: readonly Turn[];
-  /** The `# Memory` section for the agent's per-agent block, at the start of the incoming message ('' when nothing was recalled; docs/plans/prompt-prefix.md R7). */
+  /** The `# Memory` section for the agent's per-agent block, at the start of the incoming message ('' when nothing was recalled; docs/plans/archive/prompt-prefix.md R7). */
   readonly context: string;
 }
 
@@ -114,11 +114,12 @@ export class AgentMemory {
    * the promise so callers (and tests) can, and failures go to onWriteFailed:
    * each tier's from inside the write, which then carries on (write), and, once,
    * a write that cannot go on at all, such as one for a scope with no user.
+   * `maxTokens` is the recipe's bound on a model call, which the extractions keep to.
    */
-  remember(scope: Scope, turn: Turn): Promise<void> {
+  remember(scope: Scope, turn: Turn, maxTokens: number): Promise<void> {
     const key = scopeId(scope);
     const run = (this.writing.get(key) ?? Promise.resolve())
-      .then(() => this.write(scope, turn))
+      .then(() => this.write(scope, turn, maxTokens))
       .catch((error: unknown) => {
         this.props.onWriteFailed(scope, error);
       });
@@ -132,7 +133,7 @@ export class AgentMemory {
     await this.props.cache.settled(scope);
   }
 
-  private async write(scope: Scope, turn: Turn): Promise<void> {
+  private async write(scope: Scope, turn: Turn, maxTokens: number): Promise<void> {
     const { cache, policy, model } = this.props;
     // Session: add the turn, keep the window; what slides out becomes episodic. A turn the session already holds is
     // not added again, as the episodic tier skips one it holds, so recall never replays an exchange twice. A session
@@ -181,8 +182,8 @@ export class AgentMemory {
       cache.get<SearchableDoc>(scope, 'procedural'),
     ]);
     const [facts, procedures] = await Promise.allSettled([
-      extractFor(semantic, extractFacts, model, turn, scope.user),
-      extractFor(procedural, extractProcedures, model, turn, scope.user),
+      extractFor(semantic, extractFacts, model, turn, scope.user, maxTokens),
+      extractFor(procedural, extractProcedures, model, turn, scope.user, maxTokens),
     ]);
     for (const extracted of [facts, procedures])
       if (extracted.status === 'rejected') this.props.onWriteFailed(scope, extracted.reason);
@@ -270,10 +271,17 @@ const normalise = (text: string): string =>
  */
 async function extractFor(
   loaded: PromiseSettledResult<SearchableDoc>,
-  extract: (model: ModelClient, known: readonly string[], turn: Turn, user: string) => Promise<string[]>,
+  extract: (
+    model: ModelClient,
+    known: readonly string[],
+    turn: Turn,
+    user: string,
+    maxTokens: number,
+  ) => Promise<string[]>,
   model: ModelClient,
   turn: Turn,
   user: string,
+  maxTokens: number,
 ): Promise<string[]> {
   if (loaded.status === 'rejected') throw loaded.reason;
   return extract(
@@ -281,6 +289,7 @@ async function extractFor(
     loaded.value.records.map((r) => r.text),
     turn,
     user,
+    maxTokens,
   );
 }
 

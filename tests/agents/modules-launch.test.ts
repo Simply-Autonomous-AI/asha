@@ -58,7 +58,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await suite.finish();
-}, 120_000);
+});
 
 it('an agent granted the installed module calls its tool, and its result reaches the model; the repo is clean and no npm ran (A1)', async (context) => {
   suite.begin(context, {

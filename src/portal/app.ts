@@ -1,9 +1,10 @@
-// The portal's page (docs/plans/portal.md): `asha --portal` opens it with the credential in the URL fragment, which
+// The portal's page (docs/plans/archive/portal.md): `asha --portal` opens it with the credential in the URL fragment, which
 // it reads once and removes (R13), then wires every view. Each view does what one CLI command does, through the same
 // route, printing the CLI's own lines (R8). A failure anywhere — the page's own code throwing included — is shown and
 // reported (R6); the page never shows a blank or stale state.
 
 import { Routes, type HealthResponse } from '../shared/protocol.js';
+import { AgentColours } from './agent-colour.js';
 import { DaemonClient, LEAVING_HOLD_MS, PageLeaving } from './client.js';
 import { byId, show } from './dom.js';
 import { LaunchView } from './launch-view.js';
@@ -60,14 +61,18 @@ async function main(win: Window): Promise<void> {
   win.addEventListener('unhandledrejection', (event) => {
     fail(event.reason);
   });
-  const send = new SendView(win, client, session.user);
-  const watch = new WatchView(win, client, session.user);
+  // One allocator of agents' colours for the page, so an agent wears one colour in both chats and the scene
+  // (portal-agent-activity R2).
+  const colours = new AgentColours();
+  const send = new SendView(win, client, session.user, colours);
+  const watch = new WatchView(win, client, session.user, colours);
   const launch = new LaunchView(doc, client);
   const status = new StatusView(win, client);
   const state = new StateView(doc, client);
-  // Each view that lists recipes, teams or demos reads them again when it is shown (portal-scene-chat R14, R17).
+  // Each view that lists recipes, teams or demos reads them again when it is shown (portal-scene-chat R14, R17); the
+  // Watch view also sizes its scene again, a resize while it was hidden being skipped.
   byId(doc, 'tab-send', HTMLButtonElement).addEventListener('click', () => void send.refresh());
-  byId(doc, 'tab-watch', HTMLButtonElement).addEventListener('click', () => void watch.refreshDemos());
+  byId(doc, 'tab-watch', HTMLButtonElement).addEventListener('click', () => void watch.shown());
   byId(doc, 'tab-launch', HTMLButtonElement).addEventListener('click', () => void launch.refresh());
   byId(doc, 'tab-status', HTMLButtonElement).addEventListener('click', () => void status.refresh());
   byId(doc, 'tab-state', HTMLButtonElement).addEventListener('click', () => void state.refresh());

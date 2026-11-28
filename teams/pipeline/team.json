@@ -1,6 +1,7 @@
 {
   "id": "pipeline",
   "description": "P3, sequential pipeline: each stage adds its colour and hands the list on; the last replies.",
+  "entry": "stage-a",
   "members": [
     {
       "name": "stage-a",

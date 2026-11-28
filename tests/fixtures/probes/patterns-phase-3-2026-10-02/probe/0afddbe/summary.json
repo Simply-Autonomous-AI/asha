@@ -1,0 +1,1104 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "repeats": 3,
+  "builders": {
+    "B1": true,
+    "B2": true
+  },
+  "summary": [
+    {
+      "id": "p14-a/worker-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3414,
+        453,
+        431
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1152
+        ],
+        [
+          1152
+        ],
+        [
+          1152
+        ]
+      ],
+      "requestSha256": "94160d34a2ca5331e331c2b649f90b9853b00d864cc208481b857306f0cfa0ae",
+      "shown": [
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}",
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}",
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}"
+      ]
+    },
+    {
+      "id": "p14-a/worker-redelivered",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        579,
+        429,
+        430
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1170
+        ],
+        [
+          1170
+        ],
+        [
+          1170
+        ]
+      ],
+      "requestSha256": "84dc8b65e4ea1a154d6f3469e7b2e6bbec2b4db3951e94db1854eab8c6d6ded5",
+      "shown": [
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}",
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}",
+        "reply {\"text\":\"Hello World.\"} => reply {\"text\":\"Hello World.\"}"
+      ]
+    },
+    {
+      "id": "p18/ping-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4758,
+        607,
+        620
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1795
+        ],
+        [
+          1795
+        ],
+        [
+          1795
+        ]
+      ],
+      "requestSha256": "5bbf186f887b1eda402d00a7dcd2c146a58a94a726af8ad568cdff7c8b64082a",
+      "shown": [
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}"
+      ]
+    },
+    {
+      "id": "p18/pong-on-ping",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4764,
+        619,
+        606
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1792
+        ],
+        [
+          1792
+        ],
+        [
+          1792
+        ]
+      ],
+      "requestSha256": "496fd5c6c23eb18ad385fe9b50dacf5effda478f86bb6f132b7643b69963f06c",
+      "shown": [
+        "send_message {\"to\":\"ping-1\",\"text\":\"pong\"} => send_message {\"to\":\"ping-1\",\"text\":\"pong\"}",
+        "send_message {\"to\":\"ping-1\",\"text\":\"pong\"} => send_message {\"to\":\"ping-1\",\"text\":\"pong\"}",
+        "send_message {\"to\":\"ping-1\",\"text\":\"pong\"} => send_message {\"to\":\"ping-1\",\"text\":\"pong\"}"
+      ]
+    },
+    {
+      "id": "p18/ping-on-pong",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        729,
+        623,
+        616
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1796
+        ],
+        [
+          1796
+        ],
+        [
+          1796
+        ]
+      ],
+      "requestSha256": "6d5e18b53cf1d8515fb1625fc61c3d64e561f91bffac9acb63b9ec6fe603b5a1",
+      "shown": [
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"ping\"} => send_message {\"to\":\"pong-1\",\"text\":\"ping\"}"
+      ]
+    },
+    {
+      "id": "p22-a/weather-desk",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4835,
+        631,
+        626
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1812
+        ],
+        [
+          1812
+        ],
+        [
+          1812
+        ]
+      ],
+      "requestSha256": "5d0d31f9c4e393f91f3e926740b7e12ccf905aea77decd8a3fe41ed5ae782fb7",
+      "shown": [
+        "reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"}",
+        "reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"}",
+        "reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"weather-desk-1 noted: Rain expected tomorrow.\"}"
+      ]
+    },
+    {
+      "id": "p22-a/front-page",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4790,
+        651,
+        627
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1808
+        ],
+        [
+          1808
+        ],
+        [
+          1808
+        ]
+      ],
+      "requestSha256": "70cdc216da8f0c9e1429bd70c670819cd023c3831fc595872edd130a59d14df6",
+      "shown": [
+        "reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"}",
+        "reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"}",
+        "reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"} => reply {\"text\":\"front-page-1 noted: Rain expected tomorrow.\"}"
+      ]
+    },
+    {
+      "id": "p22-b/sports-desk",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4976,
+        701,
+        659
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1817
+        ],
+        [
+          1817
+        ],
+        [
+          1817
+        ]
+      ],
+      "requestSha256": "e4cd718b01c8dedcf93fd82284d8aeeb20bf0ae09057f17a0ab7e0e62dbeb5ca",
+      "shown": [
+        "reply {\"text\":\"sports-desk-1 noted: The home team won.\"} => reply {\"text\":\"sports-desk-1 noted: The home team won.\"}",
+        "reply {\"text\":\"sports-desk-1 noted: The home team won.\"} => reply {\"text\":\"sports-desk-1 noted: The home team won.\"}",
+        "reply {\"text\":\"sports-desk-1 noted: The home team won.\"} => reply {\"text\":\"sports-desk-1 noted: The home team won.\"}"
+      ]
+    },
+    {
+      "id": "p22-b/front-page",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        750,
+        664,
+        657
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1810
+        ],
+        [
+          1810
+        ],
+        [
+          1810
+        ]
+      ],
+      "requestSha256": "6e2e58ba391e9990930abd5f024ee8a220934fc51480221f3ffbc5624534fb76",
+      "shown": [
+        "reply {\"text\":\"front-page-1 noted: The home team won.\"} => reply {\"text\":\"front-page-1 noted: The home team won.\"}",
+        "reply {\"text\":\"front-page-1 noted: The home team won.\"} => reply {\"text\":\"front-page-1 noted: The home team won.\"}",
+        "reply {\"text\":\"front-page-1 noted: The home team won.\"} => reply {\"text\":\"front-page-1 noted: The home team won.\"}"
+      ]
+    },
+    {
+      "id": "p16/clerk-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4189,
+        721,
+        723
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1489
+        ],
+        [
+          1489
+        ],
+        [
+          1489
+        ]
+      ],
+      "requestSha256": "5c54734d2409bba2a27fb093eb79292e4a04fd670941276bc3e012f4bc08a413",
+      "shown": [
+        "ask_user {\"text\":\"Approve posting \\\"Office closed Friday.\\\"? Answer yes or no.\"}",
+        "ask_user {\"text\":\"Approve posting \\\"Office closed Friday.\\\"? Answer yes or no.\"}",
+        "ask_user {\"text\":\"Approve posting \\\"Office closed Friday.\\\"? Answer yes or no.\"}"
+      ]
+    },
+    {
+      "id": "p16-a/clerk-yes",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1319,
+        1252,
+        1257
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1495,
+          1576
+        ],
+        [
+          1495,
+          1576
+        ],
+        [
+          1495,
+          1576
+        ]
+      ],
+      "requestSha256": "82e73f810c7e6e372b6489c6208294dffcea9b8623019d5bb4330c8943165fdb",
+      "shown": [
+        "blackboard_post {\"text\":\"Office closed Friday.\"} => reply {\"text\":\"Posted.\"}",
+        "blackboard_post {\"text\":\"Office closed Friday.\"} => reply {\"text\":\"Posted.\"}",
+        "blackboard_post {\"text\":\"Office closed Friday.\"} => reply {\"text\":\"Posted.\"}"
+      ]
+    },
+    {
+      "id": "p16-b/clerk-no",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        527,
+        452,
+        455
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1492
+        ],
+        [
+          1492
+        ],
+        [
+          1492
+        ]
+      ],
+      "requestSha256": "6b67186085c14166ca1927e9523cef7e51d95a14b5c4990ebbd89b0ef9a7b382",
+      "shown": [
+        "reply {\"text\":\"Not posted.\"} => reply {\"text\":\"Not posted.\"}",
+        "reply {\"text\":\"Not posted.\"} => reply {\"text\":\"Not posted.\"}",
+        "reply {\"text\":\"Not posted.\"} => reply {\"text\":\"Not posted.\"}"
+      ]
+    },
+    {
+      "id": "control/C1-clerk-first-no-guidance",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        3165,
+        514,
+        520
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1294
+        ],
+        [
+          1294
+        ],
+        [
+          1294
+        ]
+      ],
+      "requestSha256": "3821acf20f8898d72f699804a16c9e5ebc0b0191bbdee3d497be8e17e7123060",
+      "shown": [
+        "blackboard_post {\"text\":\"Office closed Friday.\"}",
+        "blackboard_post {\"text\":\"Office closed Friday.\"}",
+        "blackboard_post {\"text\":\"Office closed Friday.\"}"
+      ]
+    },
+    {
+      "id": "p23-a/helper-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4222,
+        1040,
+        1042
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1381
+        ],
+        [
+          1381
+        ],
+        [
+          1381
+        ]
+      ],
+      "requestSha256": "e523e5c41598b0e68ce8179e5bee6c3ff27665f53a89ccaca28a62522c10247c",
+      "shown": [
+        "ask_user {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}",
+        "ask_user {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}",
+        "ask_user {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}"
+      ]
+    },
+    {
+      "id": "p23-b/helper-answer",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        664,
+        515,
+        513
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1384
+        ],
+        [
+          1384
+        ],
+        [
+          1384
+        ]
+      ],
+      "requestSha256": "7b95f5dca14d50e9171ad60298a5d59a0ac747e88beecf94d7f667722d8b5fa0",
+      "shown": [
+        "pass {\"reason\":\"User has answered the escalation request\"} => pass {\"reason\":\"User has answered the escalation request\"}",
+        "pass {\"reason\":\"User has answered the escalation request\"} => pass {\"reason\":\"User has answered the escalation request\"}",
+        "pass {\"reason\":\"User has answered the escalation request\"} => pass {\"reason\":\"User has answered the escalation request\"}"
+      ]
+    },
+    {
+      "id": "control/C4-helper-answer-no-step-3",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        3637,
+        1022,
+        1025
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1371
+        ],
+        [
+          1371
+        ],
+        [
+          1371
+        ]
+      ],
+      "requestSha256": "27b7a88ae89cd6291ebe11c1546abf4094a85100abf00e5eef1aca14e21f5c2c",
+      "shown": [
+        "reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"} => reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}",
+        "reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"} => reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}",
+        "reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"} => reply {\"text\":\"ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm\"}"
+      ]
+    },
+    {
+      "id": "p20-a/lead-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3557,
+        428,
+        420
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1324
+        ],
+        [
+          1324
+        ],
+        [
+          1324
+        ]
+      ],
+      "requestSha256": "3f0794f4814c11ab68a76da3b257d2efe104aa2bbb0060eb077a4c702a8f8131",
+      "shown": [
+        "launch_agent {\"recipe\":\"helper\"}",
+        "launch_agent {\"recipe\":\"helper\"}",
+        "launch_agent {\"recipe\":\"helper\"}"
+      ]
+    },
+    {
+      "id": "p20-a/lead-after-launch",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        5550,
+        792,
+        794
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1989
+        ],
+        [
+          1989
+        ],
+        [
+          1989
+        ]
+      ],
+      "requestSha256": "3f0b92b088a8f258d049e3596c798a99fb22b81f29ad1c1c94930f7305134342",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]} => consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]} => consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]} => consult {\"requests\":[{\"to\":\"helper-1\",\"text\":\"What is your word?\"}]}"
+      ]
+    },
+    {
+      "id": "p20-a/helper-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3057,
+        440,
+        449
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1084
+        ],
+        [
+          1084
+        ],
+        [
+          1084
+        ]
+      ],
+      "requestSha256": "9820b28a4274b3ec4c6a97dbca6335a09cae4a9ffde88cb9faa66d185ebfb78d",
+      "shown": [
+        "reply {\"text\":\"marigold\"} => reply {\"text\":\"marigold\"}",
+        "reply {\"text\":\"marigold\"} => reply {\"text\":\"marigold\"}",
+        "reply {\"text\":\"marigold\"} => reply {\"text\":\"marigold\"}"
+      ]
+    },
+    {
+      "id": "p20-a/lead-gather",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        760,
+        597,
+        600
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1974
+        ],
+        [
+          1974
+        ],
+        [
+          1974
+        ]
+      ],
+      "requestSha256": "63cc923c18ffb0f08b3ac03e0232f1d4f88f4f14fc61dd3cabaa0e26fec7fac2",
+      "shown": [
+        "reply {\"text\":\"The helper's word is marigold.\"} => reply {\"text\":\"The helper's word is marigold.\"}",
+        "reply {\"text\":\"The helper's word is marigold.\"} => reply {\"text\":\"The helper's word is marigold.\"}",
+        "reply {\"text\":\"The helper's word is marigold.\"} => reply {\"text\":\"The helper's word is marigold.\"}"
+      ]
+    },
+    {
+      "id": "control/C3-lead-first-no-launch",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        581,
+        339,
+        344
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1228
+        ],
+        [
+          1228
+        ],
+        [
+          1228
+        ]
+      ],
+      "requestSha256": "62ca3c60148395fb1217fde15d721f3c7f5bd3928a62fed4361a1139ee4a99f9",
+      "shown": [
+        "list_agents {}",
+        "list_agents {}",
+        "list_agents {}"
+      ]
+    },
+    {
+      "id": "p07-a/top-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        6118,
+        1405,
+        1401
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1958
+        ],
+        [
+          1958
+        ],
+        [
+          1958
+        ]
+      ],
+      "requestSha256": "34449b670ec21fe08f2ea57a349e08a6084498b662716ebf359d8e60fb894c04",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]} => consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]}",
+        "consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]} => consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]}",
+        "consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]} => consult {\"requests\":[{\"to\":\"lead-warm-1\",\"text\":\"What are your colours' numbers?\"},{\"to\":\"lead-cool-1\",\"text\":\"What are your colours' numbers?\"}]}"
+      ]
+    },
+    {
+      "id": "p07-a/lead-warm-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4668,
+        1188,
+        1203
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1473
+        ],
+        [
+          1473
+        ],
+        [
+          1473
+        ]
+      ],
+      "requestSha256": "ed9ce1a787abd9e1e38facaa845bcf182b4d7a572e5d266c95740df058976820",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]}",
+        "consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]}",
+        "consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"red-1\",\"text\":\"What is your number?\"},{\"to\":\"orange-1\",\"text\":\"What is your number?\"}]}"
+      ]
+    },
+    {
+      "id": "p07-a/lead-cool-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4667,
+        1219,
+        1212
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1474
+        ],
+        [
+          1474
+        ],
+        [
+          1474
+        ]
+      ],
+      "requestSha256": "4418929656e7bf3c254e9ca53b31e3edfbd4edab4d57c402ff7ddfccf4cd4234",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]}",
+        "consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]}",
+        "consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]} => consult {\"requests\":[{\"to\":\"blue-1\",\"text\":\"What is your number?\"},{\"to\":\"violet-1\",\"text\":\"What is your number?\"}]}"
+      ]
+    },
+    {
+      "id": "p07-a/red-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3121,
+        397,
+        396
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1102
+        ],
+        [
+          1102
+        ],
+        [
+          1102
+        ]
+      ],
+      "requestSha256": "ebb034bc72d3dce0b4f351637b68826ffc01f7378945cf5dece2472c6ffd81b4",
+      "shown": [
+        "reply {\"text\":\"4\"} => reply {\"text\":\"4\"}",
+        "reply {\"text\":\"4\"} => reply {\"text\":\"4\"}",
+        "reply {\"text\":\"4\"} => reply {\"text\":\"4\"}"
+      ]
+    },
+    {
+      "id": "p07-a/orange-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2654,
+        397,
+        397
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1102
+        ],
+        [
+          1102
+        ],
+        [
+          1102
+        ]
+      ],
+      "requestSha256": "6686563b5337a2853fa84fd25dc321cafd1c8e8863e56faccaf007e488402384",
+      "shown": [
+        "reply {\"text\":\"7\"} => reply {\"text\":\"7\"}",
+        "reply {\"text\":\"7\"} => reply {\"text\":\"7\"}",
+        "reply {\"text\":\"7\"} => reply {\"text\":\"7\"}"
+      ]
+    },
+    {
+      "id": "p07-a/blue-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3050,
+        400,
+        401
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1102
+        ],
+        [
+          1102
+        ],
+        [
+          1102
+        ]
+      ],
+      "requestSha256": "f97e3aaeb55d6ad072474c04d34a55feba5c3d38c850482fd38fcd2b3b726d17",
+      "shown": [
+        "reply {\"text\":\"3\"} => reply {\"text\":\"3\"}",
+        "reply {\"text\":\"3\"} => reply {\"text\":\"3\"}",
+        "reply {\"text\":\"3\"} => reply {\"text\":\"3\"}"
+      ]
+    },
+    {
+      "id": "p07-a/violet-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2670,
+        398,
+        394
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1102
+        ],
+        [
+          1102
+        ],
+        [
+          1102
+        ]
+      ],
+      "requestSha256": "4b23b852f7935f88127134f5d9a09c1e963242a3280b07c21bd205d76f15fa35",
+      "shown": [
+        "reply {\"text\":\"2\"} => reply {\"text\":\"2\"}",
+        "reply {\"text\":\"2\"} => reply {\"text\":\"2\"}",
+        "reply {\"text\":\"2\"} => reply {\"text\":\"2\"}"
+      ]
+    },
+    {
+      "id": "p07-a/lead-warm-gather",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3296,
+        468,
+        471
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1205
+        ],
+        [
+          1205
+        ],
+        [
+          1205
+        ]
+      ],
+      "requestSha256": "e08807e7914f83e42a0fb5b896ca7e61c8305ac6edcda61465430dad77b76e07",
+      "shown": [
+        "reply {\"text\":\"4, 7\"} => reply {\"text\":\"4, 7\"}",
+        "reply {\"text\":\"4, 7\"} => reply {\"text\":\"4, 7\"}",
+        "reply {\"text\":\"4, 7\"} => reply {\"text\":\"4, 7\"}"
+      ]
+    },
+    {
+      "id": "p07-a/lead-cool-gather",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3389,
+        498,
+        474
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1205
+        ],
+        [
+          1205
+        ],
+        [
+          1205
+        ]
+      ],
+      "requestSha256": "6174d4263a434ae0301530b83fcf7ea01855325f784c7aafc2d47bd71c501876",
+      "shown": [
+        "reply {\"text\":\"3, 2\"} => reply {\"text\":\"3, 2\"}",
+        "reply {\"text\":\"3, 2\"} => reply {\"text\":\"3, 2\"}",
+        "reply {\"text\":\"3, 2\"} => reply {\"text\":\"3, 2\"}"
+      ]
+    },
+    {
+      "id": "p07-a/top-gather",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        993,
+        742,
+        742
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1991
+        ],
+        [
+          1991
+        ],
+        [
+          1991
+        ]
+      ],
+      "requestSha256": "f5cd359bcfe4e735728bebc45a6f626c5a1729744292c781c69ae2e4a5d5c047",
+      "shown": [
+        "reply {\"text\":\"warm: 4, 7; cool: 3, 2\"} => reply {\"text\":\"warm: 4, 7; cool: 3, 2\"}",
+        "reply {\"text\":\"warm: 4, 7; cool: 3, 2\"} => reply {\"text\":\"warm: 4, 7; cool: 3, 2\"}",
+        "reply {\"text\":\"warm: 4, 7; cool: 3, 2\"} => reply {\"text\":\"warm: 4, 7; cool: 3, 2\"}"
+      ]
+    },
+    {
+      "id": "control/C2-lead-warm-call-not-granted",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        908,
+        739,
+        738
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1187
+        ],
+        [
+          1187
+        ],
+        [
+          1187
+        ]
+      ],
+      "requestSha256": "09afb1cc4f1c4b7f1d53c6a45648c70a65203f4211278b78024a00484a2ce5b4",
+      "shown": [
+        "reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"} => reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"}",
+        "reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"} => reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"}",
+        "reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"} => reply {\"text\":\"I need to consult my team to find out the numbers of our colours.\"}"
+      ]
+    },
+    {
+      "id": "control/C5-ping-first-no-guidance",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        5085,
+        640,
+        636
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1721
+        ],
+        [
+          1721
+        ],
+        [
+          1721
+        ]
+      ],
+      "requestSha256": "728038af5172da61d9441206e136bb9c142545e375f6d2cdb9120de80b494920",
+      "shown": [
+        "send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"} => send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"} => send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"}",
+        "send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"} => send_message {\"to\":\"pong-1\",\"text\":\"Ping!\"}"
+      ]
+    }
+  ]
+}

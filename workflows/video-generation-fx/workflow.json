@@ -1,0 +1,8 @@
+{
+  "title": "Video Generation, on fixtures: the video is a fixture's",
+  "team": "suite_video_generation",
+  "to": "producer-1",
+  "prompt": "a woman in a red coat standing still in a field of grass at dusk, clouds drifting slowly overhead",
+  "end": "stop",
+  "gate": true
+}

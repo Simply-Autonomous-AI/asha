@@ -23,6 +23,7 @@ import {
 import { dirname, join, resolve, sep } from 'node:path';
 
 import { MANIFEST, classify, parseManifest } from './manifest.mjs';
+import { unagreedNoticeRefusal } from './notices.mjs';
 
 /** Who authors, commits and tags every release (the owner's answer to oss-copyright-holder, 2026-10-03). */
 export const PUBLISHER = { name: 'SimplyAutonomous.AI', email: 'admin@SimplyAutonomous.AI' } as const;
@@ -154,7 +155,13 @@ function shippedEntries(repo: string, internal: string, out: string): Entry[] {
   const unclassified = entries.filter((e) => classify(manifest, e.path) === undefined).map((e) => e.path);
   if (unclassified.length > 0)
     throw new ExportRefused(`the manifest classifies neither ship nor exclude: ${unclassified.join(', ')}`);
-  return entries.filter((e) => classify(manifest, e.path) === 'ship');
+  const shipped = entries.filter((e) => classify(manifest, e.path) === 'ship');
+  const notice = unagreedNoticeRefusal(
+    shipped.map((e) => e.path),
+    (path) => git(repo, ['show', `${internal}:${path}`]),
+  );
+  if (notice !== undefined) throw new ExportRefused(notice);
+  return shipped;
 }
 
 /** R39: every co-author the release names is in the signers file, read only when one is named. */

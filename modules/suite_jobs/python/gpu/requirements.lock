@@ -1,0 +1,4 @@
+# The gpu job's MLX (the owner's answer (a) to resource-scheduler-gpu-job-package, 2026-11-27), each pinned by its
+# CPython 3.14 macOS 14 arm64 wheel's sha256 as PyPI lists it (read 2026-11-27, checked against the downloaded wheels).
+mlx==0.32.5 --hash=sha256:4fbef7eda29f5688e7df12378ebf5c1428d40289d8348f93abf49bbeeadfcbd9
+mlx-metal==0.32.5 --hash=sha256:c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787

@@ -1,4 +1,4 @@
-// A pattern scenario's fixture (docs/plans/patterns-phase-1.md R3): the
+// A pattern scenario's fixture (docs/plans/archive/patterns-phase-1.md R3): the
 // daemon's side of one conversation — the messages the channel carried, in
 // order, and any other log record — turned into the records a checker reads,
 // the way a real run produces them. The CLI's own ConversationTracker prints
@@ -22,7 +22,7 @@
 // fixture's extra log records (`channel.call_opened`, `channel.call_gathered`)
 // follow every post rather than falling where the daemon logs them, carry the
 // level the fixture gives them, and there is no `channel.call_outcome`.
-// For phase 3 (docs/plans/patterns-phase-3.md R3, R9): a `{log}` entry among
+// For phase 3 (docs/plans/archive/patterns-phase-3.md R3, R9): a `{log}` entry among
 // the messages is a daemon record placed there in the log's order, as the
 // members' own records (`agent.*`) fall between the conversation's; an
 // `{error}` entry is the harness ending the conversation, the stream's last
@@ -31,7 +31,7 @@
 // logged with `answers`: the last ask's id) and printed as a run of its own.
 // A `{model}` entry is a model's tool call as the stream shows it (one
 // `model_delta` of its arguments, then `model_done`), printed by the CLI's own
-// DeltaPrinter, as `--verbose` prints it. For phase 4 (docs/plans/patterns-phase-4.md R7), `board` is the scenario's
+// DeltaPrinter, as `--verbose` prints it. For phase 4 (docs/plans/archive/patterns-phase-4.md R7), `board` is the scenario's
 // board entries as the control route reads them.
 
 import { readdirSync } from 'node:fs';

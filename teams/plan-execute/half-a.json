@@ -1,6 +1,6 @@
 {
   "id": "half-a",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Holds the password's first half.",
   "prompt": "you hold the password's first half.",
   "model": "pico-v2-q8_0",

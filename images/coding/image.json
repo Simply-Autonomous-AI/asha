@@ -1,0 +1,235 @@
+{
+  "tools": [],
+  "folder": true,
+  "loopTools": [
+    {
+      "name": "bash",
+      "class": "container-command"
+    },
+    {
+      "name": "edit",
+      "class": "files"
+    },
+    {
+      "name": "glob",
+      "class": "container-command"
+    },
+    {
+      "name": "grep",
+      "class": "container-command"
+    },
+    {
+      "name": "read",
+      "class": "files"
+    },
+    {
+      "name": "todowrite",
+      "class": "files"
+    },
+    {
+      "name": "write",
+      "class": "files"
+    }
+  ],
+  "vendor": [
+    {
+      "name": "opencode-linux-arm64-musl",
+      "version": "1.19.4",
+      "url": "https://registry.npmjs.org/opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-1.19.4.tgz",
+      "sha256": "23134af27357847251acb2687d9448d8235e4f778dd54b8e3808b24622eeef31",
+      "sha512": "Sn41KddzgT+UBXtwuOR7/4X4ww8xOIEaw1bS74X0cO+BBgj7EY28gSRN4DNSJatXdDRJhDvhmNebWxly/cfYCw==",
+      "file": "opencode-linux-arm64-musl-1.19.4.tgz",
+      "licence": {
+        "id": "MIT",
+        "source": "https://github.com/anomalyco/opencode/blob/v1.19.4/LICENSE"
+      }
+    },
+    {
+      "name": "bash",
+      "version": "5.3.9-r1",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/bash-5.3.9-r1.apk",
+      "sha256": "95f4f976bdf2f4ca18ff41c32916eb6d7b12a0dae12504d55d04427460d6542f",
+      "file": "bash-5.3.9-r1.apk",
+      "licence": {
+        "id": "GPL-3.0-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "brotli-libs",
+      "version": "1.2.1-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/brotli-libs-1.2.1-r0.apk",
+      "sha256": "f802b9d5a329c216f02e73607cb8f662c434767e41686367ac0afcf6d0d45d64",
+      "file": "brotli-libs-1.2.1-r0.apk",
+      "licence": {
+        "id": "MIT",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "c-ares",
+      "version": "1.34.9-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/c-ares-1.34.9-r0.apk",
+      "sha256": "1bda7f36597a3f6d616b0c8bd25cd611299bf353ec5ee2ae102e97694885c2f1",
+      "file": "c-ares-1.34.9-r0.apk",
+      "licence": {
+        "id": "MIT",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "git",
+      "version": "2.54.1-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/git-2.54.1-r0.apk",
+      "sha256": "6a9dc5e00013a8daecedd1c2951ec16fc69f0e5ade6847db81e86a9e658323b7",
+      "file": "git-2.54.1-r0.apk",
+      "licence": {
+        "id": "GPL-2.0-only",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "git-init-template",
+      "version": "2.54.1-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/git-init-template-2.54.1-r0.apk",
+      "sha256": "9b32dbf05e14b1603b6a4206021dfc9c156382d73e3c3e1a27439e39eef3d116",
+      "file": "git-init-template-2.54.1-r0.apk",
+      "licence": {
+        "id": "GPL-2.0-only",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libcurl",
+      "version": "8.23.0-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcurl-8.23.0-r0.apk",
+      "sha256": "64ae89f6e5d318ed5209778232191806ce49644ce9e09540b7d7830a5330d127",
+      "file": "libcurl-8.23.0-r0.apk",
+      "licence": {
+        "id": "curl",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libexpat",
+      "version": "2.11.0-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libexpat-2.11.0-r0.apk",
+      "sha256": "cf19455af9c5c9dcd3915294d299f743553855519431bba38577b8c4a23c4373",
+      "file": "libexpat-2.11.0-r0.apk",
+      "licence": {
+        "id": "MIT",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libidn2",
+      "version": "2.3.8-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libidn2-2.3.8-r0.apk",
+      "sha256": "d02ffda4510652f89c5fb89cd2e7ff721afb0c74e7d75476ad60bebe7ac0ae20",
+      "file": "libidn2-2.3.8-r0.apk",
+      "licence": {
+        "id": "GPL-2.0-or-later OR LGPL-3.0-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libncursesw",
+      "version": "6.6_p20260516-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libncursesw-6.6_p20260516-r0.apk",
+      "sha256": "51a7aa4b3ec40b144d0801c0544e0a9f62e2a41d04b6067bb5e95786040741c6",
+      "file": "libncursesw-6.6_p20260516-r0.apk",
+      "licence": {
+        "id": "X11",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libpsl",
+      "version": "0.21.5-r3",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libpsl-0.21.5-r3.apk",
+      "sha256": "b31e91371425d5f80c1db5cba2a849956b65c802add0b49de844b2ca961aa8da",
+      "file": "libpsl-0.21.5-r3.apk",
+      "licence": {
+        "id": "MIT",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "libunistring",
+      "version": "1.4.2-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libunistring-1.4.2-r0.apk",
+      "sha256": "58abfcbce2459071c505771a572a79953d6043d72b643ed0d5285ca39cdaf85c",
+      "file": "libunistring-1.4.2-r0.apk",
+      "licence": {
+        "id": "GPL-2.0-or-later OR LGPL-3.0-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "ncurses-terminfo-base",
+      "version": "6.6_p20260516-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ncurses-terminfo-base-6.6_p20260516-r0.apk",
+      "sha256": "e0c546b9461bdce206a90bc720cb69aa4628b5a5b8d908c3e5084e00f28f6a9d",
+      "file": "ncurses-terminfo-base-6.6_p20260516-r0.apk",
+      "licence": {
+        "id": "X11",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "nghttp2-libs",
+      "version": "1.70.0-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/nghttp2-libs-1.70.0-r0.apk",
+      "sha256": "7ef451f4dcdc065aa872c2f3c78b9d9bb4348caa5bcc70dee0c9e1fcf8e4c1fd",
+      "file": "nghttp2-libs-1.70.0-r0.apk",
+      "licence": {
+        "id": "MIT",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "pcre2",
+      "version": "10.49-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/pcre2-10.49-r0.apk",
+      "sha256": "03efd0b29f7f38deb10a9ccb54f56e19683eb7ac27eb1f347e6dbd2e59ea000d",
+      "file": "pcre2-10.49-r0.apk",
+      "licence": {
+        "id": "BSD-3-Clause",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "readline",
+      "version": "8.3.3-r1",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/readline-8.3.3-r1.apk",
+      "sha256": "9f0ae0923c02b0d6aba62e9173542b65396ba3f0efefcbf087ea32f1120e7b34",
+      "file": "readline-8.3.3-r1.apk",
+      "licence": {
+        "id": "GPL-3.0-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "ripgrep",
+      "version": "15.1.0-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/ripgrep-15.1.0-r0.apk",
+      "sha256": "1bf67cfa4464bc91e1dd1a4f537c40664c473ce92bf16ebba64bc7968d7545eb",
+      "file": "ripgrep-15.1.0-r0.apk",
+      "licence": {
+        "id": "MIT OR Unlicense",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "zstd-libs",
+      "version": "1.6.0-r1",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zstd-libs-1.6.0-r1.apk",
+      "sha256": "923a9b5fffbc8272ce65b67fa7f768a9e3ea55c395b36030dc11635f29645eae",
+      "file": "zstd-libs-1.6.0-r1.apk",
+      "licence": {
+        "id": "BSD-3-Clause OR GPL-2.0-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    }
+  ]
+}

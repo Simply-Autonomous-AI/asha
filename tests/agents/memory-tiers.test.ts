@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { scopeKey } from '../../images/memory/src/memory/index.js';
 import { agentSuite, eventually, outputs, readMemory, type AgentSuite, type MemoryContents } from './support.js';
+import { STOP_MS, withStops } from './suite-bounds.js';
 
 let suite: AgentSuite;
 const CHANNEL = 'tiers';
@@ -241,24 +242,28 @@ describe('memory tiers: memo-1 on channel "tiers"', () => {
   });
 
   describe("lifecycle: memory lasts as long as the container (the owner's option A)", () => {
-    it('after the agent restarts, it remembers nothing', async (ctx) => {
-      suite.begin(ctx, {
-        id: 'lifecycle-restart',
-        title: '--stop, relaunch, then olive: "What is my favourite colour?"',
-        agents: ['memo-1'],
-        expectation: 'A new container: nothing mentions orange.',
-      });
-      // --stop prints no progress, which send requires of a recorded run; its result is checked here.
-      const stop = await suite.asha(['--stop'], 100_000);
-      expect([stop.code, stop.stdout], stop.stderr).toEqual([0, expect.stringMatching(/^stopped \(pid \d+\)\n$/)]);
-      const relaunch = await suite.send(ctx, ['--launch', 'recipe=memory', `channel=${CHANNEL}`], 300_000);
-      expect([relaunch.code, relaunch.stdout], relaunch.stderr).toEqual([0, 'memo-1\n']);
-      const run = await suite.send(
-        ctx,
-        [`channel=${CHANNEL}`, 'user=olive', 'to=memo-1', 'message=What is my favourite colour?'],
-        180_000,
-      );
-      expect(`${run.stdout}\n${run.stderr}`).not.toMatch(/orange/i);
-    });
+    it(
+      'after the agent restarts, it remembers nothing',
+      async (ctx) => {
+        suite.begin(ctx, {
+          id: 'lifecycle-restart',
+          title: '--stop, relaunch, then olive: "What is my favourite colour?"',
+          agents: ['memo-1'],
+          expectation: 'A new container: nothing mentions orange.',
+        });
+        // --stop prints no progress, which send requires of a recorded run; its result is checked here.
+        const stop = await suite.asha(['--stop'], STOP_MS);
+        expect([stop.code, stop.stdout], stop.stderr).toEqual([0, expect.stringMatching(/^stopped \(pid \d+\)\n$/)]);
+        const relaunch = await suite.send(ctx, ['--launch', 'recipe=memory', `channel=${CHANNEL}`], 300_000);
+        expect([relaunch.code, relaunch.stdout], relaunch.stderr).toEqual([0, 'memo-1\n']);
+        const run = await suite.send(
+          ctx,
+          [`channel=${CHANNEL}`, 'user=olive', 'to=memo-1', 'message=What is my favourite colour?'],
+          180_000,
+        );
+        expect(`${run.stdout}\n${run.stderr}`).not.toMatch(/orange/i);
+      },
+      withStops(1),
+    );
   });
 });

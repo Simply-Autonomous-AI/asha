@@ -1,4 +1,4 @@
-// A pattern demo's message command as the request the CLI would send for it (docs/plans/portal-scene-chat.md R16):
+// A pattern demo's message command as the request the CLI would send for it (docs/plans/archive/portal-scene-chat.md R16):
 // the words a demo page's `asha-run` block uses — `to=`, `topic=`, `user=`, `message=`, `conversation=@previous`,
 // `posts=`, `tokens=` — mapped by the CLI's own rules (`parseMessageArgs` in src/cli/commands.ts; a test compares the
 // two over every demo page). Any other word, a word twice, or a combination the CLI refuses is not mapped: the demo is
@@ -58,7 +58,11 @@ export function demoRequest(
     ...(values.has('posts') ? { posts: present(values.get('posts'), 'posts=') } : {}),
     ...(values.has('tokens') ? { tokens: present(values.get('tokens'), 'tokens=') } : {}),
   });
-  if (typeof budget === 'string') return { unmapped: values.has('posts') ? 'posts=' : 'tokens=' };
+  if (typeof budget === 'string') {
+    // The word refused: posts= when it is refused on its own, else tokens= — never posts= for a bad tokens= beside it.
+    const posts = values.get('posts');
+    return { unmapped: posts !== undefined && typeof budgetOfText({ posts }) === 'string' ? 'posts=' : 'tokens=' };
+  }
   return {
     ...(user === undefined ? {} : { user }),
     channel,

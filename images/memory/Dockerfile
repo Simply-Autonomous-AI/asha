@@ -9,9 +9,9 @@
 # as the container.
 #
 # /workspace is the agent's own directory for its file tools, owned by the user it
-# runs as (docs/plans/agent-tools.md R9, R15); it lasts as long as the container.
+# runs as (docs/plans/archive/agent-tools.md R9, R15); it lasts as long as the container.
 #
-# Base pinned by digest (node:22-alpine, the same image as hello-world).
+# Base pinned by digest (node:22-alpine, the same image as default-image).
 FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /memory && chown node:node /memory && mkdir -p /workspace && chown node:node /workspace

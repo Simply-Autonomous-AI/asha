@@ -1,5 +1,5 @@
 // The page's DOM helpers. Every text from the daemon reaches the page only as text — `textContent`, a text node, or
-// an attribute set by `setAttribute` — never as markup (docs/plans/portal.md R13).
+// an attribute set by `setAttribute` — never as markup (docs/plans/archive/portal.md R13).
 
 /** An element with its attributes (by setAttribute) and children (text as text nodes). */
 export function el<K extends keyof HTMLElementTagNameMap>(

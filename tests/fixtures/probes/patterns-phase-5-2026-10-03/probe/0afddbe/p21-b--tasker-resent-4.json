@@ -1,0 +1,191 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p21-b/tasker-resent-4",
+  "control": false,
+  "doc": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "done task 4"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "read_file",
+              "arguments": {
+                "path": "tasks.json"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1913,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "write_file",
+              "arguments": {
+                "path": "tasks.json",
+                "content": "[1,2,3,4]"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1961,
+          "completionTokens": 32
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "done task 4"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2018,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 2160,
+      "files": {
+        "tasks.json": "[1,2,3,4]"
+      },
+      "reply": "done task 4",
+      "requestSha256": "b807e46bb2276a4132a558522edd563e112b6f5947fb29c37ee1c6c21435a887",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "done task 4"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "read_file",
+              "arguments": {
+                "path": "tasks.json"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1913,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "write_file",
+              "arguments": {
+                "path": "tasks.json",
+                "content": "[1,2,3,4]"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1961,
+          "completionTokens": 32
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "done task 4"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2018,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 2163,
+      "files": {
+        "tasks.json": "[1,2,3,4]"
+      },
+      "reply": "done task 4",
+      "requestSha256": "b807e46bb2276a4132a558522edd563e112b6f5947fb29c37ee1c6c21435a887",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "done task 4"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "read_file",
+              "arguments": {
+                "path": "tasks.json"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1913,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "write_file",
+              "arguments": {
+                "path": "tasks.json",
+                "content": "[1,2,3,4]"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1961,
+          "completionTokens": 32
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "done task 4"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2018,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 2186,
+      "files": {
+        "tasks.json": "[1,2,3,4]"
+      },
+      "reply": "done task 4",
+      "requestSha256": "b807e46bb2276a4132a558522edd563e112b6f5947fb29c37ee1c6c21435a887",
+      "ok": true
+    }
+  ]
+}

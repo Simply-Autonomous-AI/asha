@@ -49,7 +49,7 @@
 <table>
 <thead><tr><th>Fact</th><th>Value</th><th>Source</th></tr></thead>
 <tbody>
-<tr><td>Package</td><td><code>asha</code> 0.2.7 (named <code>simplyautonomous-ai-harness</code> until 2026-10-16, <code>docs/plans/oss-release.md</code> R27), <code>&quot;private&quot;: true</code>, <code>&quot;license&quot;: &quot;SEE LICENSE IN LICENSE&quot;</code>, <code>&quot;author&quot;: &quot;SimplyAutonomous.AI, LLC&quot;</code></td><td><a href="../../package.json">package.json</a></td></tr>
+<tr><td>Package</td><td><code>asha</code> 0.2.8 (named <code>simplyautonomous-ai-harness</code> until 2026-10-16, <code>docs/plans/oss-release.md</code> R27), <code>&quot;private&quot;: true</code>, <code>&quot;license&quot;: &quot;SEE LICENSE IN LICENSE&quot;</code>, <code>&quot;author&quot;: &quot;SimplyAutonomous.AI, LLC&quot;</code></td><td><a href="../../package.json">package.json</a></td></tr>
 <tr><td>Runtime</td><td>Node.js <code>^22.13.0 || ^24.0.0 || &gt;=26.0.0</code> (the range both Vitest 5 and ESLint 10 support, needed for <code>npm install</code>; product code stops at <code>@types/node</code> 22.13 and <code>lib</code> ES2024, <a href="../quality/index.html#typecheck">Quality</a>), TypeScript 6.0.3</td><td><a href="../../package.json">package.json</a></td></tr>
 <tr><td>Status</td><td>First slice: single- and multi-agent hello world, and the <code>memory</code> recipe with four memory tiers</td><td><a href="../../AGENTS.md">AGENTS.md</a> §1</td></tr>
 <tr><td>Remote</td><td>A private server, only sometimes reachable (<code>git remote get-url origin</code>)</td><td><a href="../../AGENTS.md">AGENTS.md</a> §2</td></tr>
@@ -84,9 +84,9 @@
 </div>
 <h3 id="repo-rules">How the principles apply here</h3>
 <ul>
-<li><strong>§1:</strong> no deploy path. The gate is <code>npm run check</code> (lint → format check → typecheck → secret scan → unit → integration → build → demo selection → agents → eval → routing); nothing is done until it is green.</li>
+<li><strong>§1:</strong> no deploy path. The gate is <code>npm run check</code>, one runner (<code>tools/gate/</code>) over thirteen steps — the first five at once (lint, unused code, format check, typecheck, secret scan), then unit → integration → build → demo selection → agents → the film crew team → eval → routing — and nothing is done until it is green. An agent runs it as <code>npm run -s check:quiet</code>.</li>
 <li><strong>§2:</strong> origin is a private server; commit and push freely.</li>
-<li><strong>§3:</strong> the agent suite (<code>npm run test:agents</code>) and the eval (<code>npm run eval</code>) run real agents, both in the gate. <code>npm run eval:routing</code> measures the model's routing choices; its gate step, <code>npm run eval:routing:gate</code>, is the last step of the gate (since 2026-09-29).</li>
+<li><strong>§3:</strong> the agent suite (<code>npm run test:agents</code>), the film crew team's suites (<code>npm run test:film-crew-team</code>, since 2026-11-26) and the eval (<code>npm run eval</code>) run real agents, all three in the gate. <code>npm run eval:routing</code> measures the model's routing choices; its gate step, <code>npm run eval:routing:gate</code>, is the last step of the gate (since 2026-09-29).</li>
 <li><strong>§7:</strong> a paid model API, a hosted service, a second model backend or a second container runtime each needs a written justification first.</li>
 <li><strong>§11:</strong> every failure goes through <a href="../../src/daemon/log.ts"><code>src/daemon/log.ts</code></a> (<code>JsonLinesLogger</code>).</li>
 <li><strong>§12:</strong> model licences, revisions, digests, and llama.cpp and colima behaviour are recorded with source and date in <a href="../architecture/models.html">Models</a>.</li>
@@ -99,11 +99,11 @@
 <thead><tr><th>Area</th><th>Rule</th></tr></thead>
 <tbody>
 <tr><td>Pins</td><td>Every model is pinned by Hugging Face commit sha plus a sha256 per file. A name or branch is never a pin.</td></tr>
-<tr><td>Licences</td><td>Verified for the exact repo and revision served, and commercially permissive.</td></tr>
+<tr><td>Licences</td><td>Verified for the exact repo and revision served; commercially permissive or one the owner lists; agreed to by each user (at their first launch that uses it, <code>docs/plans/licence-agreement.md</code>).</td></tr>
 <tr><td>Formats</td><td>GGUF or safetensors only. Pickle formats are never downloaded.</td></tr>
 <tr><td>Model cache</td><td>Only the harness writes it: stage, verify every sha256, rename atomically. A digest mismatch is fatal and never retried.</td></tr>
 <tr><td>Images</td><td>Rebuilt from the tree under test: each is tagged by its <code>asha.source</code> digest, so a changed tree is a new tag and a new build.</td></tr>
-<tr><td>Model access</td><td>Agents never reach a model server directly; every call goes through <code>/agent/v1/model/chat</code>.</td></tr>
+<tr><td>Model access</td><td>Agents never reach a model server directly; every call goes through <code>/agent/v1/model/chat</code> or its OpenAI-compatible form, <code>/agent/v1/chat/completions</code>, both the same gateway call.</td></tr>
 <tr><td>Environments</td><td>Nothing guesses an endpoint or environment. The one automatic behaviour, the CLI starting a daemon, is announced on stderr.</td></tr>
 <tr><td>Recipes</td><td>A recipe is the whole agent: one image, one model, and its bounds.</td></tr>
 <tr><td>Determinism</td><td>Output the gate asserts exactly decodes deterministically (<code>chat.temperature: 0</code>).</td></tr>
@@ -153,6 +153,7 @@
 <a class="card" href="workflows.html"><h3>Workflows</h3><p>How a change is planned, built, reviewed and called done, with the checklists.</p></a>
 <a class="card" href="documentation.html"><h3>Documentation contract</h3><p>How these pages are written, rendered and guarded, with a template.</p></a>
 <a class="card" href="history.html"><h3>History</h3><p>How asha was built, guard proofs and corrections, newest first.</p></a>
+<a class="card" href="retired-drafts.html"><h3>Retired planning drafts</h3><p>The four planning artefacts written outside the repository, and what became of each.</p></a>
 </div>
 </section>
 <footer class="page"><span>Source: <code>docs/project/index.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>

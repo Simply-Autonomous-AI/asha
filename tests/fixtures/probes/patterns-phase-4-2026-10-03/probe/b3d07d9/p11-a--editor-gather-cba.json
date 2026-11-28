@@ -1,0 +1,228 @@
+{
+  "commit": "b3d07d9b5e96798cf0adefe578d74e9bff68fb6a",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p11-a/editor-gather-cba",
+  "control": false,
+  "doc": null,
+  "dropStep": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2295,
+          "completionTokens": 39
+        }
+      ],
+      "ms": 1890,
+      "seed": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        }
+      ],
+      "reply": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron",
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2295,
+          "completionTokens": 39
+        }
+      ],
+      "ms": 1892,
+      "seed": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        }
+      ],
+      "reply": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron",
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2295,
+          "completionTokens": 39
+        }
+      ],
+      "ms": 1892,
+      "seed": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        }
+      ],
+      "reply": "The shopping list is as follows:\n\n- rye flour\n- quince jam\n- saffron",
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": true
+    }
+  ]
+}

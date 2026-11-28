@@ -1,4 +1,4 @@
-// `npm run demos:select` (docs/plans/demo-selector.md R10): the gate step, after
+// `npm run demos:select` (docs/plans/archive/demo-selector.md R10): the gate step, after
 // its build and before the agent suite, that writes
 // tests/agents/results/selection.json. `node dist/evals/patterns/select.js`
 // selects against the last green gate; `--full` selects every demo three times.

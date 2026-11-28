@@ -1,0 +1,97 @@
+{
+  "kind": "chat",
+  "id": "deepseek-v4.1-flash-1017-ud-q4_k_xl",
+  "repo": "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+  "revision": "dfcee0ec8d6b874c6663eca0fc55d90ab32534c8",
+  "weights": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf",
+  "engine": "llama-cpp-deepseek41-draft",
+  "files": [
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf",
+      "size": 5780589,
+      "sha256": "cc15d470afcb030558bbc4d8e2ccd840182e2e95de1a95198138efe63a5fd99f"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "17df217d8fc26a39f21ea40805dc6ab788c7ce8623a59a95c431051df7eafc94"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00003-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "0c8065f620a049cb437024c54ff12c314c94603a1cc683f5191be4689d6d6d3b"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00004-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "3bd8b2ebf8f51d8708a73ae0895f8d4acc7e4c983ba4e89d038492b203cc89ac"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00005-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "929054a6bbf3701765779b58c37988b6c6284a3b8413901858b59c0e95f37cc3"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00006-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "49d3de04bd6a09de786c9ef7db900eae02ee9fd391573f91a923013d7d5b24d3"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00007-of-00009.gguf",
+      "size": 48129640000,
+      "sha256": "f18feae5878dd680f1ea87ecd1d84f4fb098480298b25a3162dcbdab8dc2ca5b"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf",
+      "size": 202758032592,
+      "sha256": "12df293355efbd104b088a77e13ee22410fb1ec3f7ab3863947f09896e64bec7"
+    },
+    {
+      "path": "UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00009-of-00009.gguf",
+      "size": 9165923392,
+      "sha256": "c21ad6105a780bc2f44eb7dd41f9b1a1efb4e8ec87618f60b733bc2652bd2ffe"
+    },
+    {
+      "path": "README.md",
+      "size": 7355,
+      "sha256": "907b49fe8f9bb50c4a2f597fbd8ead21d0898d194b9ae73a0fa99b0dd6443846"
+    }
+  ],
+  "license": {
+    "id": "mit",
+    "source": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/blob/dfcee0ec8d6b874c6663eca0fc55d90ab32534c8/README.md",
+    "verified": "2026-11-25"
+  },
+  "serve": {
+    "contextSize": 262144,
+    "trainedContext": 1048576,
+    "contextReason": "Served at 262,144 tokens a slot, below its trained 1,048,576, by model-builds R20: the build notes' window, the studio script's 1,048,576 over four slots and the window the owner names for this model in the record model-ladder-windows, measured at a 294.5 GiB peak by the wired memory it adds (R14) at three starting free-memory levels (evals/probes/model-builds-2026-11-27/records/20261128T150603Z-9886.void/measure/ and the two runs before it; llama.cpp's own breakdown 295.5 GiB), within model-ladder R24's 444.0 GiB DeepSeek budget; a larger window is model-ladder R24's search before the coding ladder lists it as a rung, by the owner's record model-ladder-window-per-machine (a).",
+    "residentPeakGiB": 294.5,
+    "args": [
+      "--load-mode",
+      "mmap",
+      "--lazy-mode",
+      "on",
+      "--override-tensor",
+      "per_layer_token_embd.weight=CPU",
+      "--flash-attn",
+      "auto",
+      "--batch-size",
+      "2048",
+      "--ubatch-size",
+      "2048"
+    ],
+    "readyTimeoutMs": 400000
+  },
+  "chat": {
+    "temperature": 1,
+    "top_p": 1,
+    "top_k": 0,
+    "min_p": 0,
+    "chat_template_kwargs": {
+      "enable_thinking": false,
+      "reasoning_effort": 90
+    }
+  },
+  "toolCallStart": "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\""
+}

@@ -1,4 +1,4 @@
-// Teams and recipe documents on the real model (docs/plans/collaborating-agents.md
+// Teams and recipe documents on the real model (docs/plans/archive/collaborating-agents.md
 // A2–A5): team folders launched with `./asha --launch team=<team>`, agents whose
 // recipes place documents in their /workspace, and members that keep their own
 // memory — real agents in their containers, through ./asha, the daemon and the
@@ -7,7 +7,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -16,17 +15,21 @@ import { scopeKey } from '../../images/memory/src/memory/index.js';
 import { fileTools } from '../../src/agent-sdk/file-tools.js';
 import { present } from '../../src/shared/assert-present.js';
 import { REPO, agentSuite, containerOf, eventually, outputs, readContainerMemory, type AgentSuite } from './support.js';
+import { STOP_MS, withStops } from './suite-bounds.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 
 /** Runs a command against colima's docker; a hung one is killed and fails (PRINCIPLES §14.5). */
-function docker(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function docker(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve, reject) => {
     execFile(
       'docker',
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: 60_000, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 60_000, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         if (error && error.killed) {
           reject(new Error(`docker ${args.join(' ')} exceeded 60 s\n${stderr}`));
@@ -103,6 +106,7 @@ async function guidesListing(): Promise<string> {
     fileTools({
       workspace: join(REPO, 'teams', 'suite-guided'),
       channelSpace: null,
+      channelBounds: () => DEFAULT_SPACE_BOUNDS,
       handle: 'keeper-1',
       log,
     }).get('list_files'),
@@ -134,8 +138,8 @@ describe('teams and recipe documents on the real model', () => {
     const status = await suite.asha(['--status'], 60_000);
     expect(status.code).toBe(0);
     expect(status.stdout.split('\n').filter((l) => l.startsWith('  '))).toEqual([
-      '  helper-1  channel=crew recipe=sayer image=hello-world',
-      '  lead-1  channel=crew recipe=sayer image=hello-world',
+      '  helper-1  channel=crew recipe=sayer image=default-image',
+      '  lead-1  channel=crew recipe=sayer image=default-image',
     ]);
 
     const missing = await suite.asha(['--launch', 'team=suite-missing-recipe', 'channel=broken'], 300_000);
@@ -206,73 +210,84 @@ describe('teams and recipe documents on the real model', () => {
     expect(outputs(appended.events).map((o) => o.from)).toEqual(['keeper-1']);
   });
 
-  it("an agent's writes change only its own copy, recorded, and a new launch starts from the recipe folder's documents (A3)", async (ctx) => {
-    suite.begin(ctx, {
-      id: 'documents-per-run',
-      title: 'keeper-1 edits its guidance and writes notes; a new launch starts clean',
-      agents: ['keeper-1'],
-      expectation:
-        "The recipe folder's guidance is byte-identical afterwards; the agent log holds one write record per write and append, each matching the copy; after a relaunch the guidance is the recipe folder's again and notes.txt is gone.",
-    });
-    const before = sha256(readFileSync(GUIDE));
-    expect((await suite.send(ctx, ['--launch', 'team=suite-guided', 'channel=runs'], 900_000)).code).toBe(0);
-    const append = await suite.send(
-      ctx,
-      ['channel=runs', 'to=keeper-1', 'user=alice', "message=Add the line 'edited in this run' to guides/keeping.md."],
-      300_000,
-    );
-    expect(append.code, append.stderr).toBe(0);
-    const write = await suite.send(
-      ctx,
-      [
-        'channel=runs',
-        'to=keeper-1',
-        'user=alice',
-        "message=Write the file notes.txt with exactly the text 'remember the milk'.",
-      ],
-      300_000,
-    );
-    expect(write.code, write.stderr).toBe(0);
+  it(
+    "an agent's writes change only its own copy, recorded, and a new launch starts from the recipe folder's documents (A3)",
+    async (ctx) => {
+      suite.begin(ctx, {
+        id: 'documents-per-run',
+        title: 'keeper-1 edits its guidance and writes notes; a new launch starts clean',
+        agents: ['keeper-1'],
+        expectation:
+          "The recipe folder's guidance is byte-identical afterwards; the agent log holds one write record per write and append, each matching the copy; after a relaunch the guidance is the recipe folder's again and notes.txt is gone.",
+      });
+      const before = sha256(readFileSync(GUIDE));
+      expect((await suite.send(ctx, ['--launch', 'team=suite-guided', 'channel=runs'], 900_000)).code).toBe(0);
+      const append = await suite.send(
+        ctx,
+        [
+          'channel=runs',
+          'to=keeper-1',
+          'user=alice',
+          "message=Add the line 'edited in this run' to guides/keeping.md.",
+        ],
+        300_000,
+      );
+      expect(append.code, append.stderr).toBe(0);
+      const write = await suite.send(
+        ctx,
+        [
+          'channel=runs',
+          'to=keeper-1',
+          'user=alice',
+          "message=Write the file notes.txt with exactly the text 'remember the milk'.",
+        ],
+        300_000,
+      );
+      expect(write.code, write.stderr).toBe(0);
 
-    const container = containerOf(suite.home, 'runs', 'keeper-1');
-    const records = agentRecords(container);
-    const written = records.filter((r) => r['event'] === 'tool.file_written');
-    // Exactly one write record per write_file and append_file call the log shows: as many records as such calls, and
-    // the guidance changed by an append, the notes by a write — at least one of each.
-    const calls = records.filter(
-      (r) => r['event'] === 'tool.called' && (r['tool'] === 'write_file' || r['tool'] === 'append_file'),
-    );
-    expect(written).toHaveLength(calls.length);
-    const pairs = writesByTool(records);
-    expect(pairs.filter((p) => p.path === '/workspace/guides/keeping.md').map((p) => p.tool)).toContain('append_file');
-    expect(pairs.filter((p) => p.path === '/workspace/notes.txt').map((p) => p.tool)).toContain('write_file');
-    expect(
-      pairs.every((p) => p.tool === 'write_file' || p.tool === 'append_file'),
-      JSON.stringify(pairs),
-    ).toBe(true);
-    for (const w of written) {
-      expect(w['handle']).toBe('keeper-1');
-      expect(w['sha256']).toMatch(/^[0-9a-f]{64}$/);
-    }
-    // The last record of each file matches the copy in the container now.
-    for (const path of ['/workspace/guides/keeping.md', '/workspace/notes.txt']) {
-      const last = present(written.filter((w) => w['path'] === path).at(-1), `a write record for ${path}`);
-      const copy = await docker(['exec', container, 'cat', path]);
-      expect(copy.code, copy.stderr).toBe(0);
-      expect([sha256(copy.stdout), Buffer.byteLength(copy.stdout)], path).toEqual([last['sha256'], last['size']]);
-    }
-    expect(sha256(readFileSync(GUIDE)), "the recipe folder's document").toBe(before);
+      const container = containerOf(suite.home, 'runs', 'keeper-1');
+      const records = agentRecords(container);
+      const written = records.filter((r) => r['event'] === 'tool.file_written');
+      // Exactly one write record per write_file and append_file call the log shows: as many records as such calls, and
+      // the guidance changed by an append, the notes by a write — at least one of each.
+      const calls = records.filter(
+        (r) => r['event'] === 'tool.called' && (r['tool'] === 'write_file' || r['tool'] === 'append_file'),
+      );
+      expect(written).toHaveLength(calls.length);
+      const pairs = writesByTool(records);
+      expect(pairs.filter((p) => p.path === '/workspace/guides/keeping.md').map((p) => p.tool)).toContain(
+        'append_file',
+      );
+      expect(pairs.filter((p) => p.path === '/workspace/notes.txt').map((p) => p.tool)).toContain('write_file');
+      expect(
+        pairs.every((p) => p.tool === 'write_file' || p.tool === 'append_file'),
+        JSON.stringify(pairs),
+      ).toBe(true);
+      for (const w of written) {
+        expect(w['handle']).toBe('keeper-1');
+        expect(w['sha256']).toMatch(/^[0-9a-f]{64}$/);
+      }
+      // The last record of each file matches the copy in the container now.
+      for (const path of ['/workspace/guides/keeping.md', '/workspace/notes.txt']) {
+        const last = present(written.filter((w) => w['path'] === path).at(-1), `a write record for ${path}`);
+        const copy = await docker(['exec', container, 'cat', path]);
+        expect(copy.code, copy.stderr).toBe(0);
+        expect([sha256(copy.stdout), Buffer.byteLength(copy.stdout)], path).toEqual([last['sha256'], last['size']]);
+      }
+      expect(sha256(readFileSync(GUIDE)), "the recipe folder's document").toBe(before);
 
-    // Stopped and launched again: the copy is the recipe folder's, and the run's own file is gone.
-    expect((await suite.asha(['--stop'], 100_000)).code).toBe(0);
-    expect((await suite.send(ctx, ['--launch', 'team=suite-guided', 'channel=runs'], 900_000)).code).toBe(0);
-    const again = containerOf(suite.home, 'runs', 'keeper-1');
-    expect(again).not.toBe(container);
-    const fresh = await docker(['exec', again, 'cat', '/workspace/guides/keeping.md']);
-    expect(sha256(fresh.stdout)).toBe(before);
-    const notes = await docker(['exec', again, 'ls', '/workspace']);
-    expect(notes.stdout.split('\n').filter((l) => l !== '')).toEqual(['guides']);
-  });
+      // Stopped and launched again: the copy is the recipe folder's, and the run's own file is gone.
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+      expect((await suite.send(ctx, ['--launch', 'team=suite-guided', 'channel=runs'], 900_000)).code).toBe(0);
+      const again = containerOf(suite.home, 'runs', 'keeper-1');
+      expect(again).not.toBe(container);
+      const fresh = await docker(['exec', again, 'cat', '/workspace/guides/keeping.md']);
+      expect(sha256(fresh.stdout)).toBe(before);
+      const notes = await docker(['exec', again, 'ls', '/workspace']);
+      expect(notes.stdout.split('\n').filter((l) => l !== '')).toEqual(['guides']);
+    },
+    withStops(1),
+  );
 
   it('each memory member of a team keeps its own tiers: a fact told to ann is not recalled by bob (A5)', async (ctx) => {
     suite.begin(ctx, {

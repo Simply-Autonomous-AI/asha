@@ -1,4 +1,4 @@
-// What can be launched, from `GET /v1/definitions` (docs/plans/portal-scene-chat.md R13, R14): read each time a view
+// What can be launched, from `GET /v1/definitions` (docs/plans/archive/portal-scene-chat.md R13, R14): read each time a view
 // that offers it is shown, and laid into a drop-down — each entry `<id> — <description>`, one that does not parse
 // disabled with its problem, and `other…` last for any name, as the command line takes any name.
 

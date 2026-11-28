@@ -1,4 +1,4 @@
-// Dynamic spawning (docs/plans/patterns-phase-3.md R29–R31, A13): a recipe's launch grant, checked where its team's
+// Dynamic spawning (docs/plans/archive/patterns-phase-3.md R29–R31, A13): a recipe's launch grant, checked where its team's
 // folder is known — each id a channel base name and a recipe file of the folder, whose recipe names none of persist,
 // restart, launch, modules, roots and embeddingModel, on the granting recipe's image and model, starting within
 // 30,000 ms — and refused anywhere else; the SDK's launch_agent: offered after the selected tools as the grant gives
@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { InMemorySpanExporter } from '@opentelemetry/sdk-trace';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { NAME, handleHelloWorld, helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld, helloWorldTurn } from '../../images/default-image/src/agent.js';
 import {
   AgentTelemetry,
   COMMON_TOOL_DEFINITIONS,
@@ -49,9 +49,10 @@ import { traceIdFor } from '../../src/shared/trace-id.js';
 import { FakeFetch, RecordingAgentLog } from '../helpers/fakes.js';
 import { HELLO_WORLD_PERSONA } from '../helpers/recipes.js';
 import { serverHarness } from '../helpers/server-harness.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
 
 const RECIPE = {
-  image: 'hello-world',
+  image: 'default-image',
   description: 'x',
   prompt: 'x',
   model: 'qwen3-8b-q4_k_m',
@@ -71,7 +72,7 @@ async function team(
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, 'team.json'),
-    JSON.stringify({ id: 'spawn', description: 'x', members: [{ name: 'lead', recipe: 'lead.json' }] }),
+    JSON.stringify({ id: 'spawn', description: 'x', entry: 'lead', members: [{ name: 'lead', recipe: 'lead.json' }] }),
   );
   await writeFile(join(dir, 'lead.json'), JSON.stringify({ ...RECIPE, id: 'lead', launch }));
   for (const [name, recipe] of Object.entries(files))
@@ -156,13 +157,13 @@ describe("a recipe's launch grant (R29)", () => {
       'another image',
       undefined,
       launched({ image: 'memory' }),
-      `runs on the granting recipe's image "hello-world" and model "qwen3-8b-q4_k_m", not "memory" and "qwen3-8b-q4_k_m"`,
+      `runs on the granting recipe's image "default-image" and model "qwen3-8b-q4_k_m", not "memory" and "qwen3-8b-q4_k_m"`,
     ],
     [
       'another model',
       undefined,
       launched({ model: 'other' }),
-      `runs on the granting recipe's image "hello-world" and model "qwen3-8b-q4_k_m", not "hello-world" and "other"`,
+      `runs on the granting recipe's image "default-image" and model "qwen3-8b-q4_k_m", not "default-image" and "other"`,
     ],
     [
       'a startupTimeoutMs of 30,001',
@@ -411,6 +412,33 @@ describe("the SDK's launch request (R30)", () => {
     vi.useRealTimers();
   });
 
+  /** Each request the fake was sent, its route, method and headers, and each body: what a launch posts. */
+  const sent = (fake: FakeFetch) => [
+    fake.requests.map((r) => [new URL(r.url).pathname, r.init?.method, r.init?.headers]),
+    fake.bodies(),
+  ];
+  /**
+   * One launch posted, with the run's token and the turn's trace (the unit-test review of licence-agreement step 3,
+   * round 2, R2-MCK-005): the trace id is the turn's conversation's, its span id the SDK's own. No second request: no
+   * retry, whatever the answer (round 3, R3-MCK-001).
+   */
+  const ONE_LAUNCH = () => [
+    [
+      [
+        Routes.agentLaunch,
+        'POST',
+        {
+          'content-type': 'application/json',
+          authorization: 'Bearer t',
+          traceparent: expect.stringMatching(
+            new RegExp(`^00-${traceIdFor(message().conversation)}-[0-9a-f]{16}-01$`),
+          ) as unknown as string,
+        },
+      ],
+    ],
+    [REQUEST],
+  ];
+
   it('posts {delivery, recipe} to the launch route and gives the model the handle', async () => {
     const fake = new FakeFetch(() => new Response('{"handle":"helper-1"}', { status: 200 }));
     const { c, inTurn } = client(fake);
@@ -419,32 +447,40 @@ describe("the SDK's launch request (R30)", () => {
     expect(fake.bodies()).toEqual([REQUEST]);
   });
 
-  it.each(['not_holding_delivery', 'not_granted', 'launch_cap', 'launch_failed'])(
+  it.each(['not_holding_delivery', 'not_granted', 'launch_cap', 'launch_failed', 'licences_not_agreed'])(
     'a 409 %s is {"error": reason}',
     async (reason) => {
-      const { c, inTurn } = client(
-        new FakeFetch(() => new Response(JSON.stringify({ error: `${reason}: x`, reason }), { status: 409 })),
+      const fake = new FakeFetch(
+        () => new Response(JSON.stringify({ error: `${reason}: x`, reason }), { status: 409 }),
       );
+      const { c, inTurn } = client(fake);
       expect(await inTurn(() => c.launchAgent(REQUEST))).toEqual({ error: reason });
+      expect(sent(fake)).toEqual(ONE_LAUNCH());
     },
   );
 
-  it('a 503 is {"error": "stopping"}', async () => {
-    const { c, inTurn } = client(
-      new FakeFetch(() => new Response('{"error":"the daemon is stopping","reason":"stopping"}', { status: 503 })),
+  it('a 503 is {"error": "stopping"}, the launch posted once', async () => {
+    const fake = new FakeFetch(
+      () => new Response('{"error":"the daemon is stopping","reason":"stopping"}', { status: 503 }),
     );
+    const { c, inTurn } = client(fake);
     expect(await inTurn(() => c.launchAgent(REQUEST))).toEqual({ error: 'stopping' });
+    expect(sent(fake)).toEqual(ONE_LAUNCH());
   });
 
   it.each([
     [400, '{"error":"unknown field(s): x"}'],
     [401, '{"error":"token_invalid"}'],
     [409, '{"error":"x","reason":"something_else"}'],
-  ])('a %i is a defect: HarnessRequestError', async (status, body) => {
-    const { c, inTurn } = client(new FakeFetch(() => new Response(body, { status })));
-    const error = await inTurn(() => c.launchAgent(REQUEST)).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(HarnessRequestError);
-    expect((error as HarnessRequestError).status).toBe(status);
+  ])('a %i is a defect: HarnessRequestError, the launch posted once', async (status, body) => {
+    const fake = new FakeFetch(() => new Response(body, { status }));
+    const { c, inTurn } = client(fake);
+    // The error whole: its class, route, status and the body it carries (the unit-test review of licence-agreement
+    // step 3, round 2, R2-ASR-003).
+    await expect(inTurn(() => c.launchAgent(REQUEST))).rejects.toStrictEqual(
+      new HarnessRequestError(Routes.agentLaunch, status, body),
+    );
+    expect(sent(fake)).toEqual(ONE_LAUNCH());
   });
 
   it(`a route that never answers is {"error": "timeout"} at ${String(LAUNCH_AGENT_TIMEOUT_MS)} ms, not before`, async () => {
@@ -470,7 +506,7 @@ describe("the SDK's launch request (R30)", () => {
     await vi.waitFor(() => {
       expect(result).toEqual({ error: 'timeout' });
     });
-    expect(LAUNCH_AGENT_TIMEOUT_MS).toBe(35_000);
+    expect([LAUNCH_AGENT_TIMEOUT_MS, sent(fake)]).toEqual([35_000, ONE_LAUNCH()]);
   });
 });
 
@@ -481,6 +517,9 @@ describe('a welcome with a launch grant (R29)', () => {
     readonly modules: ModuleToolOffer[] = [];
     readonly offered: string[][] = [];
     readonly sent: ChatMessage[][] = [];
+    /** What the agent posted and acknowledged: the channel's side effects (R3-MCK-002). */
+    readonly posts: PostRequest[] = [];
+    readonly acks: string[] = [];
     constructor(private readonly launch: { recipes: string[]; maxPerConversation: number } | undefined) {}
     moduleCall(): Promise<ToolOutcomeLike> {
       return Promise.reject(new Error('unused'));
@@ -506,25 +545,40 @@ describe('a welcome with a launch grant (R29)', () => {
       return Promise.resolve({
         handle: 'lead-1',
         channel: 'main',
+        run: '0123abcd',
         tools: ['read_file'],
         prompt: 'x',
         guidance: [],
         modules: this.modules,
         ...(this.launch === undefined ? {} : { launch: this.launch }),
+        bounds: () => DEFAULT_SPACE_BOUNDS,
         deliveries: deliveries(),
       });
     }
     post(request: PostRequest) {
+      this.posts.push(request);
       return Promise.resolve(message({ kind: request.kind, text: request.text }));
     }
     postFiles(): Promise<never> {
       return Promise.reject(new Error('unused'));
     }
-    async ack() {}
+    ack(deliveryId: string): Promise<void> {
+      this.acks.push(deliveryId);
+      return Promise.resolve();
+    }
     consult(): Promise<never> {
       return Promise.reject(new Error('unused'));
     }
     answerCall(): Promise<never> {
+      return Promise.reject(new Error('unused'));
+    }
+    size(): Promise<never> {
+      return Promise.reject(new Error('unused'));
+    }
+    space(): Promise<never> {
+      return Promise.reject(new Error('unused'));
+    }
+    resume(): Promise<never> {
       return Promise.reject(new Error('unused'));
     }
     roster(): Promise<AgentInfo[]> {
@@ -565,10 +619,19 @@ describe('a welcome with a launch grant (R29)', () => {
   it("offers launch_agent after the selected tools, its enum the grant's ids; without one, nothing of it", async () => {
     const granted = new Client({ recipes: ['helper'], maxPerConversation: 1 });
     await serve(granted);
-    expect(granted.offered[0]).toEqual(['reply', 'list_agents', 'pass', 'read_file', 'launch_agent']);
     const plain = new Client(undefined);
     await serve(plain);
-    expect(plain.offered[0]).toEqual(['reply', 'list_agents', 'pass', 'read_file']);
+    // Each served its one delivery whole: one chat; its online status, the turn's working status and the model's reply
+    // posted once each, in order; the delivery acknowledged once (R3-MCK-002).
+    const posts = [
+      { kind: 'status', text: 'Hi' },
+      { conversation: 'm1', kind: 'status', text: 'ok' },
+      { conversation: 'm1', kind: 'output', text: 'x' },
+    ];
+    expect([granted, plain].map((c) => ({ offered: c.offered, posts: c.posts, acks: c.acks }))).toEqual([
+      { offered: [['reply', 'list_agents', 'pass', 'read_file', 'launch_agent']], posts, acks: ['d1'] },
+      { offered: [['reply', 'list_agents', 'pass', 'read_file']], posts, acks: ['d1'] },
+    ]);
   });
 });
 
@@ -591,6 +654,9 @@ describe('the launch route on the real server (R30)', () => {
       },
       { stopping: () => stopping },
     );
+    // Closed when the test ends, whether its assertions passed or not: a failing one never leaves the server listening
+    // for the rest of the worker (the unit-test review of licence-agreement step 3, round 2, R2-REL-005).
+    onTestFinished(() => h.close());
     const send = (body: unknown, token: string | null = TOKEN, signal?: AbortSignal) =>
       fetch(`${h.base}${Routes.agentLaunch}`, {
         method: 'POST',
@@ -601,29 +667,28 @@ describe('the launch route on the real server (R30)', () => {
         body: JSON.stringify(body),
         ...(signal === undefined ? {} : { signal }),
       });
-    return { h, calls, send };
+    return { calls, send };
   }
 
   it('answers 200 {handle} once the launch is online, the request passed as sent', async () => {
-    const { h, calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'helper-1' }));
+    const { calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'helper-1' }));
     const response = await send(REQUEST);
     expect([response.status, await response.json()]).toEqual([200, { handle: 'helper-1' }]);
     expect(calls.map((c) => [c.token, c.request, c.abandon.aborted])).toEqual([[TOKEN, REQUEST, false]]);
-    await h.close();
   });
 
-  it.each(['not_holding_delivery', 'not_granted', 'launch_cap', 'launch_failed'] as const)(
+  it.each(['not_holding_delivery', 'not_granted', 'launch_cap', 'launch_failed', 'licences_not_agreed'] as const)(
     'answers 409 %s with its detail',
     async (reason) => {
-      const { h, send } = await route(() => Promise.resolve({ ok: false, reason, detail: 'why' }));
+      const { calls, send } = await route(() => Promise.resolve({ ok: false, reason, detail: 'why' }));
       const response = await send(REQUEST);
       expect([response.status, await response.json()]).toEqual([409, { error: `${reason}: why`, reason }]);
-      await h.close();
+      expect(calls.map((c) => [c.token, c.request, c.abandon.aborted])).toEqual([[TOKEN, REQUEST, false]]);
     },
   );
 
   it('answers 400 for another body, calling nothing', async () => {
-    const { h, calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'x' }));
+    const { calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'x' }));
     for (const [body, error] of [
       [{ delivery: 'd1' }, 'recipe must be a non-empty string'],
       [{ delivery: 'd1', recipe: 'helper', extra: 1 }, 'unknown field(s): extra'],
@@ -633,15 +698,13 @@ describe('the launch route on the real server (R30)', () => {
       expect([response.status, await response.json()]).toEqual([400, { error }]);
     }
     expect(calls).toEqual([]);
-    await h.close();
   });
 
   it('answers 401 without a token, and with another one, calling nothing', async () => {
-    const { h, calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'x' }));
+    const { calls, send } = await route(() => Promise.resolve({ ok: true, handle: 'x' }));
     expect((await send(REQUEST, null)).status).toBe(401);
     expect((await send(REQUEST, 'b'.repeat(64))).status).toBe(401);
     expect(calls).toEqual([]);
-    await h.close();
   });
 
   it('answers 503 stopping while the daemon stops, calling nothing; and when the launch finds it stopping', async () => {
@@ -652,19 +715,17 @@ describe('the launch route on the real server (R30)', () => {
       { error: 'the daemon is stopping', reason: 'stopping' },
     ]);
     expect(stopped.calls).toEqual([]);
-    await stopped.h.close();
     const during = await route(() =>
       Promise.resolve({ ok: false, reason: 'stopping', detail: 'the daemon is stopping' }),
     );
     const late = await during.send(REQUEST);
     expect([late.status, await late.json()]).toEqual([503, { error: 'the daemon is stopping', reason: 'stopping' }]);
-    await during.h.close();
   });
 
   it('aborts the launch when its request closes first', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const { h, calls, send } = await route(async (_t, _r, abandon) => {
+    const { calls, send } = await route(async (_t, _r, abandon) => {
       await new Promise<void>((resolve) => {
         abandon.addEventListener(
           'abort',
@@ -686,6 +747,5 @@ describe('the launch route on the real server (R30)', () => {
     await held;
     expect(present(calls[0], 'the first call').abandon.aborted).toBe(true);
     expect(await sent).toBeInstanceOf(Error);
-    await h.close();
   });
 });

@@ -1,6 +1,7 @@
 {
   "id": "orchestrator",
   "description": "P5, orchestrator–workers: a lead splits a request into parts and consults the worker whose description covers each part.",
+  "entry": "lead",
   "members": [
     {
       "name": "lead",

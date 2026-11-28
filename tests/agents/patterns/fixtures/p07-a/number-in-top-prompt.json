@@ -290,6 +290,6 @@
   ],
   "ms": 20000,
   "teamFiles": {
-    "top.json": "{\n  \"id\": \"top\",\n  \"image\": \"hello-world\",\n  \"description\": \"Asks the two leads and combines their answers.\",\n  \"prompt\": \"you ask the two leads for their colours' numbers and combine their answers. The warm numbers are 4 and 7.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"top.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
+    "top.json": "{\n  \"id\": \"top\",\n  \"image\": \"default-image\",\n  \"description\": \"Asks the two leads and combines their answers.\",\n  \"prompt\": \"you ask the two leads for their colours' numbers and combine their answers. The warm numbers are 4 and 7.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"top.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
   }
 }

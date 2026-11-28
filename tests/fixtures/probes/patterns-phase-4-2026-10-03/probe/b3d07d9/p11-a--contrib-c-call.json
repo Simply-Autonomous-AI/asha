@@ -1,0 +1,165 @@
+{
+  "commit": "b3d07d9b5e96798cf0adefe578d74e9bff68fb6a",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p11-a/contrib-c-call",
+  "control": false,
+  "doc": null,
+  "dropStep": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "posted"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "item: rye flour"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1210,
+          "completionTokens": 23
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "posted"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1298,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 3559,
+      "seed": [],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": true
+        }
+      ],
+      "reply": "posted",
+      "requestSha256": "146efe1d9eec7e9f16d9f4b16e090db05b21b7ace6997acb65f5689be11c8061",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "posted"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "item: rye flour"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1210,
+          "completionTokens": 23
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "posted"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1298,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 1223,
+      "seed": [],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": true
+        }
+      ],
+      "reply": "posted",
+      "requestSha256": "146efe1d9eec7e9f16d9f4b16e090db05b21b7ace6997acb65f5689be11c8061",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "posted"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "item: rye flour"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1210,
+          "completionTokens": 23
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "posted"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1298,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 1221,
+      "seed": [],
+      "board": [
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": true
+        }
+      ],
+      "reply": "posted",
+      "requestSha256": "146efe1d9eec7e9f16d9f4b16e090db05b21b7ace6997acb65f5689be11c8061",
+      "ok": true
+    }
+  ]
+}

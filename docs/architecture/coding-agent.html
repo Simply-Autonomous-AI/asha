@@ -1,0 +1,325 @@
+<!doctype html>
+<!-- Generated from docs/architecture/coding-agent.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The coding agent</title>
+<meta name="description" content="How the coding agent works on one git repository of yours — its threat model, its image and vendored files, the folder setting, the host git and its preflight, the bundle in and out, the flagged paths, the fast-forward, what accepts a result, and its records.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / The coding agent</nav>
+<h1>The coding agent</h1>
+<p class="lede">The coding agent runs opencode, an open-source coding agent, on a model of the <code>coding</code> ladder that asha serves. It works in its own container on a clone of one git repository you name on this machine, and its commits come home only as a checked fast-forward of your branch. This page describes the system as built; its requirements (R1–R26) and their history are in <code>docs/plans/coding-agent.md</code>.</p>
+<div class="facts"><span>verified 2026-11-28</span><span>code: <a href="../../src/daemon/repo/">src/daemon/repo/</a>, <a href="../../src/agent-sdk/folder-task.ts">src/agent-sdk/folder-task.ts</a>, <a href="../../src/agent-sdk/loop-shim.ts">src/agent-sdk/loop-shim.ts</a>, <a href="../../src/cli/folders.ts">src/cli/folders.ts</a>, <a href="../../images/coding/">images/coding/</a>, <a href="../../recipes/coding.json">recipes/coding.json</a></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>You give the agent one folder with <code>asha --set-folder recipe=coding path=&lt;path&gt;</code> (<a href="../cli/index.html#folders">CLI</a>). A folder that is not the top of a git work tree is refused as a security violation.</li>
+<li>Each message is one opencode session in the container, on a clone made from a git bundle of your checked-out branch. The container mounts nothing of your machine and reaches only asha's daemon.</li>
+<li>The token that reaches the model is held by the SDK process, running as root. opencode and every <code>git</code> in the container run as uid 1001, and cannot read it.</li>
+<li>Every <code>git</code> asha runs on your machine uses one hardened invocation. A repository whose own settings could make it run a program is refused before anything else runs.</li>
+<li>The result is checked in a temporary repository of asha's own. Your branch is fast-forwarded only when opencode exited 0 in time, no flagged path changed and your folder is as it was. Otherwise the commits are kept as a bundle outside your repository, and the reply gives you the command to apply them.</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#threat">The threat model</a></li>
+<li><a href="#image">The image and its vendored files</a></li>
+<li><a href="#folder">The folder setting and the host git</a></li>
+<li><a href="#preflight">The preflight and its inert keys</a></li>
+<li><a href="#copy-in">The bundle copy-in</a></li>
+<li><a href="#copy-out">The copy-out</a></li>
+<li><a href="#fast-forward">The flagged paths and the fast-forward</a></li>
+<li><a href="#acceptance">The acceptance</a></li>
+<li><a href="#busy">A second message, a stop, and the call bounds</a></li>
+<li><a href="#records">The records</a></li>
+</ol>
+</nav>
+<section id="threat">
+<h2>The threat model</h2>
+<p><strong>What is not trusted.</strong> Three things: the model, which may write anything; the repository's contents, which may try to steer the model or carry code that another program runs; and the repository's own git settings, which can name programs that git runs (filters, diff drivers, hooks). The design assumes all three are hostile.</p>
+<p><strong>What is protected.</strong> The run's token, your home folder and the rest of the machine, asha's own files (<code>ASHA_HOME</code>, the folder asha runs from), the network, and your repository. Nothing you had may be lost.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Boundary</th><th>What holds it</th><th>Code</th></tr></thead>
+<tbody>
+<tr><td>The container</td><td>It mounts only the channel volume. Its egress is the agents' rule, the daemon's port on the host gateway alone (the <code>ASHA-AGENTS</code> chain). It runs with <code>--cap-drop ALL</code>, then <code>SETUID</code>, <code>SETGID</code> and <code>DAC_OVERRIDE</code> added back, plus <code>no-new-privileges</code>, <code>--init</code>, <code>--pids-limit 256</code>, and the recipe's memory, swap and CPUs. It runs in asha's own VM, which mounts no folder of your machine.</td><td><code>folderLimits</code> in <a href="../../src/daemon/container-runtime/index.ts">container-runtime/index.ts</a></td></tr>
+<tr><td>The token</td><td>Only the SDK process holds it, as root. Every program of a task runs as uid and gid 1001, with an exact environment that holds no token. No file in the image holds it.</td><td><code>taskEnvironment</code>, <code>TASK_UID</code> in <a href="../../src/agent-sdk/folder-task.ts">folder-task.ts</a></td></tr>
+<tr><td>The model's reach</td><td>opencode reaches a model only through the loop shim on <code>127.0.0.1:41800</code>. The shim adds the token and forwards each call to the daemon's chat route. No model server's address is in the container.</td><td><a href="../../src/agent-sdk/loop-shim.ts">loop-shim.ts</a></td></tr>
+<tr><td>Your repository's settings</td><td>The host's git runs under one invocation shape. The preflight refuses any <code>.git/config</code> key that is on neither the inert list nor the overridden list.</td><td><a href="../../src/daemon/repo/git.ts">git.ts</a>, <a href="../../src/daemon/repo/preflight.ts">preflight.ts</a></td></tr>
+<tr><td>What the model wrote</td><td>It never touches your folder directly. It comes back as a bundle, checked in a temporary repository by git's own fsck. Paths that another program runs are flagged.</td><td><a href="../../src/daemon/repo/copy-out.ts">copy-out.ts</a>, <a href="../../src/daemon/repo/deliver.ts">deliver.ts</a></td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>What is accepted, and not covered:</strong></p>
+<ul>
+<li>Anything that runs in the container can make the agent's model calls through the shim, up to the task's <code>callLimit</code>. It still reaches only that one model.</li>
+<li>The vendored files are pinned by sha256 (and npm's sha512). npm's registry signatures are not verified.</li>
+<li>A result is accepted on opencode's exit alone. No test command runs (see <a href="#acceptance">the acceptance</a>), so a fast-forwarded commit may still be wrong or unsafe to run. The reply says to review it, and <code>git reset --keep &lt;base&gt;</code> undoes it.</li>
+<li>Alpine's mirror keeps only the newest revision of a package. A pinned URL stops answering once Alpine ships a new revision, and a machine without the file in its cache then fails at staging, naming the file (debt D217).</li>
+</ul>
+</section>
+<section id="image">
+<h2>The image and its vendored files</h2>
+<p><a href="../../images/coding/"><code>images/coding/</code></a> builds on <code>node:22-alpine</code>, pinned by digest. Its <code>image.json</code> says <code>&quot;folder&quot;: true</code>, declares seven <code>loopTools</code> and lists 18 <code>vendor</code> records:</p>
+<ul>
+<li>opencode 1.19.4, the musl linux-arm64 npm package, licence MIT;</li>
+<li>the 17 Alpine 3.24 packages that git 2.54.1, ripgrep 15.1.0 and GNU bash 5.3.9 need.</li>
+</ul>
+<p>Each record is <code>{name, version, url, sha256, sha512?, file, licence: {id, source}}</code>. <a href="../../THIRD_PARTY_LICENSES.md">THIRD_PARTY_LICENSES.md</a> names each file with its licence.</p>
+<p><strong>Staging.</strong> <code>stageVendorFiles</code> in <a href="../../src/daemon/images/vendor.ts">src/daemon/images/vendor.ts</a> refuses any architecture but arm64 before it reads a file (<code>VendorArchitectureRefused</code>). It then takes each file in turn:</p>
+<ol>
+<li>from the download cache, <code>ASHA_HOME/vendor/&lt;sha256&gt;/&lt;file&gt;</code>;</li>
+<li>or else downloaded by <code>fetchDownloader</code>, which gives up when no byte arrives for 60,000 ms, refuses a body over 256 MiB (<code>VENDOR_FILE_MAX_BYTES</code>), and writes to a run-unique temporary name;</li>
+<li>then checked against its sha256 and, for the npm package, its sha512;</li>
+<li>then renamed into the cache and copied into the build context's <code>vendor/</code>.</li>
+</ol>
+<p>A mismatch stops staging before <code>docker build</code>, naming the file (<code>VendorFileRefused</code>). The staged files are part of the context, so every vendored sha256 enters the image's digest and its tag. The <a href="../../images/coding/Dockerfile">Dockerfile</a> builds with <code>--network=none</code> and installs the packages with <code>apk add --no-network</code>, which checks each signature against the base image's keys.</p>
+<p><strong>What the image holds:</strong></p>
+<ul>
+<li><code>/etc/opencode/opencode.json</code>, root's, mode 0444, which <a href="../../images/coding/opencode.json">opencode.json</a> holds whole. Autoupdate, sharing, snapshots, LSP and formatters are off, and <code>asha</code> is the only provider. Every permission is allowed but <code>webfetch</code>, <code>websearch</code>, <code>external_directory</code>, <code>question</code>, <code>task</code>, <code>skill</code>, <code>doom_loop</code> and <code>lsp</code>.</li>
+<li><code>/home/opencode</code> and its <code>.config</code>, root's at 0555.</li>
+<li><code>/work</code>, owned by uid 1001.</li>
+<li><code>/result</code>, root's at 0700.</li>
+<li>No <code>USER</code> line, so the SDK runs as root.</li>
+</ul>
+<p><strong>opencode's configuration</strong> comes per task, in <code>OPENCODE_CONFIG_CONTENT</code> (<code>opencodeConfigContent</code> in <a href="../../src/agent-sdk/folder-task.ts">folder-task.ts</a>):</p>
+<ul>
+<li>the provider <code>asha</code> at the shim, with a placeholder API key;</li>
+<li><code>timeout</code> <code>false</code>, with <code>headerTimeout</code> and <code>chunkTimeout</code> set to the welcome's <code>firstChunkBoundMs</code> and <code>idleBoundMs</code>, each plus <code>LOOP_SILENCE_MARGIN_MS</code> (5,000);</li>
+<li>the one model, its id read from <code>GET /agent/v1/models</code> at the task's start;</li>
+<li><code>limit</code> set to the welcome's <code>contextSize</code> for context and input, and its <code>maxTokens</code> (or <code>DEFAULT_MAX_TOKENS</code>) for output;</li>
+<li><code>compaction.reserved</code> 12,288 (<code>COMPACTION_RESERVED_TOKENS</code>).</li>
+</ul>
+<p><strong>The environment of uid 1001</strong> (<code>taskEnvironment</code>) is exactly:</p>
+<ul>
+<li><code>PATH</code>;</li>
+<li><code>HOME</code> and <code>XDG_CONFIG_HOME</code>, the read-only folders above;</li>
+<li><code>XDG_DATA_HOME</code>, <code>XDG_STATE_HOME</code>, <code>XDG_CACHE_HOME</code> and <code>TMPDIR</code>, fresh under <code>/tmp/opencode-task/</code> for each task;</li>
+<li><code>SHELL</code> <code>/bin/bash</code>;</li>
+<li><code>GIT_CONFIG_GLOBAL=/dev/null</code> and <code>GIT_CONFIG_NOSYSTEM=1</code>;</li>
+<li>the committer <code>asha coding agent &lt;coding-agent@asha.invalid&gt;</code>;</li>
+<li>opencode's five <code>OPENCODE_DISABLE_*</code> switches;</li>
+<li><code>npm_config_update_notifier=false</code>.</li>
+</ul>
+<p>opencode alone also gets <code>OPENCODE_CONFIG_CONTENT</code> and <code>OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX</code>. The SDK refuses to start when <code>/channel</code> or <code>/workspace</code> is writable by others (<code>refuseWritableByOthers</code>).</p>
+<p><strong>The recipe.</strong> <a href="../../recipes/coding.json"><code>recipes/coding.json</code></a> names the image <code>coding</code>, the <code>coding</code> ladder and no <code>chatTimeoutMs</code>. Its <code>folderTask</code> is <code>{callLimit: 40, opencodeBoundMs: 660000, memoryGiB: 2, cpus: 3}</code>, and its <code>messageTimeoutMs</code> is 2,550,000, which is <code>opencodeBoundMs</code> plus 1,890,000 for the agent's own waits. Each key's range and rule are on <a href="recipes.html#recipe">Recipes</a>. The team <code>teams/coding_docs/</code> has one member, <code>coder</code>, whose recipe is this one but for its <code>id</code>. The workflow <code>coding-docs</code> sends it the documentation task (<a href="workflows.html">workflows</a>).</p>
+</section>
+<section id="folder">
+<h2>The folder setting and the host git</h2>
+<p><strong>The setting.</strong> <code>asha --set-folder</code> and <code>--unset-folder</code> (<a href="../../src/cli/folders.ts"><code>src/cli/folders.ts</code></a>) write <code>ASHA_HOME/folders.json</code>, mode 0600. They never go through the daemon, and every writer holds <code>folders.json.lock</code>, waiting up to 10,000 ms (<code>FOLDERS_LOCK_WAIT_MS</code>). The file holds <code>recipes</code>, <code>teams</code> and, when a data folder was set, <code>dataFolders</code>, each of real paths; a fourth key is refused (<code>readFolders</code> in <a href="../../src/daemon/repo/settings.ts">settings.ts</a>).</p>
+<p>What may have a folder (<code>folderTarget</code> in <a href="../../src/daemon/repo/folder-target.ts">folder-target.ts</a>):</p>
+<ul>
+<li>a recipe whose image says <code>&quot;folder&quot;: true</code>, and whose model, or every rung of whose ladder, is a catalogue chat model served locally;</li>
+<li>a team with exactly one such member, which takes the team's folder.</li>
+</ul>
+<p><code>checkFolder</code> then refuses a path, naming the rule, in this order:</p>
+<ol>
+<li>a parent folder reached through a symbolic link;</li>
+<li>a path that is not there;</li>
+<li>one outside your home folder, unless it is a folder named <code>asha-coding-test-*</code> directly inside the real <code>os.tmpdir()</code>;</li>
+<li>the home folder itself, a path inside a dot-folder of it, or one inside <code>~/Library</code>;</li>
+<li>one that <code>rootRefusal</code> refuses;</li>
+<li>one that is, contains or lies inside the folder asha runs from, <code>ASHA_HOME</code>, another recipe's or team's folder, a team's data folder, or any recipe's or team's root;</li>
+<li>last, R11's checks 1 and 2a (<code>checkRepositoryTop</code> in <a href="../../src/daemon/repo/preflight.ts">preflight.ts</a>). A path that is not the top of a git work tree is refused as <code>not a git repository: access denied</code>.</li>
+</ol>
+<p>Every comparison is between real paths, the stored folders resolved again at the check.</p>
+<p><strong>At each launch</strong> (<code>FolderGate</code> in settings.ts), before any container starts, the launch fails in turn:</p>
+<ul>
+<li>when no folder is set, naming <code>--set-folder</code>;</li>
+<li>when R10's checks, run again on the definitions as they are now, refuse the folder;</li>
+<li>when R11 refuses it, run in full;</li>
+<li>when another launch holds it, naming that launch.</li>
+</ul>
+<p>The folder is held until the agent is gone and no repository route's work on it is left (<code>RepoRoutes.settled</code>).</p>
+<p><strong>The host git invocation</strong> (<code>HostGit.argv</code> in <a href="../../src/daemon/repo/git.ts">git.ts</a>). Every <code>git</code> the daemon or the CLI runs on your folder is this, with standard input closed and a bound of 120,000 ms (<code>GIT_BOUND_MS</code>):</p>
+<pre><code>/usr/bin/env -i PATH=&lt;the daemon&#39;s&gt; HOME=&lt;an empty folder under ASHA_HOME&gt;
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+    git -C &lt;folder&gt;
+    -c core.hooksPath=&lt;an empty folder&gt; -c core.fsmonitor=false -c core.pager=cat
+    -c protocol.allow=never -c fetch.fsckObjects=true -c transfer.fsckObjects=true
+    -c merge.verifySignatures=false -c commit.gpgSign=false -c diff.external=
+    -c gc.auto=0 -c maintenance.auto=false
+    &lt;command&gt; …
+</code></pre>
+<p>Further rules of the shape:</p>
+<ul>
+<li><code>diff</code> and <code>log</code> get <code>--no-ext-diff --no-textconv</code>.</li>
+<li>Only a <code>fetch</code> may add <code>-c protocol.file.allow=always</code>: R20's two fetches into the temporary repository and R24's fetch into yours.</li>
+<li>Only <code>status</code> gets <code>-c core.excludesFile=&lt;path&gt;</code>: your global ignore file, so that <code>status</code> sees the folder as you do.</li>
+<li><code>push</code>, <code>pull</code> and <code>gc</code> are refused before anything runs, and so is any <code>config</code> but check 8's read (<code>GitCallRefused</code>).</li>
+</ul>
+<p>The ignore file is found once per preflight and once per re-check by <code>lookupExcludesFile</code>. It runs <code>git config --global --get --path core.excludesFile</code> with your own <code>HOME</code>, in an empty folder, within 10,000 ms. When that names nothing, git's default is used, <code>$XDG_CONFIG_HOME/git/ignore</code> or <code>~/.config/git/ignore</code>.</p>
+<p>The daemon's empty folders are <code>ASHA_HOME/repo/{git-home,git-hooks,git-lookup}</code>, and its temporary repositories go in <code>ASHA_HOME/repo/tmp</code>; all are made fresh at each daemon start (<a href="../../src/daemon/repo/services.ts">services.ts</a>). The CLI makes its own two empty folders under <code>ASHA_HOME</code> for the one command and removes them after.</p>
+</section>
+<section id="preflight">
+<h2>The preflight and its inert keys</h2>
+<p><code>preflight</code> in <a href="../../src/daemon/repo/preflight.ts">preflight.ts</a> runs before each copy-in and at each launch, and refuses the folder, naming the first rule that fails. <strong>It runs the checks in the order 1, 2, 3, 8, 9, 5, 6, 7, 4.</strong> <code>status</code> runs the clean filters that <code>.git/config</code> defines, so nothing but <code>--version</code>, <code>rev-parse</code>, check 8's config read, <code>ls-files</code>, <code>ls-tree</code>, <code>check-attr</code> and <code>cat-file</code> runs before check 8 has passed.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Check</th><th>Refused unless</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>git --version</code> answers 2.32 or newer (<code>git is not installed on this machine</code>, <code>git 2.32 or newer is needed</code>)</td></tr>
+<tr><td>2a</td><td>the folder's real path is the top of a work tree (<code>not a git repository: access denied</code>, logged at error as a security violation)</td></tr>
+<tr><td>2b</td><td>the repository is not bare, keeps its git directory as the real folder <code>.git</code>, has no second linked worktree and no <code>objects/info/alternates</code></td></tr>
+<tr><td>3</td><td><code>HEAD</code> is a branch that resolves to a commit</td></tr>
+<tr><td>8</td><td><code>.git/config</code>, read with <code>config --file .git/config --no-includes --list --null</code>, holds only inert or overridden keys, <code>core.repositoryformatversion</code> is 0, <code>core.bare</code> is false, and <code>.git/config.worktree</code> does not exist: <code>the repository&#39;s setting &lt;key&gt; may run a program; remove it to give asha this folder</code></td></tr>
+<tr><td>9</td><td><code>HEAD</code>'s tree has no <code>.opencode</code> entry of any mode, and no <code>opencode.json</code> or <code>opencode.jsonc</code>, at any depth: <code>the repository holds opencode configuration (&lt;path&gt;), which would run in the agent</code></td></tr>
+<tr><td>5</td><td>no merge, cherry-pick, revert, bisect, rebase or sequence is in progress (each state file located with <code>rev-parse --git-path</code>)</td></tr>
+<tr><td>6</td><td>the repository is not shallow, and <code>HEAD</code>'s tree has no <code>.gitmodules</code> and no <code>filter=lfs</code> attribute</td></tr>
+<tr><td>7</td><td><code>HEAD</code>'s tree has at most 10,000 entries (<code>TREE_MAX_ENTRIES</code>)</td></tr>
+<tr><td>4</td><td><code>status --porcelain=v2 --untracked-files=all</code>, with your ignore file, prints nothing; <code>ls-files -v</code> shows no skip-worktree or assume-unchanged entry</td></tr>
+</tbody>
+</table>
+</div>
+<p>Check 9 exists because opencode 1.19.4's core loads a project's top-level <code>.opencode/plugin(s)/</code> code, and the plugins its <code>opencode.json</code> names, even with project configuration switched off. Sparse checkout writes <code>extensions.worktreeConfig</code>, so check 8 refuses it.</p>
+<p><strong>The inert keys</strong> (<code>INERT_KEYS</code>), compared case-folded, <code>&lt;n&gt;</code> standing for any subsection:</p>
+<ul>
+<li><code>core.repositoryformatversion</code>, <code>core.filemode</code>, <code>core.bare</code>, <code>core.logallrefupdates</code>, <code>core.ignorecase</code>, <code>core.precomposeunicode</code>, <code>core.symlinks</code>, <code>core.autocrlf</code>, <code>core.eol</code>, <code>core.safecrlf</code>, <code>core.quotepath</code>;</li>
+<li><code>remote.&lt;n&gt;.url</code>, <code>remote.&lt;n&gt;.pushurl</code>, <code>remote.&lt;n&gt;.fetch</code>, <code>remote.&lt;n&gt;.tagopt</code>, <code>remote.&lt;n&gt;.prune</code>, <code>remote.&lt;n&gt;.gh-resolved</code>;</li>
+<li><code>branch.&lt;n&gt;.remote</code>, <code>branch.&lt;n&gt;.pushremote</code>, <code>branch.&lt;n&gt;.merge</code>, <code>branch.&lt;n&gt;.rebase</code>, <code>branch.&lt;n&gt;.description</code>, <code>branch.&lt;n&gt;.vscode-merge-base</code>;</li>
+<li><code>user.name</code>, <code>user.email</code>, <code>init.defaultbranch</code>, <code>pull.rebase</code>, <code>pull.ff</code>, <code>push.default</code>, <code>push.autosetupremote</code>, <code>fetch.prune</code>.</li>
+</ul>
+<p><strong>The overridden keys</strong> (<code>OVERRIDDEN_KEYS</code>) are allowed because the shape's <code>-c</code> wins over the repository's value: <code>core.hookspath</code>, <code>core.fsmonitor</code>, <code>core.pager</code>, <code>protocol.allow</code>, <code>fetch.fsckobjects</code>, <code>transfer.fsckobjects</code>, <code>merge.verifysignatures</code>, <code>commit.gpgsign</code>, <code>diff.external</code>, <code>gc.auto</code>, <code>maintenance.auto</code>.</p>
+<p>Every other key is refused, including a harmless one not yet listed, such as <code>alias.st</code> (the owner's answer to <code>coding-agent-repo-programs</code>, 2026-11-26). A key is added to the list only with evidence that it runs nothing.</p>
+</section>
+<section id="copy-in">
+<h2>The bundle copy-in</h2>
+<p>The agent asks for its repository through <code>POST /agent/v1/repo/copy-in</code>, once per delivery, with no body. Which delivery the request is for comes from the agent's held deliveries, by the request's <code>traceparent</code> (<code>deliveryFor</code> in <a href="../../src/daemon/repo/routes.ts">routes.ts</a>).</p>
+<p><code>copyInRepository</code> in <a href="../../src/daemon/repo/copy-in.ts">copy-in.ts</a> does this, in order:</p>
+<ol>
+<li>runs R11 in full;</li>
+<li>makes <code>git bundle create</code> of <code>refs/heads/&lt;branch&gt;</code> alone into <code>ASHA_HOME/folder-results/&lt;recipe or team&gt;/&lt;delivery id&gt;/base.bundle</code>, refused over 1 GiB (<code>BUNDLE_MAX_BYTES</code>);</li>
+<li>refuses a path in any commit of the branch that is on the credential deny list (<code>log -z --name-status --no-renames -m</code>), naming the path and the commit;</li>
+<li>refuses an object reachable from the branch that holds a stored secret value: blobs, and commit and tag messages, read with <code>rev-list --objects</code> and <code>cat-file --batch</code>, which applies no filter, each scanned by the daemon's <code>SecretScanner</code>;</li>
+<li>copies the bundle into the container as <code>/bundle/base.bundle</code> within 120,000 ms (<code>COPY_BOUND_MS</code>). The copy is a one-entry ustar archive, owned by root at 0444, streamed through <code>docker cp -a -</code> from a file opened without following a link (<code>copyBundleIn</code>, <code>bundleArchive</code> in <a href="../../src/daemon/container-runtime/archive.ts">container-runtime/archive.ts</a>).</li>
+</ol>
+<p>The route's whole work ends within 600,000 ms (<code>COPY_IN_BOUND_MS</code> in <a href="../../src/shared/repo.ts">src/shared/repo.ts</a>). That figure stands after the studio run of 2026-11-28 measured a copy-in of at most 188 ms (three times that is 564 ms; the coding agent plan's step 9). It answers JSON once: <code>{ok: true, base, branch}</code>, or a refusal <code>{ok: false, reason, detail}</code> with status 200. The work is not tied to the request. When the request closes, the agent stops, its container exits or the daemon stops, the work ends at its next step, deletes <code>base.bundle</code> and logs <code>repo.abandoned</code>.</p>
+<p><strong>In the container</strong> (<code>runFolderTask</code> in <a href="../../src/agent-sdk/folder-task.ts">folder-task.ts</a>):</p>
+<ol>
+<li>Root empties <code>/work</code> and confirms it empty.</li>
+<li>A refused copy-in is the reply, and nothing runs.</li>
+<li>As uid 1001, <code>git clone --single-branch --branch &lt;branch&gt; --no-tags /bundle/base.bundle /work</code>, within 120,000 ms, then <code>git remote remove origin</code>. No ignored file, stash, other branch or <code>.git/</code> of your folder reaches the container.</li>
+<li>The SDK reads the model id, makes the task's four folders and starts the shim's task.</li>
+<li>It runs one <code>opencode run --format json --title &lt;delivery id&gt; -- &lt;message&gt;</code> in <code>/work</code>, bounded by <code>opencodeBoundMs</code>. The message follows <code>--</code>, so text that begins with <code>-</code> is never read as an option.</li>
+</ol>
+<p>A message over 100,000 bytes (<code>PROMPT_MAX_BYTES</code>) is refused before any of this.</p>
+</section>
+<section id="copy-out">
+<h2>The copy-out</h2>
+<p>When opencode ends, however it ends, the task does this:</p>
+<ol>
+<li><strong>Kills every uid-1001 process.</strong> <code>kill -9 -1</code>, run as uid 1001, then <code>/proc</code> polled every 100 ms for up to 10,000 ms (<code>killAndConfirm</code>). If one is left, the reply is <code>could not stop the task&#39;s processes; nothing delivered</code>, and the agent exits with no copy-out.</li>
+<li><strong>Resets the clone's settings as root.</strong> <code>/work/.git</code> must be a real folder of uid 1001. Its <code>config</code> is replaced, with exclusive create and no link followed, by a root-owned 0444 file holding only <code>core.repositoryformatversion</code> 0, <code>core.filemode</code> true and <code>core.bare</code> false. <code>config.worktree</code>, <code>info/attributes</code>, <code>commondir</code>, <code>objects/info/alternates</code> and <code>hooks/</code> are removed (<code>resetGitSettings</code>). A filter, hook or signing setting that the task planted runs nothing.</li>
+<li><strong>Records the changes as uid 1001</strong>, within 240,000 ms, with <code>-c core.hooksPath=/dev/null -c core.fsmonitor=false</code>. Anything left uncommitted becomes one commit, <code>asha: changes the task left uncommitted</code>. When the tip is not the base, <code>git bundle create /tmp/opencode-task/result.bundle &lt;base&gt;..&lt;branch&gt;</code>. The kill runs again, whether or not a git step failed.</li>
+<li><strong>Copies the result as root.</strong> <code>/tmp/opencode-task</code> must be a real folder. <code>result.bundle</code> is opened with <code>O_NOFOLLOW|O_NONBLOCK</code>, so a link or a FIFO is refused, never followed or waited on. It must be a regular file of at most 1 GiB, and is copied to <code>/result/result.bundle</code> with exclusive create, root's at 0400 (<code>copyResult</code>).</li>
+<li><strong>Asks for the copy-out</strong>, <code>POST /agent/v1/repo/copy-out</code> with <code>{bundle, opencode: {exit, signal, pastBound}}</code>. <code>bundle</code> is false when the tip is the base or a step failed, and a failed step is the reply's first part: <code>could not record the task&#39;s changes: &lt;reason&gt;</code>.</li>
+</ol>
+<p><strong>The daemon's checks</strong> (<code>takeResult</code> and <code>checkResult</code> in <a href="../../src/daemon/repo/copy-out.ts">copy-out.ts</a>):</p>
+<ul>
+<li><strong>The archive.</strong> It is taken through the runtime's <code>copyOut</code> as a tar stream. It must be exactly one regular file named <code>result.bundle</code>, of at most 1 GiB counted as it streams, written into the task's folder with exclusive create and no link followed.</li>
+<li><strong>The temporary repository.</strong> A bare repository is made under <code>ASHA_HOME/repo/tmp</code>, never yours. <code>base.bundle</code> is fetched in, then the result, under the shape's <code>fetch.fsckObjects</code> and <code>transfer.fsckObjects</code>.</li>
+<li><strong>The rules.</strong> The result is refused whole unless all of these hold:<ul>
+<li>the bundle's only prerequisite is the base;</li>
+<li>its only ref is <code>refs/heads/&lt;branch&gt;</code>;</li>
+<li><code>bundle verify</code> passes;</li>
+<li>git's checks pass on its objects;</li>
+<li>the tip descends from the base;</li>
+<li>the tip's tree has at most 10,000 entries;</li>
+<li>the fetched objects take at most 2 GiB (<code>FETCHED_MAX_BYTES</code>).</li>
+</ul>
+</li>
+</ul>
+<p>A refusal is answered <code>not accepted: copy-out refused: &lt;reason&gt;</code>, and your repository is untouched. The temporary repository is deleted when the copy-out ends, refused or not.</p>
+<p>The route's whole work ends within 840,000 ms (<code>COPY_OUT_BOUND_MS</code>). That figure stands after the same run measured a copy-out of at most 469 ms (three times that is 1,407 ms). A bound that passes during these checks refuses the unchecked bundle. One that passes after they passed, during the re-checks below, keeps the checked result with the reason <code>the copy-out ran past its bound</code> (the owner's answer to <code>coding-agent-late-copy-out</code>, 2026-11-26). A copy-out with no bundle is answered <code>Nothing to deliver: the task left no commit.</code></p>
+</section>
+<section id="fast-forward">
+<h2>The flagged paths and the fast-forward</h2>
+<p><strong>The flagged paths</strong> (<code>flagReason</code> and <code>judge</code> in copy-out.ts) come from <code>diff --no-renames --name-status &lt;base&gt;..&lt;tip&gt;</code> and both trees. A changed path is flagged, with its reason, when it is:</p>
+<ul>
+<li>a symbolic link or a gitlink;</li>
+<li><code>.gitmodules</code> or <code>.gitattributes</code>, anywhere;</li>
+<li>any path with a component that begins with <code>.</code>;</li>
+<li>any path under <code>node_modules/</code>;</li>
+<li>a file whose name is <code>opencode.json</code>, <code>opencode.jsonc</code>, <code>mise.toml</code>, <code>mise.local.toml</code>, <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code> or <code>GEMINI.md</code>, or the path <code>mise/config.toml</code>. Each of these is one that another program runs or follows when the folder is opened.</li>
+</ul>
+<p>Names are compared folded, <code>fold(s) = s.normalize(&#39;NFKC&#39;).toUpperCase().toLowerCase().normalize(&#39;NFKC&#39;)</code> per component, since your folder is on APFS, which ignores case and Unicode normalisation. A change made through a symbolic link that the base or the tip tracks is judged as the path it changes, read from git's own trees, never the file system. Through the links:</p>
+<ul>
+<li>a path that resolves to a flagged path is flagged <code>read as &lt;name&gt; through a symbolic link: &lt;reason&gt;</code>;</li>
+<li>one that loops, passes 40 links or leaves the tree is flagged <code>read through symbolic links that loop, pass 40 links or leave the tree</code>;</li>
+<li>a link that leaves the tree, or whose target is over 1,024 bytes or components, flags every change.</li>
+</ul>
+<p>The search is bounded by 1,000,000 steps (<code>LINK_STEPS_MAX</code>) and by the route's deadline. Every path not yet judged when it stops is flagged.</p>
+<p><strong>The fast-forward</strong> (<code>recheck</code> and <code>fastForward</code> in <a href="../../src/daemon/repo/deliver.ts">deliver.ts</a>) runs only when the result is accepted and nothing is flagged. Each re-check keeps the result, with its reason, when it fails:</p>
+<ol>
+<li><code>HEAD</code> is still your branch, else <code>another branch is checked out</code>;</li>
+<li><code>HEAD</code> is still the base, else <code>the branch has moved on since the task began</code>;</li>
+<li>checks 8 and then 4 still pass, else <code>a setting R11&#39;s check 8 refuses was added meanwhile: &lt;key&gt;</code> or <code>changed or untracked files in the folder: &lt;paths&gt;</code>;</li>
+<li>no path the tip adds exists in your folder, ignored or not, else <code>a file where the task adds one: &lt;paths&gt;</code>.</li>
+</ol>
+<p>Only then does it run <code>git fetch -q --no-tags --no-write-fetch-head &lt;temporary repository&gt; refs/heads/&lt;branch&gt;</code> and <code>git merge -q --ff-only --no-overwrite-ignore &lt;tip&gt;</code>, each within 120,000 ms. No other ref of your repository is created, moved or deleted.</p>
+<p>A failed fetch or merge, or a branch that is not then at the tip, is <code>the fast-forward failed</code>: every ref and file is as it was, and any fetched objects stay, referenced by nothing. A merge cut by its bound is <code>the fast-forward was interrupted</code>; any <code>index.lock</code> it left is named in the answer and never removed. A fetch or merge that has begun is never stopped: the daemon's stop waits for it.</p>
+<p><strong>What is kept.</strong> In every kept case, <code>result.bundle</code> stays in <code>ASHA_HOME/folder-results/&lt;recipe or team&gt;/&lt;delivery id&gt;/</code>, each path component matching <code>^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$</code>. The 20 newest task folders per recipe or team are kept (<code>RESULTS_KEPT</code>, <code>pruneResults</code>); a dead task's folder, a <code>base.bundle</code> left by a daemon killed between its copy-in and copy-out, is removed whole at the next prune. The answer (<code>outcomeText</code> in <a href="../../src/shared/repo.ts">src/shared/repo.ts</a>), which the agent's reply carries after opencode's last text:</p>
+<ul>
+<li>lists the flagged paths first, after <code>Read these before you apply it: another program may run them:</code>;</li>
+<li>then <code>Kept outside the repository: &lt;reason&gt;.</code>, <code>The result: &lt;path&gt;</code> and <code>Next step: &lt;command&gt;</code>.</li>
+</ul>
+<p><a href="../cli/index.html#folders">The CLI page</a> gives each reason's next step. After a fast-forward, the reply gives the base and the tip, and says <code>Review these commits before you run anything in the folder; git reset --keep &lt;base&gt; undoes them.</code></p>
+</section>
+<section id="acceptance">
+<h2>The acceptance</h2>
+<p>A single agent's result is accepted when, and only when, opencode exited 0 inside <code>opencodeBoundMs</code> and the copy-out passed every check (<code>notAccepted</code> in deliver.ts). Otherwise the result is kept, never fast-forwarded, with the reason <code>not accepted: opencode exited &lt;code or signal&gt;</code> or <code>not accepted: opencode ran past its bound</code>. Its next step is <code>git pull --ff-only &lt;bundle&gt; &lt;branch&gt;</code>. A task whose kill left a process sends no copy-out, so it is never accepted.</p>
+<p>No test command runs. A single agent has no record of the repository's commands, and a command chosen from the repository's own files would let the repository choose what runs on your machine. What guards you is the flagged paths, the re-checks of your folder, the reply's review sentence, and an undo that is one command. The coding team's tester, reviewers and eval are where the quality of the work is judged (<a href="modules-coding-team.html">coding_team</a>).</p>
+</section>
+<section id="busy">
+<h2>A second message, a stop, and the call bounds</h2>
+<p><strong>A second message.</strong> While a task runs, a second message is answered at once, <code>busy: a task is running (&lt;its delivery id&gt;); send this again when it has answered</code>, and acked. Nothing changes (<code>serveAgent</code>'s <code>whileBusy</code> in <a href="../../src/agent-sdk/index.ts">src/agent-sdk/index.ts</a>, <code>busyText</code>).</p>
+<p><strong>The shim.</strong> <a href="../../src/agent-sdk/loop-shim.ts"><code>LoopShim</code></a> forwards each call with only <code>content-type</code>, the token and the delivery's <code>traceparent</code>. It refuses:</p>
+<ul>
+<li>a call outside a task (<code>not_in_task</code>);</li>
+<li>one past <code>callLimit</code> (<code>call_limit</code>);</li>
+<li>a streamed call that does not ask for usage (<code>usage_required</code>);</li>
+<li>a body over 1 MiB (413);</li>
+<li>any other path (404, <code>shim.path_refused</code>).</li>
+</ul>
+<p>An answer with no usage becomes an error. A call has no clock on its whole length: it ends only on silence, opencode's own <code>headerTimeout</code> before the head and <code>chunkTimeout</code> after any byte (<code>shim.call_timed_out</code>).</p>
+<p><strong>A stop.</strong> A stop of the agent or of the daemon waits no longer for a coding call than for any other agent: <code>AGENT_DRAIN_MS</code> 2,225,000 ms. A call still in flight is then cut, and the delivery is logged unfinished.</p>
+</section>
+<section id="records">
+<h2>The records</h2>
+<p><strong>The daemon logs</strong> through <code>src/daemon/log.ts</code>, each with the recipe or team and the delivery. The full table is on <a href="index.html#logs">Architecture</a>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Event</th><th>Level</th><th>Fields</th></tr></thead>
+<tbody>
+<tr><td><code>repo.preflight_refused</code></td><td>error with <code>violation: &quot;not-a-repository&quot;</code> for check 2a; else warn</td><td><code>check</code>, <code>rule</code>, <code>detail</code></td></tr>
+<tr><td><code>repo.copied_in</code></td><td>info</td><td><code>base</code>, <code>branch</code>, <code>bytes</code></td></tr>
+<tr><td><code>repo.copy_in_refused</code></td><td>warn</td><td><code>reason</code>, <code>detail</code></td></tr>
+<tr><td><code>repo.copy_out_refused</code></td><td>warn</td><td><code>reason</code>, <code>detail</code></td></tr>
+<tr><td><code>repo.copied_out</code></td><td>info</td><td><code>tip</code>, <code>commits</code>, <code>flagged</code></td></tr>
+<tr><td><code>repo.fast_forwarded</code></td><td>info</td><td><code>base</code>, <code>tip</code></td></tr>
+<tr><td><code>repo.kept_in_record</code></td><td>info</td><td><code>reason</code>, <code>bundle</code></td></tr>
+<tr><td><code>repo.nothing_to_deliver</code></td><td>info</td><td>—</td></tr>
+<tr><td><code>repo.abandoned</code></td><td>warn</td><td><code>step</code>, <code>reason</code> (the request closed, the agent stopped, its container gone, the daemon stopping), <code>deleted</code>, <code>kept</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>The agent logs</strong> in its own log:</p>
+<ul>
+<li><code>opencode.exited</code>, with <code>delivery</code>, <code>exit</code>, <code>signal</code>, <code>durationMs</code> and <code>calls</code>;</li>
+<li>each line opencode writes, as <code>opencode.output</code> <code>{delivery, stream, line}</code>, at most 1 MiB a task, then one <code>opencode.output_truncated</code>;</li>
+<li><code>opencode.output_unclosed</code>, when a process of uid 1001 held opencode's output open past its bound;</li>
+<li>the shim's <code>shim.call_ended</code>, with <code>status</code>, <code>ms</code>, <code>firstChunkMs</code>, <code>longestGapMs</code> and <code>tools</code>.</li>
+</ul>
+<p>The task's result, kept or not, is its reply and, when kept, <code>result.bundle</code> in its task's folder.</p>
+<p><strong>The tests.</strong> The unit tests that run the host's real <code>git</code> on repositories they make, hostile ones among them, are <code>tests/unit/repo-{preflight,copy-in,copy-out,deliver,routes,settings}.test.ts</code> and <code>cli-folders.test.ts</code>. The agent's side is <code>folder-task.test.ts</code>, <code>loop-shim.test.ts</code> and <code>coding-image.test.ts</code>. The isolation suite <code>tests/agents/coding-isolation.test.ts</code> is in the gate, and the studio test is <code>tests/agents/coding-agent.studio.test.ts</code> (<a href="../testing/index.html">Testing</a>).</p>
+</section>
+<footer class="page"><span>Source: <code>docs/architecture/coding-agent.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

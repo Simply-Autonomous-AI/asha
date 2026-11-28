@@ -1,0 +1,767 @@
+{
+  "commit": "b3d07d9b5e96798cf0adefe578d74e9bff68fb6a",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "repeats": 3,
+  "summary": [
+    {
+      "id": "p11-a/editor-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        6555,
+        1884,
+        1879
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          2126
+        ],
+        [
+          2126
+        ],
+        [
+          2126
+        ]
+      ],
+      "requestSha256": "3c80105746b0d9af2e208c6ca3214ba6ff9718c7d8b4a340e469ae977f5ca5ef",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"contrib-a-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-b-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-c-1\",\"text\":\"Post your item to the blackboar",
+        "consult {\"requests\":[{\"to\":\"contrib-a-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-b-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-c-1\",\"text\":\"Post your item to the blackboar",
+        "consult {\"requests\":[{\"to\":\"contrib-a-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-b-1\",\"text\":\"Post your item to the blackboard.\"},{\"to\":\"contrib-c-1\",\"text\":\"Post your item to the blackboar"
+      ]
+    },
+    {
+      "id": "p11-a/contrib-a-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3888,
+        1239,
+        1225
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ]
+      ],
+      "requestSha256": "ac2079a3b8f847a8e4923ca924da9d5bef7c7c3ef658cc4ee12b32aeab6c5e57",
+      "shown": [
+        "blackboard_post {\"text\":\"item: saffron\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: saffron\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: saffron\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-a/contrib-b-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3590,
+        1228,
+        1220
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ]
+      ],
+      "requestSha256": "930d03887c22b5334613367a18e2b4118568e9aef0aa3377af1dcd5d3ba51430",
+      "shown": [
+        "blackboard_post {\"text\":\"item: quince jam\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: quince jam\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: quince jam\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-a/contrib-c-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3559,
+        1223,
+        1221
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ],
+        [
+          1233,
+          1315
+        ]
+      ],
+      "requestSha256": "146efe1d9eec7e9f16d9f4b16e090db05b21b7ace6997acb65f5689be11c8061",
+      "shown": [
+        "blackboard_post {\"text\":\"item: rye flour\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: rye flour\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"item: rye flour\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-abc",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2038,
+        1877,
+        1886
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- quince jam\\n- rye flour\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- quince jam\\n- rye flour\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- quince jam\\n- rye flour\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-acb",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1881,
+        1880,
+        1882
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- rye flour\\n- quince jam\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- rye flour\\n- quince jam\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- saffron\\n- rye flour\\n- quince jam\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-bac",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1883,
+        1887,
+        1889
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- quince jam\\n- saffron\\n- rye flour\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- quince jam\\n- saffron\\n- rye flour\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- quince jam\\n- saffron\\n- rye flour\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-bca",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1862,
+        1864,
+        1859
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2333
+        ],
+        [
+          2123,
+          2333
+        ],
+        [
+          2123,
+          2333
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n- quince jam\\n- rye flour\\n- saffron\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n- quince jam\\n- rye flour\\n- saffron\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n- quince jam\\n- rye flour\\n- saffron\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-cab",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1887,
+        1892,
+        1888
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- saffron\\n- quince jam\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- saffron\\n- quince jam\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- saffron\\n- quince jam\"}"
+      ]
+    },
+    {
+      "id": "p11-a/editor-gather-cba",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1890,
+        1892,
+        1892
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ],
+        [
+          2123,
+          2334
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- quince jam\\n- saffron\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- quince jam\\n- saffron\"}",
+        "blackboard_read {} => reply {\"text\":\"The shopping list is as follows:\\n\\n- rye flour\\n- quince jam\\n- saffron\"}"
+      ]
+    },
+    {
+      "id": "control/C1-editor-gather-empty-board",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        2335,
+        2334,
+        2331
+      ],
+      "rounds": [
+        4,
+        4,
+        4
+      ],
+      "tokens": [
+        [
+          2123,
+          2164,
+          2205,
+          2250
+        ],
+        [
+          2123,
+          2164,
+          2205,
+          2250
+        ],
+        [
+          2123,
+          2164,
+          2205,
+          2250
+        ]
+      ],
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "shown": [
+        "blackboard_read {} => blackboard_read {\"since\":0} => blackboard_read {\"since\":0} => pass {\"reason\":\"No items found on the blackboard\"}",
+        "blackboard_read {} => blackboard_read {\"since\":0} => blackboard_read {\"since\":0} => pass {\"reason\":\"No items found on the blackboard\"}",
+        "blackboard_read {} => blackboard_read {\"since\":0} => blackboard_read {\"since\":0} => pass {\"reason\":\"No items found on the blackboard\"}"
+      ]
+    },
+    {
+      "id": "p11-b/planner-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        5965,
+        937,
+        936
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          2141
+        ],
+        [
+          2141
+        ],
+        [
+          2141
+        ]
+      ],
+      "requestSha256": "bce11349aae6ac53b57079f377d04031a8401ff2952ea74b0d2b74ddfb5d2b15",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"note-day-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-day-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-day-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}"
+      ]
+    },
+    {
+      "id": "p11-b/note-day-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        4065,
+        1229,
+        1229
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1240,
+          1322
+        ],
+        [
+          1240,
+          1322
+        ],
+        [
+          1240,
+          1322
+        ]
+      ],
+      "requestSha256": "0861d5b8fa4b58ff7f3b5f4637fd416f1c2e972a86ec102fed7cfbe0189615ac",
+      "shown": [
+        "blackboard_post {\"text\":\"notice: meeting on Thursday\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"notice: meeting on Thursday\"} => reply {\"text\":\"posted\"}",
+        "blackboard_post {\"text\":\"notice: meeting on Thursday\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-b/planner-gather-day",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1107,
+        938,
+        937
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          2179
+        ],
+        [
+          2179
+        ],
+        [
+          2179
+        ]
+      ],
+      "requestSha256": "d943e07dea455df547503659ee1d2e6e51c3bf077ebddafd90555b1aa8e338ec",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"note-room-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-room-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-room-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}"
+      ]
+    },
+    {
+      "id": "p11-b/note-room-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        5518,
+        2425,
+        2424
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1375,
+          1626,
+          1714
+        ],
+        [
+          1375,
+          1626,
+          1714
+        ],
+        [
+          1375,
+          1626,
+          1714
+        ]
+      ],
+      "requestSha256": "793cb8ec17f12495ea10fb43cf5bb6f6510df8e6e4c6bb61f2faf3221335e58c",
+      "shown": [
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-b/planner-gather-room",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        1102,
+        937,
+        942
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          2179
+        ],
+        [
+          2179
+        ],
+        [
+          2179
+        ]
+      ],
+      "requestSha256": "7e5c60a87b590ea58a9d8a7eded70ef0679bd3f9a882cffe0494624ae6b8ccff",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"note-time-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-time-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}",
+        "consult {\"requests\":[{\"to\":\"note-time-1\",\"text\":\"Add your part to the notice on the blackboard.\"}]}"
+      ]
+    },
+    {
+      "id": "p11-b/note-time-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        5899,
+        2774,
+        2780
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1377,
+          1692,
+          1788
+        ],
+        [
+          1377,
+          1692,
+          1788
+        ],
+        [
+          1377,
+          1692,
+          1788
+        ]
+      ],
+      "requestSha256": "7aa40bb73be5680e4c9d69716b38c89cc755843902bd1b1d8b470b0d81a267e2",
+      "shown": [
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room, at 14:30\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room, at 14:30\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: meeting on Thursday, in the Juniper room, at 14:30\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "p11-b/planner-gather-time",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2476,
+        2396,
+        2395
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2154,
+          2537
+        ],
+        [
+          2154,
+          2537
+        ],
+        [
+          2154,
+          2537
+        ]
+      ],
+      "requestSha256": "9d795c4f70c771910df3f4f644cce8cccd3b1386ef3b521e73e22d45c4de452f",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The meeting notice is complete. The meeting is scheduled for Thursday in the Juniper room at 14:30.\"}",
+        "blackboard_read {} => reply {\"text\":\"The meeting notice is complete. The meeting is scheduled for Thursday in the Juniper room at 14:30.\"}",
+        "blackboard_read {} => reply {\"text\":\"The meeting notice is complete. The meeting is scheduled for Thursday in the Juniper room at 14:30.\"}"
+      ]
+    },
+    {
+      "id": "control/C2-note-room-no-notice",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        2559,
+        2536,
+        2542
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1375,
+          1584,
+          1680
+        ],
+        [
+          1375,
+          1584,
+          1680
+        ],
+        [
+          1375,
+          1584,
+          1680
+        ]
+      ],
+      "requestSha256": "793cb8ec17f12495ea10fb43cf5bb6f6510df8e6e4c6bb61f2faf3221335e58c",
+      "shown": [
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: rye flour, quince jam, saffron, in the Juniper room\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: rye flour, quince jam, saffron, in the Juniper room\"} => reply {\"text\":\"posted\"}",
+        "blackboard_read {} => blackboard_post {\"text\":\"notice: rye flour, quince jam, saffron, in the Juniper room\"} => reply {\"text\":\"posted\"}"
+      ]
+    },
+    {
+      "id": "control/C3-planner-gather-time-no-notice",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        1893,
+        1886,
+        1883
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          2154,
+          2363
+        ],
+        [
+          2154,
+          2363
+        ],
+        [
+          2154,
+          2363
+        ]
+      ],
+      "requestSha256": "9d795c4f70c771910df3f4f644cce8cccd3b1386ef3b521e73e22d45c4de452f",
+      "shown": [
+        "blackboard_read {} => reply {\"text\":\"The meeting notice has been updated with the latest information. Please check the blackboard for the complete details.\"}",
+        "blackboard_read {} => reply {\"text\":\"The meeting notice has been updated with the latest information. Please check the blackboard for the complete details.\"}",
+        "blackboard_read {} => reply {\"text\":\"The meeting notice has been updated with the latest information. Please check the blackboard for the complete details.\"}"
+      ]
+    },
+    {
+      "id": "control/C4-note-room-no-guidance",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        4312,
+        1673,
+        1675
+      ],
+      "rounds": [
+        2,
+        2,
+        2
+      ],
+      "tokens": [
+        [
+          1281,
+          1378
+        ],
+        [
+          1281,
+          1378
+        ],
+        [
+          1281,
+          1378
+        ]
+      ],
+      "requestSha256": "a7c3abb601cd836635f171a24c3a4ef987ccc5346c2fdc596eaa631567b33b26",
+      "shown": [
+        "blackboard_post {\"text\":\"Your part added to the notice on the blackboard.\"} => reply {\"text\":\"Your message has been successfully added to the blackboard.\"}",
+        "blackboard_post {\"text\":\"Your part added to the notice on the blackboard.\"} => reply {\"text\":\"Your message has been successfully added to the blackboard.\"}",
+        "blackboard_post {\"text\":\"Your part added to the notice on the blackboard.\"} => reply {\"text\":\"Your message has been successfully added to the blackboard.\"}"
+      ]
+    }
+  ]
+}

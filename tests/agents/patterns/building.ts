@@ -1,4 +1,4 @@
-// The stop point on `main` (docs/plans/patterns-phase-3.md R5, A20): a pattern demo's suite file is listed in
+// The stop point on `main` (docs/plans/archive/patterns-phase-3.md R5, A20): a pattern demo's suite file is listed in
 // tests/agents/patterns/building.json from the commit that adds it until the commit that adds its manifest entry,
 // which removes it. The agent-suite config excludes every listed file unless the environment variable
 // ASHA_RECORDED_RUN names that file — which only a recorded run of it sets — so the gate runs no demo that has not

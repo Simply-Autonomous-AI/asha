@@ -1,7 +1,7 @@
 // Where agent containers run. The contract is ContainerRuntime; the one
 // implementation is colima + the docker CLI.
 //
-// Confinement (docs/plans/control-api-auth.md R10, R12–R14; docs/plans/agent-tools.md
+// Confinement (docs/plans/archive/control-api-auth.md R10, R12–R14; docs/plans/archive/agent-tools.md
 // R14): a container the harness starts can open a connection to the daemon's
 // port on the host gateway and to nothing else — no other host port, not the
 // VM, not the LAN, not the internet. ColimaRuntime runs each home's containers
@@ -13,22 +13,39 @@
 // bridge (both tagged `asha:<homeId>`), above two shared rejects for the host
 // gateway.
 
+import { isDeepStrictEqual } from 'node:util';
+
 import { reservedVariableName } from '../../shared/modules.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit, byNumber } from '../../shared/order.js';
 import { ensureHostTool } from '../host-tools/index.js';
 import type { Logger } from '../log.js';
+import { INSTALL_LIMITS, INSTALL_USER, type InstallContainerSpec, type StageRun } from '../workspace/install.js';
 import {
   CommandNotFound,
   CommandTimedOut,
+  LogWriteFailed,
   tail,
   type CommandResult,
   type CommandRunner,
   type InteractiveLauncher,
   type ProcessLauncher,
+  type StreamOptions,
   type StreamResult,
 } from '../process/index.js';
-import { workspaceArchive, type ArchiveOwner, type WorkspaceFile } from './archive.js';
+import { bundleArchive, workspaceArchive, type ArchiveOwner, type WorkspaceFile } from './archive.js';
+import { LIST_CAPTURE_BYTES, LIST_SPACE_SCRIPT } from './list-space.js';
+import {
+  createArgs,
+  hostMounts,
+  parseColimaList,
+  startArgs,
+  vmSizes,
+  type HostMount,
+  type ListedVm,
+  type VmSizeSets,
+  type VmSizes,
+} from './vm.js';
 
 /** An image to build or find (debt D23): its repository, its build context, and the source digest that names its tag. */
 export interface ImageSpec {
@@ -39,7 +56,7 @@ export interface ImageSpec {
   /** Digest of every file in the context, `sha256:<64 hex>`; stored as the `asha.source` label and named by the tag. */
   readonly sourceDigest: string;
   /**
-   * Labels the build stamps besides `asha.source`, from the image's image.json (docs/plans/agent-persistence.md R1,
+   * Labels the build stamps besides `asha.source`, from the image's image.json (docs/plans/archive/agent-persistence.md R1,
    * R12): `asha.erase-user=true` and `asha.state-schema=<n>`. image.json is in the context, so the tag names them too.
    */
   readonly labels: Readonly<Record<string, string>>;
@@ -61,18 +78,38 @@ export interface EnsuredImage {
 const HOME_LABEL = 'asha.home';
 
 /** `tail` of a command's combined stdout and stderr, for an error message (kept out of the message's own template). */
+/** `colima status`'s words for a stopped VM (`colima [profile=default] is not running`, colima 0.9, read 2026-11-05). */
+const COLIMA_STOPPED = /\bnot running\b/;
+
 function tailCombined(result: { readonly stdout: string; readonly stderr: string }): string {
   return tail(`${result.stdout}\n${result.stderr}`);
 }
 
-/** A copy out of a container (`docker cp <c>:<path> -`), streamed to the caller; a failed copy is data (R6's copy_failed). */
-export type CopyOutcome = { readonly ok: true } | { readonly ok: false; readonly detail: string };
+/**
+ * A copy out of a container (`docker cp <c>:<path> -`), streamed to the caller; a failed copy is data (R6's
+ * copy_failed). `missing` is set when the copy failed because its source path is not in the container — a file
+ * removed or renamed — and for nothing else: never for a container that is gone, a docker daemon that cannot be
+ * reached, or a bound that passed. A caller reads the field, never the detail's text, which also holds the path.
+ */
+export type CopyOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly detail: string; readonly missing?: true };
+
+/**
+ * Whether docker's stderr is its daemon's whole answer that `path` is not in container `name` (Docker 29.8.1:
+ * evals/probes/agent-files-2026-09-30/p6.out.txt). The sentence is compared whole, with the path and the container
+ * asked for in it, so neither a path that holds its words nor another failure that ends alike — the CLI's
+ * "failed to connect to the docker API … connect: no such file or directory" — is taken for it.
+ */
+function sourceMissing(stderr: string, name: string, path: string): boolean {
+  return stderr.trim() === `Error response from daemon: Could not find the file ${path} in container ${name}`;
+}
 
 /**
  * A container run once to completion (agent-persistence R16's erase): created without `--rm`, so what it leaves can
  * be copied out after it exits, on no network, with no environment, carrying the home's label; given its root
  * archive; run attached, its standard output captured (at most `maxStdoutBytes` kept) and its standard error only in
- * its log file; killed at `timeoutMs`.
+ * its log file; killed and removed at `timeoutMs` (`docker rm --force`, which no start still on its way to Docker
+ * outlives; R1-DESIGN-006).
  */
 export interface OneShotSpec {
   readonly name: string;
@@ -91,7 +128,11 @@ export type OneShotRun =
 
 /** A one-shot container (agent-persistence R16's erase): created, given its archive, run once to its exit, read back, removed. */
 export interface OneShot {
-  /** Creates, restores, starts and waits for it, bounded; a runtime failure before it runs throws. */
+  /**
+   * Creates, restores, starts and waits for it, bounded; a runtime failure before it runs throws, a docker call past its
+   * bound as DockerTimedOut naming the container. Past its own bound it is removed, and `timeout` answered, even when a
+   * write to its log file failed too, which is logged `container.log_failed`.
+   */
   run(): Promise<OneShotRun>;
   /** Copies `path` out of the exited container. */
   copyOut(path: string, onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>): Promise<CopyOutcome>;
@@ -122,22 +163,46 @@ export interface ContainerSpec {
   readonly logFile: string;
   /**
    * Files placed in the container's /workspace before it starts, owned by the user the agent runs as: its
-   * recipe's documents ([] for none; docs/plans/collaborating-agents.md R2). `docker run` alone copies nothing,
+   * recipe's documents ([] for none; docs/plans/archive/collaborating-agents.md R2). `docker run` alone copies nothing,
    * so a container is created, given these, then started.
    */
   readonly files: readonly WorkspaceFile[];
   /**
-   * A persisted agent's restore (docs/plans/agent-persistence.md R11), in place of `files`: one tar streamed into the
+   * A persisted agent's restore (docs/plans/archive/agent-persistence.md R11), in place of `files`: one tar streamed into the
    * container's `/` between create and start — its saved /memory and /workspace, and the recipe documents R13 adds —
    * read from the stored files as it is sent. `files` is then [].
    */
   readonly archive?: () => AsyncIterable<Uint8Array>;
   /**
-   * The channel file space's volume (docs/plans/agent-files.md R4, R10), mounted at /channel: `-v <volume>:/channel`,
-   * the only mount a container gets. Every agent container is on a channel, and every channel's space exists before
-   * its first agent starts.
+   * The channel file space's volume (docs/plans/archive/agent-files.md R4, R10), mounted at /channel: `-v <volume>:/channel`.
+   * Every agent container is on a channel, and every channel's space exists before its first agent starts.
    */
   readonly channelVolume: string;
+  /**
+   * The team's spaces this member is in (docs/plans/model-training-team.md R29), each `-v <volume>:/spaces/<name>` after
+   * the channel's: with it and the team's workspace (below), the only mounts a container gets. Absent or [] for a member
+   * in none.
+   */
+  readonly spaces?: readonly { readonly name: string; readonly volume: string }[];
+  /**
+   * The single coding agent's task limits (docs/plans/coding-agent.md R9, R13), from its recipe's `folderTask`: its
+   * container then runs with SETUID, SETGID and DAC_OVERRIDE alone, no new privileges, an init, at most 256 processes,
+   * and this memory (swap equal to it) and these CPUs. Absent for every other agent.
+   */
+  readonly folder?: { readonly memoryGiB: number; readonly cpus: number };
+  /**
+   * The team's workspace (docs/plans/coding-team.md R8, R9): the launch's workspace volume, mounted at `path` after the
+   * channel's and the spaces', `:ro` for a read-only member, so that the mount, not the member's prompt, keeps it from
+   * changing the tree. Absent for a member of a team with none, and for every agent launched alone.
+   */
+  readonly workspace?: { readonly volume: string; readonly path: '/repo'; readonly readOnly: boolean };
+  /**
+   * A workspace team's director, its one folder member (docs/plans/coding-team.md R4): its container runs as uid 0 with
+   * SETUID, SETGID, DAC_OVERRIDE and CHOWN alone, no new privileges, an init, at most 1,024 processes, two CPUs and
+   * 4 GiB with swap equal to it, and mounts the channel and its team's workspace read-write and nothing else. It needs
+   * that workspace, read-write, and takes no `folder` limits. Absent for every other agent.
+   */
+  readonly director?: true;
 }
 
 /** A copy into a container, or a rollback one-shot: its exit status (data), or its bound passed and it was killed. */
@@ -152,11 +217,14 @@ export interface HolderSpec {
   readonly labels: Readonly<Record<string, string>>;
 }
 
-/** An upload's rollback (agent-files R3a): its folder removed from the volume as root, by a one-shot of the holder's image. */
+/**
+ * An upload's rollback (agent-files R3a), or a plugin write-back's staging folder removed (the s2 review
+ * R1-DESIGN-003): the folder removed from the volume as root, by a one-shot of the holder's image.
+ */
 export interface RollbackSpec {
   readonly volume: string;
   readonly image: string;
-  /** `upload-<16 hex>`: nothing else is ever passed to rm. */
+  /** `upload-<16 hex>` or `plugin-<16 hex>`: nothing else is ever passed to rm. */
   readonly folder: string;
 }
 
@@ -166,10 +234,44 @@ export interface EmptySpaceSpec {
   readonly image: string;
 }
 
-/** What a reclaim removed that the daemon reports beyond its own log line: the home's volumes (agent-files R10a). */
-export interface Reclaimed {
-  readonly volumes: number;
+/**
+ * One page of a space's listing (docs/plans/film-crew.md R32b): the entries after the name `after` ('' for the first
+ * page), at most `page` of them, listed by a one-shot of the holder's image on the space's volume.
+ */
+export interface ListSpaceSpec {
+  readonly volume: string;
+  readonly image: string;
+  readonly after: string;
+  readonly page: number;
 }
+
+/** How a listing's one-shot ended: its exit code, its captured standard output and its standard error's end, or its bound passed. */
+export type ListSpaceRun =
+  | {
+      readonly kind: 'exited';
+      readonly code: number;
+      readonly stdout: string;
+      /** Its standard output passed LIST_CAPTURE_BYTES: `stdout` is its first bytes only. */
+      readonly overflow: boolean;
+      readonly stderr: string;
+    }
+  | { readonly kind: 'timeout' };
+
+/**
+ * What a reclaim removed, as the reclaim script counts it: the home's rules, containers, network, volumes (agent-files
+ * R10a) and module networks. The daemon reports the volumes beyond its own log line, and the shared VM's one sweep
+ * records the counts in the home's `vm-moved.json` (docs/plans/asha-vm.md R11).
+ */
+export interface Reclaimed {
+  readonly rules: number;
+  readonly containers: number;
+  readonly network: boolean;
+  readonly volumes: number;
+  readonly networks: number;
+}
+
+/** A reclaim that found nothing to remove: colima not installed, or its profile not running. */
+const NOTHING_RECLAIMED: Reclaimed = { rules: 0, containers: 0, network: false, volumes: 0, networks: 0 };
 
 /** A network the module host creates (docs/plans/extension-modules.md R5, R6), carrying the home's label. */
 export interface NetworkSpec {
@@ -206,7 +308,11 @@ export interface AttachedContainer {
   readonly exited: Promise<number | null>;
   /** One line to its standard input; false once it has exited. */
   write(line: string): boolean;
-  /** `docker rm --force`: stopped at once and removed, bounded by DOCKER_TIMEOUT_MS. */
+  /**
+   * `docker rm --force`: stopped at once and removed, bounded by DOCKER_TIMEOUT_MS. With no container yet while its
+   * `docker run` still runs, that client is killed, its exit awaited and what it created removed, each bounded by
+   * DOCKER_TIMEOUT_MS, so nothing it starts outlives this (R1-DESIGN-006).
+   */
   remove(): Promise<void>;
 }
 
@@ -223,6 +329,13 @@ export interface PluginSpec {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly labels: Readonly<Record<string, string>>;
+  /**
+   * The memory and CPU the container is bounded by, instead of a module plugin's 1 GiB and one CPU
+   * (docs/plans/nonneural-3d-modeler.md R6: the environment's declared `limits`).
+   */
+  readonly limits?: { readonly memoryGiB: number; readonly cpus: number };
+  /** The `--user` the container runs as (3d-modeler R5: a pack environment's container runs as 1000:1000). */
+  readonly user?: string;
 }
 
 /** How a command plugin's run ended (extension-modules R30): its exit and bounded output, or its bound passed. */
@@ -283,6 +396,12 @@ export interface ContainerRuntime {
    */
   ensureImage(spec: ImageSpec): Promise<EnsuredImage>;
   /**
+   * Whether the image `<repository>:<digest hex>` exists (docs/plans/nonneural-3d-modeler.md R2 (c)): an install asks this
+   * before it downloads an environment's wheels, so the gate's install downloads and builds nothing when colima
+   * holds the tag. One bounded `docker image inspect`, never a build.
+   */
+  imagePresent(repository: string, digest: string): Promise<boolean>;
+  /**
    * Starts a container: creates it, places `files` in its /workspace, then starts it. Agents are long-lived,
    * so this does not wait for it: `exited` settles with the exit code whenever the container stops, and rejects
    * if it could not be created, given its files, or started.
@@ -296,7 +415,11 @@ export interface ContainerRuntime {
    * so it finishes or reports its started work first; for a persisted agent the
    * seconds left until its stop's container deadline (agent-persistence R10).
    * `kill`: SIGKILL at once, for an agent whose own work is what overran
-   * (docs/architecture/channel.md#stop). The call is bounded at the grace plus
+   * (docs/architecture/channel.md#stop). A stop that lands while `start` is still on its way to starting the
+   * container is not lost: before its `docker start --attach` is run, `start` removes the container; after, the stop
+   * inspects it, and removes it while still created or stops it again once started (ContainerStoppedBeforeStart;
+   * R1-DESIGN-006). The call is bounded at the grace plus DOCKER_TIMEOUT_MS, and, for a container whose start was
+   * launched, by its checks after that: an inspect, a removal and one more stop, at most twice the grace plus four
    * DOCKER_TIMEOUT_MS.
    */
   stop(name: string, mode: 'drain', graceS: number): Promise<void>;
@@ -311,14 +434,37 @@ export interface ContainerRuntime {
     onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
     signal?: AbortSignal,
   ): Promise<CopyOutcome>;
+  /**
+   * Copies a folder member's `base.bundle` into its running container as `/bundle/base.bundle`, root's at mode 0444
+   * (docs/plans/coding-agent.md R12): an archive of that one entry through `docker cp -a -`, since root in the
+   * container holds no CHOWN and could not fix an owner. Bounded by `timeoutMs` (DockerTimedOut) and by `signal`; a copy
+   * that exits non-zero throws, naming it and what docker said.
+   */
+  copyBundleIn(
+    name: string,
+    bundle: string,
+    options: { readonly timeoutMs: number; readonly signal: AbortSignal },
+  ): Promise<void>;
   /** A one-shot container (agent-persistence R16): see OneShotSpec. */
   oneShot(spec: OneShotSpec): OneShot;
+  /**
+   * One stage of a coding team's install (docs/plans/coding-team.md R36): its container created from `spec`, `input`'s
+   * tar copied in (`docker cp -a`) before it starts, run attached within `timeoutMs` with its stdout and stderr kept
+   * in one capture of at most `maxOutputBytes`, and removed on every path. A failed create or copy throws.
+   */
+  runStage(
+    spec: InstallContainerSpec,
+    input: { readonly archive: AsyncIterable<Uint8Array>; readonly archivePath: string } | undefined,
+    timeoutMs: number,
+    maxOutputBytes: number,
+    signal?: AbortSignal,
+  ): Promise<StageRun>;
   /**
    * Removes everything the runtime set up for this home — the confinement,
    * the containers' network and any container still on it or carrying the home's
    * label, then every volume carrying the home's label (agent-files R10a) — including what a daemon of this home
    * that died left behind. Called at daemon start, and at a clean stop once every agent is stopped. Resolves with
-   * how many volumes it removed.
+   * what it removed.
    */
   reclaim(): Promise<Reclaimed>;
   /**
@@ -326,10 +472,11 @@ export interface ContainerRuntime {
    * first, under the VM's images lock taken exclusively without waiting, bounded at 10 s in all. Called once at every
    * daemon start, before the server listens. Never throws: a prune skipped (colima not installed or not running, a
    * build holding the lock) or failed is logged (`image.prune_skipped`, `image.prune_failed`), and the start goes on.
+   * Never removes a version `keep` names, whatever its age (the start's installed packs' environment images).
    */
-  pruneImages(): Promise<void>;
+  pruneImages(keep: PruneKeep): Promise<void>;
 
-  // The channel file spaces (docs/plans/agent-files.md R3a, R10, R12): each a Docker volume, filled and read through a
+  // The channel file spaces (docs/plans/archive/agent-files.md R3a, R10, R12): each a Docker volume, filled and read through a
   // holder container that is created and never started. Each call is bounded by DOCKER_TIMEOUT_MS.
   /** `docker volume create` with these labels. A taken name is not refused by Docker (probe P5): the caller reads a label back. */
   createVolume(name: string, labels: Readonly<Record<string, string>>): Promise<void>;
@@ -353,6 +500,12 @@ export interface ContainerRuntime {
    * a one-shot like the rollback's, running one fixed command; `signal` aborting kills its client.
    */
   emptySpace(spec: EmptySpaceSpec, signal?: AbortSignal): Promise<DockerOutcome>;
+  /**
+   * Lists one page of a space's entries as root (docs/plans/film-crew.md R32b): a one-shot like the emptying's, running
+   * the one fixed script LIST_SPACE_SCRIPT as `node -e <script> -- /channel <after> <page>`, its standard output
+   * captured up to LIST_CAPTURE_BYTES. It reads metadata only, never a file's content; `signal` aborting kills its client.
+   */
+  listSpace(spec: ListSpaceSpec, signal?: AbortSignal): Promise<ListSpaceRun>;
 
   // Extension modules (docs/plans/extension-modules.md R5, R6, R28, R30, R34). Each call is bounded by DOCKER_TIMEOUT_MS
   // or SSH_TIMEOUT_MS unless it says otherwise.
@@ -381,8 +534,9 @@ export interface ContainerRuntime {
 }
 
 /**
- * A container was stopped while it was being created or given its files: it is removed and never started. Not a
- * failure of the runtime: whoever stopped it wanted it gone.
+ * A container was stopped while it was being created or given its files, or after its `docker start --attach` was
+ * launched but before Docker had started it: it is removed and never started (R1-DESIGN-006). Not a failure of the
+ * runtime: whoever stopped it wanted it gone.
  */
 export class ContainerStoppedBeforeStart extends Error {
   constructor(readonly container: string) {
@@ -402,19 +556,69 @@ export class ContainerRuntimeError extends Error {
   }
 }
 
+/** The runtime was asked for its Docker socket before a readiness check succeeded (asha-vm R9). */
+export class DockerSocketUnknown extends Error {
+  constructor() {
+    super('ColimaRuntime used before ensureReady(); the docker socket is unknown');
+    this.name = 'DockerSocketUnknown';
+  }
+}
+
+/** The VM's report could not be read: `docker info` failed or printed something else (asha-vm R9). */
+export class VmReportUnread extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VmReportUnread';
+  }
+}
+
 /** How to recover when this daemon's network changed or vanished while it ran (completion review F5). */
 const RECREATE_HINT = 'asha --stop, then any command, starts a daemon that recreates it';
 
 /**
- * A docker command passed its bound: names the command (`docker network create`), never its arguments — and carries
- * no cause, since CommandTimedOut's message is the whole command line.
+ * A docker command passed its bound: names the command (`docker network create`) and, for a call on one container,
+ * that container — a name the harness made — never the rest of its arguments, which may hold a plugin call's or name a
+ * user; and carries no cause, since CommandTimedOut's message is the whole command line (R1-DOCS-001).
  */
 class DockerTimedOut extends ContainerRuntimeError {
-  constructor(command: string, timeoutMs: number) {
-    super(`docker ${command} did not finish within ${String(timeoutMs)} ms`);
+  constructor(command: string, timeoutMs: number, container?: string) {
+    const subject = container === undefined ? [command] : [command, container];
+    super(`docker ${subject.join(' ')} did not finish within ${String(timeoutMs)} ms`);
     this.name = 'DockerTimedOut';
   }
 }
+
+/** How a docker call runs beyond its arguments and bound: the container a timeout names, its socket, more environment, its input. */
+interface DockerCall {
+  /** The one container the call acts on, named by DockerTimedOut. */
+  readonly container?: string;
+  /** The socket the caller already holds (a start's, a one-shot's); otherwise the runtime's. */
+  readonly dockerHost?: string;
+  /** Added before DOCKER_HOST: `create -e KEY` takes each value from here. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly stdin?: string | Uint8Array;
+}
+
+/**
+ * A start in flight, of its container's name (R1-DESIGN-006). `creating` from the start's call until its
+ * `docker start --attach` is launched, `launched` from then until the start settles: that client starts the container
+ * only once its own requests reach Docker, and `docker stop` does nothing to a container not yet started.
+ */
+interface StartInFlight {
+  readonly name: string;
+  phase: 'creating' | 'launched';
+  /** A stop arrived while creating: start removes the created container at its next step and never starts it. */
+  stopped: boolean;
+  /** Each `docker rm` a stop ran on the launched container, found still created: exit 0 is a removal before it ran. */
+  readonly removals: Promise<CommandResult>[];
+}
+
+/**
+ * The states `docker container inspect` reports for a launched start's container once a `docker stop` of it has
+ * returned (moby docker-v29.2.1 api/types/container/state.go, read 2026-10-22): `created` (never started), `running`
+ * (started after that stop reached Docker), or gone or going. asha never pauses or restarts a container.
+ */
+const LAUNCHED_STATES = new Set(['created', 'running', 'removing', 'exited', 'dead']);
 
 /**
  * Containers could not be confined, or their confinement could not be
@@ -527,7 +731,7 @@ function sessionFailureReason(end: StreamEnd): string | undefined {
 }
 
 /** The repositories asha builds (debt-paydown-2 R2 (a)): agents, harness images, modules and plugins. */
-const ASHA_REPOSITORY = /^asha-(image|harness|module|plugin)-[a-z0-9][a-z0-9._-]*$/;
+const ASHA_REPOSITORY = /^asha-(image|harness|module|plugin|env)-[a-z0-9][a-z0-9._-]*$/;
 /** How old a version must be before a prune may remove it (R2 (e), the owner's "older than 24 hours"). */
 const PRUNE_AGE_MS = 86_400_000;
 /** The prune's whole bound (R4). */
@@ -550,14 +754,34 @@ export interface ImageVersion {
 }
 
 /**
- * The listing's rows old enough to inspect (debt-paydown-2 R2 (d)–(e)): `old` is those whose row is earlier than
+ * The versions a prune keeps whatever their age (debt-paydown-2 R2 (g), 2026-11-26): `refs`, each `repository:tag`
+ * an installed pack's `container` environment needs now (`envRepository`, its tag the installed digest's hex), and
+ * `repositories`, each kept whole, a pack's environment whose digest did not read. A tag's `.Created` is not its
+ * install's time — a reinstall can tag an image from Docker's build cache, created before the repository's newest —
+ * so the newest-version rule alone removed the tag a launch then refused as never built (the film-crew suite fx-g,
+ * 2026-11-26).
+ */
+export interface PruneKeep {
+  readonly refs: ReadonlySet<string>;
+  readonly repositories: ReadonlySet<string>;
+}
+
+/** Whether `keep` names this version, by its `repository:tag` or its whole repository (R2 (g)). */
+function keeps(keep: PruneKeep, repository: string, tag: string): boolean {
+  return keep.repositories.has(repository) || keep.refs.has(`${repository}:${tag}`);
+}
+
+/**
+ * The listing's rows old enough to inspect (debt-paydown-2 R2 (d)–(e), (g)): `old` is those whose row is earlier than
  * another row's of the same repository (the newest, and every row tied with it, kept) and more than 24 h and one
- * second before `now` (the listing's one-second resolution never drops a row this way); `candidates` adds, for each
- * repository `old` names, the newest row too, so `selectPrunable` can compare it against the ones to prune.
+ * second before `now` (the listing's one-second resolution never drops a row this way), and that `keep` does not
+ * name; `candidates` adds, for each repository `old` names, the newest row too, so `selectPrunable` can compare it
+ * against the ones to prune.
  */
 function selectOldAndCandidates(
   rows: readonly ListedVersion[],
   now: number,
+  keep: PruneKeep,
 ): { readonly old: ListedVersion[]; readonly candidates: ListedVersion[] } {
   const newestSecond = new Map<string, number>();
   for (const row of rows)
@@ -565,7 +789,8 @@ function selectOldAndCandidates(
   const old = rows.filter(
     (row) =>
       row.createdS < present(newestSecond.get(row.repository), "newestSecond, set above for every row's repository") &&
-      now - row.createdS * 1000 > PRUNE_AGE_MS + 1000,
+      now - row.createdS * 1000 > PRUNE_AGE_MS + 1000 &&
+      !keeps(keep, row.repository, row.tag),
   );
   const oldRepositories = new Set(old.map((row) => row.repository));
   const candidates = [
@@ -579,12 +804,15 @@ function selectOldAndCandidates(
  * The versions an image prune removes (debt-paydown-2 R2), the oldest first: those whose (a) repository is asha's, (b)
  * tag is 64 lowercase hex, (c) `asha.source` label is `sha256:<that tag>`, (d) `.Created` is earlier than another
  * version's of the same repository (the newest, and every version tied with it, kept), (e) `.Created` is more than
- * 24 hours before `now`, and (f) id is no container's image.
+ * 24 hours before `now`, (f) id is no container's image, and (g) `repository:tag` and repository `keep` does not name.
+ * A kept version does not change which is a repository's newest: the newest stays (it may be another home's
+ * install's), so a repository whose needed tag is older than its newest keeps both.
  */
 export function selectPrunable(
   images: readonly ImageVersion[],
   usedImageIds: ReadonlySet<string>,
   now: number,
+  keep: PruneKeep,
 ): ImageVersion[] {
   const newest = new Map<string, number>();
   for (const image of images)
@@ -597,7 +825,8 @@ export function selectPrunable(
         image.source === `sha256:${image.tag}` &&
         image.created < present(newest.get(image.repository), `newest, set above for every image's repository`) &&
         now - image.created > PRUNE_AGE_MS &&
-        !usedImageIds.has(image.id),
+        !usedImageIds.has(image.id) &&
+        !keeps(keep, image.repository, image.tag),
     )
     .sort(
       (a, b) => byNumber(a.created, b.created) || byCodeUnit(a.repository, b.repository) || byCodeUnit(a.tag, b.tag),
@@ -635,6 +864,17 @@ export interface ColimaRuntimeProps {
    * repository R2 (a) names is considered.
    */
   readonly pruneRepository?: RegExp;
+  /**
+   * The machine's memory in GiB (`hw.memsize`, rounded down) and its CPU count (docs/plans/asha-vm.md R8): what a VM
+   * this runtime creates is sized from. Asked only when a VM is created.
+   */
+  readonly machine: () => { readonly memoryGiB: number; readonly cpus: number };
+  /**
+   * The sizing record's two sets (asha-vm R8, R17), which `vmSizes` makes a created VM's sizes of: `VM_SIZE_SETS` at
+   * the composition root. Absent — the shared VM's sweep (R11), which never creates a VM — a runtime that must create
+   * its VM without them fails, creating nothing.
+   */
+  readonly sizeSets?: VmSizeSets;
 }
 
 /** The host's loopback as the colima VM routes to it: `host.docker.internal`, `host.lima.internal`. */
@@ -647,6 +887,15 @@ export const HOST_GATEWAY = '192.168.5.2';
  */
 export const AGENT_DNS_SERVER = '192.0.2.1';
 const STATUS_TIMEOUT_MS = 30_000;
+/** Bound on `colima list --json` (asha-vm R2; measured 0.22–0.33 s on 2026-11-25). */
+const LIST_TIMEOUT_MS = 30_000;
+/** After a create or a start that lost to another process's (asha-vm R2 (d)): the status is read this far apart, for at most this long. */
+const CONTENTION_POLL_MS = 2_000;
+const CONTENTION_WAIT_MS = 60_000;
+/** The whole-table mount read's script (asha-vm R6 (a)): the VM's boot id on the first line, its mount table after it. */
+const MOUNTS_SCRIPT = 'cat /proc/sys/kernel/random/boot_id; cat /proc/mounts';
+/** What a host mount's refusal is a failure of: `ContainerIsolationFailed`'s `what` (asha-vm R6). */
+const HOST_MOUNT = 'host mount';
 /** Bound on one `colima ssh` round trip (measured 0.20–0.34 s on 2026-09-27). */
 const SSH_TIMEOUT_MS = 30_000;
 /** Bound on waiting for another daemon's rule change, inside the ssh bound. */
@@ -664,7 +913,11 @@ const IMAGE_LOCK_TAKEN_MS = IMAGES_LOCK_WAIT_MS + IMAGE_LOCK_WAIT_MS + SSH_TIMEO
 /** Bound on the whole lock session: both waits, then two inspects and a build, then the release (1,410 s, R4). */
 const IMAGE_LOCK_SESSION_MS =
   IMAGES_LOCK_WAIT_MS + IMAGE_LOCK_WAIT_MS + SSH_TIMEOUT_MS + 2 * 60_000 + BUILD_TIMEOUT_MS + IMAGE_LOCK_RELEASE_MS;
-const DOCKER_TIMEOUT_MS = 60_000;
+/**
+ * Bound on one docker call: a copy into or out of a container, a space's one-shot, a create, a removal. The channel
+ * file spaces derive their lock's bounds from it (files/index.ts's spaceLockWaitMs).
+ */
+export const DOCKER_TIMEOUT_MS = 60_000;
 /** The agent's workspace in its container (agent-tools R9): where a recipe's documents go (collaborating-agents R2). */
 const WORKSPACE_DIR = '/workspace';
 /**
@@ -673,6 +926,8 @@ const WORKSPACE_DIR = '/workspace';
  * placed document (collaborating-agents A2, A3) proves it end to end.
  */
 const AGENT_WORKSPACE_OWNER: ArchiveOwner = { uid: 1000, gid: 1000 };
+/** Where a folder member's base.bundle is copied (docs/plans/coding-agent.md R12). */
+const BUNDLE_DIR = '/bundle';
 
 /**
  * The ContainerRuntime on colima (docs/architecture/index.md#host-inference): docker against colima's socket, every
@@ -681,6 +936,8 @@ const AGENT_WORKSPACE_OWNER: ArchiveOwner = { uid: 1000, gid: 1000 };
 export class ColimaRuntime implements ContainerRuntime {
   readonly hostAddress = 'host.docker.internal';
   private dockerHost: string | undefined;
+  /** The boot id of the VM whose whole mount table was last read and held no host mount (asha-vm R6 (a)); undefined until then. */
+  private checkedBootId: string | undefined;
   /** The subnets Docker allocated to this home's network when this daemon created it; undefined until then. */
   private subnets: readonly string[] | undefined;
   /** ensureReady and reclaim run one at a time: rule changes within a daemon are serialized. */
@@ -688,10 +945,13 @@ export class ColimaRuntime implements ContainerRuntime {
   /** The ensureImage in flight for each tag. */
   private readonly imageBuilds = new Map<string, Promise<EnsuredImage>>();
   /**
-   * Containers between `docker create` and `docker start`, by name, and whether a stop has arrived for one: `docker
-   * stop` does nothing to a container not yet started, so start checks this before each step instead.
+   * Every start in flight, each its own entry: `docker stop` does nothing to a container not yet started, so a start
+   * checks for a stop before each step while creating, and a stop of a launched one checks what it stopped. Two starts
+   * of one name can be in flight at once — Docker refuses the second's create with a Conflict while the first's
+   * container exists — so an entry is a start's own, never its name's: each start adds and removes only its own, and
+   * a stop finds every start of its name.
    */
-  private readonly starting = new Map<string, { stopped: boolean }>();
+  private readonly starting = new Set<StartInFlight>();
 
   constructor(private readonly props: ColimaRuntimeProps) {
     // Both are written into a script run as root in the VM: only exactly this shape is accepted.
@@ -717,12 +977,32 @@ export class ColimaRuntime implements ContainerRuntime {
     return this.serialized(() => this.reclaimHome());
   }
 
-  async pruneImages(): Promise<void> {
+  /**
+   * The reclaim, only when `colima list --json` lists this runtime's profile `Running` (docs/plans/asha-vm.md R11: the
+   * shared VM's one sweep of a home's leftovers); undefined, and no other command run, when it lists it otherwise or
+   * not at all. Never starts a VM. A listing that fails, or a reclaim that does, rejects; so does a status that fails
+   * after the listing said `Running`, ContainerIsolationFailed — never a reclaim of nothing, which would mark the home
+   * swept (the short review's R1-DESIGN-002), so the next start tries again.
+   */
+  reclaimIfRunning(): Promise<Reclaimed | undefined> {
+    return this.serialized(async () => {
+      if ((await this.listed())?.status !== 'Running') return undefined;
+      const status = await this.status();
+      if (status.code !== 0)
+        throw new ContainerIsolationFailed(
+          'reclaim',
+          `colima listed profile ${this.props.profile} Running, but its status failed:\n${tailCombined(status)}`,
+        );
+      return this.reclaimRunning('label');
+    });
+  }
+
+  async pruneImages(keep: PruneKeep): Promise<void> {
     const started = Date.now();
     const removed: string[] = [];
     const abort = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    const work = this.prune(started + PRUNE_BOUND_MS, abort.signal, removed).then(
+    const work = this.prune(started + PRUNE_BOUND_MS, abort.signal, removed, keep).then(
       (outcome) => ({ outcome }),
       (error: unknown) => ({ error }),
     );
@@ -778,6 +1058,7 @@ export class ColimaRuntime implements ContainerRuntime {
     deadline: number,
     signal: AbortSignal,
     removed: string[],
+    keep: PruneKeep,
   ): Promise<
     { readonly kind: 'skipped'; readonly reason: string } | { readonly kind: 'pruned'; readonly kept: number }
   > {
@@ -806,7 +1087,7 @@ export class ColimaRuntime implements ContainerRuntime {
     const { release, ended } = lock;
     let work: { readonly kept: number } | { readonly error: unknown };
     try {
-      work = { kept: await this.removeOldVersions(docker, removed) };
+      work = { kept: await this.removeOldVersions(docker, removed, keep) };
     } catch (error) {
       work = { error };
     }
@@ -886,14 +1167,15 @@ export class ColimaRuntime implements ContainerRuntime {
   private async removeOldVersions(
     docker: (args: readonly string[]) => Promise<CommandResultLike>,
     removed: string[],
+    keep: PruneKeep,
   ): Promise<number> {
     const rows = await this.listPrunableRows(docker);
     const now = this.props.clock().getTime();
-    const { old, candidates } = selectOldAndCandidates(rows, now);
+    const { old, candidates } = selectOldAndCandidates(rows, now, keep);
     if (old.length === 0) return rows.length;
     const used = await this.usedImageIds(docker);
     const versions = await this.inspectCandidates(docker, candidates);
-    const chosen = selectPrunable(versions, used, now).slice(0, PRUNE_MAX_PER_START);
+    const chosen = selectPrunable(versions, used, now, keep).slice(0, PRUNE_MAX_PER_START);
     await this.removeChosen(docker, chosen, removed);
     return rows.length - removed.length;
   }
@@ -979,7 +1261,12 @@ export class ColimaRuntime implements ContainerRuntime {
     }
   }
 
-  /** `docker image rm` of one batch: confirmed removals join `removed`; anything Docker did not report removing throws. */
+  /**
+   * `docker image rm` of one batch: confirmed removals join `removed`; anything Docker did not report removing throws.
+   * A non-zero exit is accepted only when each tag of the batch was removed or refused (R2's refusal) and stderr said
+   * why: one with nothing on stderr, or a tag neither removed nor refused, fails the prune (R4; the cleanup review's
+   * R1-DESIGN-023: it was accepted, and the prune logged image.pruned).
+   */
   private async removeBatch(
     docker: (args: readonly string[]) => Promise<CommandResultLike>,
     batch: readonly string[],
@@ -997,27 +1284,37 @@ export class ColimaRuntime implements ContainerRuntime {
       return;
     }
     const errors = rm.stderr.split('\n').filter((line) => line.trim() !== '');
-    const other = this.logRefusedAndCollectOther(errors, batch);
-    if (other.length > 0)
-      throw new ContainerRuntimeError(
-        `docker image rm of ${String(batch.length)} version(s) exited ${String(rm.code)}:\n${tail(other.join('\n'))}`,
-      );
+    const { refused, other } = this.logRefusedAndCollectOther(errors, batch);
+    const exited = `docker image rm of ${String(batch.length)} version(s) exited ${String(rm.code)}`;
+    if (other.length > 0) throw new ContainerRuntimeError(`${exited}:\n${tail(other.join('\n'))}`);
+    const unaccounted = batch.filter((tag) => !untagged.has(tag) && !refused.has(tag));
+    const unexplained = [
+      ...(errors.length === 0 ? ['nothing on stderr'] : []),
+      ...(unaccounted.length > 0 ? [`no removal or refusal of ${unaccounted.join(', ')}`] : []),
+    ];
+    if (unexplained.length > 0) throw new ContainerRuntimeError(`${exited} with ${unexplained.join(' and ')}`);
   }
 
   /**
    * Classifies one batch's stderr lines (R2): each "conflict: unable to delete <tag> (must be forced)" of a tag in
-   * `batch` is logged `image.prune_refused` and consumed; every other line is returned, to fail the batch.
+   * `batch` is logged `image.prune_refused` and its tag returned in `refused`; every other line is returned in `other`,
+   * to fail the batch.
    */
-  private logRefusedAndCollectOther(errors: readonly string[], batch: readonly string[]): string[] {
+  private logRefusedAndCollectOther(
+    errors: readonly string[],
+    batch: readonly string[],
+  ): { readonly refused: ReadonlySet<string>; readonly other: readonly string[] } {
+    const refused = new Set<string>();
     const other: string[] = [];
     for (const line of errors) {
       const conflict = /conflict: unable to delete (\S+) \(must be forced\)/.exec(line);
       const tag = conflict === null ? undefined : present(conflict[1], "the conflict regex's capture group");
       if (tag !== undefined && batch.includes(tag)) {
         this.props.logger.warn('image.prune_refused', { tag, message: line.trim() });
+        refused.add(tag);
       } else other.push(line);
     }
-    return other;
+    return { refused, other };
   }
 
   /** Runs `task` after every earlier one has settled; its own outcome goes to its caller. */
@@ -1044,9 +1341,11 @@ export class ColimaRuntime implements ContainerRuntime {
   /** colima and docker installed, colima running, the docker socket known: everything ensureReady does but confine. */
   private async running(): Promise<RuntimeReadiness> {
     const { runner, logger } = this.props;
+    // With its profile: `colima version` alone reads the `default` VM's Docker server (asha-vm R4); for a profile not
+    // yet created it prints colima's version alone and exits 0 (colima 0.10.3, the dev Mac, 2026-11-27).
     const colima = await ensureHostTool(runner, logger, {
       binary: 'colima',
-      probeArgs: ['version'],
+      probeArgs: ['version', '--profile', this.props.profile],
       formula: 'colima',
     });
     const docker = await ensureHostTool(runner, logger, {
@@ -1058,21 +1357,202 @@ export class ColimaRuntime implements ContainerRuntime {
     let status = await this.status();
     let started = false;
     if (status.code !== 0) {
-      logger.info('colima.starting', { profile: this.props.profile });
-      const start = await this.colima(['start', '--profile', this.props.profile], START_TIMEOUT_MS);
-      if (start.code !== 0) {
-        throw new ContainerRuntimeError(`colima start --profile ${this.props.profile} failed:\n${tailCombined(start)}`);
-      }
+      status = await this.bringUp(status);
       started = true;
-      status = await this.status();
-      if (status.code !== 0) {
-        throw new ContainerRuntimeError(`colima started but its status still fails:\n${tail(status.stderr)}`);
-      }
     }
-    this.dockerHost = parseDockerSocket(status.stdout);
+    const dockerHost = parseDockerSocket(status.stdout);
+    // asha-vm R6 (a): the whole table, after the first status that succeeds and after every create or start.
+    if (this.checkedBootId === undefined || started) await this.checkMountTable();
+    this.dockerHost = dockerHost;
     logger.info('colima.ready', { profile: this.props.profile, dockerHost: this.dockerHost, started });
     if (colima === 'installed' || docker === 'installed') return 'installed';
     return started ? 'started' : 'ready';
+  }
+
+  /** The status of a VM a `colima start` just exited 0 for; one that still fails is ContainerRuntimeError. */
+  private async statusAfterStart(): Promise<CommandResult> {
+    const status = await this.status();
+    if (status.code !== 0)
+      throw new ContainerRuntimeError(`colima started but its status still fails:\n${tail(status.stderr)}`);
+    return status;
+  }
+
+  /**
+   * asha's own VM, whose status failed (asha-vm R2 (b)–(d)): colima's status says "is not running" of a stopped
+   * profile and of a missing one alike, so existence is read from `colima list --json`. Not listed: created, at the
+   * machine's sizes (R8). Listed `Stopped`: started. Each with the no-mount flags (R3), bounded at 600,000 ms. Listed
+   * any other way, or a status that failed otherwise: refused or failed, and no `colima start` is run. A create or a
+   * start that exits non-zero while the listing then names the profile lost to another process's: the status is read
+   * every 2,000 ms for at most 60,000 ms by the clock, each read bounded by the time left (the step 10 review's
+   * R1-RELIABILITY-001: counting only the sleeps, thirty reads of 30 s each could wait about 16 minutes). Resolves with the status that then succeeded. A listing that fails says the
+   * status's or the create's own failure after its own.
+   */
+  private async bringUp(failed: CommandResult): Promise<CommandResult> {
+    const { profile, logger } = this.props;
+    const listed = await this.listedAfter(`colima status --profile ${profile} failed:\n${tailCombined(failed)}`);
+    if (!COLIMA_STOPPED.test(failed.stderr)) {
+      // (c) A create or a start that was interrupted leaves a VM colima lists as Running and cannot read (the probe).
+      if (listed?.status === 'Running')
+        throw new ContainerRuntimeError(
+          `asha's VM is running but colima cannot read its runtime, as a create or a start that was interrupted leaves it; run "colima stop --profile ${profile}" and start asha again (asha never stops a VM itself)\n${tailCombined(failed)}`,
+        );
+      throw new ContainerRuntimeError(
+        `colima status --profile ${profile} failed, so colima was not started:\n${tailCombined(failed)}`,
+      );
+    }
+    // (b)
+    if (listed !== undefined && listed.status !== 'Stopped')
+      throw new ContainerRuntimeError(
+        `colima lists the profile ${profile} as ${listed.status} but its status says it is not running; run "colima stop --profile ${profile}" and start asha again`,
+      );
+    const args = listed === undefined ? createArgs(profile, this.createSizes()) : startArgs(profile);
+    logger.info('colima.starting', { profile });
+    const start = await this.colima(args, START_TIMEOUT_MS);
+    if (start.code === 0) return this.statusAfterStart();
+    // (d)
+    const failure = `colima start --profile ${profile} failed:\n${tailCombined(start)}`;
+    if ((await this.listedAfter(failure)) === undefined) throw new ContainerRuntimeError(failure);
+    const deadline = Date.now() + CONTENTION_WAIT_MS;
+    let lastTimedOut: CommandTimedOut | undefined;
+    for (let left = CONTENTION_WAIT_MS; left > 0; left = deadline - Date.now()) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(CONTENTION_POLL_MS, left)));
+      const read = await this.statusWithin(deadline);
+      if (read instanceof CommandTimedOut) lastTimedOut = read;
+      else if (read.code === 0) return read;
+      else lastTimedOut = undefined;
+    }
+    const hung = lastTimedOut === undefined ? '' : `\n${lastTimedOut.message}`;
+    throw new ContainerRuntimeError(`${failure}\nanother start of asha's VM may still be running; launch again${hung}`);
+  }
+
+  /**
+   * This runtime's profile as `colima list --json` lists it now, undefined when no line names it (asha-vm R2). A
+   * listing that passes its 30,000 ms bound, exits non-zero or holds a line that does not read is
+   * ContainerRuntimeError naming `colima list --json`.
+   */
+  private async listed(): Promise<ListedVm | undefined> {
+    const result = await this.colima(['list', '--json'], LIST_TIMEOUT_MS);
+    if (result.code !== 0) throw new ContainerRuntimeError(`colima list --json failed:\n${tailCombined(result)}`);
+    return parseColimaList(result.stdout).find((vm) => vm.name === this.props.profile);
+  }
+
+  /**
+   * `listed()` after `failure`, the status's or the create's: a listing that fails is ContainerRuntimeError saying its
+   * own error, then `after <failure>`, so that output is not lost (R1-DESIGN-003).
+   */
+  private async listedAfter(failure: string): Promise<ListedVm | undefined> {
+    try {
+      return await this.listed();
+    } catch (error) {
+      if (!(error instanceof ContainerRuntimeError)) throw error;
+      throw new ContainerRuntimeError(`${error.message}\nafter ${failure}`, { cause: error });
+    }
+  }
+
+  /** The sizes a VM this runtime creates has (asha-vm R8): the rule's, for this machine; refused, creating nothing, under 9 GiB. */
+  private createSizes(): VmSizes {
+    if (this.props.sizeSets === undefined)
+      throw new ContainerRuntimeError(
+        `colima profile ${this.props.profile} does not exist and this runtime was given no size sets to create it with (docs/plans/asha-vm.md R8, R17)`,
+      );
+    return vmSizes(this.props.machine(), this.props.sizeSets);
+  }
+
+  /**
+   * The whole-table check (asha-vm R6 (a)): one `colima ssh` reads the VM's boot id and its `/proc/mounts`, within
+   * 30,000 ms; a host mount refuses, and a table with none keeps the boot id as the one checked. A read that passes
+   * its bound, fails, prints no table or a line that does not read refuses the same way: nothing runs in a VM whose
+   * mounts were not read.
+   */
+  private async checkMountTable(): Promise<void> {
+    this.checkedBootId = undefined;
+    const args = ['ssh', '--profile', this.props.profile, '--', 'sh', '-c', MOUNTS_SCRIPT];
+    let result;
+    try {
+      result = await this.props.runner.run('colima', args, { timeoutMs: SSH_TIMEOUT_MS });
+    } catch (error) {
+      if (!(error instanceof CommandTimedOut)) throw error;
+      throw new ContainerIsolationFailed(
+        HOST_MOUNT,
+        `the VM's mount table was not read within ${String(SSH_TIMEOUT_MS)} ms, so nothing is run in it`,
+        { cause: error },
+      );
+    }
+    if (result.code !== 0)
+      throw new ContainerIsolationFailed(
+        HOST_MOUNT,
+        `the VM's mount table could not be read, so nothing is run in it:\n${tailCombined(result)}`,
+      );
+    const firstLineEnd = result.stdout.indexOf('\n');
+    const bootId = firstLineEnd === -1 ? '' : result.stdout.slice(0, firstLineEnd).trim();
+    const table = firstLineEnd === -1 ? '' : result.stdout.slice(firstLineEnd + 1);
+    if (!/^\S+$/.test(bootId) || table.trim() === '')
+      throw new ContainerIsolationFailed(
+        HOST_MOUNT,
+        `the VM's mount table did not read as a boot id and a table, so nothing is run in it:\n${tail(result.stdout)}`,
+      );
+    let mounts;
+    try {
+      mounts = hostMounts(table);
+    } catch (error) {
+      if (!(error instanceof ContainerRuntimeError)) throw error;
+      throw new ContainerIsolationFailed(HOST_MOUNT, `${error.message}, so nothing is run in it`, { cause: error });
+    }
+    const mount = mounts[0];
+    if (mount !== undefined) this.refuseHostMount(mount);
+    this.checkedBootId = bootId;
+  }
+
+  /** asha-vm R6's refusal: logged `vm.host_mount` at error and thrown; the VM is left running and unchanged (R7). */
+  private refuseHostMount(mount: HostMount): never {
+    // Nothing is left checked: a VM known to mount a host folder has its whole table read again by the next
+    // ensureRunning, so work that calls only that (a pack's install, the egress rules) is refused too (the
+    // completion review's F5, 2026-11-27).
+    this.checkedBootId = undefined;
+    const error = new ContainerIsolationFailed(
+      HOST_MOUNT,
+      `colima's VM can read ${mount.mountPoint} on this machine (${mount.type}); asha runs only in a VM that mounts nothing of it`,
+    );
+    this.props.logger.error('vm.host_mount', {
+      profile: this.props.profile,
+      mountPoint: mount.mountPoint,
+      type: mount.type,
+      error,
+    });
+    throw error;
+  }
+
+  /**
+   * The rule install (asha-vm R6 (b)): one `colima ssh`, whose script — for asha's own VM — first refuses a VM that
+   * mounts a host folder, by a stderr line `asha-isolation: host-mount <mount point> <type>` that `ssh()` carries in
+   * its error (colima reports the script's exit as 1, so the line is what is read, never a code), and prints the VM's
+   * boot id. A boot id other than the one whose whole table was checked is a VM restarted since: its table is read
+   * whole before anything runs in it.
+   */
+  private async installRules(hostPort: number): Promise<string> {
+    const script = installScript(this.props.homeId, hostPort);
+    let result;
+    try {
+      result = await this.ssh(script, 'rule install');
+    } catch (error) {
+      const refused =
+        error instanceof ContainerIsolationFailed
+          ? /^container isolation failed: rule install: host-mount (\S+) (\S+)/.exec(error.message)
+          : null;
+      if (refused === null) throw error;
+      return this.refuseHostMount({
+        mountPoint: present(refused[1], "the refusal's mount point group"),
+        type: present(refused[2], "the refusal's type group"),
+      });
+    }
+    const boot = /asha-isolation: boot (\S+)/.exec(result);
+    if (boot === null)
+      throw new ContainerIsolationFailed(
+        'rule install',
+        `the script did not report the VM's boot id:\n${tail(result)}`,
+      );
+    if (boot[1] !== this.checkedBootId) await this.checkMountTable();
+    return result;
   }
 
   /**
@@ -1090,7 +1570,7 @@ export class ColimaRuntime implements ContainerRuntime {
       if (error instanceof ContainerIsolationFailed || !(error instanceof DockerTimedOut)) throw error;
       throw new ContainerIsolationFailed(`network ${this.network}`, error.message, { cause: error });
     }
-    const result = await this.ssh(installScript(this.props.homeId, hostPort), 'rule install');
+    const result = await this.installRules(hostPort);
     const summary = /asha-isolation: ready jump_fixed=([01]) input_jump_fixed=([01]) home_rules_replaced=([01])/.exec(
       result,
     );
@@ -1269,7 +1749,7 @@ export class ColimaRuntime implements ContainerRuntime {
         homeId: this.props.homeId,
         reason: 'colima is not installed',
       });
-      return { volumes: 0 };
+      return NOTHING_RECLAIMED;
     }
     if (status.code !== 0) {
       this.subnets = undefined;
@@ -1277,24 +1757,31 @@ export class ColimaRuntime implements ContainerRuntime {
         homeId: this.props.homeId,
         reason: `colima profile ${this.props.profile} is not running`,
       });
-      return { volumes: 0 };
+      return NOTHING_RECLAIMED;
     }
-    const result = await this.ssh(reclaimScript(this.props.homeId), 'reclaim');
+    return this.reclaimRunning('network-or-label');
+  }
+
+  /**
+   * The home's reclaim script in a VM whose status was just read (R12; asha-vm R11): its five counts, logged. `select`
+   * `label` in the shared VM: its containers carrying the home's label alone.
+   */
+  private async reclaimRunning(select: 'network-or-label' | 'label'): Promise<Reclaimed> {
+    const result = await this.ssh(reclaimScript(this.props.homeId, select), 'reclaim');
     const summary =
       /asha-isolation: reclaimed rules=(\d+) containers=(\d+) network=([01]) volumes=(\d+) networks=(\d+)/.exec(result);
     if (summary === null)
       throw new ContainerIsolationFailed('reclaim', `the script did not report its result:\n${tail(result)}`);
     this.subnets = undefined;
-    const volumes = Number(summary[4]);
-    this.props.logger.info('isolation.reclaimed', {
-      homeId: this.props.homeId,
+    const reclaimed: Reclaimed = {
       rules: Number(summary[1]),
       containers: Number(summary[2]),
       network: summary[3] === '1',
-      volumes,
+      volumes: Number(summary[4]),
       networks: Number(summary[5]),
-    });
-    return { volumes };
+    };
+    this.props.logger.info('isolation.reclaimed', { homeId: this.props.homeId, ...reclaimed });
+    return reclaimed;
   }
 
   /** The home's network: created at the first confinement, else checked against what this daemon created (R13). */
@@ -1357,6 +1844,12 @@ export class ColimaRuntime implements ContainerRuntime {
     const ensured = this.ensureTag(tag, spec).finally(() => this.imageBuilds.delete(tag));
     this.imageBuilds.set(tag, ensured);
     return ensured;
+  }
+
+  async imagePresent(repository: string, digest: string): Promise<boolean> {
+    const hex = /^sha256:([0-9a-f]{64})$/.exec(digest)?.[1];
+    if (hex === undefined) throw new Error(`digest must be sha256:<64 hex>, not ${JSON.stringify(digest)}`);
+    return (await this.labelsOf(`${repository}:${hex}`)) !== undefined;
   }
 
   private async ensureTag(tag: string, spec: ImageSpec): Promise<EnsuredImage> {
@@ -1520,7 +2013,7 @@ export class ColimaRuntime implements ContainerRuntime {
   /** Builds a missing tag (under its lock). */
   private async build(tag: string, spec: ImageSpec): Promise<EnsuredImage> {
     this.props.logger.info('image.building', { tag, sourceDigest: spec.sourceDigest });
-    // --network=none: a build step reaches no network (docs/plans/otel-traces.md R8); the images only copy
+    // --network=none: a build step reaches no network (docs/plans/archive/otel-traces.md R8); the images only copy
     // what staging put in the context. Pulling the pinned base image is the daemon's, not a step's.
     const labels = Object.entries(spec.labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
     // Build arguments (extension-modules R28): each one's name and value are in the source digest, hence the tag.
@@ -1592,35 +2085,35 @@ export class ColimaRuntime implements ContainerRuntime {
   }
 
   start(spec: ContainerSpec): { readonly exited: Promise<number> } {
+    // Every refusal comes before the start is registered in flight: a refused start leaves nothing for a stop to find.
     if (this.subnets === undefined) throw new Error('ColimaRuntime.start before ensureReady confined its containers');
     const dockerHost = this.requireDockerHost();
+    if (spec.archive !== undefined && spec.files.length > 0)
+      throw new Error(`start ${spec.name}: a restore archive carries the documents itself; files must be []`);
+    if (spec.director === true) refuseDirectorSpec(spec);
     const envArgs = Object.keys(spec.env).flatMap((key) => ['-e', key]);
-    const state = { stopped: false };
-    this.starting.set(spec.name, state);
+    const state: StartInFlight = { name: spec.name, phase: 'creating', stopped: false, removals: [] };
+    this.starting.add(state);
+    const call = { container: spec.name, dockerHost };
     /** A stop that arrived while creating or copying: the created container is removed and never started. */
     const removeIfStopped = async (): Promise<void> => {
       if (!state.stopped) return;
-      const removed = await this.props.runner.run('docker', ['rm', '--force', spec.name], {
-        timeoutMs: DOCKER_TIMEOUT_MS,
-        env: { DOCKER_HOST: dockerHost },
-      });
+      const removed = await this.docker(['rm', '--force', spec.name], DOCKER_TIMEOUT_MS, call);
       if (removed.code !== 0)
         throw new ContainerRuntimeError(
           `${spec.name} was stopped before it started, and docker rm --force failed: ${removed.stderr.trim()}`,
         );
       throw new ContainerStoppedBeforeStart(spec.name);
     };
-    if (spec.archive !== undefined && spec.files.length > 0)
-      throw new Error(`start ${spec.name}: a restore archive carries the documents itself; files must be []`);
     const exited = (async (): Promise<number> => {
       // The home's network, and nothing that widens a container's reach: no --ip, --cap-add, --privileged or
       // host network. --rm: removed as it exits. `-e KEY` takes its value from this command's environment. The home's
       // label: a clean-up finds it whatever its network (agent-persistence R10).
-      // The channel's file space at /channel (agent-files R10): the only mount. --dns and --add-host (debt-paydown R1,
+      // The channel's file space at /channel (agent-files R10), the member's spaces at /spaces/<name>
+      // (model-training-team R29) and its team's workspace at /repo (coding-team R8): the only mounts. --dns and --add-host (debt-paydown R1,
       // D18): no outside name resolves, and host.docker.internal, which then no DNS answers, comes from /etc/hosts.
       // --pull never (debt-paydown-2 R5): a tag another server's prune removed fails here, never asks a registry.
-      const created = await this.props.runner.run(
-        'docker',
+      const created = await this.docker(
         [
           'create',
           '--pull',
@@ -1636,15 +2129,17 @@ export class ColimaRuntime implements ContainerRuntime {
           `host.docker.internal:${HOST_GATEWAY}`,
           '--label',
           `${HOME_LABEL}=${this.props.homeId}`,
+          ...(spec.folder === undefined ? [] : folderLimits(spec.folder)),
+          ...(spec.director === true ? DIRECTOR_LIMITS : []),
           '-v',
           `${spec.channelVolume}:/channel`,
+          ...(spec.spaces ?? []).flatMap((space) => ['-v', `${space.volume}:/spaces/${space.name}`]),
+          ...(spec.workspace === undefined ? [] : ['-v', workspaceMount(spec.workspace)]),
           ...envArgs,
           spec.image,
         ],
-        {
-          timeoutMs: DOCKER_TIMEOUT_MS,
-          env: { ...spec.env, DOCKER_HOST: dockerHost },
-        },
+        DOCKER_TIMEOUT_MS,
+        { ...call, env: spec.env },
       );
       if (created.code !== 0)
         throw (
@@ -1654,23 +2149,30 @@ export class ColimaRuntime implements ContainerRuntime {
       await removeIfStopped();
       await this.copyIntoCreated(spec, dockerHost);
       await removeIfStopped();
-      // No await between the last check and the launch: a stop from here on reaches a started container.
-      this.starting.delete(spec.name);
+      // No await between the last check and the launch: a stop from here on finds the start launched, and checks what
+      // its `docker stop` stopped (stopLaunched).
+      state.phase = 'launched';
       const child = this.props.launcher.launch('docker', ['start', '--attach', spec.name], {
         env: { DOCKER_HOST: dockerHost },
         logFile: spec.logFile,
       });
       const exit = await child.exited;
+      // A stop removed it while it was still created, so the client's own start of it failed: the stop's, never an
+      // exit of the container's. Each removal is awaited first, so the answer does not depend on which came back first;
+      // one that failed is its stop's to throw, and says nothing was removed.
+      const removals = await Promise.allSettled(state.removals);
+      if (removals.some((r) => r.status === 'fulfilled' && r.value.code === 0))
+        throw new ContainerStoppedBeforeStart(spec.name);
       if (exit.code === null)
         throw new ContainerRuntimeError(
           `docker start ${spec.name} was killed by ${exit.signal ?? 'an unknown signal'}`,
         );
       return exit.code;
     })();
-    // However the start ends, its container is no longer between create and start.
+    // However the start ends, it is no longer in flight; another start of the same name keeps its own entry.
     void exited.then(
-      () => this.starting.delete(spec.name),
-      () => this.starting.delete(spec.name),
+      () => this.starting.delete(state),
+      () => this.starting.delete(state),
     );
     return { exited };
   }
@@ -1681,17 +2183,67 @@ export class ColimaRuntime implements ContainerRuntime {
     if (mode === 'drain' && (graceS === undefined || !Number.isInteger(graceS) || graceS < 0))
       throw new Error(`stop ${name} drain needs its grace in whole seconds, not ${String(graceS)}`);
     // A container still being created or given its files is removed by start, never started (ContainerStoppedBeforeStart).
-    const pending = this.starting.get(name);
-    if (pending !== undefined) pending.stopped = true;
+    const pending = [...this.starting].filter((start) => start.name === name);
+    for (const start of pending) if (start.phase === 'creating') start.stopped = true;
     // docker stop waits out the grace itself, so its own bound is the grace plus the usual command bound.
     const seconds = mode === 'drain' ? present(graceS, 'graceS, validated above when mode is drain') : 0;
-    const result = await this.docker(['stop', '--timeout', String(seconds), name], seconds * 1_000 + DOCKER_TIMEOUT_MS);
-    // The container is already gone: it exited, and `docker create --rm` removed it, racing this call.
+    await this.dockerStop(name, seconds);
+    // One check of the one container of this name, whichever of its starts launched it.
+    const launched = pending.filter((start) => start.phase === 'launched');
+    if (launched.length > 0) await this.stopLaunched(name, seconds, launched);
+  }
+
+  /** `docker stop --timeout <seconds>`: a container already gone — it exited, and `--rm` removed it — is stopped. */
+  private async dockerStop(name: string, seconds: number): Promise<void> {
+    const result = await this.docker(
+      ['stop', '--timeout', String(seconds), name],
+      seconds * 1_000 + DOCKER_TIMEOUT_MS,
+      {
+        container: name,
+      },
+    );
     if (result.code !== 0 && !/No such container/i.test(result.stderr)) {
       throw new ContainerRuntimeError(
         `docker stop --timeout ${String(seconds)} ${name} failed: ${result.stderr.trim()}`,
       );
     }
+  }
+
+  /**
+   * After its `docker stop`, a container whose `docker start --attach` was launched (R1-DESIGN-006): that client starts
+   * it only once its own requests reach Docker, so the stop may have reached Docker first and done nothing. Found still
+   * `created`, it is removed without --force: Docker removes a container that is not running and refuses one that is,
+   * under the container's lock, and refuses to start one being removed or gone (moby docker-v29.2.1 daemon/delete.go
+   * cleanupContainer, daemon/start.go validateState and containerStart, read 2026-10-22) — so it is either removed and
+   * never runs, its start rejecting ContainerStoppedBeforeStart, or it has just started. Found `running`, or its removal
+   * refused, it started after that stop: stopped once more, as the caller asked; a start runs it only once. Found gone
+   * or going, it is stopped. `launched` is every start of this name in flight that launched its client: each is given
+   * the removal, so the one whose client was about to start the container rejects ContainerStoppedBeforeStart.
+   */
+  private async stopLaunched(name: string, seconds: number, launched: readonly StartInFlight[]): Promise<void> {
+    const call = { container: name };
+    const inspect = await this.docker(
+      ['container', 'inspect', '--format', '{{.State.Status}}', name],
+      DOCKER_TIMEOUT_MS,
+      call,
+    );
+    if (inspect.code !== 0) {
+      if (/No such container/i.test(inspect.stderr)) return;
+      throw new ContainerRuntimeError(`docker container inspect ${name} failed: ${inspect.stderr.trim()}`);
+    }
+    const status = inspect.stdout.trim();
+    if (!LAUNCHED_STATES.has(status))
+      throw new ContainerRuntimeError(
+        `docker container inspect ${name} printed ${JSON.stringify(status.slice(0, 80))}: not a state a launched start's container is left in`,
+      );
+    if (status === 'created') {
+      const removal = this.docker(['container', 'rm', name], DOCKER_TIMEOUT_MS, call);
+      for (const start of launched) start.removals.push(removal);
+      // Refused, it is running (any other refusal leaves a container that cannot start: gone, being removed, or marked
+      // dead): the stop below stops it, and says anything else that went wrong.
+      if ((await removal).code === 0) return;
+    } else if (status !== 'running') return;
+    await this.dockerStop(name, seconds);
   }
 
   async copyOut(
@@ -1725,8 +2277,10 @@ export class ColimaRuntime implements ContainerRuntime {
     }
     // Stopped by the reader (a bound reached, an entry refused): the reader has the reason.
     if (result.stopped) return { ok: true };
-    if (result.code !== 0)
-      return { ok: false, detail: `docker cp ${name}:${path} - exited ${String(result.code)}: ${tail(result.stderr)}` };
+    if (result.code !== 0) {
+      const detail = `docker cp ${name}:${path} - exited ${String(result.code)}: ${tail(result.stderr)}`;
+      return sourceMissing(result.stderr, name, path) ? { ok: false, detail, missing: true } : { ok: false, detail };
+    }
     return { ok: true };
   }
 
@@ -1755,9 +2309,9 @@ export class ColimaRuntime implements ContainerRuntime {
     if (failure === undefined) return;
     let leftover = '';
     try {
-      const removed = await this.props.runner.run('docker', ['rm', '--force', spec.name], {
-        timeoutMs: DOCKER_TIMEOUT_MS,
-        env: { DOCKER_HOST: dockerHost },
+      const removed = await this.docker(['rm', '--force', spec.name], DOCKER_TIMEOUT_MS, {
+        container: spec.name,
+        dockerHost,
       });
       if (removed.code !== 0) leftover = `; and docker rm --force ${spec.name} failed too: ${removed.stderr.trim()}`;
     } catch (error) {
@@ -1772,9 +2326,9 @@ export class ColimaRuntime implements ContainerRuntime {
   /** The recipe's documents into a created container's /workspace; undefined when it succeeded, else the copy's output. */
   private async copyDocuments(spec: ContainerSpec, dockerHost: string): Promise<string | undefined> {
     // -a keeps each entry's owner from the archive: the agent's user, so its file tools can edit its copy (R3, R4).
-    const copied = await this.props.runner.run('docker', ['cp', '-a', '-', `${spec.name}:${WORKSPACE_DIR}`], {
-      timeoutMs: DOCKER_TIMEOUT_MS,
-      env: { DOCKER_HOST: dockerHost },
+    const copied = await this.docker(['cp', '-a', '-', `${spec.name}:${WORKSPACE_DIR}`], DOCKER_TIMEOUT_MS, {
+      container: spec.name,
+      dockerHost,
       stdin: workspaceArchive(spec.files, AGENT_WORKSPACE_OWNER, Math.floor(this.props.clock().getTime() / 1000)),
     });
     return copied.code === 0 ? undefined : tailCombined(copied);
@@ -1782,32 +2336,58 @@ export class ColimaRuntime implements ContainerRuntime {
 
   /**
    * Streams a root archive into a created container — one tar into /, from the stored files (agent-persistence R11);
-   * -a keeps each entry's owner, 1000 — undefined when it succeeded, else the copy's output.
+   * -a keeps each entry's owner, 1000 — undefined when it succeeded, else the copy's output; its bound passing is
+   * DockerTimedOut.
    */
   private async restore(
     name: string,
     archive: () => AsyncIterable<Uint8Array>,
     dockerHost: string,
   ): Promise<string | undefined> {
-    const copied = await this.props.runner.stream('docker', ['cp', '-a', '-', `${name}:/`], {
-      timeoutMs: DOCKER_TIMEOUT_MS,
-      env: { DOCKER_HOST: dockerHost },
-      stdin: archive(),
-    });
+    const copied = await this.dockerStream(
+      ['cp', '-a', '-', `${name}:/`],
+      { timeoutMs: DOCKER_TIMEOUT_MS, env: { DOCKER_HOST: dockerHost }, stdin: archive() },
+      name,
+    );
     return copied.code === 0 ? undefined : tail(copied.stderr);
+  }
+
+  async copyBundleIn(
+    name: string,
+    bundle: string,
+    options: { readonly timeoutMs: number; readonly signal: AbortSignal },
+  ): Promise<void> {
+    const copied = await this.dockerStream(
+      ['cp', '-a', '-', `${name}:${BUNDLE_DIR}`],
+      {
+        timeoutMs: options.timeoutMs,
+        env: { DOCKER_HOST: this.requireDockerHost() },
+        stdin: bundleArchive(bundle, Math.floor(this.props.clock().getTime() / 1000)),
+        signal: options.signal,
+      },
+      name,
+    );
+    if (copied.code !== 0)
+      throw new ContainerRuntimeError(
+        `docker cp of ${bundle} into ${name}:${BUNDLE_DIR} exited ${String(copied.code)}: ${tail(copied.stderr)}`,
+      );
   }
 
   oneShot(spec: OneShotSpec): OneShot {
     const dockerHost = this.requireDockerHost();
-    const docker = (args: readonly string[]) =>
-      this.props.runner.run('docker', args, { timeoutMs: DOCKER_TIMEOUT_MS, env: { DOCKER_HOST: dockerHost } });
+    // Its arguments can name a user (R16's erase-user --user): a timeout names the container, never its command line (R15).
+    const call = { container: spec.name, dockerHost };
+    /** `docker rm --force`: kills it if it runs, and Docker never starts a container being removed or gone. */
+    const remove = async (): Promise<void> => {
+      const removed = await this.docker(['rm', '--force', spec.name], DOCKER_TIMEOUT_MS, call);
+      if (removed.code !== 0 && !/No such container/i.test(removed.stderr))
+        throw new ContainerRuntimeError(`docker rm --force ${spec.name} failed: ${removed.stderr.trim()}`);
+    };
     return {
       run: async () => {
         // No --rm (R10's one stated exception: its /memory is copied after it exits), no network, no environment.
-        // Its arguments can name a user (R16's erase-user --user): a timeout names the container, never its command line (R15).
-        let created;
-        try {
-          created = await docker([
+        const created = await this.docker(
+          [
             'create',
             '--pull',
             'never',
@@ -1819,13 +2399,10 @@ export class ColimaRuntime implements ContainerRuntime {
             `${HOME_LABEL}=${this.props.homeId}`,
             spec.image,
             ...spec.args,
-          ]);
-        } catch (error) {
-          if (!(error instanceof CommandTimedOut)) throw error;
-          throw new ContainerRuntimeError(
-            `docker create ${spec.name} did not finish within ${String(error.timeoutMs)} ms`,
-          );
-        }
+          ],
+          DOCKER_TIMEOUT_MS,
+          call,
+        );
         if (created.code !== 0)
           throw (
             this.imageGone(spec.image, created.stderr) ??
@@ -1852,11 +2429,16 @@ export class ColimaRuntime implements ContainerRuntime {
             },
           });
         } catch (error) {
-          if (!(error instanceof CommandTimedOut)) throw error;
-          // The attached client was killed at the bound; the container is killed now.
-          const killed = await docker(['stop', '--timeout', '0', spec.name]);
-          if (killed.code !== 0 && !/No such container/i.test(killed.stderr))
-            throw new ContainerRuntimeError(`docker stop --timeout 0 ${spec.name} failed: ${killed.stderr.trim()}`);
+          // A timeout whose log file could not be written either is the timeout all the same: LogWriteFailed carries
+          // it (R2-DESIGN-039). The log's failure is not the run's outcome, and is logged, never dropped.
+          const failure = error instanceof LogWriteFailed ? error.processError : error;
+          if (!(failure instanceof CommandTimedOut)) throw error;
+          if (failure !== error)
+            this.props.logger.error('container.log_failed', { container: spec.name, logFile: spec.logFile, error });
+          // The attached client was killed at the bound; the container is killed now, and removed: the client's start
+          // may still be on its way to Docker, and `docker stop` does nothing to a container not yet started
+          // (R1-DESIGN-006), where Docker refuses to start one being removed or gone.
+          await remove();
           return { kind: 'timeout' };
         }
         return {
@@ -1867,12 +2449,95 @@ export class ColimaRuntime implements ContainerRuntime {
         };
       },
       copyOut: (path, onChunk) => this.copyFrom(spec.name, path, onChunk, dockerHost),
-      remove: async () => {
-        const removed = await docker(['rm', '--force', spec.name]);
-        if (removed.code !== 0 && !/No such container/i.test(removed.stderr))
-          throw new ContainerRuntimeError(`docker rm --force ${spec.name} failed: ${removed.stderr.trim()}`);
-      },
+      remove,
     };
+  }
+
+  async runStage(
+    spec: InstallContainerSpec,
+    input: { readonly archive: AsyncIterable<Uint8Array>; readonly archivePath: string } | undefined,
+    timeoutMs: number,
+    maxOutputBytes: number,
+    signal?: AbortSignal,
+  ): Promise<StageRun> {
+    refuseStageSpec(spec);
+    const dockerHost = this.requireDockerHost();
+    const call = { container: spec.name, dockerHost };
+    let run: StageRun;
+    try {
+      run = await this.stageRun(spec, input, timeoutMs, maxOutputBytes, signal);
+    } catch (error) {
+      // Removed on every path (R36, R8); a failed removal beside the stage's own failure is logged, not thrown over it.
+      await this.removeStage(spec.name, call).catch((removal: unknown) => {
+        this.props.logger.error('workspace.install_remove_failed', { container: spec.name, error: removal });
+      });
+      throw error;
+    }
+    // `docker rm --force` kills it if it still runs: past its bound, the attached client alone was killed.
+    await this.removeStage(spec.name, call);
+    return run;
+  }
+
+  /** `docker rm --force` of an install stage's container; one already gone is no failure. */
+  private async removeStage(name: string, call: DockerCall): Promise<void> {
+    const removed = await this.docker(['rm', '--force', name], DOCKER_TIMEOUT_MS, call);
+    if (removed.code !== 0 && !/No such container/i.test(removed.stderr))
+      throw new ContainerRuntimeError(`docker rm --force ${name} failed: ${removed.stderr.trim()}`);
+  }
+
+  /** runStage's create, copy and attached run (helper of {@link runStage}), which removes the container after. */
+  private async stageRun(
+    spec: InstallContainerSpec,
+    input: { readonly archive: AsyncIterable<Uint8Array>; readonly archivePath: string } | undefined,
+    timeoutMs: number,
+    maxOutputBytes: number,
+    signal: AbortSignal | undefined,
+  ): Promise<StageRun> {
+    const dockerHost = this.requireDockerHost();
+    const env = { DOCKER_HOST: dockerHost };
+    const aborts = signal === undefined ? {} : { signal };
+    const started = this.props.clock().getTime();
+    const ms = (): number => this.props.clock().getTime() - started;
+    const created = await this.docker(stageCreateArgs(spec, this.props.homeId), DOCKER_TIMEOUT_MS, {
+      container: spec.name,
+      dockerHost,
+    });
+    if (created.code !== 0)
+      throw (
+        this.imageGone(spec.image, created.stderr) ??
+        new ContainerRuntimeError(`docker create ${spec.name} failed:\n${tail(created.stderr)}`)
+      );
+    if (input !== undefined) {
+      const copied = await this.dockerStream(
+        ['cp', '-a', '-', `${spec.name}:${input.archivePath}`],
+        { timeoutMs: DOCKER_TIMEOUT_MS, env, stdin: input.archive, ...aborts },
+        spec.name,
+      );
+      if (copied.code !== 0)
+        throw new ContainerRuntimeError(
+          `docker cp of the install inputs into ${spec.name}:${input.archivePath} failed: ${tail(copied.stderr)}`,
+        );
+    }
+    // Its stdout and stderr in one capture, in the order they arrive.
+    const output = new BoundedCapture(maxOutputBytes);
+    try {
+      const result = await this.props.runner.stream('docker', ['start', '--attach', spec.name], {
+        timeoutMs: Math.max(1, timeoutMs),
+        env,
+        ...aborts,
+        onStdout: (chunk) => {
+          output.add(chunk);
+          return Promise.resolve('more');
+        },
+        onStderr: (chunk) => {
+          output.add(chunk);
+        },
+      });
+      return { kind: 'exited', code: result.code, output: output.kept().toString('utf8'), ms: ms() };
+    } catch (error) {
+      if (!(error instanceof CommandTimedOut)) throw error;
+      return { kind: 'timeout', output: output.kept().toString('utf8'), ms: ms() };
+    }
   }
 
   async createVolume(name: string, labels: Readonly<Record<string, string>>): Promise<void> {
@@ -1954,9 +2619,10 @@ export class ColimaRuntime implements ContainerRuntime {
   }
 
   async rollback(spec: RollbackSpec, signal?: AbortSignal): Promise<DockerOutcome> {
-    // The folder goes into a root shell's rm -rf: only exactly an upload's folder name is ever passed (R3a).
-    if (!/^upload-[0-9a-f]{16}$/.test(spec.folder))
-      throw new Error(`rollback of ${JSON.stringify(spec.folder)}: not an upload's folder`);
+    // The folder goes into a root rm -rf: only exactly an upload's folder name (R3a) or a plugin write-back's staging
+    // folder name (the s2 review R1-DESIGN-003) is ever passed.
+    if (!/^(?:upload|plugin)-[0-9a-f]{16}$/.test(spec.folder))
+      throw new Error(`rollback of ${JSON.stringify(spec.folder)}: not an upload's or a plugin write-back's folder`);
     return this.spaceOneShot(spec, ['rm', spec.image, '-rf', '--', `/channel/${spec.folder}`], signal);
   }
 
@@ -1970,14 +2636,50 @@ export class ColimaRuntime implements ContainerRuntime {
     );
   }
 
+  async listSpace(spec: ListSpaceSpec, signal?: AbortSignal): Promise<ListSpaceRun> {
+    if (!Number.isInteger(spec.page) || spec.page < 1)
+      throw new Error(`listSpace: a page is a positive count of entries, not ${String(spec.page)}`);
+    // The first LIST_CAPTURE_BYTES of its standard output, kept as the chunks they came in and joined once: joining
+    // at each chunk copied a page near the cap hundreds of times over.
+    const kept: Buffer[] = [];
+    let bytes = 0;
+    let overflow = false;
+    // Every argument after the `--`: a name an agent chose — the last one of a page is the next call's `after` — is
+    // then never an option of node's own (P3 (vi): `-draft.txt` exited 9, `--require=<a file in the space>` ran it
+    // as root). Nothing is interpolated into the script.
+    const run = await this.spaceOneShot(
+      spec,
+      ['node', spec.image, '-e', LIST_SPACE_SCRIPT, '--', '/channel', spec.after, String(spec.page)],
+      signal,
+      (chunk) => {
+        // Read to the end, so the one-shot is never blocked on a full pipe; only the first bytes are kept.
+        const room = LIST_CAPTURE_BYTES - bytes;
+        if (chunk.length > room) overflow = true;
+        if (room > 0) kept.push(chunk.subarray(0, room));
+        bytes += Math.min(chunk.length, Math.max(room, 0));
+        return Promise.resolve('more');
+      },
+    );
+    if (run.kind === 'timeout') return run;
+    return {
+      kind: 'exited',
+      code: run.code,
+      stdout: Buffer.concat(kept).toString('utf8'),
+      overflow,
+      stderr: run.stderr,
+    };
+  }
+
   /**
-   * A root one-shot of the holder's image on a space's volume (R3a's rollback, R15's emptying): `--rm --pull never
-   * --network none --user 0:0`, the home's label, the volume at /channel, then `--entrypoint` and `command`.
+   * A root one-shot of the holder's image on a space's volume (R3a's rollback, R15's emptying, film-crew R32b's
+   * listing): `--rm --pull never --network none --user 0:0`, the home's label, the volume at /channel, then
+   * `--entrypoint` and `command`; its standard output goes to `onStdout` when one is given.
    */
   private async spaceOneShot(
     spec: { readonly volume: string },
     command: readonly [entrypoint: string, image: string, ...args: string[]],
     signal: AbortSignal | undefined,
+    onStdout?: (chunk: Buffer) => Promise<'more' | 'stop'>,
   ): Promise<DockerOutcome> {
     try {
       const result = await this.props.runner.stream(
@@ -2002,6 +2704,7 @@ export class ColimaRuntime implements ContainerRuntime {
           timeoutMs: DOCKER_TIMEOUT_MS,
           env: { DOCKER_HOST: this.requireDockerHost() },
           ...(signal === undefined ? {} : { signal }),
+          ...(onStdout === undefined ? {} : { onStdout }),
         },
       );
       return { kind: 'exited', code: result.code, stderr: tail(result.stderr) };
@@ -2107,6 +2810,22 @@ export class ColimaRuntime implements ContainerRuntime {
         },
       },
     );
+    // Settled however the client ends; how it ended is `exited`'s to report.
+    const clientEnded = child.exited.then(
+      () => undefined,
+      () => undefined,
+    );
+    let clientRunning = true;
+    void clientEnded.then(() => {
+      clientRunning = false;
+    });
+    /** `docker rm --force`; true when it found the container, false when there was none. */
+    const removeContainer = async (): Promise<boolean> => {
+      const removed = await this.docker(['rm', '--force', spec.name], DOCKER_TIMEOUT_MS, { container: spec.name });
+      if (removed.code === 0) return true;
+      if (/No such container/i.test(removed.stderr)) return false;
+      throw new ContainerRuntimeError(`docker rm --force ${spec.name} failed: ${removed.stderr.trim()}`);
+    };
     return {
       exited: child.exited.then((exit) => {
         if (gone)
@@ -2118,9 +2837,29 @@ export class ColimaRuntime implements ContainerRuntime {
       }),
       write: (line) => child.write(line),
       remove: async () => {
-        const removed = await this.docker(['rm', '--force', spec.name], DOCKER_TIMEOUT_MS);
-        if (removed.code !== 0 && !/No such container/i.test(removed.stderr))
-          throw new ContainerRuntimeError(`docker rm --force ${spec.name} failed: ${removed.stderr.trim()}`);
+        // `docker run` creates its container a while after it is spawned (modules/host.ts, the gate at 360ac36): a
+        // removal before then finds none, and the client would then create and start it (R1-DESIGN-006). So the client
+        // is killed, and sends Docker nothing more; once it has exited, what it created is removed. A create it sent
+        // just before it died can still reach Docker after that, leaving a created container nothing starts, carrying
+        // the home's label for the next reclaim.
+        if (!(await removeContainer()) && clientRunning) {
+          child.kill('SIGKILL');
+          let timer: NodeJS.Timeout | undefined;
+          const exitedInTime = await Promise.race([
+            clientEnded.then(() => true),
+            new Promise<false>((resolve) => {
+              timer = setTimeout(() => {
+                resolve(false);
+              }, DOCKER_TIMEOUT_MS);
+            }),
+          ]);
+          clearTimeout(timer);
+          if (!exitedInTime)
+            throw new ContainerRuntimeError(
+              `${spec.name}'s docker run client did not exit within ${String(DOCKER_TIMEOUT_MS)} ms of its SIGKILL`,
+            );
+          await removeContainer();
+        }
         child.end();
       },
     };
@@ -2170,45 +2909,42 @@ export class ColimaRuntime implements ContainerRuntime {
     const bounded = (timeoutMs: number) => Math.max(1, Math.min(timeoutMs, DOCKER_TIMEOUT_MS));
     return {
       create: async (signal) => {
-        // The program reaches out only through the egress proxy (R6 (b)), whatever its manifest says.
+        // The program reaches out only through the egress proxy (R6 (b)), whatever its manifest says — except a
+        // pack environment's container, which is on no network at all (docs/plans/nonneural-3d-modeler.md R5: no module
+        // network, no proxy), so the proxy's variables would name a server it must never reach.
         const envArgs = [
           ...containerEnvArgs(spec.env),
-          ...Object.entries(PLUGIN_PROXY_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+          ...(spec.network === 'none' ? [] : Object.entries(PLUGIN_PROXY_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`])),
         ];
-        let result;
-        try {
-          result = await this.props.runner.stream(
-            'docker',
-            [
-              'create',
-              '--pull',
-              'never',
-              '--name',
-              spec.name,
-              '--network',
-              spec.network,
-              '--label',
-              `${HOME_LABEL}=${this.props.homeId}`,
-              ...labelArgs(spec.labels),
-              ...MODULE_LIMITS,
-              '--memory',
-              '1g',
-              ...envArgs,
-              '--entrypoint',
-              spec.entrypoint,
-              spec.image,
-              ...spec.args,
-            ],
-            { timeoutMs: DOCKER_TIMEOUT_MS, env: { ...spec.env, ...env }, signal },
-          );
-        } catch (error) {
-          // The command line holds the call's arguments, which no harness line may (modules.md): a timeout names the
-          // container and its bound, with no cause, as the one-shot's does (R1-SECURITY-002).
-          if (!(error instanceof CommandTimedOut)) throw error;
-          throw new ContainerRuntimeError(
-            `docker create ${spec.name} did not finish within ${String(DOCKER_TIMEOUT_MS)} ms`,
-          );
-        }
+        // The command line holds the call's arguments, which no harness line may (modules.md): a timeout names the
+        // container and its bound, with no cause, as the one-shot's does (R1-SECURITY-002).
+        const result = await this.dockerStream(
+          [
+            'create',
+            '--pull',
+            'never',
+            '--name',
+            spec.name,
+            '--network',
+            spec.network,
+            '--label',
+            `${HOME_LABEL}=${this.props.homeId}`,
+            ...labelArgs(spec.labels),
+            ...CONTAINER_LIMITS,
+            '--cpus',
+            String(spec.limits?.cpus ?? 1),
+            '--memory',
+            spec.limits === undefined ? '1g' : `${String(spec.limits.memoryGiB)}g`,
+            ...(spec.user === undefined ? [] : ['--user', spec.user]),
+            ...envArgs,
+            '--entrypoint',
+            spec.entrypoint,
+            spec.image,
+            ...spec.args,
+          ],
+          { timeoutMs: DOCKER_TIMEOUT_MS, env: { ...spec.env, ...env }, signal },
+          spec.name,
+        );
         if (result.code !== 0)
           throw (
             this.imageGone(spec.image, result.stderr) ??
@@ -2300,6 +3036,22 @@ export class ColimaRuntime implements ContainerRuntime {
     return this.colima(['status', '--profile', this.props.profile, '--json'], STATUS_TIMEOUT_MS);
   }
 
+  /**
+   * The status, bounded by the time left to `deadline` (at most 30,000 ms, at least 1 ms), for R2 (d)'s wait, which is
+   * bounded by the clock: a read that passes that bound is returned as its CommandTimedOut, a read that did not succeed.
+   */
+  private async statusWithin(deadline: number): Promise<CommandResult | CommandTimedOut> {
+    const timeoutMs = Math.max(1, Math.min(STATUS_TIMEOUT_MS, deadline - Date.now()));
+    try {
+      return await this.props.runner.run('colima', ['status', '--profile', this.props.profile, '--json'], {
+        timeoutMs,
+      });
+    } catch (error) {
+      if (!(error instanceof CommandTimedOut)) throw error;
+      return error;
+    }
+  }
+
   /** A colima command, bounded; passing its bound is ContainerRuntimeError naming it — its arguments hold no call's (R1-DOCS-006). */
   private async colima(args: readonly string[], timeoutMs: number): Promise<CommandResult> {
     try {
@@ -2313,22 +3065,52 @@ export class ColimaRuntime implements ContainerRuntime {
   }
 
   /**
-   * A docker command against colima's socket, bounded; passing its bound is DockerTimedOut naming the command but
-   * never its arguments, which may hold a plugin call's (R1-DOCS-006, R1-SECURITY-002).
+   * A docker command against colima's socket, bounded; passing its bound is DockerTimedOut naming the command and the
+   * call's container but never the rest of its arguments, which may hold a plugin call's (R1-DOCS-006,
+   * R1-SECURITY-002, R1-DOCS-001).
    */
-  private async docker(args: readonly string[], timeoutMs: number): Promise<CommandResult> {
-    const env = { DOCKER_HOST: this.requireDockerHost() };
+  private async docker(args: readonly string[], timeoutMs: number, call: DockerCall = {}): Promise<CommandResult> {
+    const env = { ...call.env, DOCKER_HOST: call.dockerHost ?? this.requireDockerHost() };
     try {
-      return await this.props.runner.run('docker', args, { timeoutMs, env });
+      return await this.props.runner.run('docker', args, {
+        timeoutMs,
+        env,
+        ...(call.stdin === undefined ? {} : { stdin: call.stdin }),
+      });
     } catch (error) {
       if (!(error instanceof CommandTimedOut)) throw error;
-      throw new DockerTimedOut(commandName(args, 2), timeoutMs);
+      throw new DockerTimedOut(commandName(args, 2), timeoutMs, call.container);
     }
+  }
+
+  /**
+   * A streamed docker command whose bound passing fails its caller (a restore, a plugin container's create): passing it
+   * is DockerTimedOut, as docker()'s; an abort rejects with its signal's reason, the caller's to handle.
+   */
+  private async dockerStream(
+    args: readonly string[],
+    options: StreamOptions,
+    container: string,
+  ): Promise<StreamResult> {
+    try {
+      return await this.props.runner.stream('docker', args, options);
+    } catch (error) {
+      if (!(error instanceof CommandTimedOut)) throw error;
+      throw new DockerTimedOut(commandName(args, 2), options.timeoutMs, container);
+    }
+  }
+
+  /**
+   * The Docker socket of this runtime's VM, as `DOCKER_HOST` takes it (docs/plans/asha-vm.md R9): what the VM's report
+   * is read through, never a Docker context's name. Throws before a readiness check has succeeded.
+   */
+  dockerSocket(): string {
+    return this.requireDockerHost();
   }
 
   private requireDockerHost(): string {
     if (this.dockerHost === undefined) {
-      throw new Error('ColimaRuntime used before ensureReady(); the docker socket is unknown');
+      throw new DockerSocketUnknown();
     }
     return this.dockerHost;
   }
@@ -2362,19 +3144,228 @@ function containerEnvArgs(env: Readonly<Record<string, string>>): string[] {
 }
 
 /**
- * The limits every module, proxy and plugin container is created with (extension-modules R5), besides its memory:
- * no capability, no privilege gained through exec, at most 256 processes, one CPU.
+ * The limits every module, proxy and plugin container is created with (extension-modules R5): no capability, no
+ * privilege gained through exec, at most 256 processes. A plugin container's memory and CPU are the caller's
+ * (a module plugin's 1 GiB and one CPU, a pack environment's declared `limits`, 3d-modeler R6).
  */
-const MODULE_LIMITS = [
-  '--cap-drop',
-  'ALL',
-  '--security-opt',
-  'no-new-privileges',
-  '--pids-limit',
-  '256',
-  '--cpus',
-  '1',
+const CONTAINER_LIMITS = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256'] as const;
+/** A workspace's `-v` operand (coding-team R8, R9): `<volume>:<path>`, with `:ro` for a read-only member. */
+function workspaceMount(workspace: NonNullable<ContainerSpec['workspace']>): string {
+  return `${workspace.volume}:${workspace.path}${workspace.readOnly ? ':ro' : ''}`;
+}
+
+/**
+ * The coding agent's container (docs/plans/coding-agent.md R9, R13): its SDK runs as root and spawns the task as uid
+ * 1001, so it keeps SETUID, SETGID and DAC_OVERRIDE and nothing else; `--init` reaps what the task leaves; its memory,
+ * swap and CPUs are its recipe's folderTask's.
+ */
+function folderLimits(folder: { readonly memoryGiB: number; readonly cpus: number }): string[] {
+  const memory = `${String(folder.memoryGiB)}g`;
+  return [
+    ...['--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'DAC_OVERRIDE'],
+    ...['--security-opt', 'no-new-privileges', '--init', '--pids-limit', '256'],
+    ...['--memory', memory, '--memory-swap', memory, '--cpus', String(folder.cpus)],
+  ];
+}
+
+/**
+ * A workspace team's director's container (docs/plans/coding-team.md R4): root, so it can run its git as root and its
+ * commands of record as uid 1001, with coding-agent R9's three capabilities and CHOWN for `chown -R 1001:1001 /repo`;
+ * 1,024 processes, of which its commands of record take at most 512 (R13); two CPUs and 4 GiB, swap equal to it.
+ */
+const DIRECTOR_LIMITS = [
+  ...['--user', '0:0'],
+  ...['--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'DAC_OVERRIDE'],
+  ...['--cap-add', 'CHOWN', '--security-opt', 'no-new-privileges', '--init', '--pids-limit', '1024'],
+  ...['--memory', '4g', '--memory-swap', '4g', '--cpus', '2'],
 ] as const;
+
+/**
+ * R4's director spec is whole: its team's workspace read-write, no task's limits beside its own, and no space, so it
+ * mounts the channel and the workspace and nothing else.
+ */
+function refuseDirectorSpec(spec: ContainerSpec): void {
+  if (spec.workspace === undefined || spec.workspace.readOnly)
+    throw new Error(
+      `${spec.name}: a director's container needs its team's workspace, read-write (docs/plans/coding-team.md R4)`,
+    );
+  if (spec.folder !== undefined)
+    throw new Error(
+      `${spec.name}: a director's container takes R4's limits, never a task's (docs/plans/coding-team.md R4)`,
+    );
+  if ((spec.spaces ?? []).length > 0)
+    throw new Error(
+      `${spec.name}: a director's container mounts the channel and the workspace and nothing else, never a space (docs/plans/coding-team.md R4)`,
+    );
+}
+
+/** The variables an install stage may hold (R36): its PATH, HOME and, the fetch's, the proxy; never a token or daemon. */
+const STAGE_VARIABLES = new Set(['PATH', 'HOME', 'HTTPS_PROXY', 'https_proxy']);
+
+/**
+ * R36's stage spec is whole: a command plugin container's limits exactly, uid 1001, and an environment of
+ * STAGE_VARIABLES alone, so no caller can hand a stage a token or the daemon's address.
+ */
+function refuseStageSpec(spec: InstallContainerSpec): void {
+  const exact = isDeepStrictEqual(spec.limits, INSTALL_LIMITS) && spec.user === INSTALL_USER;
+  if (!exact)
+    throw new ContainerRuntimeError(
+      `${spec.name}: an install stage's container takes R36's limits exactly (docs/plans/coding-team.md R36)`,
+    );
+  const foreign = Object.keys(spec.env).filter((name) => !STAGE_VARIABLES.has(name));
+  if (foreign.length > 0)
+    throw new ContainerRuntimeError(
+      `${spec.name}: an install stage's environment holds PATH, HOME and the proxy alone, never ${foreign.join(', ')} (docs/plans/coding-team.md R36)`,
+    );
+}
+
+/**
+ * An install stage's `docker create` (R36): the director's image with its entry point replaced by the argument list,
+ * on the fetch network or none, labelled with the home (the reclaim's) and its role, a command plugin container's
+ * limits with a read-only root and a 64 MiB /tmp, uid 1001, its volumes, and its variables, none secret, by value.
+ */
+function stageCreateArgs(spec: InstallContainerSpec, homeId: string): string[] {
+  const [entrypoint, ...args] = spec.argv;
+  if (entrypoint === undefined)
+    throw new ContainerRuntimeError(`${spec.name}: an install stage needs an argument list`);
+  return [
+    ...['create', '--pull', 'never', '--name', spec.name, '--network', spec.network],
+    ...['--label', `${HOME_LABEL}=${homeId}`, '--label', 'asha.role=install'],
+    ...CONTAINER_LIMITS,
+    ...[
+      '--cpus',
+      String(spec.limits.cpus),
+      '--memory',
+      spec.limits.memory,
+      '--read-only',
+      '--tmpfs',
+      spec.limits.tmpfs,
+    ],
+    ...['--user', spec.user, '--workdir', spec.workdir],
+    ...spec.mounts.flatMap((m) => ['-v', `${m.volume}:${m.path}${m.readOnly ? ':ro' : ''}`]),
+    ...Object.entries(spec.env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+    ...['--entrypoint', entrypoint, spec.image, ...args],
+  ];
+}
+
+/** {@link CONTAINER_LIMITS} with a module container's one CPU. */
+const MODULE_LIMITS = [...CONTAINER_LIMITS, '--cpus', '1'] as const;
+
+/** The colima VM's memory and CPU count (docs/plans/nonneural-3d-modeler.md R6: what a pack environment's limits must fit). */
+export interface VmResources {
+  readonly memoryGiB: number;
+  readonly cpus: number;
+}
+
+/**
+ * The VM's memory and CPU count as it reports them (docs/plans/asha-vm.md R9): `docker info` through the socket the
+ * runtime holds for its profile (`DOCKER_HOST`), never a Docker context's name — MemTotal in bytes, floored to GiB,
+ * and NCPU. It decides whether a pack environment's limits fit; the memory rule counts the VM's allocation instead
+ * ({@link readVmAllocations}).
+ */
+export async function readVmReport(runner: CommandRunner, dockerSocket: () => string): Promise<VmResources> {
+  const result = await runner.run('docker', ['info', '--format', '{{.MemTotal}} {{.NCPU}}'], {
+    timeoutMs: 30_000,
+    env: { DOCKER_HOST: dockerSocket() },
+  });
+  if (result.code !== 0) throw new VmReportUnread(`docker info failed: ${tail(result.stderr)}`);
+  const m = /^(\d+) (\d+)$/.exec(result.stdout.trim());
+  if (m === null)
+    throw new VmReportUnread(`docker info's output does not read as "MemTotal NCPU": ${JSON.stringify(result.stdout)}`);
+  return { memoryGiB: Math.floor(Number(m[1]) / 1024 ** 3), cpus: Number(m[2]) };
+}
+
+/**
+ * What colima's VMs are allocated, as the memory rule and the ladder budget count them (asha-vm R10): the memory of
+ * the runtime's own profile in bytes rounded up to a whole GiB, and that of every other profile whose status is
+ * `Running`, summed in bytes and rounded up. `sizes` is the profile's own line: its CPUs, and its memory and disk in
+ * GiB (R16).
+ */
+export interface VmAllocations {
+  readonly allocatedGiB: number;
+  readonly otherVmsGiB: number;
+  readonly sizes: VmSizes;
+}
+
+/**
+ * {@link VmAllocations} from `colima list --json`, within 30,000 ms. A listing that exits non-zero, holds a line that
+ * does not read, or does not name `profile` is ContainerRuntimeError naming the command.
+ */
+export async function readVmAllocations(runner: CommandRunner, profile: string): Promise<VmAllocations> {
+  const result = await runner.run('colima', ['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });
+  if (result.code !== 0) throw new ContainerRuntimeError(`colima list --json failed:\n${tailCombined(result)}`);
+  const listed = parseColimaList(result.stdout);
+  const own = listed.find((vm) => vm.name === profile);
+  if (own === undefined) throw new ContainerRuntimeError(`colima list --json does not list the profile ${profile}`);
+  const otherBytes = listed
+    .filter((vm) => vm.name !== profile && vm.status === 'Running')
+    .reduce((n, vm) => n + vm.memoryBytes, 0);
+  return {
+    allocatedGiB: Math.ceil(own.memoryBytes / 1024 ** 3),
+    otherVmsGiB: Math.ceil(otherBytes / 1024 ** 3),
+    sizes: { cpus: own.cpus, memoryGiB: own.memoryBytes / 1024 ** 3, diskGiB: own.diskBytes / 1024 ** 3 },
+  };
+}
+
+/** How old a listing may be when the memory rule or the ladder budget is evaluated (asha-vm R10): one older is read again. */
+const ALLOCATIONS_MAX_AGE_MS = 60_000;
+
+/**
+ * The VMs' allocations as the daemon and the CLI's install ask them (asha-vm R10): the runtime ensured running first,
+ * then `read`; the answer is kept, with the time its read began, and an ask that finds it older than 60,000 ms reads
+ * again — so a shared VM the owner stops or starts during a daemon's life changes the count within a minute. A read in
+ * flight is shared; one that fails is its askers' error and is not kept.
+ */
+export function freshVmAllocations(
+  runtime: Pick<ContainerRuntime, 'ensureRunning'>,
+  read: () => Promise<VmAllocations>,
+  now: () => number,
+): () => Promise<VmAllocations> {
+  let kept: { readonly at: number; readonly reading: Promise<VmAllocations> } | undefined;
+  const ensuredRead = async (): Promise<VmAllocations> => {
+    await runtime.ensureRunning();
+    return read();
+  };
+  return () => {
+    const at = now();
+    if (kept !== undefined && at - kept.at <= ALLOCATIONS_MAX_AGE_MS) return kept.reading;
+    const mine = { at, reading: ensuredRead() };
+    kept = mine;
+    mine.reading.catch(() => {
+      if (kept === mine) kept = undefined;
+    });
+    return mine.reading;
+  };
+}
+
+/**
+ * The VM's resources as the daemon and the CLI's install read them (docs/plans/host-pack-auto-install.md R15): the
+ * runtime ensured running first, through its own `ensureRunning` — the call the adapter serializes a launch's
+ * `ensureReady` with, so an install and a launch at the same time start colima once — and only then `read`. The first
+ * read that succeeds is kept and shared by every asker, one in flight included; one that fails, its start's failure
+ * included, is the asker's error and is not kept, so the next asker ensures the runtime and reads again. (On the
+ * owner's studio, 2026-11-05, the boot's host-pack install read the VM while colima was stopped, and failed for good.)
+ */
+export function vmResourcesWhenRunning(
+  runtime: Pick<ContainerRuntime, 'ensureRunning'>,
+  read: () => Promise<VmResources>,
+): () => Promise<VmResources> {
+  let kept: Promise<VmResources> | undefined;
+  const ensuredRead = async (): Promise<VmResources> => {
+    await runtime.ensureRunning();
+    return read();
+  };
+  return () => {
+    if (kept !== undefined) return kept;
+    const reading = ensuredRead();
+    kept = reading;
+    // A failure is its askers' own, each seeing it through `reading`; only the memo forgets it.
+    reading.catch(() => {
+      if (kept === reading) kept = undefined;
+    });
+    return reading;
+  };
+}
 
 /** The first `max` bytes of a stream, and how many bytes it carried in all. */
 class BoundedCapture {
@@ -2646,7 +3637,22 @@ ${mode === 'install' ? 'echo "asha-egress: ready inserted=$inserted"' : 'echo "a
 }
 
 /**
- * Checks that `host.lima.internal` in the VM is 192.168.5.2 (R13), then
+ * The rule install's first step in asha's own VM (docs/plans/asha-vm.md R6 (b)), before its lock and so before any rule
+ * is read or written: for the first line of the VM's mount table whose type is `virtiofs`, `9p` or `fuse.*`, a line
+ * `asha-isolation: host-mount <mount point> <type>` on standard error and a non-zero exit; with none, the VM's boot id
+ * on standard output. Only the three families: a type outside the VM-local list is the daemon's whole-table read's
+ * to refuse (R6 (a)), so this text does not carry that list.
+ */
+const MOUNT_CHECK = `while read -r _dev point type _rest; do
+  case "$type" in
+    virtiofs|9p|fuse.*) echo "asha-isolation: host-mount $point $type" >&2; exit 7 ;;
+  esac
+done < /proc/mounts
+echo "asha-isolation: boot $(cat /proc/sys/kernel/random/boot_id)"
+`;
+
+/**
+ * {@link MOUNT_CHECK} first. Then checks that `host.lima.internal` in the VM is 192.168.5.2 (R13), then
  * verifies, and where missing installs, the chain, the shared rejects, the
  * jumps as rule 1 of DOCKER-USER and of INPUT, and exactly this home's two
  * rules, in order: the allow from its bridge to the host gateway on
@@ -2659,7 +3665,7 @@ export function installScript(homeId: string, hostPort: number): string {
   const reset = `-i asha+ -d ${HOST_GATEWAY}/32 -p tcp -j REJECT --reject-with tcp-reset`;
   const reject = `-i asha+ -d ${HOST_GATEWAY}/32 -j REJECT`;
   return `set -eu
-${LOCK}
+${MOUNT_CHECK}${LOCK}
 hosts_addr=$(awk '{ for (i = 2; i <= NF; i++) if ($i == "host.lima.internal") { print $1; exit } }' /etc/hosts)
 if [ "$hosts_addr" != "${HOST_GATEWAY}" ]; then
   echo "asha-isolation: host check: host.lima.internal is \\"$hosts_addr\\" in the VM's /etc/hosts, not ${HOST_GATEWAY}" >&2
@@ -2729,7 +3735,9 @@ echo "asha-isolation: ready jump_fixed=$fix_jump input_jump_fixed=$fix_input hom
 
 /**
  * The part of the reclaim that removes a dead daemon's containers of this home (on its network, or carrying its
- * label), setting `$containers`, in one `docker rm --force` naming them all (extension-modules P7, 2026-10-02: one
+ * label; `select` `label`, for the shared VM's sweep, those carrying its label alone: asha-vm R11, and rules/containers.md's
+ * "touch only what you created and labelled" — another's container on the home network is left, and the network's
+ * removal then fails the sweep), setting `$containers`, in one `docker rm --force` naming them all (extension-modules P7, 2026-10-02: one
  * call per container cost about 40 ms each, serially). A `--rm` container whose daemon died may already be removing
  * itself: Docker then answers "removal of container … is already in progress" (or, once it is done, "No such
  * container"), which is tolerated — exactly those two answers, line by line — and waited for, polled every 0.2 s and
@@ -2738,11 +3746,16 @@ echo "asha-isolation: ready jump_fixed=$fix_jump input_jump_fixed=$fix_input hom
  * assignment, so a `docker ps` that fails fails the script (`set -e`), never read as none — a pipeline's or a test's
  * command substitution would hide it (R1-DESIGN-002).
  */
-export function removeHomeContainers(homeId: string, waitS = 20): string {
+export function removeHomeContainers(
+  homeId: string,
+  waitS = 20,
+  select: 'network-or-label' | 'label' = 'network-or-label',
+): string {
+  const byNetwork =
+    select === 'label' ? '' : `  by_net=$(docker ps --all --quiet --filter network=asha-${homeId}) || return 1\n`;
   return `home_containers() {
-  by_net=$(docker ps --all --quiet --filter network=asha-${homeId}) || return 1
-  by_label=$(docker ps --all --quiet --filter label=${HOME_LABEL}=${homeId}) || return 1
-  printf '%s\\n' $by_net $by_label | sort -u
+${byNetwork}  by_label=$(docker ps --all --quiet --filter label=${HOME_LABEL}=${homeId}) || return 1
+  printf '%s\\n' ${select === 'label' ? '' : '$by_net '}$by_label | sort -u
 }
 containers=$(home_containers)
 if [ -n "$containers" ]; then
@@ -2794,10 +3807,10 @@ fi
 
 /**
  * The reclaim, as root in the VM (agent-files R10a, extension-modules R5): removes this home's tagged rules, any
- * container on its network or carrying its label, its labelled volumes, the home network and every network carrying
+ * container on its network or carrying its label (`select` `label`: carrying its label alone, the shared VM's sweep), its labelled volumes, the home network and every network carrying
  * its label, and prints what it removed. Every listing is an assignment, so one that fails fails the script.
  */
-export function reclaimScript(homeId: string): string {
+export function reclaimScript(homeId: string, select: 'network-or-label' | 'label' = 'network-or-label'): string {
   return `set -eu
 ${LOCK}
 rules=$(iptables -w -S)
@@ -2807,7 +3820,7 @@ if [ -n "$tagged" ]; then
   { echo '*filter'; printf '%s\\n' "$tagged" | sed 's/^-A /-D /'; echo COMMIT; } | iptables-restore --noflush
   removed=$(printf '%s\\n' "$tagged" | awk 'NF { n++ } END { print n + 0 }')
 fi
-${removeHomeContainers(homeId)}${removeHomeVolumes(homeId)}network=0
+${removeHomeContainers(homeId, 20, select)}${removeHomeVolumes(homeId)}network=0
 home_network=$(docker network ls --quiet --filter 'name=^asha-${homeId}$')
 if [ -n "$home_network" ]; then
   docker network rm asha-${homeId}

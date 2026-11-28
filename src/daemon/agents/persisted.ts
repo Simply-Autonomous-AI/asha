@@ -1,17 +1,19 @@
-// A persisted agent and a persisted channel, as the supervisor runs them (docs/plans/agent-persistence.md R4, R6,
+// A persisted agent and a persisted channel, as the supervisor runs them (docs/plans/archive/agent-persistence.md R4, R6,
 // R9–R14). A persisted agent's journal records every delivery the channel accepts for it before it is made
 // (pending.json), its checkpoint follows every ack — /memory and /workspace copied out of the container through the
 // tar reader into a new generation, promoted atomically — and clears the journal through the delivery it follows.
 // A failed save is a declared degraded mode: logged at error, a notice on the channel the first time, the agent
-// running on. A persisted channel's board is checkpointed after every ack on the channel, coalesced.
-
-import { createReadStream } from 'node:fs';
+// running on; its record then fills, and a full record's refusal names the failure's start and the commands that
+// clear it. A persisted channel's board and files are checkpointed after every ack on the channel, coalesced, a
+// failed save of either logged and noticed the same way.
 
 import { present } from '../../shared/assert-present.js';
 import {
+  CHANNEL_ASSETS,
   STATE_STOP_CHECKPOINT_MS,
   STATE_BOUNDED_ACK_MS,
-  AGENT_DRAIN_MS,
+  STATE_FULL_ACK_MS,
+  STATE_FULL_GRACE_MS,
   AGENT_STOP_GRACE_MS,
   userIdProblem,
   type AgentAsset,
@@ -21,8 +23,9 @@ import {
 import type { Blackboard, BoardSnapshot } from '../blackboard/index.js';
 import type { Channel, MemberJournal, Resend } from '../channel/index.js';
 import type { ContainerRuntime } from '../container-runtime/index.js';
-import type { FileSpaces, SnapshotPlan, SpaceFill } from '../files/index.js';
+import type { FileSpaces, PrivateSpaceSpec, SnapshotPlan, SpaceFill } from '../files/index.js';
 import type { Logger } from '../log.js';
+import { incrementalFill, reindexed, saveIncrement } from './increments.js';
 import {
   ASSET_BOUNDS,
   FILES_BOUNDS,
@@ -39,6 +42,8 @@ import {
   type PendingEntry,
   type PendingKind,
   type PendingRecord,
+  type SavedFilesIndex,
+  type SavedIndexEntry,
   StateStoreCorrupt,
   type StateStore,
   type TarEntry,
@@ -62,12 +67,17 @@ export interface StopDeadlines {
   readonly channelBy: number;
 }
 
-/** The full stop's (R10): acks until S+65 s, the container's deadline S+70 s, the channel's checkpoint starting by S+70 s. */
+/**
+ * The full stop's (R10): acks until S+65 s, a persisted container's deadline S+70 s, and the channel's checkpoint
+ * starting once its agents are checkpointed or gone, by S+2,230 s at the latest — the grace of an agent that persists
+ * nothing, so what such a member finishes while it drains is in the channel's files (S+70 s until film-crew decision 86
+ * raised that grace; its short review, R1-DESIGN-001).
+ */
 export function fullStopDeadlines(s: number): StopDeadlines {
   return {
-    ackBy: s + AGENT_DRAIN_MS,
+    ackBy: s + STATE_FULL_ACK_MS,
     checkpointBy: Number.POSITIVE_INFINITY,
-    containerBy: s + AGENT_STOP_GRACE_MS,
+    containerBy: s + STATE_FULL_GRACE_MS,
     channelStartBy: s + AGENT_STOP_GRACE_MS,
     channelBy: Number.POSITIVE_INFINITY,
   };
@@ -90,6 +100,16 @@ export function boundedStopDeadlines(t: number): StopDeadlines {
  * anything legitimate — a checkpoint still going then is hung, and its member's next delivery waits on it (R10).
  */
 export const STATE_CHECKPOINT_MS = 60_000;
+
+/**
+ * What a checkpoint of files saved in increments keeps of its bound for its promotion (docs/plans/film-crew.md R34
+ * item 2): outside a stop its copies stop at STATE_CHECKPOINT_MS and it is abandoned STATE_STOP_CHECKPOINT_MS later;
+ * inside a stop's bound, its copies stop this long before the bound.
+ */
+const PROMOTE_RESERVE_MS = 1_000;
+
+/** What a channel's checkpoint is for: the usual one, a stop's final one, or the re-index that follows a restore (R34). */
+type CheckpointMode = 'checkpoint' | 'final' | 'reindex';
 
 /** Why the checkpoint was abandoned: its bound passed (R10). */
 class CheckpointTimedOut extends Error {
@@ -148,6 +168,22 @@ type Written =
   | { readonly ok: true }
   | { readonly ok: false; readonly asset: AgentAsset; readonly reason: SaveFailure; readonly error: unknown };
 
+/**
+ * The asset one checkpoint is writing, for its failure's `asset` (the unit-test review's R2-SEM-122; debt D77's
+ * R1-DESIGN-042), as the channel's `writing` is (the s1 review's R1-DESIGN-019). One per checkpoint, never on the
+ * instance: an abandoned checkpoint's writing goes on in the background beside the next one's, and must not move the
+ * asset the next one's failure names.
+ */
+interface InProgress {
+  asset: AgentAsset;
+}
+
+/** The command that removes an agent's saved state (R5). */
+export function resetCommand(id: AgentIdentity): string {
+  const team = id.team === null ? '' : ` team=${id.team}`;
+  return `asha --reset-state channel=${id.channel} name=${id.name}${team}`;
+}
+
 /** The kind of a delivery, as the record names it (R9 (a)). */
 function pendingKind(message: ConversationMessage): PendingKind {
   if (message.call?.role === 'question') return 'call_question';
@@ -170,6 +206,8 @@ export interface PersistedAgentProps {
   /** The promoted generation's pointer at launch, if any. */
   readonly pointer: AgentPointer | undefined;
   readonly recipe: string;
+  /** The ladder its recipe named and its launch's rung, written at every checkpoint (model-ladder R8); null for a model. */
+  readonly ladder: { readonly id: string; readonly model: string } | null;
   readonly image: { readonly name: string; readonly source: string; readonly schema: string };
   readonly container: string;
   readonly channel: Channel;
@@ -191,6 +229,12 @@ export class PersistedAgent {
   private running: { readonly done: Promise<'promoted' | 'failed'>; readonly controller: AbortController } | undefined;
   /** A save has failed in this run: its notice was posted (R6: once per identity per run). */
   private noticed = false;
+  /**
+   * The failing run (R6, R9 (a); the owner's answer to persisted-pending-over-bound, 2026-10-23): when the first
+   * checkpoint since the last promoted one failed — while they fail, none clears the record (R9 (b)) — and whether a
+   * full record's notice was posted in it. A promoted checkpoint ends it.
+   */
+  private failing: { readonly since: string; noticed: boolean } | undefined;
   /** Deliveries made without an entry: gathers to a full record (R9 (a)). */
   private readonly unrecorded = new Set<string>();
   /**
@@ -203,14 +247,6 @@ export class PersistedAgent {
 
   constructor(private readonly props: PersistedAgentProps) {
     this.generation = props.pointer?.generation ?? 0;
-  }
-
-  get identity(): AgentIdentity {
-    return this.props.identity;
-  }
-
-  get key(): string {
-    return this.props.key;
   }
 
   get assets(): readonly AgentAsset[] {
@@ -279,17 +315,38 @@ export class PersistedAgent {
     };
   }
 
+  /**
+   * Undefined when one more delivery of `message` fits the record; else the refusal's detail (R9 (a)): what the record
+   * holds and its bound, and why it is full — its checkpoints failing since a time, so they clear none of it, with the
+   * commands that clear it, or not failing, so it clears as the agent works — and, the first time in a failing run, the
+   * always-shown notice on the channel (the owner's answer to persisted-pending-over-bound). Counts, a time, the
+   * identity and the commands only: never an entry's text or a user (R9 (h)).
+   */
   private fits(message: ConversationMessage, deliveryId: string): string | undefined {
-    const over = this.props.pending.wouldOverflow(this.entryOf({ deliveryId, message, traceparent: '' }));
+    const { pending, key, identity } = this.props;
+    const over = pending.wouldOverflow(this.entryOf({ deliveryId, message, traceparent: '' }));
     if (over === undefined) return undefined;
-    const kind = pendingKind(message);
     this.props.logger.warn('state.pending_full', {
-      identity: this.props.key,
+      identity: key,
       entries: over.entries,
       bytes: over.bytes,
-      kind,
+      kind: pendingKind(message),
     });
-    return `agent ${this.props.key}'s record of unsaved deliveries is full: at most ${String(PENDING_MAX_ENTRIES)} entries and ${String(PENDING_MAX_BYTES)} bytes`;
+    const holds = `${String(pending.entries.length)} entries and ${String(pending.bytes)} bytes`;
+    const bound = `${String(PENDING_MAX_ENTRIES)} entries and ${String(PENDING_MAX_BYTES)} bytes`;
+    const full = `agent ${key}'s record of unsaved deliveries is full: it holds ${holds}, and this delivery would take it past its bound of ${bound}`;
+    const failing = this.failing;
+    if (failing === undefined)
+      return `${full}; its checkpoints are not failing, so its entries leave as it acknowledges their deliveries and their conversations finish`;
+    const clear = `to clear it: asha --stop channel=${identity.channel}, then ${resetCommand(identity)}`;
+    if (!failing.noticed) {
+      failing.noticed = true;
+      const handle = present(this.props.handle(), "a persisted member's handle");
+      this.props.channel.notice(
+        `⚠ ${handle}'s record of unsaved deliveries is full (${holds}; its bound is ${bound}) and its checkpoints have failed since ${failing.since}, so messages to it are refused; ${clear}`,
+      );
+    }
+    return `${full}; its checkpoints have failed since ${failing.since}, so they clear none of its entries; ${clear}`;
   }
 
   private async record(delivery: Delivery): Promise<void> {
@@ -485,11 +542,15 @@ export class PersistedAgent {
       controller.abort(new CheckpointTimedOut());
     });
     const abandoned = whenAborted(signal);
+    // Until its first copy begins no asset is being written: a begin() that fails or hangs names the first, the one the
+    // generation begins with, as the channel's checkpoint does — `asset` is never absent from the record. From then on
+    // it is the asset being copied, and through the promotion the last one written.
+    const writing: InProgress = { asset: present(this.props.assets[0], "the persisted agent's first asset") };
     const outcome: Written = await Promise.race([
-      this.write(signal, lastDelivery),
+      this.write(signal, lastDelivery, writing),
       abandoned.done.then((): Written => ({
         ok: false,
-        asset: present(this.props.assets[0], "the persisted agent's first asset"),
+        asset: writing.asset,
         reason: 'timeout',
         error: signal.reason,
       })),
@@ -497,6 +558,8 @@ export class PersistedAgent {
     abandoned.cancel();
     own.cancel();
     if (!outcome.ok) {
+      // The failing run begins with its first failure; a full record's refusal names it (persisted-pending-over-bound).
+      this.failing ??= { since: this.props.clock().toISOString(), noticed: false };
       this.saveFailed(outcome.asset, outcome.reason, outcome.error, conversation);
       if (outcome.reason === 'over_bound')
         await state.setFull(dir, outcome.asset, true).catch((error: unknown) => {
@@ -507,6 +570,8 @@ export class PersistedAgent {
       // "allow repeats, and tell the agent it is a retry"); the failure itself is state.save_failed above, at error.
       return 'failed';
     }
+    // Promoted: the failing run, if any, is over; the next failure begins another, with its own notice.
+    this.failing = undefined;
     for (const asset of this.props.assets)
       await state.setFull(dir, asset, false).catch((error: unknown) => {
         this.props.logger.error('state.cleanup_failed', { identity: key, error });
@@ -515,20 +580,18 @@ export class PersistedAgent {
     return 'promoted';
   }
 
-  /** Copies every asset into a new generation and promotes it; never rejects. A failed generation is discarded. */
-  private async write(signal: AbortSignal, lastDelivery: string | null): Promise<Written> {
+  /**
+   * Copies every asset into a new generation and promotes it; never rejects. A failed generation is discarded. Each
+   * failure names `writing.asset`, the asset being written when it failed (save() says which that is at each step).
+   */
+  private async write(signal: AbortSignal, lastDelivery: string | null, writing: InProgress): Promise<Written> {
     const { state, key } = this.props;
     const dir = state.agentDir(this.props.identity);
     let gen;
     try {
       gen = await state.begin(dir);
     } catch (error) {
-      return {
-        ok: false,
-        asset: present(this.props.assets[0], "the persisted agent's first asset"),
-        reason: 'write_failed',
-        error,
-      };
+      return { ok: false, asset: writing.asset, reason: 'write_failed', error };
     }
     const discard = (g: typeof gen) =>
       g.discard().catch((error: unknown) => {
@@ -536,14 +599,10 @@ export class PersistedAgent {
       });
     let failure: { readonly asset: AgentAsset; readonly reason: SaveFailure; readonly error: unknown } | undefined;
     try {
-      failure = await this.copyAssets(gen, signal);
+      failure = await this.copyAssets(gen, signal, writing);
       if (failure === undefined && signal.aborted) throw signal.reason;
     } catch (error) {
-      failure = {
-        asset: present(this.props.assets[0], "the persisted agent's first asset"),
-        reason: failureReason(error, signal.aborted),
-        error,
-      };
+      failure = { asset: writing.asset, reason: failureReason(error, signal.aborted), error };
     }
     if (failure !== undefined) {
       await discard(gen);
@@ -558,7 +617,8 @@ export class PersistedAgent {
           source: this.props.image.source,
           schema: this.props.image.schema,
           lastDelivery,
-          handle: this.props.handle() ?? '',
+          handle: present(this.props.handle(), "a checkpointed agent's handle"),
+          ...(this.props.ladder === null ? {} : { ladder: this.props.ladder }),
         },
         key,
       );
@@ -568,22 +628,22 @@ export class PersistedAgent {
       // A failure before the pointer's rename leaves the previous pointer, and discard removes the new generation; one
       // after it (PromotionUnsynced) leaves the new pointer, and discard removes nothing. Either is said (R4, R6).
       await discard(gen);
-      return {
-        ok: false,
-        asset: present(this.props.assets[0], "the persisted agent's first asset"),
-        reason: 'write_failed',
-        error,
-      };
+      return { ok: false, asset: writing.asset, reason: 'write_failed', error };
     }
   }
 
-  /** Copies every configured asset out of the container into `gen`; the first failure, or undefined once all are copied. */
+  /**
+   * Copies every configured asset out of the container into `gen`, each named in `writing` as its copy begins; the
+   * first failure, or undefined once all are copied.
+   */
   private async copyAssets(
     gen: GenerationWriter,
     signal: AbortSignal,
+    writing: InProgress,
   ): Promise<{ readonly asset: AgentAsset; readonly reason: SaveFailure; readonly error: unknown } | undefined> {
     const { runtime } = this.props;
     for (const asset of this.props.assets) {
+      writing.asset = asset;
       let copied: { ok: true } | { ok: false; detail: string } = { ok: true };
       const result = await gen.writeTar(asset, ASSET_BOUNDS[asset], async (push) => {
         copied = await runtime.copyOut(
@@ -593,9 +653,12 @@ export class PersistedAgent {
           signal,
         );
       });
-      if (!result.ok) return { asset, reason: result.reason, error: new Error(`${result.entry}: ${result.detail}`) };
+      // The copy's outcome first (the s1 review's R1-DESIGN-004): a dead container's empty stdout fails the
+      // normaliser as invalid_entry, which would name the packer and lose docker cp's exit and stderr (§11) — those
+      // are the cause, said in copy_failed. The normaliser's own failure counts only when the copy gave it a stream.
       const c = copied as { ok: true } | { ok: false; detail: string };
       if (!c.ok) return { asset, reason: 'copy_failed', error: new Error(c.detail) };
+      if (!result.ok) return { asset, reason: result.reason, error: new Error(`${result.entry}: ${result.detail}`) };
     }
     return undefined;
   }
@@ -653,7 +716,7 @@ export class PersistedAgent {
     this.props.logger.error('state.save_failed', { identity: this.props.key, asset, reason, error });
     if (this.noticed) return;
     this.noticed = true;
-    const handle = this.props.handle() ?? this.props.identity.name;
+    const handle = present(this.props.handle(), "a checkpointed agent's handle");
     this.props.channel.notice(
       `⚠ ${handle}'s state is not being saved (${reason}); what it does from now on is lost when it stops`,
       conversation,
@@ -781,7 +844,7 @@ export async function restoreArchive(props: {
   const workspace =
     pointer.assets.workspace === undefined
       ? undefined
-      : await readStoredEntries(state.assetPath(dir, pointer, 'workspace'), 'workspace');
+      : await readStoredEntries(state.assetPath(dir, pointer, 'workspace'), 'workspace', (file) => state.stream(file));
   const present = new Map((workspace ?? []).map((e): [string, TarEntry] => [e.name, e]));
   let files = (workspace ?? []).filter((e) => e.type === 'file').length;
   let bytes = (workspace ?? []).reduce((n, e) => n + (e.type === 'file' ? e.size : 0), 0);
@@ -818,13 +881,16 @@ export async function restoreArchive(props: {
     for (const file of stored) {
       // Each stored tar ends with two zero blocks: everything before them is its entries.
       const size = await state.fileSize(file);
-      yield* createReadStream(file, { start: 0, end: size - 2 * TAR_BLOCK - 1, highWaterMark: 1 << 20 });
+      yield* state.stream(file, { start: 0, end: size - 2 * TAR_BLOCK - 1 });
     }
     for (const part of extra) yield part;
     yield Buffer.alloc(2 * TAR_BLOCK);
   };
   return { archive, added, skipped };
 }
+
+/** Where each channel asset's changes are that a failed save loses, as R6's channel notice names them (R1-SEM-038). */
+const CHANGES_LOST: Readonly<Record<ChannelAsset, string>> = { board: 'on its board', files: 'in /channel' };
 
 /** A persisted channel's own state and the collaborators its final checkpoint needs. */
 export interface PersistedChannelProps {
@@ -834,7 +900,10 @@ export interface PersistedChannelProps {
   readonly assets: readonly ChannelAsset[];
   /** The channel's file space, snapshotted under its lock with every unused upload left out (agent-files R15). */
   readonly files: FileSpaces;
-  /** Posts the always-shown notice on the channel (R6: a failed save of the files, once per run). */
+  /**
+   * Posts the always-shown notice on the channel (R6): at its first failed checkpoint in the run, whichever asset
+   * failed — the stop's final checkpoint included — naming everything the team persists.
+   */
   readonly notice: (text: string) => void;
   readonly state: StateStore;
   readonly logger: Logger;
@@ -843,28 +912,65 @@ export interface PersistedChannelProps {
   readonly keepsMemoryOnline: () => boolean;
   readonly pointer: ChannelPointer | undefined;
   readonly stopDeadlines: () => StopDeadlines | undefined;
+  /**
+   * Its team declares an allowance (docs/plans/film-crew.md R32, R34): its files are saved in increments — only what
+   * changed, copied without the space's lock, promoted in part at the bound — and restored in bounded archives. Absent:
+   * the space is saved whole in each generation, as agent-files R15 has it.
+   */
+  readonly increments?: true;
+  /**
+   * The team's spaces private to some members (docs/plans/model-training-team.md R29): saved with the files, each beside
+   * them in the generation and as they are — whole, or in increments — once its first member has made it in this run;
+   * until then its last save is carried into each new generation, so none is dropped. None: the channel's files alone.
+   */
+  readonly spaces?: readonly PrivateSpaceSpec[];
 }
+
+/** What a promoted checkpoint's files leave to compare the next with: the channel's index and each team space's (R29). */
+interface Held {
+  readonly index?: readonly SavedIndexEntry[];
+  readonly spaces: ReadonlyMap<string, SavedFilesIndex>;
+}
+
+/** Why a checkpoint's write failed, its asset aside. */
+type WriteFailure = {
+  readonly reason: 'timeout' | 'write_failed' | 'over_bound' | 'invalid_entry' | 'copy_failed';
+  readonly error: unknown;
+};
 
 /**
  * A persisted channel's board (R14) and file space (agent-files R15): checkpointed after every ack on the channel, one
- * running and one waiting at most, both in one generation.
+ * running and one waiting at most, both in one generation. Under an allowance its files are saved in increments
+ * (film-crew R34; increments.ts), and a checkpoint also follows each output with files and each hand-off.
  */
 export class PersistedChannel {
   private tainted: boolean;
   private running: Promise<void> | undefined;
+  /** The checkpoint in flight's abort, kept on the instance so the stop can end it past its own bound (the s1 review's R1-DESIGN-018). */
+  private runningAbort: AbortController | undefined;
+  /** The asset a save in flight is writing, for the failure log's `asset` (the s1 review's R1-DESIGN-019). */
+  private writing: ChannelAsset | undefined;
   private waiting = false;
   /** Set once the stop's final checkpoint begins: no other checkpoint starts after it (R10). */
   private finalising = false;
+  /** Aborted once the stop's final checkpoint is due: a checkpoint's copies in increments end with it (R34). */
+  private readonly stopBegan = new AbortController();
   private fullLogged = false;
-  /** A save of the files has failed in this run: its notice was posted (R6: once per run). */
-  private filesNoticed = false;
+  /** A checkpoint has failed in this run, whichever asset failed: its notice was posted (R6: once per identity per run). */
+  private noticed = false;
+  /**
+   * The last promoted index of files saved in increments (film-crew R34): what the next listing is compared with.
+   * Read from the pointer's generation at first use, then replaced by each promotion.
+   */
+  private index: readonly SavedIndexEntry[] | undefined;
+  /** Each team space's last promoted index in increments (model-training-team R29), as `index` is the channel's. */
+  private readonly spaceIndexes = new Map<string, SavedFilesIndex>();
+  /** The pointer last promoted, or the one the channel resumed from: what a space not made yet is carried from (R29). */
+  private current: ChannelPointer | undefined;
 
   constructor(private readonly props: PersistedChannelProps) {
     this.tainted = props.pointer?.memoryTainted === true;
-  }
-
-  get team(): string {
-    return this.props.team;
+    this.current = props.pointer;
   }
 
   /** What the team persists on this channel (R14's mismatch check compares a joining team's with it). */
@@ -877,6 +983,109 @@ export class PersistedChannel {
     return this.tainted;
   }
 
+  /**
+   * A file was returned or a unit handed on (docs/plans/film-crew.md R34 item 2): a channel whose files are saved in
+   * increments is checkpointed after each, one at a time, a trigger during a checkpoint folded into the next. Any
+   * other channel is checkpointed after its acks alone.
+   */
+  wrote(): void {
+    if (this.props.increments === true) this.request();
+  }
+
+  /**
+   * After a restore of files saved in increments (R34 item 4): the restored space listed (R32b), each restored file's
+   * listed `mtimeMs` recorded in the index, and that index promoted as a generation with no copies — a restore writes
+   * every file again, at the archive's whole second, so without it the first checkpoint would copy the whole space.
+   * A failure is a failed save, logged and noticed; the files are restored all the same. A space restored from a whole
+   * save — its team declared no allowance when it was saved — has no index to re-time, and keeps that save until its
+   * first checkpoint in increments has copied every file ({@link writeIncrement}).
+   */
+  async reindex(): Promise<void> {
+    if (this.props.increments !== true || this.stopBegan.signal.aborted) return;
+    if (this.index === undefined && this.props.pointer?.filesIncrements === undefined) return;
+    // After whatever runs now — looked at again after each wait, since the one that ended may have started the one
+    // that waited — and never once the stop's final checkpoint has begun.
+    while (this.running !== undefined) await this.running;
+    if (this.finalising) return;
+    // It runs as a checkpoint does: one asked for meanwhile waits for it, and runs after; a stop can end it.
+    const controller = new AbortController();
+    this.runningAbort = controller;
+    const work = this.runReindex(controller).finally(() => {
+      if (this.runningAbort === controller) this.runningAbort = undefined;
+      this.running = undefined;
+      if (this.waiting && !this.finalising) {
+        this.waiting = false;
+        this.request();
+      }
+    });
+    this.running = work;
+    await work;
+  }
+
+  /**
+   * After a team space was restored from files saved in increments, as its first member made it (model-training-team
+   * R29; film-crew R34 item 4 for the channel's): the restored space listed, and each restored file's listed `mtimeMs`
+   * taken into its index — held for the next checkpoint to compare with, not promoted, since its generations are the
+   * saved ones the pointer keeps — so the first checkpoint after it copies only what changed. Run in a checkpoint's
+   * turn, bounded as one; a listing that fails is logged `state.save_failed` and the index stays as saved, so the next
+   * checkpoint copies the space again. A space saved whole has no index to re-time.
+   */
+  async spaceRestored(name: string): Promise<void> {
+    if (this.props.increments !== true || this.stopBegan.signal.aborted) return;
+    while (this.running !== undefined) await this.running;
+    if (this.finalising) return;
+    const controller = new AbortController();
+    this.runningAbort = controller;
+    const work = this.runSpaceReindex(name, controller).finally(() => {
+      if (this.runningAbort === controller) this.runningAbort = undefined;
+      this.running = undefined;
+      if (this.waiting && !this.finalising) {
+        this.waiting = false;
+        this.request();
+      }
+    });
+    this.running = work;
+    await work;
+  }
+
+  private async runSpaceReindex(name: string, controller: AbortController): Promise<void> {
+    const { files, channel, logger } = this.props;
+    const timer = sleep(STATE_CHECKPOINT_MS);
+    void timer.done.then(() => {
+      controller.abort(new CheckpointTimedOut());
+    });
+    try {
+      const saved = await this.previousSpaceIndex(name);
+      if (saved === undefined) return;
+      const listing = await files.saveListing(channel, controller.signal, name);
+      if (!listing.ok) {
+        logger.error('state.save_failed', {
+          identity: channel,
+          asset: 'files',
+          space: name,
+          reason: controller.signal.aborted ? 'timeout' : 'copy_failed',
+          error: new Error(listing.detail),
+        });
+        return;
+      }
+      this.spaceIndexes.set(name, reindexed(saved, listing.entries));
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  private async runReindex(controller: AbortController): Promise<void> {
+    const timer = sleep(STATE_CHECKPOINT_MS);
+    void timer.done.then(() => {
+      controller.abort(new CheckpointTimedOut());
+    });
+    try {
+      await this.save(controller.signal, Number.POSITIVE_INFINITY, 'reindex');
+    } finally {
+      timer.cancel();
+    }
+  }
+
   /** Asks for a checkpoint: runs now, or once the running one ends; never more than one waiting. */
   request(): void {
     if (this.finalising) return;
@@ -884,7 +1093,10 @@ export class PersistedChannel {
       this.waiting = true;
       return;
     }
-    this.running = this.run().finally(() => {
+    const controller = new AbortController();
+    this.runningAbort = controller;
+    this.running = this.run(controller).finally(() => {
+      if (this.runningAbort === controller) this.runningAbort = undefined;
       this.running = undefined;
       if (this.waiting && !this.finalising) {
         this.waiting = false;
@@ -898,6 +1110,10 @@ export class PersistedChannel {
     // From here no checkpoint starts but this one: a waiting request is folded into it, never run beside it.
     this.finalising = true;
     this.waiting = false;
+    // A checkpoint in increments running now ends its copies at once and promotes what it has copied (film-crew R34
+    // item 2), so its files are kept and the final checkpoint — the small files, the ledgers — still runs within
+    // the bound; without this it would copy on to its own 60 s, be aborted at this bound, and lose both.
+    this.stopBegan.abort(new Error('the channel is stopping'));
     const controller = new AbortController();
     const until = Math.min(Date.now() + STATE_STOP_CHECKPOINT_MS, deadlines.channelBy);
     const timer = sleep(until - Date.now());
@@ -905,20 +1121,23 @@ export class PersistedChannel {
       controller.abort(new CheckpointTimedOut());
     });
     try {
-      // A checkpoint still running when the final one is due counts against the same bound.
+      // A checkpoint still running when the final one is due counts against the same bound: past it, this bound
+      // aborts the running checkpoint too — its own 60 s one would hold the space's snapshot lock ~55 s past the
+      // deadline, and stopChannel's files.remove waits on that lock (the s1 review's R1-DESIGN-018).
       const abandoned = whenAborted(controller.signal);
       await Promise.race([this.running, abandoned.done]);
       abandoned.cancel();
       if (controller.signal.aborted) {
-        this.props.logger.error('state.save_failed', {
-          identity: this.props.channel,
-          asset: present(this.props.assets[0], "the persisted channel's first asset"),
-          reason: 'timeout',
-          error: controller.signal.reason,
-        });
+        // The running checkpoint ends with this abort, whatever its own bound says; its own save reports it too.
+        this.runningAbort?.abort(controller.signal.reason);
+        this.saveFailed(
+          this.writing ?? present(this.props.assets[0], "the persisted channel's first asset"),
+          'timeout',
+          controller.signal.reason,
+        );
         return;
       }
-      await this.save(controller.signal);
+      await this.save(controller.signal, until - PROMOTE_RESERVE_MS, 'final');
     } finally {
       timer.cancel();
     }
@@ -935,59 +1154,86 @@ export class PersistedChannel {
     });
   }
 
-  private async run(): Promise<void> {
+  private async run(requestAbort?: AbortController): Promise<void> {
     const deadlines = this.props.stopDeadlines();
-    const controller = new AbortController();
-    const until =
-      deadlines === undefined
-        ? Date.now() + STATE_CHECKPOINT_MS
-        : Math.min(Date.now() + STATE_STOP_CHECKPOINT_MS, deadlines.channelBy);
+    // The controller this.request() put on the instance (the s1 review's R1-DESIGN-018), so the stop can end this
+    // checkpoint past its own bound; a run without one (never in production) aborts only itself.
+    const controller = requestAbort ?? new AbortController();
+    const { until, copyBy } = this.ends(deadlines);
     const timer = sleep(until - Date.now());
     void timer.done.then(() => {
       controller.abort(new CheckpointTimedOut());
     });
     try {
-      await this.save(controller.signal);
+      await this.save(controller.signal, copyBy, 'checkpoint');
     } finally {
       timer.cancel();
     }
   }
 
   /**
+   * When a checkpoint begun now is abandoned (`until`), and when the copies of one that saves in increments stop so
+   * that what they copied is promoted first (`copyBy`; film-crew R34 item 2). Saved whole, outside a stop: abandoned
+   * at STATE_CHECKPOINT_MS. In increments, outside a stop: its copies stop at STATE_CHECKPOINT_MS and it has
+   * STATE_STOP_CHECKPOINT_MS more to promote. Inside a stop, either way: the stop's bound, the copies stopping
+   * PROMOTE_RESERVE_MS before it.
+   */
+  private ends(deadlines: StopDeadlines | undefined): { readonly until: number; readonly copyBy: number } {
+    const now = Date.now();
+    if (deadlines !== undefined) {
+      const until = Math.min(now + STATE_STOP_CHECKPOINT_MS, deadlines.channelBy);
+      return { until, copyBy: until - PROMOTE_RESERVE_MS };
+    }
+    const copyBy = now + STATE_CHECKPOINT_MS;
+    return { until: this.props.increments === true ? copyBy + STATE_STOP_CHECKPOINT_MS : copyBy, copyBy };
+  }
+
+  /**
    * The channel's checkpoint, raced against its bound as an agent's is: abandoned, it is a failed save with reason
    * `timeout` at once, and the writing, going on in the background, discards its generation and logs nothing more.
-   * A failed save of the files says so on the channel once per run (R6), the previous generation kept.
+   * A failed save is R6's degraded mode (saveFailed), the previous generation kept.
    */
-  private async save(signal: AbortSignal): Promise<void> {
-    const { logger, channel } = this.props;
+  private async save(signal: AbortSignal, copyBy: number, mode: CheckpointMode): Promise<void> {
     const abandoned = whenAborted(signal);
     const outcome = await Promise.race([
-      this.write(signal),
+      this.write(signal, copyBy, mode),
       abandoned.done.then(() => ({
         ok: false as const,
-        asset: present(this.props.assets[0], "the persisted channel's first asset"),
+        asset: this.writing,
         reason: 'timeout' as const,
         error: signal.reason as unknown,
       })),
     ]);
     abandoned.cancel();
     if (outcome.ok) return;
-    logger.error('state.save_failed', {
-      identity: channel,
-      asset: outcome.asset,
-      reason: outcome.reason,
-      error: outcome.error,
-    });
-    if (outcome.asset === 'files' && !this.filesNoticed) {
-      this.filesNoticed = true;
-      this.props.notice(
-        `⚠ channel ${channel}'s files are not being saved (${outcome.reason}); what changes in /channel from now on is lost when it stops`,
-      );
-    }
+    this.saveFailed(outcome.asset, outcome.reason, outcome.error);
+  }
+
+  /**
+   * R6's degraded mode, for every failed checkpoint of the channel — the stop's final one included: `state.save_failed`
+   * at error, and — the first time per daemon run, whichever asset failed — the always-shown notice. One generation
+   * holds the board and the files and a failure discards it whole, so the notice names everything the team persists
+   * (the unit-test review's R1-SEM-038).
+   */
+  private saveFailed(asset: ChannelAsset | undefined, reason: SaveFailure, error: unknown): void {
+    const { channel, assets } = this.props;
+    this.props.logger.error('state.save_failed', { identity: channel, asset, reason, error });
+    if (this.noticed) return;
+    this.noticed = true;
+    const lost = CHANNEL_ASSETS.filter((a) => assets.includes(a))
+      .map((a) => CHANGES_LOST[a])
+      .join(' and ');
+    this.props.notice(
+      `⚠ channel ${channel}'s state is not being saved (${reason}); what changes ${lost} from now on is lost when it stops`,
+    );
   }
 
   /** Writes the board and the file space into a new generation and promotes it; never rejects. A failed generation is discarded. */
-  private async write(signal: AbortSignal): Promise<
+  private async write(
+    signal: AbortSignal,
+    copyBy: number,
+    mode: CheckpointMode,
+  ): Promise<
     | { readonly ok: true }
     | {
         readonly ok: false;
@@ -1003,7 +1249,9 @@ export class PersistedChannel {
       : undefined;
     const tainted = this.tainted || this.props.keepsMemoryOnline();
     let gen: GenerationWriter | undefined;
-    let asset: ChannelAsset = present(this.props.assets[0], "the persisted channel's first asset");
+    // Tracked on the instance as it changes, so an abandoned save's failure log names the asset in flight, not
+    // always the first (a hung files snapshot is `files`) — the s1 review's R1-DESIGN-019.
+    let asset: ChannelAsset = (this.writing = present(this.props.assets[0], "the persisted channel's first asset"));
     const discard = async (): Promise<void> => {
       if (gen === undefined) return;
       const g = gen;
@@ -1014,28 +1262,278 @@ export class PersistedChannel {
     try {
       gen = await state.begin(dir);
       if (snapshot !== undefined) {
-        asset = 'board';
+        asset = this.writing = 'board';
         await gen.writeJson('board', snapshot, snapshot.entries.length);
       }
+      let held: Held = { spaces: new Map() };
       if (this.props.assets.includes('files')) {
-        asset = 'files';
-        const failed = await this.writeFilesAsset(gen, signal);
-        if (failed !== undefined) {
+        asset = this.writing = 'files';
+        const written = await this.writeFiles(gen, signal, copyBy, mode);
+        if ('reason' in written) {
           await discard();
-          return { ok: false, asset: 'files', ...failed };
+          return { ok: false, asset: 'files', ...written };
         }
+        held = written;
       }
       if (signal.aborted) throw signal.reason;
-      await gen.promote<ChannelPointer>(
+      this.current = await gen.promote<ChannelPointer>(
         { kind: 'channel', team: this.props.team, lastDelivery: null, memoryTainted: tainted },
         channel,
       );
       this.tainted = tainted;
+      // Promoted: its index is what the next listing is compared with (film-crew R34).
+      if (held.index !== undefined) this.index = held.index;
+      for (const [name, saved] of held.spaces) this.spaceIndexes.set(name, saved);
       return { ok: true };
     } catch (error) {
       await discard();
       return { ok: false, asset, reason: signal.aborted ? 'timeout' : 'write_failed', error };
     }
+  }
+
+  /**
+   * The last promoted index's entries (film-crew R34): held from the last promotion, else read from the generation the
+   * channel resumed from; none for a channel whose files were never saved in increments.
+   */
+  private async previousIndex(): Promise<readonly SavedIndexEntry[]> {
+    if (this.index !== undefined) return this.index;
+    const { state, channel, pointer } = this.props;
+    const saved = pointer === undefined ? undefined : await state.readFilesIndex(state.channelDir(channel), pointer);
+    return saved?.entries ?? [];
+  }
+
+  /**
+   * Writes the files of a channel saved in increments into `gen` (film-crew R34; increments.ts): the space listed, its
+   * changed files copied without its lock until `copyBy`, and the index, the file table and the returned files beside
+   * them — or, after a restore, the index alone with each file's listed `mtimeMs`. The index to hold once promoted, or
+   * the failure (without `asset`).
+   */
+  private async writeIncrement(
+    gen: GenerationWriter,
+    signal: AbortSignal,
+    copyBy: number,
+    mode: CheckpointMode,
+  ): Promise<
+    | { readonly failed: undefined; readonly index: readonly SavedIndexEntry[] }
+    | { readonly failed: { readonly reason: 'timeout' | 'copy_failed'; readonly error: unknown } }
+  > {
+    const { channel, files, logger } = this.props;
+    const previous = await this.previousIndex();
+    if (mode === 'reindex') {
+      const listing = await files.saveListing(channel, signal);
+      if (!listing.ok) return { failed: { reason: 'copy_failed', error: new Error(listing.detail) } };
+      const index = reindexed({ bounds: listing.bounds, entries: previous }, listing.entries);
+      await gen.writeFilesIndex(index);
+      await gen.writeFilesTable(listing.table);
+      await gen.writeFilesReturned(listing.returned);
+      return { failed: undefined, index: index.entries };
+    }
+    const saved = await saveIncrement({
+      channel,
+      files,
+      logger,
+      gen,
+      previous,
+      signal,
+      copyBy,
+      final: mode === 'final',
+      // The final checkpoint is the stop's own: nothing ends its copies but its bound.
+      ...(mode === 'final' ? {} : { endCopies: this.stopBegan.signal }),
+    });
+    if (!saved.ok) return { failed: { reason: signal.aborted ? 'timeout' : saved.reason, error: saved.error } };
+    // The first checkpoint in increments of a space whose last save is whole (its team declared no allowance then):
+    // that save holds every file, and an index that names only some would replace it. Kept until one names them all.
+    if (saved.left > 0 && this.index === undefined && this.savedWhole())
+      return {
+        failed: {
+          reason: 'copy_failed',
+          error: new Error(
+            `the first checkpoint in increments left ${String(saved.left)} of the space's files unsaved; its whole save is kept until one copies them all`,
+          ),
+        },
+      };
+    return { failed: undefined, index: saved.index.entries };
+  }
+
+  /**
+   * The files asset into `gen`: the channel's space, whole or in increments, then each team space with it
+   * (model-training-team R29), whose failure is the files' as the channel's own is — but for a space cut by the shared
+   * end of the copies, which keeps its last save (keepCutSpace). The first failure, or the indexes to hold once promoted.
+   */
+  private async writeFiles(
+    gen: GenerationWriter,
+    signal: AbortSignal,
+    copyBy: number,
+    mode: CheckpointMode,
+  ): Promise<WriteFailure | Held> {
+    const written =
+      this.props.increments === true
+        ? await this.writeIncrement(gen, signal, copyBy, mode)
+        : { failed: await this.writeFilesAsset(gen, signal) };
+    if (written.failed !== undefined) return written.failed;
+    const spaces = new Map<string, SavedFilesIndex>();
+    for (const space of this.props.spaces ?? []) {
+      const one = await this.writeSpace(gen, space, signal, copyBy, mode);
+      if ('reason' in one) {
+        const kept = await this.keepCutSpace(gen, space.name, one, signal);
+        if (kept !== undefined) return kept;
+      } else if (one.index !== undefined) spaces.set(space.name, one.index);
+    }
+    return { ...('index' in written ? { index: written.index } : {}), spaces };
+  }
+
+  /**
+   * A team space whose copies the checkpoint's shared `copyBy` cut before it had copied one file — the channel's own
+   * copies, or an earlier space's, ran to it — is logged `state.space_save_failed` by the space's name and keeps its
+   * last good save (model-training-team R29, Answered 43): carried unchanged, or nothing written when it has none, and
+   * the channel's files promoted as without the space. A last save that cannot be carried (saved whole, the files now
+   * in increments) is returned with the cut as its reason; so is any other failure, a cut by the checkpoint's own bound
+   * included, each failing the checkpoint as before.
+   */
+  private async keepCutSpace(
+    gen: GenerationWriter,
+    name: string,
+    failure: WriteFailure,
+    signal: AbortSignal,
+  ): Promise<WriteFailure | undefined> {
+    if (failure.reason !== 'timeout' || signal.aborted) return failure;
+    this.props.logger.error('state.space_save_failed', {
+      channel: this.props.channel,
+      space: name,
+      reason: failure.reason,
+      error: failure.error,
+    });
+    if (this.current?.spaces?.[name] === undefined) return undefined;
+    const carried = await this.carrySpace(gen, name);
+    return 'reason' in carried ? failure : undefined;
+  }
+
+  /**
+   * One team space into `gen` (model-training-team R29): made in this run, saved as the channel's files are — in
+   * increments, its index to hold once promoted, or whole under its snapshot — and, not made yet, its last save
+   * carried. A space neither made nor saved writes nothing. A reindex of the channel's files carries every space's
+   * index unchanged. The failure, or what to hold.
+   */
+  private async writeSpace(
+    gen: GenerationWriter,
+    space: PrivateSpaceSpec,
+    signal: AbortSignal,
+    copyBy: number,
+    mode: CheckpointMode,
+  ): Promise<WriteFailure | { readonly index?: SavedFilesIndex }> {
+    const { files, channel, logger } = this.props;
+    const { name } = space;
+    const saved = this.current?.spaces?.[name];
+    const made = files.privateExists(channel, name);
+    if (!made || mode === 'reindex') {
+      if (saved === undefined) return {};
+      return this.carrySpace(gen, name);
+    }
+    if (this.props.increments !== true) return (await this.writeSpaceWhole(gen, space, signal)) ?? {};
+    const previous = await this.previousSpaceIndex(name);
+    const result = await saveIncrement({
+      channel,
+      space: name,
+      files,
+      logger,
+      gen,
+      previous: previous?.entries ?? [],
+      signal,
+      copyBy,
+      final: mode === 'final',
+      ...(mode === 'final' ? {} : { endCopies: this.stopBegan.signal }),
+    });
+    if (!result.ok) return { reason: signal.aborted ? 'timeout' : result.reason, error: result.error };
+    // Its first save in increments after a whole one keeps the whole one until an index names every file, as the channel's.
+    if (result.left > 0 && previous === undefined && saved !== undefined && saved.increments === undefined)
+      return {
+        reason: 'copy_failed',
+        error: new Error(
+          `space ${name}'s first checkpoint in increments left ${String(result.left)} of its files unsaved; its whole save is kept until one copies them all`,
+        ),
+      };
+    return { index: result.index };
+  }
+
+  /**
+   * A team space's last save carried into `gen` unchanged (R29): its index, whose generations the pointer keeps, or
+   * its whole tar copied as stored. A save in the other form than the channel's files are now in — the team's
+   * allowance changed since — cannot be carried without its space, and fails the checkpoint until its member makes it.
+   */
+  private async carrySpace(gen: GenerationWriter, name: string): Promise<WriteFailure | Record<string, never>> {
+    const { state, channel } = this.props;
+    const current = present(this.current, 'the pointer a saved space is carried from');
+    const saved = present(current.spaces?.[name], `space ${name}'s saved record`);
+    const dir = state.channelDir(channel);
+    if ((saved.increments !== undefined) !== (this.props.increments === true))
+      return {
+        reason: 'write_failed',
+        error: new Error(
+          `space ${name} was saved ${saved.increments === undefined ? 'whole' : 'in increments'} and the channel's files are now saved ${this.props.increments === true ? 'in increments' : 'whole'}: it is carried only once its first member makes it`,
+        ),
+      };
+    if (saved.increments === undefined) {
+      await gen.carrySpaceTar(name, state.stream(state.spacePath(dir, current, name)), saved.files);
+      return {};
+    }
+    // Held, when its restore re-timed it (spaceRestored), else as saved: either names only generations the pointer keeps.
+    const index =
+      this.spaceIndexes.get(name) ??
+      present(await state.readSpaceIndex(dir, current, name), `space ${name}'s saved index`);
+    await gen.writeFilesIndex(index, name);
+    return {};
+  }
+
+  /** A team space's last promoted index (R29): held from the last promotion or restore, else read from the pointer. */
+  private async previousSpaceIndex(name: string): Promise<SavedFilesIndex | undefined> {
+    const held = this.spaceIndexes.get(name);
+    if (held !== undefined) return held;
+    const { state, channel } = this.props;
+    const current = this.current;
+    return current?.spaces?.[name] === undefined
+      ? undefined
+      : await state.readSpaceIndex(state.channelDir(channel), current, name);
+  }
+
+  /** A team space saved whole (R29): its snapshot under the channel's lock, within the space's own bounds. */
+  private async writeSpaceWhole(
+    gen: GenerationWriter,
+    space: PrivateSpaceSpec,
+    signal: AbortSignal,
+  ): Promise<WriteFailure | undefined> {
+    const { channel, files } = this.props;
+    let plan: SnapshotPlan | undefined;
+    let taken: Awaited<ReturnType<FileSpaces['snapshot']>> | undefined;
+    const result = await gen.writeSpaceTar(
+      space.name,
+      { maxFiles: space.entries, maxBytes: space.bytes, maxEntries: space.entries },
+      async (push) => {
+        taken = await files.snapshot(
+          channel,
+          (given) => {
+            plan = given;
+            return async (chunk) => ((await push(chunk)) === undefined ? 'more' : 'stop');
+          },
+          signal,
+          space.name,
+        );
+      },
+    );
+    const done = taken;
+    if (done === undefined || !done.ok || plan === undefined)
+      return {
+        reason: signal.aborted ? 'timeout' : 'copy_failed',
+        error: new Error(done === undefined || done.ok ? 'no snapshot was taken' : done.detail),
+      };
+    if (!result.ok)
+      return { reason: result.reason, error: new Error(`space ${space.name}: ${result.entry}: ${result.detail}`) };
+    return undefined;
+  }
+
+  /** Whether the generation the channel resumed from holds its files whole, in `files.tar`, and not in increments. */
+  private savedWhole(): boolean {
+    const pointer = this.props.pointer;
+    return pointer?.assets.files !== undefined && pointer.filesIncrements === undefined;
   }
 
   /**
@@ -1067,13 +1565,16 @@ export class PersistedChannel {
       },
       { skip: (name) => plan?.skip(name) ?? false },
     );
-    if (!result.ok) return { reason: result.reason, error: new Error(`${result.entry}: ${result.detail}`) };
+    // The snapshot's own outcome first (the s1 review's R1-DESIGN-004): a copy that died mid-stream ends the
+    // archive early, so the packer would fail invalid_entry and name the stream — losing the snapshot's exit and
+    // detail (§11). The normaliser's own verdict counts only once the copy itself succeeded.
     const done = taken;
     if (done === undefined || !done.ok || plan === undefined)
       return {
         reason: signal.aborted ? 'timeout' : 'copy_failed',
         error: new Error(done === undefined || done.ok ? 'no snapshot was taken' : done.detail),
       };
+    if (!result.ok) return { reason: result.reason, error: new Error(`${result.entry}: ${result.detail}`) };
     await gen.writeFilesTable(plan.table);
     return undefined;
   }
@@ -1082,21 +1583,69 @@ export class PersistedChannel {
 /**
  * A persisted channel's saved file space (agent-files R15), for the space its team's first member creates or an
  * empty one: its `channel/` tar, streamed from the stored file, and its file table; undefined when none is saved.
+ * Files saved in increments (docs/plans/film-crew.md R34) are restored from their index, in bounded archives, with
+ * the saved bounds and returned files (increments.ts).
  */
 export async function savedFiles(
   state: StateStore,
   pointer: ChannelPointer | undefined,
   channel: string,
+  /** The most bytes of files one archive of a restore in increments holds: `C`, unless a test gives a smaller one. */
+  archiveBytes?: number,
 ): Promise<SpaceFill | undefined> {
   if (pointer?.assets.files === undefined) return undefined;
   const dir = state.channelDir(channel);
-  const path = state.assetPath(dir, pointer, 'files');
   const table = await state.readFilesTable(dir, pointer);
+  const index = await state.readFilesIndex(dir, pointer);
+  if (index !== undefined)
+    return incrementalFill({
+      state,
+      dir,
+      index,
+      table,
+      returned: await state.readFilesReturned(dir, pointer),
+      ...(archiveBytes === undefined ? {} : { archiveBytes }),
+    });
+  const path = state.assetPath(dir, pointer, 'files');
   return {
     archive: async function* () {
-      yield* createReadStream(path, { highWaterMark: 1 << 20 });
+      yield* state.stream(path);
     },
     table,
+  };
+}
+
+/**
+ * A persisted channel's saved team space (model-training-team R29), for the space its first member makes or an empty
+ * one: its `channel/` tar streamed from the stored file, or its index's files in bounded archives (film-crew R34);
+ * undefined when the pointer saves no space of that name. It holds no file table and no returned files.
+ */
+export async function savedSpaceFill(
+  state: StateStore,
+  pointer: ChannelPointer | undefined,
+  channel: string,
+  name: string,
+  archiveBytes?: number,
+): Promise<SpaceFill | undefined> {
+  if (pointer?.spaces?.[name] === undefined) return undefined;
+  const dir = state.channelDir(channel);
+  const index = await state.readSpaceIndex(dir, pointer, name);
+  if (index !== undefined)
+    return incrementalFill({
+      state,
+      dir,
+      index,
+      table: [],
+      returned: [],
+      space: name,
+      ...(archiveBytes === undefined ? {} : { archiveBytes }),
+    });
+  const path = state.spacePath(dir, pointer, name);
+  return {
+    archive: async function* () {
+      yield* state.stream(path);
+    },
+    table: [],
   };
 }
 

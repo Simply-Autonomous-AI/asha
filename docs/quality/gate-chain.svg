@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1504 210" role="img" aria-labelledby="qc-gate-t qc-gate-d">
-  <title id="qc-gate-t">The npm run check gate chain</title>
-  <desc id="qc-gate-d">Eleven links run in order: the linter (ESLint, every rule an error, no warning allowed), the unused-code check (knip: a file, an export or a dependency nothing uses), the format check (Prettier), typecheck (tsc), the secret scan (gitleaks over a copy of the tracked files), unit tests (tests/unit, all collaborators injected), integration tests (tests/integration, the real daemon HTTP server with a fake runtime and model server), the demo selection (a build, then demos:select writes selection.json from git), the agent suite (build, then real agents in colima on the real model), the eval (build, then the ./asha CLI end to end with exact replies), and the routing check on the eval's build. Any failure stops the chain, and the gate is red.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 210" role="img" aria-labelledby="qc-gate-t qc-gate-d">
+  <title id="qc-gate-t">The npm run check gate steps</title>
+  <desc id="qc-gate-d">Thirteen steps run, the first five at once as one static group and the rest in order: the linter (ESLint, every rule an error, no warning allowed), the unused-code check (knip: a file, an export or a dependency nothing uses), the format check (Prettier), typecheck (tsc), the secret scan (gitleaks over a copy of the tracked files), unit tests (tests/unit, all collaborators injected), integration tests (tests/integration, the real daemon HTTP server with a fake runtime and model server), the build and the demo selection (demos:select writes selection.json from git), the agent suite (real agents in colima on the real model), the film crew team's two suites (the same, in a step of their own since 2026-11-26), the eval (the ./asha CLI end to end with exact replies), and the routing check on the eval's build. Any failure stops the run after that step (after the static group, when one of its five fails), and the gate is red.</desc>
   <style>
   /* For a viewer showing this diagram on its own: docs/assets/docs.css, by tools/docs/svg-standalone.mts. */
   svg:root { background: #ffffff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -16,6 +16,9 @@
   svg:root .edge.dim { stroke: #52605a; stroke-dasharray: 4 3; }
   </style>
   <defs><marker id="qc-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0e6b66"/></marker></defs>
+
+  <rect class="box host" x="4" y="22" width="678" height="106" rx="8"/>
+  <text class="label small" x="343" y="17" text-anchor="middle">static group: these five start at once, and the run goes on only if all five pass</text>
 
   <rect class="box" x="10" y="30" width="116" height="90" rx="6"/>
   <text class="label title" x="68" y="56" text-anchor="middle">lint</text>
@@ -67,28 +70,31 @@
   <text class="label small" x="1156" y="110" text-anchor="middle">+ real model</text>
 
   <rect class="box accent" x="1234" y="30" width="116" height="90" rx="6"/>
-  <text class="label title" x="1292" y="56" text-anchor="middle">eval</text>
-  <text class="label mono" x="1292" y="76" text-anchor="middle">tests/eval</text>
-  <text class="label small" x="1292" y="96" text-anchor="middle">./asha end to end</text>
-  <text class="label small" x="1292" y="110" text-anchor="middle">exact replies</text>
+  <text class="label title" x="1292" y="56" text-anchor="middle">film crew</text>
+  <text class="label mono" x="1292" y="76" text-anchor="middle">film-crew-team</text>
+  <text class="label small" x="1292" y="96" text-anchor="middle">two fixture suites,</text>
+  <text class="label small" x="1292" y="110" text-anchor="middle">bound 310 min</text>
 
-  <rect class="box accent" x="1370" y="30" width="124" height="90" rx="6"/>
-  <text class="label title" x="1432" y="56" text-anchor="middle">routing</text>
-  <text class="label mono" x="1432" y="76" text-anchor="middle">eval:routing:gate</text>
-  <text class="label small" x="1432" y="96" text-anchor="middle">on the eval's build</text>
+  <rect class="box accent" x="1370" y="30" width="116" height="90" rx="6"/>
+  <text class="label title" x="1428" y="56" text-anchor="middle">eval</text>
+  <text class="label mono" x="1428" y="76" text-anchor="middle">tests/eval</text>
+  <text class="label small" x="1428" y="96" text-anchor="middle">./asha end to end</text>
+  <text class="label small" x="1428" y="110" text-anchor="middle">exact replies</text>
 
-  <path class="edge" d="M126 75 H144" marker-end="url(#qc-arr)"/>
-  <path class="edge" d="M262 75 H280" marker-end="url(#qc-arr)"/>
-  <path class="edge" d="M398 75 H416" marker-end="url(#qc-arr)"/>
-  <path class="edge" d="M534 75 H552" marker-end="url(#qc-arr)"/>
+  <rect class="box accent" x="1506" y="30" width="124" height="90" rx="6"/>
+  <text class="label title" x="1568" y="56" text-anchor="middle">routing</text>
+  <text class="label mono" x="1568" y="76" text-anchor="middle">eval:routing:gate</text>
+  <text class="label small" x="1568" y="96" text-anchor="middle">on the eval's build</text>
+
   <path class="edge" d="M670 75 H688" marker-end="url(#qc-arr)"/>
   <path class="edge" d="M806 75 H824" marker-end="url(#qc-arr)"/>
   <path class="edge" d="M942 75 H960" marker-end="url(#qc-arr)"/>
   <path class="edge" d="M1078 75 H1096" marker-end="url(#qc-arr)"/>
   <path class="edge" d="M1214 75 H1232" marker-end="url(#qc-arr)"/>
   <path class="edge" d="M1350 75 H1368" marker-end="url(#qc-arr)"/>
+  <path class="edge" d="M1486 75 H1504" marker-end="url(#qc-arr)"/>
 
-  <path class="edge dim" d="M68 120 V160 H1432 V122"/>
-  <text class="label small" x="820" y="180" text-anchor="middle">any link fails → the chain stops, the gate is red: fix the root cause, re-run (PRINCIPLES §8)</text>
-  <text class="label small" x="1156" y="140" text-anchor="middle">select, agents and eval each build dist/ first</text>
+  <path class="edge dim" d="M68 120 V160 H1568 V122"/>
+  <text class="label small" x="888" y="180" text-anchor="middle">any step fails → the run stops, the gate is red: fix the root cause, re-run (PRINCIPLES §8)</text>
+  <text class="label small" x="1292" y="140" text-anchor="middle">built once; agents, the film crew team, eval and routing run on that dist/</text>
 </svg>

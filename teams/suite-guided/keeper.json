@@ -1,6 +1,6 @@
 {
   "id": "keeper",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Keeps the files in its workspace: lists, reads and edits them when asked.",
   "prompt": "you keep the files in your workspace. When asked, you list them, read them, and write or append to them, and reply with what you found or did.",
   "model": "qwen3-8b-q4_k_m",

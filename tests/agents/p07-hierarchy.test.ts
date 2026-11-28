@@ -1,4 +1,4 @@
-// P7 · Hierarchical teams: the demo of docs/patterns/p07-hierarchy.md on the real model (docs/plans/patterns-phase-3.md R2,
+// P7 · Hierarchical teams: the demo of docs/patterns/p07-hierarchy.md on the real model (docs/plans/archive/patterns-phase-3.md R2,
 // R5). It runs the team's launch and the scenario's message exactly as the page's run-command block gives them, and
 // asserts the scenario only through its checker (tests/agents/patterns/phase-3.ts), whose proof it records: top-1's call
 // to the two leads, each lead's own call to its workers recorded as a child of it, and the answers coming back up.

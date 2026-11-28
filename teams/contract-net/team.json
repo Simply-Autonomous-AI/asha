@@ -1,6 +1,7 @@
 {
   "id": "contract-net",
   "description": "P13, contract net: a manager asks three couriers for bids and awards the parcel to the cheapest.",
+  "entry": "manager",
   "members": [
     {
       "name": "manager",

@@ -1,6 +1,6 @@
 {
   "id": "courier-south",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Delivers parcels in the south.",
   "prompt": "you deliver parcels in the south.",
   "model": "pico-v2-q8_0",

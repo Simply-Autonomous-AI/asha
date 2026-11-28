@@ -14,6 +14,8 @@ import type { InstalledModule } from './images.js';
 
 /** The channel the live check's module container runs on: a name no recipe's channel takes (it holds a space). */
 export const LIVE_CHANNEL = 'live-check';
+/** The agent the module host's lines name for the live check's calls (R35): no agent's handle, always `<base>-<n>`. */
+const LIVE_AGENT = 'live-check';
 /** The chat the check sends: one tool, a required call, a small bound. */
 export const LIVE_TOOL: ToolDefinition = {
   type: 'function',
@@ -71,11 +73,11 @@ async function checkChatModel(
   abandon: AbortSignal,
 ): Promise<{ readonly steps: readonly LiveStep[]; readonly stopped: boolean }> {
   const lifecycle = await host.provider({
+    agent: LIVE_AGENT,
     module: manifest.id,
     channel: LIVE_CHANNEL,
     tool: 'lifecycle',
     arguments: { model: model.id },
-    onDelta: () => undefined,
     abandon,
   });
   const lifecycleStep: LiveStep = { step: `lifecycle ${model.id}`, outcome: lifecycle };
@@ -96,6 +98,7 @@ async function checkChatModel(
       ],
     };
   const chat = await host.provider({
+    agent: LIVE_AGENT,
     module: manifest.id,
     channel: LIVE_CHANNEL,
     tool: 'chat',
@@ -107,6 +110,7 @@ async function checkChatModel(
       requireToolCall: true,
       settings: { ...model.chat },
     },
+    // A chat streams (R34); the check reads only its answer, so its deltas are set aside.
     onDelta: () => undefined,
     abandon,
   });
@@ -134,6 +138,10 @@ export async function liveCheck(props: LiveCheckProps): Promise<LiveCheckRecord>
     return refuse(
       `module ${manifest.id} is a command plugin: the live check runs ToolModules and ModelProviders (debt D52)`,
     );
+  if (manifest.kind === 'TeamPack')
+    return refuse(
+      `module ${manifest.id} is a team pack: the live check runs ToolModules and ModelProviders (debt D52); launch its team instead`,
+    );
   if (manifest.kind === 'ToolModule' && props.tool === undefined)
     return refuse(`module ${manifest.id} is a ToolModule: name the tool and its arguments (tool=<name> args=<json>)`);
   const steps: LiveStep[] = [];
@@ -151,6 +159,7 @@ export async function liveCheck(props: LiveCheckProps): Promise<LiveCheckRecord>
       const declared = manifest.tools.find((t) => t.name === tool.name);
       if (declared === undefined) return refuse(`module ${manifest.id} declares no tool ${tool.name}`);
       const outcome = await props.host.call({
+        agent: LIVE_AGENT,
         module: manifest.id,
         channel: LIVE_CHANNEL,
         tool: tool.name,

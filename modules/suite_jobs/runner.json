@@ -1,0 +1,26 @@
+{
+  "id": "runner",
+  "image": "suite-jobs",
+  "description": "The jobs suite's scripted member (docs/plans/resource-scheduler.md A21): run the job, run the long job, and continue after a restart, each through context.jobs (R32), no model call; selfDelivery, so a start's ledger is acked, and saved with the channel's files, before its own next unit waits. messageTimeoutMs 4,565,000: extension-modules R34's least over its longer server call, where (120,000 ms, plus 4,445,000 for two model calls at their bound and the SDK's margin; rung's 60,000 ms is under it, and its five job commands are exempt), and above its longest single wait, 240,000 ms, which the SDK bounds at 255,000 (R32).",
+  "prompt": "you run this pack's jobs exactly as your image's script does — no model call.",
+  "model": "qwen3-8b-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 4565000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "read_file",
+    "write_file"
+  ],
+  "modules": [
+    "suite_jobs/count",
+    "suite_jobs/checkpointed",
+    "suite_jobs/gpu",
+    "suite_jobs/where",
+    "suite_jobs/inside",
+    "suite_jobs/intrude",
+    "suite_jobs/rung"
+  ],
+  "selfDelivery": true
+}

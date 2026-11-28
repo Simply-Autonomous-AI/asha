@@ -23,7 +23,8 @@
   },
   "serve": {
     "contextSize": 8192,
-    "pooling": "last"
+    "pooling": "last",
+    "residentPeakGiB": 1.8
   },
   "embed": {
     "dimensions": 1024,

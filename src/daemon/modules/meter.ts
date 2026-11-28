@@ -5,14 +5,20 @@
 // {modules: {<id>: {caps: {conversation, day, month}, day: {date, usd}, month: {month, usd}}}}: no conversation, user
 // or argument. Each conversation's spend is kept in memory only. Before each call its worst case is reserved, one
 // reservation at a time, and refused `budget_exceeded` when it would pass a cap; after it, settled to the vendor's
-// reported usage — or charged in full when the call ended unknown_outcome or timeout, or reported no usage. A file
-// that exists and does not parse makes every metered call `budget_meter_unavailable`, logged at error, never a reset.
+// reported usage — or charged in full when the call failed (unknown_outcome, timeout or any other reason), or
+// reported no usage or a bad one. A file that exists and does not parse makes every metered call
+// `budget_meter_unavailable`, logged at error, never a reset.
+// Every amount it takes and every total it keeps is a finite number of USD from 0 to MAX_USD, refused before anything
+// changes otherwise, so the file never holds a value its own load refuses (the cleanup review R1-DESIGN-013). A
+// module's reported usage is a module's answer: settleCall checks what its caller read of it (a provider's tokens, a
+// tool's units) against that bound, the one rule for both.
 
 import { readFile } from 'node:fs/promises';
 
 import type { ModuleManifest } from '../../shared/modules.js';
 import { byCodeUnit } from '../../shared/order.js';
 import type { Logger } from '../log.js';
+import type { CallOutcome } from './host.js';
 
 export interface Caps {
   readonly conversation: number;
@@ -59,6 +65,91 @@ export interface MeterProps {
 
 const round = (usd: number): number => Math.round(usd * 1e9) / 1e9;
 
+/**
+ * The most USD the meter holds: it keeps each amount to the nano-dollar (`round`), which a double holds exactly up to
+ * 2^53 − 1 nano-dollars, 9007199.25474099 USD. Past it an amount is no longer kept to the nano-dollar, and past about
+ * 1.8e299 USD `round` makes it Infinity, which JSON writes as null and the meter's load refuses.
+ */
+const MAX_USD = Number.MAX_SAFE_INTEGER / 1e9;
+
+/** An amount the meter holds: a finite number of USD from 0 to MAX_USD (NaN fails both comparisons). */
+function isMeterUsd(v: unknown): v is number {
+  return typeof v === 'number' && v >= 0 && v <= MAX_USD;
+}
+
+const NOT_HELD = `not an amount the meter holds, a finite number of USD from 0 to ${String(MAX_USD)}`;
+
+/**
+ * What a metered call reported, as its caller read it (R18b): a charge in USD, `what` naming the usage for the log; no
+ * usage; one that is not a usage, `expected` saying what one is; or nothing to read, the call having failed.
+ */
+export type ReportedUsage =
+  | { readonly kind: 'charge'; readonly usd: number; readonly what: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'bad'; readonly expected: string }
+  | { readonly kind: 'failed' };
+
+/** Whose call a metered call's module.failed line names (R35): an agent's, each field read by the log-privacy guard. */
+export interface CallFields {
+  readonly agent: string;
+  readonly channel: string;
+  readonly module: string;
+  readonly tool: string;
+}
+
+/** A tool module's usage (R18b, R34): `{units}`, a finite number of at least 0 of its manifest's unit, × `unitUsd`. */
+export function reportedUnits(outcome: CallOutcome, unitUsd: number): ReportedUsage {
+  if (!outcome.ok) return { kind: 'failed' };
+  if (outcome.usage === undefined) return { kind: 'none' };
+  const usage: { readonly units?: unknown } | null = outcome.usage;
+  const units = usage?.units;
+  if (typeof units !== 'number' || !Number.isFinite(units) || units < 0)
+    return { kind: 'bad', expected: '{units}, a finite number of at least 0' };
+  return { kind: 'charge', usd: units * unitUsd, what: `${String(units)} units` };
+}
+
+/**
+ * Settles a call (R18b): a metered one's reservation to its charge; or in full — logged `module.failed` with `fields`
+ * (the call's agent, channel, module and tool) — when it reported no usage (`no_usage`), one that is not a usage, or
+ * one costing more than the meter holds (`bad_usage`). A failed call is charged in full with no line of its own: its
+ * failure is logged once, where it was found (R35). A bad usage of a call not metered is logged too: nothing counts it.
+ */
+export async function settleCall(
+  props: { readonly meter: Pick<Meter, 'settle'>; readonly logger: Logger },
+  reservation: Reservation | undefined,
+  fields: CallFields,
+  reported: ReportedUsage,
+): Promise<void> {
+  const failed = (reason: string, why: string) => {
+    props.logger.error('module.failed', {
+      agent: fields.agent,
+      channel: fields.channel,
+      module: fields.module,
+      tool: fields.tool,
+      reason,
+      error: new Error(why),
+    });
+  };
+  if (reservation === undefined) {
+    if (reported.kind === 'bad') failed('bad_usage', `the call reported a usage that is not ${reported.expected}`);
+    return;
+  }
+  const chargeFull = async (reason: string, why: string) => {
+    failed(reason, `${why}: charged its whole reservation`);
+    await props.meter.settle(reservation, 'full');
+  };
+  if (reported.kind === 'failed') await props.meter.settle(reservation, 'full');
+  else if (reported.kind === 'none') await chargeFull('no_usage', 'the call reported no usage');
+  else if (reported.kind === 'bad')
+    await chargeFull('bad_usage', `the call reported a usage that is not ${reported.expected}`);
+  else if (isMeterUsd(reported.usd)) await props.meter.settle(reservation, reported.usd);
+  else
+    await chargeFull(
+      'bad_usage',
+      `the call's usage of ${reported.what} costs ${String(reported.usd)} USD, more than the meter holds (${String(MAX_USD)} USD)`,
+    );
+}
+
 /** The UTC day and month of an instant (R18b): `YYYY-MM-DD`, `YYYY-MM`. */
 export function utcPeriod(at: Date): { readonly day: string; readonly month: string } {
   const iso = at.toISOString();
@@ -76,7 +167,6 @@ export function parseMetering(text: string): Map<string, ModuleSpend> | undefine
   const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
   const keys = (v: Record<string, unknown>, k: readonly string[]) =>
     Object.keys(v).sort(byCodeUnit).join() === [...k].sort(byCodeUnit).join();
-  const usd = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
   if (!isObj(raw) || !keys(raw, ['modules']) || !isObj(raw['modules'])) return undefined;
   const out = new Map<string, ModuleSpend>();
   for (const [id, entry] of Object.entries(raw['modules'])) {
@@ -85,9 +175,9 @@ export function parseMetering(text: string): Map<string, ModuleSpend> | undefine
     if (
       !isObj(caps) ||
       !keys(caps, ['conversation', 'day', 'month']) ||
-      !usd(caps['conversation']) ||
-      !usd(caps['day']) ||
-      !usd(caps['month'])
+      !isMeterUsd(caps['conversation']) ||
+      !isMeterUsd(caps['day']) ||
+      !isMeterUsd(caps['month'])
     )
       return undefined;
     if (
@@ -95,7 +185,7 @@ export function parseMetering(text: string): Map<string, ModuleSpend> | undefine
       !keys(day, ['date', 'usd']) ||
       typeof day['date'] !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}$/.test(day['date']) ||
-      !usd(day['usd'])
+      !isMeterUsd(day['usd'])
     )
       return undefined;
     if (
@@ -103,13 +193,13 @@ export function parseMetering(text: string): Map<string, ModuleSpend> | undefine
       !keys(month, ['month', 'usd']) ||
       typeof month['month'] !== 'string' ||
       !/^\d{4}-\d{2}$/.test(month['month']) ||
-      !usd(month['usd'])
+      !isMeterUsd(month['usd'])
     )
       return undefined;
     out.set(id, {
       caps: caps as unknown as Caps,
-      day: { date: day['date'], usd: day['usd'] as number },
-      month: { month: month['month'], usd: month['usd'] as number },
+      day: { date: day['date'], usd: day['usd'] },
+      month: { month: month['month'], usd: month['usd'] },
     });
   }
   return out;
@@ -136,6 +226,11 @@ export function enableRefusal(
       reason: 'over_cap',
       detail: `${overCaps} over module ${manifest.id}'s approved cap of ${String(approved.capUsd)} USD`,
     };
+  }
+  const past = (['conversation', 'day', 'month'] as const).filter((k) => caps[k] > MAX_USD);
+  if (past.length > 0) {
+    const pastCaps = past.map((k) => `${k}=${String(caps[k])}`).join(', ');
+    return { reason: 'over_cap', detail: `${pastCaps} past the most the meter holds, ${String(MAX_USD)} USD` };
   }
   return undefined;
 }
@@ -196,9 +291,11 @@ export class Meter {
     };
   }
 
-  /** Enables, or changes the caps of, a module (R18b), written at once; its spend is kept. */
+  /** Enables, or changes the caps of, a module (R18b), written at once; its spend is kept. A cap the meter does not hold throws. */
   enable(module: string, caps: Caps): Promise<void> {
     return this.serial(async () => {
+      for (const k of ['conversation', 'day', 'month'] as const)
+        if (!isMeterUsd(caps[k])) throw new Error(`enable: ${k}=${String(caps[k])} is ${NOT_HELD}`);
       if (this.corrupt)
         throw new Error(`${this.props.file} does not parse: repair or remove it before enabling a module`);
       const { day, month } = utcPeriod(this.props.now());
@@ -208,9 +305,14 @@ export class Meter {
     });
   }
 
-  /** Reserves a call's worst case, one reservation at a time; refused before any vendor call when it would pass a cap. */
+  /**
+   * Reserves a call's worst case, one reservation at a time; refused before any vendor call when it would pass a cap —
+   * as one past MAX_USD always does, every cap being at most that. An amount that is not a number of at least 0 throws.
+   */
   reserve(module: string, conversation: string, usd: number): Promise<ReserveOutcome> {
     return this.serial(async (): Promise<ReserveOutcome> => {
+      if (Number.isNaN(usd) || usd < 0)
+        throw new Error(`reserve: ${String(usd)} USD is not a number of USD of at least 0`);
       if (this.corrupt) {
         this.props.logger.error('budget.meter_failed', {
           module,
@@ -244,9 +346,15 @@ export class Meter {
     });
   }
 
-  /** Settles a reservation to `usd` (the vendor-reported usage × the manifest's price), or keeps it whole (`full`). */
+  /**
+   * Settles a reservation to `usd` (the vendor-reported usage × the manifest's price), or keeps it whole (`full`). A
+   * charge the meter does not hold throws before anything changes: the caller checks the vendor's report first. One
+   * that would take a total past MAX_USD — which only the meter can see — keeps the reservation whole, logged
+   * `budget.meter_failed`.
+   */
   settle(reservation: Reservation, usd: number | 'full'): Promise<void> {
     return this.serial(async () => {
+      if (usd !== 'full' && !isMeterUsd(usd)) throw new Error(`settle: ${String(usd)} USD is ${NOT_HELD}`);
       const charged = usd === 'full' ? reservation.usd : usd;
       const delta = round(charged - reservation.usd);
       if (delta === 0) return;
@@ -254,12 +362,26 @@ export class Meter {
       // A module is never disabled once enabled: a reservation of one the meter does not hold is a defect.
       if (s === undefined) throw new Error(`settle: module ${reservation.module} holds no spend in the meter`);
       const key = `${reservation.module}\0${reservation.conversation}`;
-      this.conversations.set(key, Math.max(0, round((this.conversations.get(key) ?? 0) + delta)));
-      if (s.day.date === reservation.day) s.day.usd = Math.max(0, round(s.day.usd + delta));
-      if (s.month.month === reservation.month) s.month.usd = Math.max(0, round(s.month.usd + delta));
+      const conversationUsd = Math.max(0, round((this.conversations.get(key) ?? 0) + delta));
+      const dayUsd = s.day.date === reservation.day ? Math.max(0, round(s.day.usd + delta)) : s.day.usd;
+      const monthUsd = s.month.month === reservation.month ? Math.max(0, round(s.month.usd + delta)) : s.month.usd;
+      if (![conversationUsd, dayUsd, monthUsd].every(isMeterUsd)) {
+        this.props.logger.error('budget.meter_failed', {
+          module: reservation.module,
+          reserved: reservation.usd,
+          charged,
+          error: new Error(
+            `charging ${String(charged)} USD would take module ${reservation.module}'s spend past ${String(MAX_USD)} USD, the most the meter holds: charged its reservation instead`,
+          ),
+        });
+        return;
+      }
+      this.conversations.set(key, conversationUsd);
+      s.day.usd = dayUsd;
+      s.month.usd = monthUsd;
       // A vendor that reported more than was reserved has taken a period past its cap: recorded, never silent (B-25).
       const after = [
-        ['conversation', this.conversations.get(key) ?? 0, s.caps.conversation],
+        ['conversation', conversationUsd, s.caps.conversation],
         ['day', s.day.usd, s.caps.day],
         ['month', s.month.usd, s.caps.month],
       ] as const;

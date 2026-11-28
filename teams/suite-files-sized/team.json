@@ -1,0 +1,30 @@
+{
+  "id": "suite-files-sized",
+  "description": "Agent-suite fixture (film-crew R34, A18), test-only: one scripted agent on images/suite-files, its channel's files persisted under an allowance, so saved in increments and restored in bounded copies.",
+  "entry": "keeper",
+  "persist": [
+    "files"
+  ],
+  "allowance": {
+    "base": {
+      "posts": 8,
+      "bytes": 1000000,
+      "entries": 8,
+      "returned": 2
+    },
+    "units": {
+      "file": {
+        "posts": 2,
+        "bytes": 12000000,
+        "entries": 2,
+        "returned": 1
+      }
+    }
+  },
+  "members": [
+    {
+      "name": "keeper",
+      "recipe": "scribe.json"
+    }
+  ]
+}

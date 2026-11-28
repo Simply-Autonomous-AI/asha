@@ -1,6 +1,6 @@
 {
   "id": "moderator",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Runs rounds until the debaters agree, at most three.",
   "prompt": "you run rounds of a debate until the debaters agree, at most three.",
   "model": "qwen3-8b-q4_k_m",

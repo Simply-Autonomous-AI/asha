@@ -1,6 +1,6 @@
 {
   "id": "sports-desk",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Reports sports news.",
   "prompt": "you report sports news.",
   "model": "qwen3-8b-q4_k_m",

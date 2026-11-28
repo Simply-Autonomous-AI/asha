@@ -38,3 +38,15 @@ function escapeCodePoint(cp: number): string {
 export function visible(text: string): string {
   return text.replace(INVISIBLE, (ch) => escapeCodePoint(present(ch.codePointAt(0), 'ch.codePointAt(0)')));
 }
+
+/**
+ * JSON text with every invisible or direction-changing character written as JSON's own escape, each UTF-16 unit as
+ * `\uxxxx`, so it parses to the very same value: JSON.stringify escapes U+0000–U+001F alone, and leaves a C1 control
+ * (U+009B is CSI to a terminal that reads C1 controls), a direction override or a tag character raw (the
+ * modules-install fix's leftovers). Every such character in JSON text is inside a string, where an escape is equal to it.
+ */
+export function jsonVisible(json: string): string {
+  return json.replace(INVISIBLE, (ch) =>
+    Array.from({ length: ch.length }, (_, i) => `\\u${ch.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''),
+  );
+}

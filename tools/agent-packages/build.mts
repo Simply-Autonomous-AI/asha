@@ -1,4 +1,4 @@
-// The last step of `npm run build` (docs/plans/debt-paydown.md R10, debt D22): makes dist/agent-packages/, the agent
+// The last step of `npm run build` (docs/plans/archive/debt-paydown.md R10, debt D22): makes dist/agent-packages/, the agent
 // packages' runtime files from a clean install of the committed lockfile, which every agent image is staged from
 // (src/daemon/images/index.ts, stageAgentImage) and a release ships (tools/release/pack.mts). Never the checkout's
 // node_modules, where a stray or locally edited file (a .DS_Store, a .env, a debugging edit) would reach an image.
@@ -15,14 +15,15 @@
 
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
-import { register } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { registerTsHooks } from '../demos/ts-hooks-register.mjs';
 
 // images/index.ts is imported below by its .ts source, whose own relative imports name .js files (module nodenext):
 // the same resolve hook the demo tools use (tools/demos/ts-hooks.mjs) is registered before that import, so a .js
 // specifier with no .js file beside it resolves to its .ts file instead.
-register('../demos/ts-hooks.mjs', import.meta.url);
+await registerTsHooks('../demos/ts-hooks.mjs', import.meta.url);
 
 type Images = typeof import('../../src/daemon/images/index.js');
 const IMAGES_MODULE = pathToFileURL(

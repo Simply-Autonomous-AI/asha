@@ -1,4 +1,4 @@
-// The hold tool (docs/plans/patterns-phase-2.md R7, A6): hello-world's one image
+// The hold tool (docs/plans/archive/patterns-phase-2.md R7, A6): hello-world's one image
 // tool, which never returns a result — P14's stalled worker. Its manifest entry,
 // its handler (announces itself, waits for its signal, fails `timeout`), the
 // bound AgentTools puts on it, and that only the watchdog's stuck recipe selects it.
@@ -8,13 +8,23 @@ import { join, resolve } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { HOLD, holdHandler } from '../../images/hello-world/src/hold.js';
-import { AgentTools, TurnBudget, checkImageTools, imageTool, type AgentLog } from '../../src/agent-sdk/index.js';
+import { HOLD, holdHandler } from '../../images/default-image/src/hold.js';
+import {
+  AgentTools,
+  channelFileProblem,
+  TurnBudget,
+  checkImageTools,
+  imageTool,
+  type AgentLog,
+} from '../../src/agent-sdk/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { parseImageManifest } from '../../src/shared/tools.js';
 
+/** look_at's file check with no channel space mounted: these tests show no picture. */
+const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
+
 const ROOT = resolve(import.meta.dirname, '..', '..');
-const MANIFEST = join(ROOT, 'images', 'hello-world', 'image.json');
+const MANIFEST = join(ROOT, 'images', 'default-image', 'image.json');
 
 /** A log that records every line. */
 function recordingLog(): AgentLog & {
@@ -36,7 +46,7 @@ afterEach(() => {
 });
 
 describe('the hold tool (patterns-phase-2 R7, A6)', () => {
-  it('is the one tool hello-world declares: class files, no parameters, bound 60,000 ms', () => {
+  it('is the one tool default-image declares: class files, no parameters, bound 60,000 ms', () => {
     expect(manifest()).toEqual({
       tools: [
         {
@@ -58,13 +68,13 @@ describe('the hold tool (patterns-phase-2 R7, A6)', () => {
     expect(() => {
       checkImageTools(manifest(), { [HOLD]: holdHandler(recordingLog()) });
     }).not.toThrow();
-    expect(readFileSync(join(ROOT, 'images', 'hello-world', 'src', 'main.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(ROOT, 'images', 'default-image', 'src', 'main.ts'), 'utf8')).toContain(
       'handlers: { [HOLD]: holdHandler(log) }',
     );
   });
 
   it('imports nothing at run time, so it can reach no file, network or channel (R7)', () => {
-    const imports = readFileSync(join(ROOT, 'images', 'hello-world', 'src', 'hold.ts'), 'utf8')
+    const imports = readFileSync(join(ROOT, 'images', 'default-image', 'src', 'hold.ts'), 'utf8')
       .split('\n')
       .filter((l) => /^\s*import\b/.test(l));
     expect(imports.length).toBeGreaterThan(0);
@@ -107,6 +117,7 @@ describe('the hold tool (patterns-phase-2 R7, A6)', () => {
       selected: [HOLD],
       available: new Map([[HOLD, imageTool(declared, holdHandler(log))]]),
       log,
+      channelFileProblem: NO_CHANNEL_SPACE,
     });
     let content: string | undefined;
     const run = tools.run({ id: 'c1', name: HOLD, arguments: {} }, new TurnBudget()).then((c) => (content = c));

@@ -1,20 +1,19 @@
-// What the agent-persistence suites read and do beside `./asha` (docs/plans/agent-persistence.md A2, A8b, A8c, A9,
+// What the agent-persistence suites read and do beside `./asha` (docs/plans/archive/agent-persistence.md A2, A8b, A8c, A9,
 // A10, A12, A17, p20-b): the daemon log, the stored generations, files inside a container by `docker exec`, and a
 // daemon killed with SIGKILL at a log event. Every wait is bounded; every command has a timeout (PRINCIPLES §11).
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { readStoredEntries } from '../../src/daemon/state/index.js';
+import { nodeStateFs, readStoredEntries } from '../../src/daemon/state/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { hostLlamaServers } from './support.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
-
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 /** Every record of the home's daemon log, in order (both runs of a restarted daemon). */
 export function daemonLog(home: string): Record<string, unknown>[] {
@@ -25,6 +24,26 @@ export function daemonLog(home: string): Record<string, unknown>[] {
     .split('\n')
     .filter((l) => l !== '')
     .map((l) => JSON.parse(l) as Record<string, unknown>);
+}
+
+/**
+ * The records a relaunched daemon wrote: `log` after its first `killedLength`, the length read once the earlier daemon
+ * was killed (SIGKILL: it writes nothing after). Not from the relaunch's `daemon.started`: a start logs its job sweep
+ * (`job.interrupted_found`, resource-scheduler R26) and more before it, which A21's first studio run missed
+ * (evals/probes/resource-scheduler-2026-11-27/a21/run1/). Throws unless the window holds exactly one start.
+ */
+export function relaunchLog(log: readonly Record<string, unknown>[], killedLength: number): Record<string, unknown>[] {
+  if (log.length < killedLength)
+    throw new Error(
+      `the daemon log has ${String(log.length)} records, fewer than the ${String(killedLength)} read before the relaunch`,
+    );
+  const after = log.slice(killedLength);
+  const starts = after.filter((r) => r['event'] === 'daemon.started').length;
+  if (starts !== 1)
+    throw new Error(
+      `the daemon log after its first ${String(killedLength)} records holds ${String(starts)} daemon.started, not 1`,
+    );
+  return after;
 }
 
 /** Polls every 200 ms until `done` holds, at most `timeoutMs`; throws naming `what` past it. */
@@ -44,12 +63,13 @@ export async function waitFor<T>(
 }
 
 /** Runs docker against colima's socket; a non-zero exit rejects with its stderr. */
-export function docker(args: readonly string[], timeoutMs = 60_000): Promise<string> {
+export async function docker(args: readonly string[], timeoutMs = 60_000): Promise<string> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve, reject) =>
     execFile(
       'docker',
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: timeoutMs, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: timeoutMs, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         if (error) reject(new Error(`docker ${args.join(' ')}: ${stderr || error.message}`));
         else resolve(stdout);
@@ -99,7 +119,11 @@ export function generations(dir: string): string[] {
 
 /** Each regular file of a stored asset's tar, by its path inside the container (`/memory/…`), with its sha256. */
 export async function storedFiles(dir: string, asset: 'memory' | 'workspace'): Promise<Map<string, string>> {
-  const entries = await readStoredEntries(join(dir, `gen-${String(pointer(dir).generation)}`, `${asset}.tar`), asset);
+  const entries = await readStoredEntries(
+    join(dir, `gen-${String(pointer(dir).generation)}`, `${asset}.tar`),
+    asset,
+    (file) => nodeStateFs.stream(file),
+  );
   return new Map(entries.flatMap((e) => (e.type === 'file' ? [[`/${e.name}`, e.sha256] as const] : [])));
 }
 

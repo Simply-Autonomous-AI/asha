@@ -1,4 +1,4 @@
-// What a recipe and a team may persist, and what an image must declare for it (docs/plans/agent-persistence.md R1,
+// What a recipe and a team may persist, and what an image must declare for it (docs/plans/archive/agent-persistence.md R1,
 // R12, R16; A1, A10 and A16's loader parts): `persist` on a recipe names any of "memory" and "workspace", on a team
 // any of "board" (and "files", refused until the channel file space exists); "memory" needs an image whose
 // image.json declares "keepsMemory": true, "eraseUser": true and a "stateSchema"; each key's value is checked, and
@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  fixedRecipe,
   DefinitionError,
   Definitions,
   TeamDefinitionError,
@@ -102,11 +103,11 @@ describe('image.json: keepsMemory, eraseUser and stateSchema (R1, R12)', () => {
     );
   });
 
-  it('the memory image declares all three, and hello-world none', () => {
+  it('the memory image declares all three, and default-image none', () => {
     const read = (name: string) =>
       parseImageManifest(JSON.parse(readFileSync(join(REPO_ROOT, 'images', name, 'image.json'), 'utf8')), name);
     expect(read('memory')).toMatchObject({ keepsMemory: true, eraseUser: true, stateSchema: 1 });
-    expect(read('hello-world')).toMatchObject({ keepsMemory: false, eraseUser: false, stateSchema: null });
+    expect(read('default-image')).toMatchObject({ keepsMemory: false, eraseUser: false, stateSchema: null });
   });
 });
 
@@ -118,7 +119,7 @@ describe('checkPersistence: a recipe against its image, before any container sta
     // result (always undefined) without placing a void expression inside another expression.
     return (): unknown => {
       checkPersistence({
-        recipe: parseRecipe(recipe({ persist }), 'recipes/keeper.json'),
+        recipe: fixedRecipe(parseRecipe(recipe({ persist }), 'recipes/keeper.json')),
         recipeFile: 'recipes/keeper.json',
         image,
         solo,
@@ -156,7 +157,9 @@ describe('checkPersistence: a recipe against its image, before any container sta
   it('refuses a persisted recipe launched alone whose id is not a channel name (it names its saved state, R2 and R5)', async () => {
     const root = await imageRoot({ tools: [] });
     const image = await new Definitions(root).image('demo');
-    const dotted = parseRecipe(recipe({ id: 'keeper.v2', persist: ['workspace'] }), 'recipes/keeper.v2.json');
+    const dotted = fixedRecipe(
+      parseRecipe(recipe({ id: 'keeper.v2', persist: ['workspace'] }), 'recipes/keeper.v2.json'),
+    );
     expect(() => {
       checkPersistence({ recipe: dotted, recipeFile: 'recipes/keeper.v2.json', image, solo: true });
     }).toThrow(
@@ -185,6 +188,7 @@ describe("a team's persist (R1, R14)", () => {
       JSON.stringify({
         id: 'duo',
         description: 'Two.',
+        entry: 'lead',
         members: [{ name: 'lead', recipe: 'lead.json' }],
         ...(persist === undefined ? {} : { persist }),
       }),
@@ -195,7 +199,7 @@ describe("a team's persist (R1, R14)", () => {
   it('loads persist ["board"], and [] when absent', async () => {
     expect((await loadTeam(await team(['board']), 'duo')).persist).toEqual(['board']);
     expect((await loadTeam(await team(undefined), 'duo')).persist).toEqual([]);
-    // The channel file space (docs/plans/agent-files.md R15; D43 paid): a team persists its files beside its board.
+    // The channel file space (docs/plans/archive/agent-files.md R15; D43 paid): a team persists its files beside its board.
     expect((await loadTeam(await team(['files']), 'duo')).persist).toEqual(['files']);
     expect((await loadTeam(await team(['board', 'files']), 'duo')).persist).toEqual(['board', 'files']);
   });

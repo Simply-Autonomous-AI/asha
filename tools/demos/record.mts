@@ -1,5 +1,6 @@
-// npm run demos:record [pNN …] (docs/plans/demo-videos.md R1, R5, R12): records each named pattern demo, or all 25 in
-// catalogue order, one at a time — its agent-suite file run alone with ASHA_RECORD_DIR set, so its recorder
+// npm run demos:record [pNN | dNN …] (docs/plans/archive/demo-videos.md R1, R5, R12): records each named demo, or every demo of
+// the manifest in catalogue order — the patterns, then the product-team demos (docs/plans/nonneural-3d-modeler.md R21) — one at
+// a time: its agent-suite file (a product-team demo's first, `suite`) run alone with ASHA_RECORD_DIR set, so its recorder
 // (tests/agents/patterns/recorder.ts) takes the frames beside the real run — then encodes each recording once, under
 // its own hold of the agent-suite lock, and promotes the video to docs/patterns/videos/ only when nothing refuses it.
 // Every recording stays in the run's folder, promoted or not, with what refused it. Exits 1 when any named demo is not
@@ -7,7 +8,7 @@
 //
 // Runs with Node's TypeScript support and the resolve hook beside it (package.json `demos:record`).
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -23,11 +24,8 @@ import {
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { RESULTS_PATHS } from '../../evals/patterns/selection.js';
-import { loadTeam, parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
-import { treeDigest } from '../../src/daemon/model-store/index.js';
+import { RESULTS_PATHS, demoModels } from '../../evals/patterns/selection.js';
 import { isAlive } from '../../src/daemon/process/pid-lock.js';
-import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { pinnedRevision, browsersPath } from '../../tests/helpers/browser.js';
 import {
@@ -47,12 +45,13 @@ import {
 } from '../../tests/agents/patterns/recorder.js';
 
 import { catalogueOrder, demoSidecar, selectWanted, slugOf, type DemoEntry } from './decide.mjs';
+import { runBounded } from './run-bounded.mjs';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const VIDEOS = join(REPO, 'docs', 'patterns', 'videos');
 /** A demo's suite run, at most: its own bounds come well inside this one (P20's recorded runs take about 3 minutes). */
 const SUITE_BOUND_MS = 60 * 60_000;
-/** After the bound's SIGKILL, how long the record waits for the suite's output to end before it goes on (R4-DESIGN-004). */
+/** Once the suite has ended, at its bound or before, how long the record waits for its output to end (R4-DESIGN-004). */
 const SUITE_CLOSE_WAIT_MS = 10_000;
 /** Vitest's own entry point, run by this Node: no npx between, so the bound's SIGKILL reaches vitest itself. */
 const VITEST = join(REPO, 'node_modules', 'vitest', 'vitest.mjs');
@@ -68,69 +67,32 @@ const git = (...args: string[]): string => execFileSync('git', args, { cwd: REPO
 const treeClean = (): boolean =>
   git('status', '--porcelain', '--', '.', ':!docs/patterns/videos/', ...RESULTS_PATHS.map((p) => `:!${p}`)) === '';
 
-/** Each local model a demo's team names, by catalogue id, with whether the shared model cache holds it. */
-async function modelsOf(demo: Demo, modelsDir: string): Promise<{ readonly id: string; readonly cached: boolean }[]> {
-  const team = await loadTeam(join(REPO, 'teams'), demo.team);
-  const ids = new Set<string>();
-  for (const member of team.members) {
-    ids.add(member.recipe.model);
-    if (member.recipe.embeddingModel !== null) ids.add(member.recipe.embeddingModel);
-  }
-  return [...ids].sort(byCodeUnit).map((id) => {
-    const file = join(REPO, 'catalogue', `${id}.json`);
-    const entry = parseCatalogueEntry(JSON.parse(readFileSync(file, 'utf8')), file);
-    return { id, cached: existsSync(join(modelsDir, `sha256-${treeDigest(entry.files)}`)) };
-  });
-}
+/** Each local model a demo's team names — a product team's from its pack (R21), a laddered member's every rung (model-ladder R12) — with whether the shared model cache holds it. */
+const modelsOf = (demo: Demo, modelsDir: string) => demoModels(REPO, demo, modelsDir);
 
 /**
  * The demo's suite run alone, its output in the run folder: its exit code, and whether its bound killed it. Vitest runs
  * under this Node directly — under npx a SIGKILL ended only npx, and vitest went on holding the output, so the bound
- * never ended the wait (the code review's round 4, R4-DESIGN-004); past the bound, the wait for the output's end is
- * itself bounded.
+ * never ended the wait (the code review's round 4, R4-DESIGN-004); once vitest has ended, the wait for the output's end
+ * is itself bounded (run-bounded.mts).
  */
-function runSuite(demo: Demo, dir: string): Promise<{ readonly code: number | null; readonly timedOut: boolean }> {
+async function runSuite(
+  demo: Demo,
+  dir: string,
+): Promise<{ readonly code: number | null; readonly timedOut: boolean }> {
   if (!existsSync(VITEST)) throw new Error(`no ${VITEST}: run npm install`);
-  return new Promise((resolveRun, reject) => {
-    const log = join(dir, 'vitest.log');
-    const child = spawn(process.execPath, [VITEST, 'run', '--config', 'vitest.agents.config.mts', demo.suite], {
+  const { code, timedOut, output } = await runBounded(
+    process.execPath,
+    [VITEST, 'run', '--config', 'vitest.agents.config.mts', demo.suite],
+    {
       cwd: REPO,
       env: { ...process.env, ASHA_RECORD_DIR: dir },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let text = '';
-    let timedOut = false;
-    let closeWait: NodeJS.Timeout | undefined;
-    let settled = false;
-    const finish = (code: number | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(closeWait);
-      writeFileSync(log, text);
-      resolveRun({ code, timedOut });
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, SUITE_BOUND_MS);
-    child.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    child.stderr.on('data', (d: Buffer) => (text += d.toString()));
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    // Killed at its bound, a worker of its own may hold the output a moment longer: waited for, at most this long.
-    child.on('exit', (code) => {
-      if (timedOut)
-        closeWait = setTimeout(() => {
-          finish(code);
-        }, SUITE_CLOSE_WAIT_MS);
-    });
-    child.on('close', (code) => {
-      finish(code);
-    });
-  });
+      boundMs: SUITE_BOUND_MS,
+      closeWaitMs: SUITE_CLOSE_WAIT_MS,
+    },
+  );
+  writeFileSync(join(dir, 'vitest.log'), output);
+  return { code, timedOut };
 }
 
 /** A path as committed: the temporary folder and the home folder named, never spelled out. */

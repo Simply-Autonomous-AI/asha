@@ -1,0 +1,2 @@
+{"name":"default","status":"Running","arch":"aarch64","cpus":4,"memory":8589934592,"disk":214748364800,"runtime":"docker"}
+{"name":"asha-probe","status":"Running","arch":"aarch64","cpus":2,"memory":2147483648,"disk":21474836480}

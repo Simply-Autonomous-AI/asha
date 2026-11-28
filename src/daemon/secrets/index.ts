@@ -6,6 +6,7 @@
 //
 // No value ever leaves this module but to its caller: no log line, error message or listing holds one.
 
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -50,6 +51,58 @@ export class SecretStoreCorrupt extends Error {
   }
 }
 
+/** A secrets file's text as the store reads it: a JSON object of secret names to string values, else SecretStoreCorrupt. */
+function parseSecrets(file: string, text: string): Readonly<Record<string, string>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Never the parser's message: it quotes the text, which holds secret values.
+    throw new SecretStoreCorrupt(file, 'it is not JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    throw new SecretStoreCorrupt(file, 'it is not a JSON object');
+  for (const [name, value] of Object.entries(parsed)) {
+    if (!SECRET_NAME_PATTERN.test(name) || typeof value !== 'string')
+      throw new SecretStoreCorrupt(file, `an entry is not a secret name with a string value`);
+  }
+  return parsed as Record<string, string>;
+}
+
+/** A secrets file's name, `<module>.json`, and its module id. */
+const SECRETS_FILE = /^([a-z][a-z0-9_]{0,31})\.json$/;
+
+/**
+ * Every stored value of every module, read synchronously for the transcripts' redaction (docs/plans/archive/inspectable-logs.md
+ * R4): read again only when the folder changed since the last read — every write of the store is a create-and-rename
+ * or a removal in it, which changes its modification time (nanoseconds). No folder: none. A corrupt file throws, as
+ * `get` does.
+ */
+export class SecretValuesNow {
+  private seen: { readonly mtimeNs: bigint; readonly values: readonly string[] } | undefined;
+
+  constructor(private readonly dir: string) {}
+
+  values(): readonly string[] {
+    let mtimeNs: bigint;
+    try {
+      mtimeNs = statSync(this.dir, { bigint: true }).mtimeNs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    if (this.seen?.mtimeNs === mtimeNs) return this.seen.values;
+    const values: string[] = [];
+    for (const entry of readdirSync(this.dir).sort(byCodeUnit)) {
+      if (!SECRETS_FILE.test(entry)) continue;
+      const file = join(this.dir, entry);
+      values.push(...Object.values(parseSecrets(file, readFileSync(file, 'utf8'))));
+    }
+    this.seen = { mtimeNs, values };
+    return values;
+  }
+}
+
 export interface FileSecretStoreProps {
   readonly home: string;
   readonly dir: string;
@@ -78,20 +131,7 @@ export class FileSecretStore implements SecretStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
       throw error;
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // Never the parser's message: it quotes the text, which holds secret values.
-      throw new SecretStoreCorrupt(file, 'it is not JSON');
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-      throw new SecretStoreCorrupt(file, 'it is not a JSON object');
-    for (const [name, value] of Object.entries(parsed)) {
-      if (!SECRET_NAME_PATTERN.test(name) || typeof value !== 'string')
-        throw new SecretStoreCorrupt(file, `an entry is not a secret name with a string value`);
-    }
-    return parsed as Record<string, string>;
+    return parseSecrets(file, text);
   }
 
   async names(module: string): Promise<readonly string[]> {
@@ -123,7 +163,7 @@ export class FileSecretStore implements SecretStore {
     }
     const values: string[] = [];
     for (const entry of entries) {
-      const m = /^([a-z][a-z0-9_]{0,31})\.json$/.exec(entry);
+      const m = SECRETS_FILE.exec(entry);
       if (m === null) continue;
       values.push(...Object.values(await this.get(present(m[1], 'secrets file name capture group'))));
     }

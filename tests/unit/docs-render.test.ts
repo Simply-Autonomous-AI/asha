@@ -1,5 +1,5 @@
 // The docs renderer (tools/docs/render.mts): Markdown source → HTML page.
-// Plan: docs/plans/markdown-docs.md, acceptance criteria A2–A8.
+// Plan: docs/plans/archive/markdown-docs.md, acceptance criteria A2–A8.
 
 import { describe, expect, it } from 'vitest';
 
@@ -11,6 +11,7 @@ const TITLES: Record<string, string> = {
   'sec/page.md': 'Page',
   'plans/index.md': 'Plans',
   'plans/x.md': 'P',
+  'plans/archive/x.md': 'Archived',
 };
 
 function render(file: string, body: string, opts: { front?: string; files?: Record<string, string> } = {}): string {
@@ -132,6 +133,42 @@ describe('page chrome (A4)', () => {
     );
   });
 
+  // The done plans' archive, the one folder a level deeper (the owner, 2026-11-27): its pages reach the stylesheet,
+  // the docs index and the plans index two and one folders up, and a sibling plan or an open one by a relative link.
+  it('renders an archived plan, docs/plans/archive/<page>.md, with every path relative to its folder', () => {
+    const html = render(
+      'plans/archive/x.md',
+      '# Plan\n\n## A\n[open](../x.md#a) [sibling](y.md) [code](../../../src/a.ts)\n',
+      {
+        front: 'title: P\ndescription: D.\nstatus: done',
+      },
+    );
+    expect(html).toContain('<link rel="stylesheet" href="../../assets/docs.css">');
+    expect(html).toContain(
+      '<nav class="crumbs"><a href="../../index.html">Root docs</a> / <a href="../index.html">Plans</a> / Archived</nav>',
+    );
+    expect(html).toContain('<body data-section="plans">');
+    expect(html).toContain('<p class="facts"><span class="badge done">done</span></p>');
+    expect(html).toContain(
+      '<a href="../x.html#a">open</a> <a href="y.html">sibling</a> <a href="../../../src/a.ts">code</a>',
+    );
+  });
+
+  it.each(['plans/old/x.md', 'plans/archive/a/x.md'])(
+    'refuses %s: only docs/plans/archive/<page>.md is a level deeper',
+    (file) => {
+      expect(renderError(() => render(file, '# A\n', { front: 'title: P\ndescription: D.\nstatus: done' }))).toBe(
+        `${file}: is nested deeper than docs/<section>/<page>.md`,
+      );
+    },
+  );
+
+  it("holds an archived plan to the plans' front matter: its status is required", () => {
+    expect(renderError(() => render('plans/archive/x.md', '# Plan\n'))).toBe(
+      'plans/archive/x.md: front matter is missing "status"',
+    );
+  });
+
   it('shows a plan status as its badge', () => {
     const html = render('plans/x.md', '# Plan\n\n## A\nx\n', {
       front: 'title: P\ndescription: D.\nstatus: in-progress',
@@ -143,6 +180,12 @@ describe('page chrome (A4)', () => {
     ['needs exactly one h1', 'sec/page.md', '## A\nx\n', 'sec/page.md: needs exactly one "# " heading, found 0'],
     ['refuses two h1s', 'sec/page.md', '# A\n# B\n', 'sec/page.md: needs exactly one "# " heading, found 2'],
     ['refuses deep nesting', 'a/b/c.md', '# A\n', 'a/b/c.md: is nested deeper than docs/<section>/<page>.md'],
+    [
+      'refuses an archive outside the plans',
+      'sec/archive/x.md',
+      '# A\n',
+      'sec/archive/x.md: is nested deeper than docs/<section>/<page>.md',
+    ],
   ])('%s', (_name, file, body, message) => {
     expect(renderError(() => render(file, body))).toBe(message);
   });

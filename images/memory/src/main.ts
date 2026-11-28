@@ -1,7 +1,7 @@
 // Container entry point. Wiring only; the graph is in agent.ts and the tiers
 // in memory/. Memory lives in this container's own filesystem at /memory
 // (the owner's option A, docs/architecture/memory.html): it lasts as long as the container — unless its recipe
-// persists it (docs/plans/agent-persistence.md), when the harness restores it before the agent starts and saves it
+// persists it (docs/plans/archive/agent-persistence.md), when the harness restores it before the agent starts and saves it
 // after every acknowledged delivery. Run as `erase-user --channel <c> --user <u>`, it is instead the harness's
 // one-shot per-user erase (R16): no channel, no model, no environment.
 
@@ -11,6 +11,8 @@ import {
   AgentTelemetry,
   exitOnFailure,
   HarnessClient,
+  createHarnessFetch,
+  harnessHttpAgent,
   JsonLinesAgentLog,
   nodeAgentProcess,
   readAgentEnvironment,
@@ -64,10 +66,11 @@ async function runAgent(): Promise<void> {
     environment,
     chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
     requestTimeoutMs: 10_000,
-    // An output with files waits on the daemon's copies: 30 s, not 10 (docs/plans/agent-files.md R12).
+    // An output with files waits on the daemon's copies: 30 s, not 10 (docs/plans/archive/agent-files.md R12).
     filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
     streamIdleTimeoutMs: 45_000,
-    fetch: globalThis.fetch,
+    // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
+    fetch: createHarnessFetch(harnessHttpAgent()),
     telemetry,
   });
 
@@ -113,7 +116,7 @@ async function runAgent(): Promise<void> {
         // image.json is staged beside the compiled code; this image implements no tools of its own.
         imageTools: { manifest: await readImageManifest(new URL('../image.json', import.meta.url)), handlers: {} },
         workspace: '/workspace',
-        // The channel's file space, mounted by the harness in every agent container (docs/plans/agent-files.md R4, R10).
+        // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
         channelSpace: '/channel',
         log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
         // On SIGTERM, the bound on finishing started work; shorter than the harness's stop grace.

@@ -1,0 +1,579 @@
+{
+  "rung": "gemma-4-12b-it-q8_0",
+  "window": 131072,
+  "task": "Make the failing test pass.",
+  "folderTask": {
+    "callLimit": 200,
+    "opencodeBoundMs": 3600000,
+    "memoryGiB": 8,
+    "cpus": 4
+  },
+  "mountTable": {
+    "profile": "asha",
+    "exit": 0,
+    "hostMounts": []
+  },
+  "sessions": [
+    {
+      "ms": 39492,
+      "calls": 12,
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "ms": 122016,
+      "calls": 10,
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "ms": 18699,
+      "calls": 10,
+      "exit": 0,
+      "signal": null
+    }
+  ],
+  "calls": [
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 7895,
+      "firstChunkMs": 7890,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 2039,
+      "firstChunkMs": 2038,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 1831,
+      "firstChunkMs": 1830,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 1452,
+      "firstChunkMs": 1452,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 964,
+      "firstChunkMs": 963,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 793,
+      "firstChunkMs": 792,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 1289,
+      "firstChunkMs": 1288,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 5092,
+      "firstChunkMs": 279,
+      "longestGapMs": 1653,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 740,
+      "firstChunkMs": 739,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 13635,
+      "firstChunkMs": 935,
+      "longestGapMs": 1821,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 1123,
+      "firstChunkMs": 1123,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 1,
+      "status": 200,
+      "ms": 775,
+      "firstChunkMs": 627,
+      "longestGapMs": 27,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 1884,
+      "firstChunkMs": 1884,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 1986,
+      "firstChunkMs": 1985,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 1794,
+      "firstChunkMs": 1793,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 1439,
+      "firstChunkMs": 1439,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 930,
+      "firstChunkMs": 930,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 781,
+      "firstChunkMs": 781,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 1255,
+      "firstChunkMs": 1255,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 4886,
+      "firstChunkMs": 261,
+      "longestGapMs": 1658,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 743,
+      "firstChunkMs": 742,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 2,
+      "status": 200,
+      "ms": 104621,
+      "firstChunkMs": 924,
+      "longestGapMs": 29,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 2282,
+      "firstChunkMs": 2281,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 2010,
+      "firstChunkMs": 2010,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 1781,
+      "firstChunkMs": 1781,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 1450,
+      "firstChunkMs": 1450,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 954,
+      "firstChunkMs": 954,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 773,
+      "firstChunkMs": 773,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 955,
+      "firstChunkMs": 954,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 3648,
+      "firstChunkMs": 3647,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 647,
+      "firstChunkMs": 647,
+      "longestGapMs": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    },
+    {
+      "session": 3,
+      "status": 200,
+      "ms": 2447,
+      "firstChunkMs": 585,
+      "longestGapMs": 27,
+      "tools": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "todowrite",
+        "write"
+      ]
+    }
+  ],
+  "tools": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read",
+    "todowrite",
+    "write"
+  ],
+  "longestFirstChunkMs": 7890,
+  "longestGapMs": 1821,
+  "peakMemoryGiB": 0.404,
+  "peakCpuCores": 1.013,
+  "statsSamples": 91,
+  "slowestOverExercise": 1,
+  "rungBounds": {
+    "rung": "gemma-4-12b-it-q8_0",
+    "firstChunkBoundMs": 102000,
+    "idleBoundMs": 33000
+  },
+  "figures": {
+    "callLimit": 40,
+    "opencodeBoundMs": 420000,
+    "memoryGiB": 2,
+    "cpus": 3,
+    "messageTimeoutMs": 2310000
+  },
+  "silenceProblems": [],
+  "problems": []
+}

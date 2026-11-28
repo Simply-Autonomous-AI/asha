@@ -1,4 +1,4 @@
-// A conversation's budget (docs/plans/patterns-phase-3.md R15): budgetProblem, what the daemon's server and the CLI
+// A conversation's budget (docs/plans/archive/patterns-phase-3.md R15): budgetProblem, what the daemon's server and the CLI
 // refuse in a request's `budget` — its rule text, the 400 a client sees, for each wrong shape and value, and nothing for
 // a right one — and budgetOfText, the budget the user typed as `posts=` and `tokens=`, each refusal naming its value.
 

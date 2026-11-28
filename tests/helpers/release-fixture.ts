@@ -1,4 +1,4 @@
-// The release tests' fixture (tests/unit/release.test.ts, tests/unit/release-tap.test.ts): a committed repository
+// The release tests' fixture (tests/integration/release.test.ts, tests/integration/release-tap.test.ts): a committed repository
 // shaped like the harness, the release script run in it, and the npm caches its build installs from. Each test file
 // calls useReleaseFixture() once, at its top level: it registers the hooks that make the caches and remove every
 // folder a test made, and returns the helpers that use them.
@@ -9,6 +9,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { runGit } from './bounded-git.js';
 
 import { afterAll, afterEach, beforeAll } from 'vitest';
 
@@ -25,8 +27,10 @@ export const ENTRIES = [
   'catalogue',
   'decider',
   'dist',
+  'engines',
   'harness-images',
   'images',
+  'ladders',
   'modules',
   'node_modules',
   'package-lock.json',
@@ -39,10 +43,20 @@ export const ENTRIES = [
 /** What `npm run --silent` and `npm run --dry-run` hand every npm a script starts, a build's included. */
 export const LEAKED_BY_NPM_RUN = { npm_config_loglevel: 'silent', npm_config_dry_run: 'true' };
 
+/**
+ * Git in the fixture repository, bounded (bounded-git.ts) and isolated from the host: none of the caller's GIT_*
+ * variables, no global or system config (the repo's own user.name and user.email serve), no prompt: the settings of
+ * src/daemon/engine-store's git calls.
+ */
 export function git(repo: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
-    cwd: repo,
-    encoding: 'utf8',
+  return runGit(repo, ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
+    env: {
+      PATH: process.env['PATH'] ?? '/usr/bin:/bin',
+      HOME: repo,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_TERMINAL_PROMPT: '0',
+    },
   }).trim();
 }
 
@@ -57,7 +71,7 @@ export interface ReleaseFixture {
   readonly cache: { readonly full: string; readonly noSub: string };
   /** Folders a test made, removed after it; a test adds its own. */
   readonly repos: string[];
-  /** The environment with no npm_config_* of the caller's, npm pointed at `npmCache` and empty npmrc files. */
+  /** The environment with no npm_config_* of the caller's, npm pointed at `npmCache` and empty npmrc files, its registry requests (update check, fund, audit) off. */
   readonly npmEnv: (npmCache: string, extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
   /** A committed repo shaped like the harness, tagged v1.2.3 at HEAD. Its build writes dist/. */
   readonly makeRepo: () => string;
@@ -106,7 +120,11 @@ export function useReleaseFixture(): ReleaseFixture {
     cache.full = join(fixtures, 'cache-full');
     cache.noSub = join(fixtures, 'cache-no-sub');
     const npm = (...args: string[]): void => {
-      execFileSync('npm', args, { cwd: fixtures, env: npmEnv(cache.full), stdio: ['ignore', 'ignore', 'pipe'] });
+      execFileSync('npm', [...args, '--offline'], {
+        cwd: fixtures,
+        env: npmEnv(cache.full),
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
     };
     npm(
       'pack',
@@ -129,7 +147,12 @@ export function useReleaseFixture(): ReleaseFixture {
     rmSync(fixtures, { recursive: true, force: true });
   });
 
-  /** The environment with no npm_config_* of the caller's (npm run sets many), npm pointed at a private cache and empty npmrc files. */
+  /**
+   * The environment with no npm_config_* of the caller's (npm run sets many), npm pointed at a private cache and empty
+   * npmrc files, and its registry requests off: npm 10's update notifier would ask the registry for npm@latest on a
+   * fresh cache (lib/cli/update-notifier.js, npm 10.9.2, read 2026-10-27), and fund and audit are off with it. No gate
+   * suite uses the network (AGENTS.md).
+   */
   function npmEnv(npmCache: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.toLowerCase().startsWith('npm_config_')),
@@ -140,6 +163,9 @@ export function useReleaseFixture(): ReleaseFixture {
       npm_config_cache: npmCache,
       npm_config_userconfig: join(fixtures, 'npmrc-user'),
       npm_config_globalconfig: join(fixtures, 'npmrc-global'),
+      npm_config_update_notifier: 'false',
+      npm_config_fund: 'false',
+      npm_config_audit: 'false',
     };
   }
 
@@ -194,10 +220,13 @@ export function useReleaseFixture(): ReleaseFixture {
     write(repo, 'THIRD_PARTY_LICENSES.md', '# Third-party licences\n');
     write(repo, 'asha', '#!/usr/bin/env bash\n');
     write(repo, 'catalogue/model.json', '{}\n');
+    write(repo, 'ladders/README.md', '# ladders\n');
+    // The engine records an installation reads (docs/plans/model-builds.md R3).
+    write(repo, 'engines/analysis-prompt.md', '# analysis\n');
     write(repo, 'decider/launch.py', 'import sys\n');
     write(repo, 'images/agent/Dockerfile', 'FROM scratch\n');
     write(repo, 'recipes/hello.json', '{}\n');
-    // The portal's page (docs/plans/portal.md R17).
+    // The portal's page (docs/plans/archive/portal.md R17).
     write(repo, 'portal/index.html', '<!doctype html>\n');
     write(repo, 'teams/demo/team.json', '{}\n');
     // extension-modules R37: the reference modules and the harness's own images ship; test fixtures under tests/ do not.
@@ -210,6 +239,9 @@ export function useReleaseFixture(): ReleaseFixture {
     write(repo, 'images/suite-fixture/Dockerfile', 'FROM scratch\n');
     // And the eval's test-only recipes (agent-files A9): committed, never shipped.
     write(repo, 'recipes/suite-fixture.json', '{}\n');
+    // And a demo suite's team pack (3d-modeler R19, A17), its own file and a nested one: committed, never shipped.
+    write(repo, 'modules/suite_fixture/module.json', '{}\n');
+    write(repo, 'modules/suite_fixture/checks/run.py', 'import sys\n');
     // Not part of a release: proves the tarball holds only its entries.
     write(repo, 'src/index.ts', 'export {};\n');
     git(repo, 'add', '--all');
@@ -282,14 +314,19 @@ class Asha < Formula
   # (LICENSE's second Required Notice line; docs.brew.sh, Licence Guidelines, read 2026-10-12).
   license :cannot_represent
 
+  # An engine (model-builds R21) is compiled at the first launch that needs it; cmake is the build tool it needs.
+  depends_on "cmake"
   depends_on "colima"
   depends_on "docker"
   depends_on "llama.cpp"
   depends_on "node"
 
   def install
-    libexec.install "asha", "catalogue", "dist", "harness-images", "images", "modules", "node_modules"
-    libexec.install "package-lock.json", "package.json", "portal", "recipes", "teams"
+    libexec.install "asha", "catalogue", "decider", "dist", "engines", "harness-images", "images", "ladders"
+    libexec.install "modules"
+    libexec.install "node_modules", "package-lock.json", "package.json", "portal", "recipes", "teams"
+    # The README and the third-party licences the tarball carries (oss-release R30) stay with the code they describe.
+    libexec.install "README.md", "THIRD_PARTY_LICENSES.md"
     # Homebrew moves a LICENSE left in the build directory to the keg's root; this copy stays in libexec.
     cp "LICENSE", libexec
     # node first; then Homebrew's bin, so colima, docker and llama-server resolve

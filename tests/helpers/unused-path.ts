@@ -13,12 +13,24 @@ import { join } from 'node:path';
 
 import { AgentTelemetry, HarnessClient, serveAgent } from '../../src/agent-sdk/index.js';
 import { runCli, type CliContext } from '../../src/cli/commands.js';
-import { startDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from './agreed-daemon.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
-import { NAME, handleHelloWorld } from '../../images/hello-world/src/agent.js';
-import { FakeModelServer, FakeRuntime, FakeStore, REAL_STATE, TEST_LIFETIME, fixtureRoot } from './daemon-fakes.js';
+import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
+import {
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  asContainer,
+  assertNoAgentFailed,
+  REAL_STATE,
+  FAKE_VM,
+  TEST_LIFETIME,
+  fixtureRoot,
+  FAKE_PROCESSES,
+} from './daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from './fakes.js';
 import { llamaChunks, scriptOf, sseText } from './llama-stream.js';
 import { builtPortal } from './portal-folders.js';
@@ -30,6 +42,14 @@ export interface UnusedPathRecord {
   readonly served: readonly string[];
   readonly modelRequests: readonly { readonly url: string; readonly body: string }[];
   readonly reply: string;
+}
+
+/**
+ * `text` with the daemon's port named `<daemon-port>` only where it is a port — `ensureReady <port>` and a URL's
+ * `host:<port>` — never inside an image digest or a longer number (the 3d-modeler code review, R1-RELIABILITY-005).
+ */
+export function nameDaemonPort(text: string, port: number): string {
+  return text.replace(new RegExp(`(ensureReady |//[^/\\s"]+:)${String(port)}(?![0-9A-Za-z])`, 'g'), '$1<daemon-port>');
 }
 
 export async function recordUnusedPath(): Promise<UnusedPathRecord> {
@@ -69,6 +89,7 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
   const runtime = new FakeRuntime('127.0.0.1');
   const modelServer = new FakeModelServer(`http://127.0.0.1:${String(modelPort)}`);
   const done: Promise<unknown>[] = [];
+  const agentFailures: unknown[] = [];
   runtime.onStart = (spec) => {
     const environment = {
       harnessUrl: present(spec.env['ASHA_URL'], 'ASHA_URL env var'),
@@ -89,18 +110,23 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
       handlers: {},
     } as const;
     done.push(
-      serveAgent({
-        client,
-        telemetry,
-        name: NAME,
-        handler: handleHelloWorld,
-        process: { onTerminate: () => () => undefined, exit: () => undefined },
-        imageTools,
-        workspace: home,
-        channelSpace: null,
-        log: new RecordingAgentLog(),
-        drainMs: 5_000,
-      }).catch((e: unknown) => e),
+      asContainer(
+        serveAgent({
+          client,
+          telemetry,
+          name: NAME,
+          handler: handleHelloWorld,
+          process: runtime.processOf(spec.name),
+          imageTools,
+          workspace: home,
+          channelSpace: null,
+          log: new RecordingAgentLog(),
+          drainMs: 5_000,
+        }),
+        runtime,
+        spec.name,
+        agentFailures,
+      ),
     );
   };
   const daemon = await startDaemon({
@@ -110,7 +136,15 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
     build: 'test-build-1',
     pid: process.pid,
     logger,
-    dependencies: { runtime, modelServer, store: new FakeStore(), ...REAL_STATE, fetch: globalThis.fetch },
+    dependencies: {
+      ...FAKE_PROCESSES,
+      runtime,
+      modelServer,
+      store: new FakeStore(),
+      ...REAL_STATE,
+      ...FAKE_VM,
+      fetch: globalThis.fetch,
+    },
     heartbeatMs: 1_000,
     chatTimeoutMs: 5_000,
     schedule: new ManualSchedule().schedule,
@@ -136,6 +170,12 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
     spawnServer: () => Promise.reject(new Error('not used')),
     kill: () => undefined,
     isAlive: () => true,
+    // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+    processRunning: () => {
+      throw new Error('processRunning not expected');
+    },
+    // The real clock, which these bounds have always read.
+    now: () => Date.now(),
     sleep: () => Promise.resolve(undefined),
     // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
     processCommand: () => Promise.resolve(null),
@@ -159,16 +199,15 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
   await Promise.all(done);
   model.closeAllConnections();
   await new Promise((resolve) => model.close(resolve));
+  assertNoAgentFailed(agentFailures);
   const name = (text: string): string =>
-    text
+    nameDaemonPort(text, daemon.port)
       .split(paths.homeId)
       .join('<homeId>')
       .split(home)
       .join('<home>')
       .split(root)
       .join('<root>')
-      .split(String(daemon.port))
-      .join('<daemon-port>')
       .replace(/"[0-9a-f]{32}"/g, '"<id>"')
       .replace(/asha-<homeId>-[0-9a-f]{8}-/g, 'asha-<homeId>-<run>-')
       .replace(/(asha-[a-z0-9]+-[a-z0-9-]+?-)[0-9a-f]{6}\b/g, '$1<suffix>')

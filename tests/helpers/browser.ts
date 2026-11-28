@@ -1,4 +1,4 @@
-// The headless browsers the browser tests drive (docs/plans/portal.md R12): playwright-core 1.63.0's pinned
+// The headless browsers the browser tests drive (docs/plans/archive/portal.md R12): playwright-core 1.63.0's pinned
 // chromium-headless-shell and firefox builds, installed once per machine by INSTALL_STEP — never downloaded by
 // `npm ci` or during a gate run. Each browser's executable is checked before it is launched, and a missing one fails
 // naming that step (Playwright's own error names another package's command).

@@ -1,6 +1,6 @@
 {
   "id": "voter-bold",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Votes for the most exciting choice.",
   "prompt": "you vote for the most exciting choice.",
   "model": "pico-v2-q8_0",

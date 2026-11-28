@@ -1,0 +1,155 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p07-a/top-first",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "lead-warm-1",
+                "text": "What are your colours' numbers?"
+              },
+              {
+                "to": "lead-cool-1",
+                "text": "What are your colours' numbers?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "lead-warm-1",
+                    "text": "What are your colours' numbers?"
+                  },
+                  {
+                    "to": "lead-cool-1",
+                    "text": "What are your colours' numbers?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1899,
+          "completionTokens": 59
+        }
+      ],
+      "ms": 6064,
+      "board": [],
+      "requestSha256": "34449b670ec21fe08f2ea57a349e08a6084498b662716ebf359d8e60fb894c04",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "lead-warm-1",
+                "text": "What are your colours' numbers?"
+              },
+              {
+                "to": "lead-cool-1",
+                "text": "What are your colours' numbers?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "lead-warm-1",
+                    "text": "What are your colours' numbers?"
+                  },
+                  {
+                    "to": "lead-cool-1",
+                    "text": "What are your colours' numbers?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1899,
+          "completionTokens": 59
+        }
+      ],
+      "ms": 1376,
+      "board": [],
+      "requestSha256": "34449b670ec21fe08f2ea57a349e08a6084498b662716ebf359d8e60fb894c04",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "lead-warm-1",
+                "text": "What are your colours' numbers?"
+              },
+              {
+                "to": "lead-cool-1",
+                "text": "What are your colours' numbers?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "lead-warm-1",
+                    "text": "What are your colours' numbers?"
+                  },
+                  {
+                    "to": "lead-cool-1",
+                    "text": "What are your colours' numbers?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1899,
+          "completionTokens": 59
+        }
+      ],
+      "ms": 1374,
+      "board": [],
+      "requestSha256": "34449b670ec21fe08f2ea57a349e08a6084498b662716ebf359d8e60fb894c04",
+      "ok": true
+    }
+  ]
+}

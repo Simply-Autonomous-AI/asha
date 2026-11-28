@@ -1,0 +1,16 @@
+{
+  "chosen": {
+    "window": 131072,
+    "peakGiB": 92,
+    "measuredPeakGiB": 84,
+    "storeCapGiB": 8,
+    "largestResidentGiB": 82.83,
+    "timings": "window-131072-timings.jsonl",
+    "e1CallMs": 10687,
+    "longestFirstChunkMs": 32548,
+    "longestGapMs": 4787
+  },
+  "verdicts": {
+    "131072": "store-bounded"
+  }
+}

@@ -11,7 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { execFile, type ExecFileException } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { cpus, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -22,6 +22,8 @@ import { JsonLinesLogger } from '../../src/daemon/log.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 import { SpawnInteractiveLauncher, SpawnProcessLauncher } from '../../src/daemon/process/launcher.js';
 import { byCodeUnit } from '../../src/shared/order.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ASHA_VM_PROFILE, VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
 
 /** The base every agent image is built from, pinned by digest (images/*\/Dockerfile). */
 const BASE = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
@@ -38,12 +40,13 @@ function execCode(error: ExecFileException | null): number {
   return typeof error.code === 'number' ? error.code : -1;
 }
 
-function docker(args: readonly string[]): Promise<{ code: number; out: string }> {
+async function docker(args: readonly string[]): Promise<{ code: number; out: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve) =>
     execFile(
       'docker',
       [...args],
-      { env: { ...process.env, DOCKER_HOST: `unix://${homedir()}/.colima/default/docker.sock` }, timeout: 60_000 },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 60_000 },
       (error, stdout, stderr) => {
         resolve({
           code: execCode(error),
@@ -73,7 +76,9 @@ beforeAll(async () => {
     launcher: new SpawnProcessLauncher(),
     interactive: new SpawnInteractiveLauncher(),
     logger: new JsonLinesLogger({ file: logFile, echo: () => undefined, clock: () => new Date() }),
-    profile: 'default',
+    profile: ASHA_VM_PROFILE,
+    machine: () => ({ memoryGiB: Math.floor(totalmem() / 2 ** 30), cpus: cpus().length }),
+    sizeSets: VM_SIZE_SETS,
     homeId: randomBytes(4).toString('hex'),
     clock: () => new Date(),
   });

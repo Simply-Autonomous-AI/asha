@@ -1,0 +1,33 @@
+{
+  "kind": "chat",
+  "id": "gemma-4-12b-it-q8_0",
+  "repo": "ggml-org/gemma-4-12B-it-GGUF",
+  "revision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+  "weights": "gemma-4-12B-it-Q8_0.gguf",
+  "files": [
+    {
+      "path": "gemma-4-12B-it-Q8_0.gguf",
+      "size": 12669641920,
+      "sha256": "3730903965b3e57bcad0a387110322ce66409559c356a1ae1b61701024e5ce60"
+    },
+    {
+      "path": "README.md",
+      "size": 648,
+      "sha256": "8790f3aded54dff2e9c1ab57342f04ad90cb9f91b330041f78a5be9e4a3dc3e4"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/ggml-org/gemma-4-12B-it-GGUF/blob/501d13dba70e3c02b1b12c78fd9e6b08ad413960/README.md",
+    "verified": "2026-11-25"
+  },
+  "serve": {
+    "contextSize": 114688,
+    "trainedContext": 262144,
+    "contextReason": "Served at 114,688 tokens a slot, below its trained 262,144, by model-ladder R24: the largest multiple of 16,384 whose four-slot peak with the prompt store filled, 35 GiB by the window probe's store search (evals/probes/model-ladder-2026-11-26/windows/records-store/), fits the 48 GiB machine's 35.0 GiB budget; by the owner's records model-ladder-windows and model-ladder-window-per-machine (a).",
+    "residentPeakGiB": 35,
+    "firstChunkBoundMs": 592000
+  },
+  "chat": { "temperature": 0 },
+  "toolCallStart": "<|tool_call>call:"
+}

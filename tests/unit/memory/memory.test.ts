@@ -346,6 +346,7 @@ describe('extraction', () => {
       ['The user is Alice.', 'The user lives in Porto.'],
       turn('t', 0, 'My favourite colour is teal', 'Noted!'),
       'alice',
+      4_096,
     );
     expect(facts).toEqual(['The user likes teal.', 'A', 'B']);
     expect(model.requests).toEqual([
@@ -365,9 +366,27 @@ describe('extraction', () => {
     ]);
   });
 
+  // The code review's R1-DESIGN-001: the daemon refuses a call asking for more than the recipe's bound, so a tier's
+  // extraction asks for the smaller of its own 300 and that bound, for facts and procedures alike.
+  it("asks for the smaller of 300 tokens and the recipe's bound", async () => {
+    const asked = async (bound: number): Promise<number[]> => {
+      const model = new ExtractingModel();
+      await extractFacts(model, [], turn('t', 0), 'alice', bound);
+      await extractProcedures(model, [], turn('t', 0), 'alice', bound);
+      return model.requests.map((r) => r.maxTokens);
+    };
+    expect([await asked(1), await asked(299), await asked(300), await asked(301), await asked(32_768)]).toEqual([
+      [1, 1],
+      [299, 299],
+      [300, 300],
+      [300, 300],
+      [300, 300],
+    ]);
+  });
+
   it('asks for reusable procedures with save_procedures, at most 2', async () => {
     const model = new ExtractingModel(undefined, () => ['a', 'b', 'c']);
-    expect(await extractProcedures(model, [], turn('t', 0), 'alice')).toEqual(['a', 'b']);
+    expect(await extractProcedures(model, [], turn('t', 0), 'alice', 4_096)).toEqual(['a', 'b']);
     expect(model.requests).toEqual([
       {
         messages: [
@@ -390,8 +409,8 @@ describe('extraction', () => {
   it("shows extraction a task another agent passed on as that agent's words, for facts and procedures alike", async () => {
     const model = new ExtractingModel();
     const delegated = turn('t', 0, 'Look up what alice said about tea', 'She likes green tea.', 'hewo-1');
-    expect(await extractFacts(model, [], delegated, 'alice')).toEqual([]);
-    expect(await extractProcedures(model, [], delegated, 'alice')).toEqual([]);
+    expect(await extractFacts(model, [], delegated, 'alice', 4_096)).toEqual([]);
+    expect(await extractProcedures(model, [], delegated, 'alice', 4_096)).toEqual([]);
     const exchange =
       'Agent hewo-1, for the user, wrote: Look up what alice said about tea\nThe assistant answered: She likes green tea.';
     expect(model.requests).toEqual([asked('facts', NOTHING, exchange), asked('procedures', NOTHING, exchange)]);
@@ -399,8 +418,8 @@ describe('extraction', () => {
 
   it('defines the tiers as the owner does: procedures are reusable techniques that worked; preferences are facts', async () => {
     const model = new ExtractingModel();
-    expect(await extractProcedures(model, [], turn('t', 0), 'alice')).toEqual([]);
-    expect(await extractFacts(model, [], turn('t', 0), 'alice')).toEqual([]);
+    expect(await extractProcedures(model, [], turn('t', 0), 'alice', 4_096)).toEqual([]);
+    expect(await extractFacts(model, [], turn('t', 0), 'alice', 4_096)).toEqual([]);
     expect(model.requests).toEqual([asked('procedures', NOTHING, EXCHANGE_T), asked('facts', NOTHING, EXCHANGE_T)]);
     // The owner's words, in the prompts compared whole above.
     const [procedures, facts] = model.requests.map((r) => present(r.messages[0], 'r.messages[0]').content);
@@ -432,7 +451,7 @@ describe('extraction', () => {
     // the model was sent — one, the extraction's, never retried.
     const attempt = async (extract: typeof extractFacts, response: ChatResponse) => {
       const model = recording(() => response);
-      return { rejected: await rejection(extract(model, [], turn('t', 0), 'alice')), requests: model.requests };
+      return { rejected: await rejection(extract(model, [], turn('t', 0), 'alice', 4_096)), requests: model.requests };
     };
     const failure = (tier: 'facts' | 'procedures', message: string) => ({
       rejected: { type: ExtractionFailed, name: 'ExtractionFailed', message },
@@ -468,7 +487,7 @@ describe('extraction', () => {
     });
     const attempt = async (extract: typeof extractFacts, response: ChatResponse) => {
       const model = recording(() => response);
-      return { rejected: await rejection(extract(model, [], turn('t', 0), 'alice')), requests: model.requests };
+      return { rejected: await rejection(extract(model, [], turn('t', 0), 'alice', 4_096)), requests: model.requests };
     };
     const failure = (tier: 'facts' | 'procedures', message: string) => ({
       rejected: { type: ExtractionFailed, name: 'ExtractionFailed', message },
@@ -684,8 +703,8 @@ describe('AgentMemory', () => {
     const t1 = turn('t1', 1, 'My favourite colour is teal', 'Noted!');
     const t2 = turn('t2', 2, 'How far is 10 miles in km?', '10 miles × 1.609 = 16.09 km.');
     setClock(new Date(at(1)));
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     // Both turns are replayed, so neither is recalled as an episode too.
@@ -747,7 +766,7 @@ describe('AgentMemory', () => {
     const { m, store, embedder, failures, dropped, ids } = await memory({ model });
     const a1 = turn('a1', 0, 'My favourite colour is teal', 'Noted!');
     const b1 = turn('b1', 0, 'My favourite colour is orange', 'Noted!', 'bob');
-    await Promise.all([m.remember(ALICE, a1), m.remember(BOB, b1)]);
+    await Promise.all([m.remember(ALICE, a1, 4_096), m.remember(BOB, b1, 4_096)]);
     const alice = await m.recall(ALICE, 'favourite colour');
     const bob = await m.recall(BOB, 'favourite colour');
 
@@ -856,7 +875,7 @@ describe('AgentMemory', () => {
     const t1 = turn('t1', 0, 'I am planning a Lisbon trip this spring', 'Sounds lovely.');
     const t2 = turn('t2', 1, 'weather', 'sunny');
     const t3 = turn('t3', 2, 'lunch', 'soup');
-    for (const t of [t1, t2, t3]) await m.remember(ALICE, t);
+    for (const t of [t1, t2, t3]) await m.remember(ALICE, t, 4_096);
     setClock(new Date(at(3)));
     const EPISODE = 'The user wrote: I am planning a Lisbon trip this spring\nI answered: Sounds lovely.';
 
@@ -959,7 +978,7 @@ describe('AgentMemory', () => {
     const E3 = 'The user wrote: weather\nI answered: cold';
     const E4 = 'The user wrote: kayak lake trip\nI answered: booked';
     const E5 = 'The user wrote: kayak trip across the lake\nI answered: done';
-    for (const t of [t1, t2, t3, t4, t5]) await m.remember(ALICE, t);
+    for (const t of [t1, t2, t3, t4, t5]) await m.remember(ALICE, t, 4_096);
     await m.settled(ALICE);
     // The window holds the latest two turns, and every turn is an episode.
     expect(await store.read(ALICE, 'session', at(0))).toEqual({
@@ -1019,7 +1038,7 @@ describe('AgentMemory', () => {
       'The user wrote: I am planning a Lisbon trip\nThe assistant answered: Lovely.',
     );
     const failed = embeddingFailedAt(1);
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
     // The write failed at t1's episode and was reported, and t1's facts and procedures were still asked for: the session
     // holds t1, episodic nothing.
@@ -1033,7 +1052,7 @@ describe('AgentMemory', () => {
     });
     expect(await store.read(ALICE, 'episodic', at(0))).toEqual(kept('episodic', []));
 
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t2, 4_096);
     await m.settled(ALICE);
     // t2 pushes t1 out of the one-turn window, and t1's episode is embedded with t2's, in one call, and stored.
     expect(await store.read(ALICE, 'session', at(0))).toEqual({
@@ -1060,8 +1079,8 @@ describe('AgentMemory', () => {
     const { m, embedder, model, failures, dropped, ids, setClock } = await memory();
     const t1 = turn('t1', 0, 'I am planning a trip to Lisbon', 'Lovely.');
     const t2 = turn('t2', 1, 'Find flights for the trip to Lisbon', 'Found three.', 'planner'); // an agent passing on the user's task
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(120)));
     const BY_USER = 'The user wrote: I am planning a trip to Lisbon\nI answered: Lovely.';
     const BY_AGENT =
@@ -1106,12 +1125,12 @@ describe('AgentMemory', () => {
       'The user wrote: input t2\nI answered: response t2',
       'The user wrote: input t3\nI answered: response t3',
     ];
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     await m.settled(ALICE);
     expect(await store.read(ALICE, 'session', at(0))).toEqual(session([t1, t2]));
 
-    await m.remember(ALICE, t3);
+    await m.remember(ALICE, t3, 4_096);
     await m.settled(ALICE);
     // The session holds t3 alone; t1 and t2 stay findable as the episodes they have been from the start.
     expect(await store.read(ALICE, 'session', at(0))).toEqual(session([t3]));
@@ -1145,8 +1164,8 @@ describe('AgentMemory', () => {
     const LINE_1 = '- [2026-09-26 12:00] The user wrote: I am planning a trip to Lisbon / I answered: Lovely.';
     const LINE_2 =
       '- [2026-09-26 12:15] The user wrote: Find flights for the trip to Lisbon / I answered: Found three.'; // at(GAP): T0 and 15 minutes
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     await m.settled(ALICE);
 
     // write: t2 started a session of its own, so the stored session holds t2 alone; both turns are episodes.
@@ -1202,8 +1221,8 @@ describe('AgentMemory', () => {
     const { m, embedder, failures, dropped, ids, setClock } = await memory({ model });
     const t1 = turn('t1', 0, 'colour', 'ok');
     const t2 = turn('t2', 1, 'colour again', 'ok');
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     expect(await m.recall(ALICE, 'favourite colour teal')).toEqual({
@@ -1238,8 +1257,8 @@ describe('AgentMemory', () => {
     const { m, embedder, failures, dropped, ids, setClock } = await memory({ model, policy: { duplicateScore: 0.75 } });
     const t1 = turn('t1', 0, 'colour', 'ok');
     const t2 = turn('t2', 1, 'colour again', 'ok');
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     expect(await m.recall(ALICE, 'favourite colour')).toEqual({
@@ -1277,8 +1296,8 @@ describe('AgentMemory', () => {
     });
     const t1 = turn('t1', 0, 'colour', 'ok');
     const t2 = turn('t2', 1, 'colour again', 'ok');
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     expect(await m.recall(ALICE, 'favourite colour teal')).toEqual({
@@ -1333,9 +1352,9 @@ describe('AgentMemory', () => {
       model,
       policy: { duplicateScore: Number.POSITIVE_INFINITY },
     });
-    await m.remember(ALICE, turn('t1', 0, 'one', 'ok'));
-    await m.remember(ALICE, turn('t2', 1, 'two', 'ok'));
-    await m.remember(ALICE, turn('t3', 2, 'three', 'ok'));
+    await m.remember(ALICE, turn('t1', 0, 'one', 'ok'), 4_096);
+    await m.remember(ALICE, turn('t2', 1, 'two', 'ok'), 4_096);
+    await m.remember(ALICE, turn('t3', 2, 'three', 'ok'), 4_096);
     await m.settled(ALICE);
 
     // Every fact of the first two turns is its own, each pair told apart by its letters alone; the third turn's are
@@ -1397,9 +1416,9 @@ describe('AgentMemory', () => {
       model,
       policy: { duplicateScore: Number.POSITIVE_INFINITY },
     });
-    await m.remember(ALICE, turn('t1', 0, 'one', 'ok'));
-    await m.remember(ALICE, turn('t2', 1, 'two', 'ok'));
-    await m.remember(ALICE, turn('t3', 2, 'three', 'ok'));
+    await m.remember(ALICE, turn('t1', 0, 'one', 'ok'), 4_096);
+    await m.remember(ALICE, turn('t2', 1, 'two', 'ok'), 4_096);
+    await m.remember(ALICE, turn('t3', 2, 'three', 'ok'), 4_096);
     await m.settled(ALICE);
 
     // The second turn's facts are each the first turn's with another number, and are saved; the third turn's are each
@@ -1442,8 +1461,8 @@ describe('AgentMemory', () => {
     const { m, store, embedder, failures, dropped, ids, setClock } = await memory({ model });
     const t1 = turn('t1', 0, 'miles', 'ok');
     const t2 = turn('t2', 1, 'miles again', 'ok');
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     expect(await m.recall(ALICE, 'convert 26 miles to kilometres')).toEqual({
@@ -1484,7 +1503,7 @@ describe('AgentMemory', () => {
       () => [PROCEDURE, REORDERED],
     );
     const { m, store, embedder, failures, dropped, ids } = await memory({ model });
-    await m.remember(ALICE, turn('t1', 0, 'teal and miles', 'ok'));
+    await m.remember(ALICE, turn('t1', 0, 'teal and miles', 'ok'), 4_096);
     await m.settled(ALICE);
 
     // Only the first of each, so the fact took the first id and the procedure the second.
@@ -1520,7 +1539,7 @@ describe('AgentMemory', () => {
       model,
       policy: { duplicateScore: Number.POSITIVE_INFINITY },
     });
-    await m.remember(ALICE, turn('t1', 0, 'I like tea', 'Noted!'));
+    await m.remember(ALICE, turn('t1', 0, 'I like tea', 'Noted!'), 4_096);
     await m.settled(ALICE);
 
     // Only the first of each is saved: the fact with the first id, the procedure with the second.
@@ -1583,7 +1602,7 @@ describe('AgentMemory', () => {
     const t3 = turn('t3', 2, 'kayak sea', 'ok');
     const t4 = turn('t4', 3, 'kayak lake', 'very calm');
     const t5 = turn('t5', 4, 'kayak surf', 'big waves');
-    for (const t of [t1, t2, t3, t4, t5]) await m.remember(ALICE, t);
+    for (const t of [t1, t2, t3, t4, t5]) await m.remember(ALICE, t, 4_096);
     setClock(new Date(at(40))); // 36 minutes after the last turn, a new session: every turn is an episode and none is history
 
     // Each tier's oldest memory scores as high as any it keeps (E1 and F1 1 / √2, P1 1 / √4): a cap that kept the
@@ -1664,7 +1683,7 @@ describe('AgentMemory', () => {
     const model = new ExtractingModel(() => [STEERS, STORES]);
     const { m, store, embedder, failures, dropped, ids } = await memory({ model });
     const t1 = turn('t1', 0, 'boats', 'ok');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
 
     expect(await m.recall(ALICE, 'kayak rudder')).toEqual({
       history: [t1],
@@ -1699,7 +1718,7 @@ describe('AgentMemory', () => {
     const budget = { chars: 100, shares: { episodes: 0.25, facts: 0.5, procedures: 0.25 }, perItem: 80 };
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, policy: { minScore: 0.5, budget } });
     const t1 = turn('t1', 0, 'boats', 'ok');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
 
     expect(await m.recall(ALICE, 'kayak')).toEqual({
       history: [t1],
@@ -1748,7 +1767,7 @@ describe('AgentMemory', () => {
     const t2 = turn('t2', 2, 'kayak river', 'wet');
     const t3 = turn('t3', 3, 'kayak sea', 'cold');
     // The oldest turn last, so each tier's records are not in time order when the cap is applied.
-    for (const t of [t2, t3, t1]) await m.remember(ALICE, t);
+    for (const t of [t2, t3, t1]) await m.remember(ALICE, t, 4_096);
     await m.settled(ALICE);
     const E1 = 'The user wrote: kayak\nI answered: sure';
     const E2 = 'The user wrote: kayak river\nI answered: wet';
@@ -1794,8 +1813,8 @@ describe('AgentMemory', () => {
     const t2 = turn('t2', 1, 'weather', 'sunny');
     const E1 = 'The user wrote: I am planning a Lisbon trip\nI answered: Lovely.';
     const E2 = 'The user wrote: weather\nI answered: sunny';
-    await m.remember(ALICE, t2);
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t2, 4_096);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(await store.read(ALICE, 'session', at(0))).toEqual({
@@ -1831,7 +1850,7 @@ describe('AgentMemory', () => {
     const model = new ExtractingModel(() => [FACT]);
     const { m, embedder, failures, dropped, ids } = await memory({ model });
     const t1 = turn('t1', 0, 'My favourite colour is teal', 'Noted!');
-    const writing = m.remember(ALICE, t1); // not awaited: recall has to wait for it itself
+    const writing = m.remember(ALICE, t1, 4_096); // not awaited: recall has to wait for it itself
 
     expect(await m.recall(ALICE, 'favourite colour')).toEqual({
       history: [t1],
@@ -1861,8 +1880,8 @@ describe('AgentMemory', () => {
     const t1 = turn('t1', 1, 'My favourite colour is teal', 'Noted!');
     const t2 = turn('t2', 2, 'Thanks', 'You are welcome.');
     // Neither awaited: the second is queued while the first is still pending, and recall has to wait for both.
-    const first = m.remember(ALICE, t1);
-    const second = m.remember(ALICE, t2);
+    const first = m.remember(ALICE, t1, 4_096);
+    const second = m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
 
     expect(await m.recall(ALICE, 'favourite colour')).toEqual({
@@ -1896,8 +1915,8 @@ describe('AgentMemory', () => {
     const { m, store, embedder, failures, dropped, ids } = await memory({ model });
     const t1 = turn('t1', 0, 'My favourite colour is teal', 'Noted!');
     const EPISODE = 'The user wrote: My favourite colour is teal\nI answered: Noted!';
-    await m.remember(ALICE, t1);
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     // The session holds the turn once, as the episodic tier does, so a recall replays the exchange once.
@@ -1948,11 +1967,11 @@ describe('AgentMemory', () => {
       ALICE,
       { type: ExtractionFailed, name: 'ExtractionFailed', message: 'fact extraction failed: timeout: model down' },
     ];
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     expect(reported()).toEqual([failed]);
 
     down = false;
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t2, 4_096);
     setClock(new Date(at(3)));
     expect(await m.recall(ALICE, 'favourite colour teal')).toEqual({
       history: [t1, t2],
@@ -1989,9 +2008,9 @@ describe('AgentMemory', () => {
       { type: Error, name: 'Error', message: 'memory scope needs a channel and a user: {"channel":"main","user":""}' },
     ];
     // Each remember resolves: its failure is reported, never passed on to the caller.
-    await expect(m.remember(NO_USER, turn('t1', 0, 'I like tea', 'Noted!'))).resolves.toBeUndefined();
+    await expect(m.remember(NO_USER, turn('t1', 0, 'I like tea', 'Noted!'), 4_096)).resolves.toBeUndefined();
     expect(reportsOf(failures)).toEqual([failed]);
-    await expect(m.remember(NO_USER, turn('t2', 1, 'weather', 'sunny'))).resolves.toBeUndefined();
+    await expect(m.remember(NO_USER, turn('t2', 1, 'weather', 'sunny'), 4_096)).resolves.toBeUndefined();
     expect(reportsOf(failures)).toEqual([failed, failed]);
     // The second report is the second write's own: scopeKey throws a new Error each time it is called, so a second write
     // that ran fails with an error of its own, while a queue the first write left rejected would skip the second write
@@ -2073,7 +2092,7 @@ describe('AgentMemory', () => {
       });
       const { m, store, embedder, failures, dropped, ids } = await memory({ model });
       const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-      await m.remember(ALICE, t1);
+      await m.remember(ALICE, t1, 4_096);
       await m.settled(ALICE);
 
       expect(reportsOf(failures)).toEqual([
@@ -2109,7 +2128,7 @@ describe('AgentMemory', () => {
     });
     const { m, store, embedder, failures, dropped, ids } = await memory({ model });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     // Two reports, one for each extraction, neither folded into the other.
@@ -2157,7 +2176,7 @@ describe('AgentMemory', () => {
     // The turn's second document embedding, after its episode's, is its fact's.
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, embedder: new DocumentCallFails(2) });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([
@@ -2199,7 +2218,7 @@ describe('AgentMemory', () => {
     });
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, embedder: new DocumentCallFails(2) });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([embeddingFailedAt(2)]);
@@ -2231,7 +2250,7 @@ describe('AgentMemory', () => {
     });
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, embedder: new DocumentCallFails(3) });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([embeddingFailedAt(3)]);
@@ -2264,7 +2283,7 @@ describe('AgentMemory', () => {
       embedder: new DocumentCallFails(2, 3),
     });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     // Two reports, in the order the saves ran.
@@ -2298,7 +2317,7 @@ describe('AgentMemory', () => {
     // The turn's first document embedding is its episode's.
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, embedder: new DocumentCallFails(1) });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([embeddingFailedAt(1)]);
@@ -2359,7 +2378,7 @@ describe('AgentMemory', () => {
       const file = store.file(ALICE, bad);
       await mkdir(file, { recursive: true });
       const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-      await m.remember(ALICE, t1);
+      await m.remember(ALICE, t1, 4_096);
       await m.settled(ALICE);
 
       // One report, of the read's own error, and the folder as it was: a file that cannot be read is not overwritten.
@@ -2414,7 +2433,7 @@ describe('AgentMemory', () => {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, NOT_A_DOCUMENT);
       const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-      await m.remember(ALICE, t1);
+      await m.remember(ALICE, t1, 4_096);
       await m.settled(ALICE);
 
       // One report, the store's, of the MemoryFileInvalid naming the file; none through onWriteFailed.
@@ -2468,7 +2487,7 @@ describe('AgentMemory', () => {
     await mkdir(file, { recursive: true });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
     const failed = ['write', ALICE, EISDIR_READ];
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([failed]);
@@ -2488,7 +2507,7 @@ describe('AgentMemory', () => {
     await rm(file, { recursive: true });
     const t2 = turn('t2', 1, 'weather', 'sunny');
     const E2 = 'The user wrote: weather\nI answered: sunny';
-    await m.remember(ALICE, t2);
+    await m.remember(ALICE, t2, 4_096);
     await m.settled(ALICE);
     expect(await store.read(ALICE, 'session', at(0))).toEqual({
       schemaVersion: 1,
@@ -2529,7 +2548,7 @@ describe('AgentMemory', () => {
     const { m, store, embedder, failures, dropped, ids } = await memory({ model, afterWriteFailed: throwFirst });
     const file = store.file(ALICE, 'session');
     await mkdir(file, { recursive: true });
-    await expect(m.remember(ALICE, turn('t1', 0, 'weather', 'sunny'))).resolves.toBeUndefined();
+    await expect(m.remember(ALICE, turn('t1', 0, 'weather', 'sunny'), 4_096)).resolves.toBeUndefined();
     await m.settled(ALICE);
 
     // Two reports: the session read's failure, whose report threw, then, through remember, the reporter's own error.
@@ -2550,7 +2569,7 @@ describe('AgentMemory', () => {
     // rejected would skip it, store nothing, and report the reporter's error a second time.
     await rm(file, { recursive: true });
     const t2 = turn('t2', 1, 'I like tea', 'Noted!');
-    await expect(m.remember(ALICE, t2)).resolves.toBeUndefined();
+    await expect(m.remember(ALICE, t2, 4_096)).resolves.toBeUndefined();
     await m.settled(ALICE);
     expect(await store.read(ALICE, 'session', at(0))).toEqual({
       schemaVersion: 1,
@@ -2591,7 +2610,7 @@ describe('AgentMemory', () => {
     const file = store.file(ALICE, 'episodic');
     await mkdir(file, { recursive: true });
     const t1 = turn('t1', 0, 'I like tea', 'Noted!');
-    await m.remember(ALICE, t1);
+    await m.remember(ALICE, t1, 4_096);
     await m.settled(ALICE);
 
     expect(reportsOf(failures)).toEqual([['write', ALICE, EISDIR_READ]]);

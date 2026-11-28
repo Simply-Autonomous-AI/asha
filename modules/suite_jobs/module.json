@@ -1,0 +1,261 @@
+{
+  "id": "suite_jobs",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "files": {
+    "python/gpu/job.py": "2a9057f8029a087e0d5adbaf4b4a3ba51043bff9d4a60ea9bcc5f71c08d1d509",
+    "python/gpu/licences.json": "9598e714c7a692561f5739aabff0cf9a4e90b22f7d862f9f44e524da97dde21c",
+    "python/gpu/requirements.lock": "b968c7b1bd5980e32aeea305ca2e556e290cd2f567610960e2bc818b9f9b4ced",
+    "python/jobs/job.py": "19376c28da6e68739e4f80a8d731e7da2067085642b83e07ef94d65951972296",
+    "python/jobs/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "python/jobs/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
+    "python/ladder/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "python/ladder/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
+    "python/ladder/serve.py": "2c4e57abfb685b8db4a6333cdcf6a4c22c1fcccf4389c05deddae86daa8acf0b",
+    "python/sandbox/job.py": "31b23b984637538359f55ddadca1f362fd37ec0f361899015b37da91020104df",
+    "python/sandbox/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "python/sandbox/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
+    "python/sandbox/serve.py": "2af73a5207a32f578555c47f682060e9fbf999f5ed55bb69771a6d715f56071a",
+    "runner.json": "f5c69ad7dcd41d9a1ddf7d61228b7d8c6b335ae14b9d3c4a2836044d4482782d",
+    "team.json": "bf8bf66ba8b8cc97f7080f26865f6c59f215f7299b97ca1b4e0276ca824adae3"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-11-03"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [
+    {
+      "id": "jobs",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/jobs/requirements.lock",
+      "licences": "python/jobs/licences.json",
+      "job": {
+        "entry": "python/jobs/job.py"
+      }
+    },
+    {
+      "id": "gpu",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/gpu/requirements.lock",
+      "licences": "python/gpu/licences.json",
+      "job": {
+        "entry": "python/gpu/job.py"
+      }
+    },
+    {
+      "id": "sandbox",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/sandbox/requirements.lock",
+      "licences": "python/sandbox/licences.json",
+      "memoryGiB": 1,
+      "serve": {
+        "entry": "python/sandbox/serve.py"
+      },
+      "job": {
+        "entry": "python/sandbox/job.py"
+      }
+    },
+    {
+      "id": "ladder",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/ladder/requirements.lock",
+      "licences": "python/ladder/licences.json",
+      "memoryGiB": 1,
+      "serve": {
+        "entry": "python/ladder/serve.py"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "count",
+      "env": "jobs",
+      "description": "The suite's 20-second job (docs/plans/resource-scheduler.md A21): counts 20 steps, one a second, then writes count.txt into out. Not resumable.",
+      "classes": [],
+      "timeoutMs": 120000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "The folder count.txt goes in: /channel/out"
+        }
+      },
+      "required": [
+        "out"
+      ]
+    },
+    {
+      "name": "checkpointed",
+      "env": "jobs",
+      "description": "The suite's 120-second job (A21's restart scenario): counts 120 steps, one a second, checkpointing every 10 in its work folder, then writes count.txt into out; a resumed attempt begins from its checkpoint.",
+      "classes": [],
+      "timeoutMs": 360000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": true,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "The folder count.txt goes in: /channel/out"
+        }
+      },
+      "required": [
+        "out"
+      ]
+    },
+    {
+      "name": "gpu",
+      "env": "gpu",
+      "description": "Step 6's GPU job (docs/plans/resource-scheduler.md step 6; the owner's answer (a) to resource-scheduler-gpu-job-package): MLX matrix products on the GPU for the given seconds, each second's count of finished products and its time in result.json, so a test compares a window's rate beside a chat model with the rate alone. Not resumable.",
+      "classes": [],
+      "timeoutMs": 2100000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": true,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 1800,
+          "description": "How long the products run, in seconds: 10 to 1,800"
+        }
+      },
+      "required": [
+        "seconds"
+      ]
+    },
+    {
+      "name": "where",
+      "env": "sandbox",
+      "description": "Step 6's R17 rule (docs/plans/resource-scheduler.md step 6): the sandbox environment's server answers its own APP_SANDBOX_CONTAINER_ID, HOME and pid, one JSON line; the call starts the server, which its environment's inside job then runs beside.",
+      "classes": [],
+      "timeoutMs": 120000,
+      "prefix": [],
+      "fixed": [],
+      "arguments": {},
+      "required": []
+    },
+    {
+      "name": "inside",
+      "env": "sandbox",
+      "description": "Step 6's R17 rule: a job of the sandbox environment, run beside its running server, writes into its own out what it finds: its APP_SANDBOX_CONTAINER_ID, its HOME, whether the server's socket is there, its pid. Not resumable.",
+      "classes": [],
+      "timeoutMs": 120000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {},
+      "required": []
+    },
+    {
+      "name": "intrude",
+      "env": "sandbox",
+      "description": "Step 6's R36 rule: a job of the sandbox environment tries to create a file in the folder of the jobs environment's job its target names, and in ASHA_HOME/jobs/, and records each attempt's outcome in its own out. Not resumable.",
+      "classes": [],
+      "timeoutMs": 120000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {
+        "target": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "The id of a job of the jobs environment, 16 lower-case hex, whose folder the intrusion tries"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    {
+      "name": "rung",
+      "env": "ladder",
+      "description": "Step 6's laddered call (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28): the ladder environment's server answers the rung called, its steps and its pid, one JSON line, loading no model; run beside the gpu job. The daemon raises the environment's holder to the rung's peak before the call (R11).",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [],
+      "fixed": [],
+      "arguments": {
+        "size": {
+          "type": "enum",
+          "values": [
+            "small",
+            "large"
+          ],
+          "description": "The rung to run, one of the ladder's two: small or large"
+        }
+      },
+      "required": [
+        "size"
+      ],
+      "ladder": {
+        "argument": "size",
+        "default": "small",
+        "rungs": [
+          {
+            "value": "small",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1,
+            "steps": 1,
+            "summary": "The suite's small rung: loads no model, answers its rung, steps and pid",
+            "models": []
+          },
+          {
+            "value": "large",
+            "peakGiB": 1,
+            "benchmarkSeconds": 1,
+            "steps": 2,
+            "summary": "The suite's large rung: loads no model, answers its rung, steps and pid",
+            "models": []
+          }
+        ]
+      }
+    }
+  ]
+}

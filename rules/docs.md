@@ -5,7 +5,8 @@ The detail behind [AGENTS.md](../AGENTS.md) §4.
 - **Docs (§17).** [docs/index.html](../docs/index.html) is the table of
   contents. Sections: `project/`, `cli/` (the interface), `portal/`,
   `architecture/`, `patterns/` (the pattern demos), `quality/`, `testing/`,
-  `deployments/`, `plans/`. **The
+  `deployments/`, `plans/` — whose done plans are in `plans/archive/`, the one
+  folder a level deeper, listed by the plans index (the owner, 2026-11-27). **The
   Markdown is the source** (`docs/**/*.md`, diagrams as `.svg` beside it);
   each `.html` beside it is a committed render — edit the `.md`, then run
   `npm run docs` (or `npm run docs -- cli/index.md` for one page); never edit
@@ -24,7 +25,8 @@ The detail behind [AGENTS.md](../AGENTS.md) §4.
   `docs/plans/` that is not a span naming its plan (`planned: <slug>`), and a
   link from a page outside `docs/plans/`, the README or the guidance into a path
   the public export leaves out (`tools/oss/manifest.json`); the plans' own
-  checks, such as a status that does not match its row in the plans index, are
+  checks, such as a status that does not match its row in the plans index or a
+  done plan outside `docs/plans/archive/`, are
   `tests/unit/docs-plans.test.ts`'s.
 - **GitHub shows the Markdown too.** Front matter must be YAML (no second
   `: ` in a value), and each diagram carries the standalone `<style>` that

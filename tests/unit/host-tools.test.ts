@@ -1,4 +1,4 @@
-// Making sure a host tool is installed (docs/plans/brew-install.md): probed, installed with Homebrew when absent,
+// Making sure a host tool is installed (docs/plans/archive/brew-install.md): probed, installed with Homebrew when absent,
 // and every failure carrying its reason — a broken binary's own output, a Homebrew that does not run (PRINCIPLES
 // §11; R1-DESIGN-014) — never a later, vaguer one.
 

@@ -1,0 +1,7 @@
+{
+  "title": "Video Generation: a paper lantern",
+  "team": "video_generation",
+  "to": "producer-1",
+  "prompt": "a paper lantern rising slowly over a quiet village at night",
+  "end": "stop"
+}

@@ -1,0 +1,461 @@
+// The analyst's eval, its cases and its scoring (evals/image-analyst/score.ts; docs/plans/image-generation.md A26):
+// the committed cases file read whole — A26's 30 cases, six of each kind, ten ambiguous with a reason, and R32's eight
+// of "another model", six of them ambiguous or near misses (A29) — each history its
+// builds' records rendered by the director's own recordLine, each IMAGE or BASE one its channel holds — each refusal of
+// the reader by its exact message, and the scoring of answers as the user gets them: the director's reader, then a
+// redo corrected from the case's records and an edit from its image and the history's builds as the director corrects
+// them (R28 as amended after the A26 runs of 2026-11-05), the third run's five misses among them;
+// CASE exactly, IMAGE as the director's /channel path, BASE as its build's name, CHANGE by whether it is none, a redo's
+// MODEL by whether it is other, a REASON line ignored (R33), a parameter scored only where the case is right, and the
+// bar — every case and every parameter (R33: the owner's 100 %, A26's nine in ten withdrawn) — on the totals. The real
+// analyst runs on the studio (tests/studio/image-analyst.studio.test.ts).
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { analysisLines, analystAsk, recordLine } from '../../images/image-generation-director/src/protocol.js';
+import { present } from '../../src/shared/assert-present.js';
+import {
+  casesOf,
+  consultOf,
+  scoreOf,
+  totalsOf,
+  type AnalystCase,
+  type CaseBuild,
+  type Score,
+} from '../../evals/image-analyst/score.js';
+
+const FILE = JSON.parse(
+  readFileSync(join(import.meta.dirname, '..', '..', 'evals', 'image-analyst', 'cases.json'), 'utf8'),
+) as { cases: Record<string, unknown>[] };
+
+/** A26's counts, written out: the cases, each kind's, the ambiguous. */
+const ALL = 30;
+const EACH = 6;
+const AMBIGUOUS_N = 10;
+/** R32's family, written out: its cases and its ambiguous ones; with A26's, the file's whole, the bar (R33). */
+const ANOTHER_N = 8;
+const ANOTHER_AMBIGUOUS_N = 6;
+const FILE_N = ALL + ANOTHER_N;
+const SECOND = 1;
+
+/** A scoring case's channel: b1 drawn, b2 the user's edit of it, b2e the critic's correction of b2. */
+const MUG: CaseBuild = { build: 'b1', command: 'generate', line: 'b1: drawn from scratch — caption: A mug.' };
+const RED: CaseBuild = { build: 'b2', command: 'edit', line: 'b2: made by editing b1 — instruction: Make it red.' };
+const GLOSS: CaseBuild = { build: 'b2e', command: 'edit', line: 'b2e: the critic’s correction of b2' };
+const UPLOAD = '/channel/upload-0123456789abcdef/mug.png';
+
+/** A case of the file, with its fields replaced. */
+const withCase = (at: number, over: Record<string, unknown>): unknown => ({
+  cases: FILE.cases.map((c, i) => (i === at ? { ...c, ...over } : c)),
+});
+/** The file with one case's expected reading replaced, by its id. */
+const withExpect = (id: string, expect: unknown): unknown =>
+  withCase(
+    FILE.cases.findIndex((c) => c['id'] === id),
+    { expect },
+  );
+
+describe('the cases file (A26)', () => {
+  it('holds A26’s 30 cases, six of each kind, ten ambiguous, and R32’s eight, six ambiguous; each consult the director’s own from its records', () => {
+    const cases = casesOf(FILE);
+    const a26 = cases.filter((c) => c.family === undefined);
+    const another = cases.filter((c) => c.family === 'another-model');
+    expect([
+      a26.length,
+      ['new', 'edit-build', 'edit-upload', 'redo-generate', 'redo-edit'].map(
+        (k) => a26.filter((c) => c.expect.case === k).length,
+      ),
+      a26.filter((c) => c.ambiguous !== undefined).length,
+      another.length,
+      another.filter((c) => c.ambiguous !== undefined).length,
+      // Five of R32's eight are redos on another model, and three near misses: a named model, a new picture, an edit.
+      another.map((c) => [c.expect.case, 'model' in c.expect ? c.expect.model : '-']),
+    ]).toEqual([
+      ALL,
+      [EACH, EACH, EACH, EACH, EACH],
+      AMBIGUOUS_N,
+      ANOTHER_N,
+      ANOTHER_AMBIGUOUS_N,
+      [
+        ['redo-generate', 'other'],
+        ['redo-edit', 'other'],
+        ['redo-generate', 'other'],
+        ['redo-generate', '-'],
+        ['new', '-'],
+        ['edit-build', '-'],
+        ['redo-generate', 'other'],
+        ['redo-generate', 'other'],
+      ],
+    ]);
+    const records = FILE.cases.map((c) => c['history'] as Record<string, unknown>[]);
+    expect(cases.map(consultOf)).toEqual(
+      cases.map((c, i) =>
+        analystAsk({
+          attached: c.attached,
+          history: (records[i] ?? []).map((r) => {
+            const read = recordLine(`${String(r['build'])}.json`, JSON.stringify(r));
+            return read.ok ? read.line : read.reason;
+          }),
+          uploads: c.uploads,
+          message: c.message,
+        }),
+      ),
+    );
+  });
+
+  // Written out once in full: the consult of edit-build-3 (the critic's b1e the picture the user was shown) and of
+  // edit-upload-5 (an image attached, b1 in the history), the two patterns the A26 run of 2026-11-05 missed.
+  it('gives edit-build-3’s and edit-upload-5’s consults exactly', () => {
+    const cases = casesOf(FILE);
+    const consult = (id: string): string => consultOf(cases.find((c) => c.id === id) as AnalystCase);
+    expect([consult('edit-build-3'), consult('edit-upload-5')]).toEqual([
+      [
+        'classify',
+        "History, the channel's builds, newest first:",
+        "b1e: the critic's correction of b1, made by editing b1 — instruction: Make the fox larger in the frame. — this is the picture the user was shown for b1",
+        'b1: drawn from scratch — caption: A red fox stands in fresh snow at dusk, small in a wide frame, soft blue light. — the user asked: draw a red fox in the snow',
+        'The first build, the oldest listed: b1',
+        'Uploaded images in this channel: none',
+        'Attached to this message: none',
+        'Classify this request: make the fox look at the camera',
+      ].join('\n'),
+      [
+        'classify',
+        "History, the channel's builds, newest first:",
+        'b1: drawn from scratch — caption: A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background. — the user asked: draw a blue ceramic mug on a wooden table',
+        'Uploaded images in this channel:',
+        UPLOAD,
+        `Attached to this message: ${UPLOAD} — the user sent this image with the request below`,
+        'Classify this request: make the glaze red',
+      ].join('\n'),
+    ]);
+  });
+
+  it('refuses each malformed file, naming the case and what is wrong', () => {
+    const refusals: readonly (readonly [unknown, string])[] = [
+      [{}, 'the cases file has no cases list'],
+      [{ cases: [3] }, 'case 1 is not an object'],
+      [withCase(0, { id: '' }), 'case 1 has no id'],
+      [withCase(0, { message: '' }), 'new-1 has no message'],
+      [withCase(0, { expect: null }), 'new-1 has no expected reading'],
+      [
+        withCase(0, { expect: { case: 'paint' } }),
+        "new-1: its expected reading is not one the director accepts: the analyst's CASE line, paint, is none of new, edit-build, edit-upload, redo-generate, redo-edit",
+      ],
+      [withCase(0, { ambiguous: '' }), 'new-1: its ambiguous reading names no reason'],
+      [withCase(0, { history: 'b1' }), "new-1's history is not a list"],
+      [withCase(0, { history: [1] }), "new-1's history entry 1 is not an object"],
+      [withCase(0, { history: [{ build: 'b1.json' }] }), "new-1's history entry 1 names no build (b<n> or b<n>e)"],
+      [
+        withCase(0, { history: [{ build: 'b1', command: 'generate', pipeline: 'z-image' }] }),
+        "new-1's history entry 1, b1, is no record the director reads: it has no prompt",
+      ],
+      [withCase(0, { attached: 'x' }), "new-1's attached is not a list of strings"],
+      [withCase(0, { uploads: null }), "new-1's uploads is not a list of strings"],
+      [
+        withExpect('edit-build-1', { case: 'edit-build', image: '/channel/b9.png', change: 'red' }),
+        'edit-build-1: its IMAGE /channel/b9.png is no build in its history',
+      ],
+      [
+        withExpect('edit-upload-1', { case: 'edit-upload', image: UPLOAD, change: 'blue' }),
+        `edit-upload-1: its IMAGE ${UPLOAD} is none of its uploads`,
+      ],
+      [
+        withExpect('redo-generate-1', { case: 'redo-generate', base: 'b2', change: 'x' }),
+        'redo-generate-1: its BASE b2 is no generate in its history',
+      ],
+      [
+        withExpect('redo-edit-1', { case: 'redo-edit', base: 'b1', change: 'x' }),
+        'redo-edit-1: its BASE b1 is no edit in its history',
+      ],
+      [withCase(SECOND, { id: 'new-1' }), 'the case id new-1 is given twice'],
+      [{ cases: FILE.cases.slice(SECOND) }, 'the file does not hold 6 cases of new'],
+      [withCase(0, { ambiguous: 'why' }), 'the file holds 11 ambiguous cases, not 10'],
+      [withCase(0, { family: 'other' }), 'new-1: its family is not another-model'],
+      [
+        {
+          cases: FILE.cases.filter(
+            (c) => c['id'] !== 'another-model-1' && c['id'] !== 'another-model-2' && c['id'] !== 'another-model-4',
+          ),
+        },
+        'the file holds 5 cases of another model, fewer than 6',
+      ],
+      [
+        {
+          cases: FILE.cases.map((c) =>
+            ['another-model-3', 'another-model-4', 'another-model-5'].includes(String(c['id']))
+              ? { ...c, ambiguous: undefined }
+              : c,
+          ),
+        },
+        'the file holds 3 ambiguous cases of another model, fewer than 4',
+      ],
+    ];
+    expect(
+      refusals.map(([json]) => {
+        try {
+          casesOf(json);
+          return 'read';
+        } catch (error) {
+          return (error as Error).message;
+        }
+      }),
+    ).toEqual(refusals.map(([, why]) => why));
+  });
+});
+
+describe('the scoring (A26), as the user gets it', () => {
+  const edit: AnalystCase = {
+    id: 'e',
+    attached: [],
+    history: [GLOSS, RED, MUG],
+    uploads: [],
+    message: 'make it red',
+    expect: { case: 'edit-build', image: '/channel/b2.png', change: 'red' },
+  };
+  const redo: AnalystCase = { ...edit, id: 'r', expect: { case: 'redo-edit', base: 'b2', change: 'none' } };
+  const fresh: AnalystCase = { ...edit, id: 'n', expect: { case: 'new' } };
+  /** The answers, each scored against its case. */
+  const answers: readonly (readonly [AnalystCase, string])[] = [
+    [edit, 'CASE: edit-build\nIMAGE:  /channel/b2.png \nCHANGE: the glaze red'],
+    // IMAGE by the build's name, as the prompt asks, is the same /channel path.
+    [edit, 'CASE: edit-build\nIMAGE: b2\nCHANGE: none'],
+    [edit, 'CASE: edit-build\nIMAGE: b2e.png\nCHANGE: red'],
+    // A critic's correction the history does not hold, where it holds the build, is the build: b1, not the b2 expected.
+    [edit, 'CASE: edit-build\nIMAGE: b1e\nCHANGE: red'],
+    // Neither b5e nor b5: not corrected; the director would refuse it.
+    [edit, 'CASE: edit-build\nIMAGE: b5e\nCHANGE: red'],
+    // The image's kind is the case's: a build's image is an edit-build.
+    [edit, 'CASE: edit-upload\nIMAGE: b2\nCHANGE: red'],
+    [redo, '**CASE:** Redo-Edit\nBASE: b2\nCHANGE: NONE'],
+    // An IMAGE line on a redo is left unread: BASE decides it.
+    [redo, 'CASE: redo-edit\nIMAGE: b9\nBASE: b2\nCHANGE: none'],
+    // The record's kind: b2 is an edit, so a redo-generate of it is a redo-edit.
+    [redo, 'CASE: redo-generate\nBASE: /channel/b2.json\nCHANGE: none'],
+    // The user's own edit: b2e, which the message does not name, is b2 ...
+    [redo, 'CASE: redo-edit\nBASE: b2e\nCHANGE: green'],
+    // ... unless the message names it.
+    [{ ...redo, message: 'redo b2e, but green' }, 'CASE: redo-edit\nBASE: b2e\nCHANGE: none'],
+    // b1 is a generate: a redo-edit of it is a redo-generate, which is not the case expected.
+    [redo, 'CASE: redo-edit\nBASE: b1\nCHANGE: none'],
+    // A build the history does not hold is not corrected; the director would refuse it.
+    [redo, 'CASE: redo-edit\nBASE: b9\nCHANGE: none'],
+    [fresh, 'CASE: new'],
+    [fresh, 'CASE: edit-build\nIMAGE: /channel/b2.png\nCHANGE: red'],
+    [fresh, 'It is a new picture.'],
+  ];
+
+  it('scores CASE exactly, IMAGE by its path, BASE by its build after the director’s corrections, CHANGE by none', () => {
+    const kind = 'director.redo_kind_from_record';
+    const own = 'director.redo_base_user_edit';
+    const shown = 'director.image_build_shown';
+    const imageKind = 'director.edit_kind_from_image';
+    expect(answers.map(([c, answer]) => scoreOf(c, answer))).toEqual(
+      [
+        { id: 'e', parsed: true, case: true, image: true, change: true },
+        { id: 'e', parsed: true, case: true, image: true, change: false },
+        { id: 'e', parsed: true, case: true, image: false, change: true },
+        { id: 'e', parsed: true, corrected: [shown], case: true, image: false, change: true },
+        { id: 'e', parsed: true, case: true, image: false, change: true },
+        { id: 'e', parsed: true, corrected: [imageKind], case: true, image: true, change: true },
+        { id: 'r', parsed: true, case: true, base: true, change: true, model: true },
+        { id: 'r', parsed: true, case: true, base: true, change: true, model: true },
+        { id: 'r', parsed: true, corrected: [kind], case: true, base: true, change: true, model: true },
+        { id: 'r', parsed: true, corrected: [own], case: true, base: true, change: false, model: true },
+        { id: 'r', parsed: true, case: true, base: false, change: true, model: true },
+        { id: 'r', parsed: true, corrected: [kind], case: false },
+        { id: 'r', parsed: true, case: true, base: false, change: true, model: true },
+        { id: 'n', parsed: true, case: true },
+        { id: 'n', parsed: true, case: false },
+        {
+          id: 'n',
+          parsed: false,
+          why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE or MODEL: It is a new picture.",
+          case: false,
+        },
+      ].map((s, i) => ({ ...s, answer: answers[i]?.[1] })),
+    );
+  });
+
+  // The studio's third A26 run, 2026-11-05 (dd6bd96d, the analyst thinking): CASE 28 of 30, its five misses these
+  // exact answers — each now right as the director takes it.
+  it('scores the third A26 run’s five misses right, each as the director takes it, with the events it logs', () => {
+    const cases = casesOf(FILE);
+    const of = (id: string): AnalystCase => cases.find((c) => c.id === id) as AnalystCase;
+    const misses: readonly (readonly [string, string])[] = [
+      ['edit-build-1', 'CASE: edit-build\nIMAGE: b1e\nCHANGE: red glaze'],
+      ['edit-build-5', 'CASE: edit-build\nIMAGE: b3e\nCHANGE: brighter'],
+      ['edit-build-6', 'CASE: edit-build\nIMAGE: b2e\nCHANGE: steam rising from the mug'],
+      [
+        'edit-upload-4',
+        'CASE: edit-build\nIMAGE: /channel/upload-0123456789abcdef/mug.png\nCHANGE: turn into a watercolour painting',
+      ],
+      ['redo-edit-2', 'CASE: redo-edit\nIMAGE: b3\nBASE: b3\nCHANGE: dimmer instead of warm glow'],
+    ];
+    const shown = ['director.image_build_shown'];
+    expect(misses.map(([id, answer]) => scoreOf(of(id), answer))).toEqual(
+      [
+        { id: 'edit-build-1', corrected: shown, image: true },
+        { id: 'edit-build-5', corrected: shown, image: true },
+        { id: 'edit-build-6', corrected: shown, image: true },
+        { id: 'edit-upload-4', corrected: ['director.edit_kind_from_image'], image: true },
+        { id: 'redo-edit-2', base: true, model: true },
+      ].map((s, i) => ({ ...s, answer: misses[i]?.[1], parsed: true, case: true, change: true })),
+    );
+  });
+
+  it('scores the misses at ea2023b8 the director settles right, with the events it logs (R35)', () => {
+    const cases = casesOf(FILE);
+    const of = (id: string): AnalystCase => cases.find((c) => c.id === id) as AnalystCase;
+    const answers: readonly (readonly [string, string])[] = [
+      ['edit-upload-2', 'FACT_ATTACHED: x\nCASE: edit-build\nIMAGE: b2\nCHANGE: steam rising'],
+      ['edit-upload-5', 'FACT_ATTACHED: x\nCASE: edit-build\nIMAGE: b1\nCHANGE: the glaze red'],
+      ['redo-edit-3', 'CASE: redo-edit\nBASE: b3\nCHANGE: a fork\nMODEL: other'],
+      ['redo-edit-5', 'CASE: redo-edit\nBASE: b2\nCHANGE: blue\nMODEL: other'],
+    ];
+    expect(answers.map(([id, answer]) => scoreOf(of(id), answer))).toEqual(
+      [
+        { id: 'edit-upload-2', corrected: ['director.edit_attached'], image: true },
+        { id: 'edit-upload-5', corrected: ['director.edit_attached'], image: true },
+        { id: 'redo-edit-3', corrected: ['director.model_other_no_word'], base: true, model: true },
+        { id: 'redo-edit-5', corrected: ['director.model_other_no_word'], base: true, model: true },
+      ].map((s, i) => ({ ...s, answer: answers[i]?.[1], parsed: true, case: true, change: true })),
+    );
+    // And a CHANGE: none with no word on the model stays wrong (R36 fills only that).
+    expect(scoreOf(of('redo-generate-2'), 'CASE: redo-generate\nBASE: b1\nCHANGE: none').change).toBe(false);
+    // What it does not settle stays wrong: a new picture for an attached edit, and the newest for "the first one".
+    expect(scoreOf(of('edit-upload-2'), 'CASE: new').case).toBe(false);
+    expect(scoreOf(of('another-model-7'), 'CASE: redo-generate\nBASE: b2\nCHANGE: none\nMODEL: other').base).toBe(
+      false,
+    );
+    expect(scoreOf(of('redo-generate-3'), 'CASE: edit-build\nIMAGE: b1\nCHANGE: green').case).toBe(false);
+    // And new-6, attached with a plainly new request, stays new.
+    expect(scoreOf(of('new-6'), 'CASE: new')).toMatchObject({ case: true });
+  });
+
+  it('totals the run: the misses by id, the bar every case right and no parameter wrong, MODEL included (R33)', () => {
+    const right: Score = { id: 'x', answer: '', parsed: true, case: true };
+    const many = (n: number, s: Score): Score[] =>
+      Array.from({ length: n }, (_, i) => ({ ...s, id: `${s.id}${String(i)}` }));
+    const wrong: Score = { id: 'w', answer: '', parsed: true, case: false };
+    expect([
+      totalsOf(many(FILE_N, right)),
+      // One case short of every case fails: 37 of 38, past A26's old nine in ten.
+      totalsOf([...many(FILE_N - SECOND, right), wrong]),
+      totalsOf([
+        ...many(FILE_N - SECOND, right),
+        { ...right, id: 'p', image: false, change: true },
+        { ...right, id: 'q', base: true, change: false },
+        { ...right, id: 'r', base: true, change: true, model: false },
+      ]),
+    ]).toEqual([
+      { cases: FILE_N, caseRight: FILE_N, bar: FILE_N, paramsWrong: [], misses: [], passed: true },
+      {
+        cases: FILE_N,
+        caseRight: FILE_N - SECOND,
+        bar: FILE_N,
+        paramsWrong: [],
+        misses: ['w CASE'],
+        passed: false,
+      },
+      {
+        cases: FILE_N + 2,
+        caseRight: FILE_N + 2,
+        bar: FILE_N + 2,
+        paramsWrong: ['p IMAGE', 'q CHANGE', 'r MODEL'],
+        misses: ['p IMAGE', 'q CHANGE', 'r MODEL'],
+        passed: false,
+      },
+    ]);
+  });
+
+  // R33: the REASON line first, as the prompt asks; the director ignores it, so the score is its answer's without it.
+  it('ignores a REASON line in scoring, keeping it in the answer; the lines after it scored as ever', () => {
+    const reasoned: readonly (readonly [AnalystCase, string, string])[] = [
+      [edit, 'REASON: Step 3 fits: it changes b2.\n', 'CASE: edit-build\nIMAGE: b2\nCHANGE: red'],
+      [redo, '**Reason:** Step 2: it says redo.\n', 'CASE: redo-edit\nBASE: b2\nCHANGE: none'],
+      [fresh, 'REASON: CASE: edit-build, or so it seemed, but Step 4 fits.\n', 'CASE: new'],
+    ];
+    expect(reasoned.map(([c, reason, lines]) => scoreOf(c, reason + lines))).toEqual(
+      reasoned.map(([c, reason, lines]) => ({ ...scoreOf(c, lines), answer: reason + lines })),
+    );
+    expect(reasoned.map(([c, reason, lines]) => scoreOf(c, reason + lines).parsed && scoreOf(c, lines).case)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    // A second line of reasoning is no REASON line: refused, as the director refuses it.
+    expect(scoreOf(fresh, 'REASON: Step 4.\nIt draws a new thing.\nCASE: new')).toEqual({
+      id: 'n',
+      answer: 'REASON: Step 4.\nIt draws a new thing.\nCASE: new',
+      parsed: false,
+      why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE or MODEL: It draws a new thing.",
+      case: false,
+    });
+  });
+});
+
+describe('R32’s cases of another model (A29), scored as the user gets them', () => {
+  const cases = casesOf(FILE);
+  const of = (id: string): AnalystCase => cases.find((c) => c.id === id) as AnalystCase;
+  it('scores MODEL by whether it is other where the case expects it, and takes a critic’s b<n>e as b<n>’s job', () => {
+    const answers: readonly (readonly [string, string])[] = [
+      ['another-model-1', 'CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other'],
+      // No MODEL line where one is expected, and one where none is: each a wrong MODEL.
+      ['another-model-1', 'CASE: redo-generate\nBASE: b1\nCHANGE: none'],
+      ['another-model-4', 'CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other'],
+      ['another-model-4', 'CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: none'],
+      // The critic's b2e, which the message does not name, is b2's job on another model, its kind b2's.
+      ['another-model-3', 'CASE: redo-edit\nBASE: b2e\nCHANGE: none\nMODEL: other'],
+      // A new picture's MODEL line is left unread.
+      ['another-model-5', 'CASE: new\nMODEL: other'],
+      ['another-model-8', 'CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other'],
+    ];
+    expect(answers.map(([id, answer]) => scoreOf(of(id), answer))).toEqual(
+      [
+        { id: 'another-model-1', case: true, base: true, change: true, model: true },
+        { id: 'another-model-1', case: true, base: true, change: true, model: false },
+        // R35: no word about a model in "try it with flux-2-klein-4b", so the director drops it, as the user gets it.
+        {
+          id: 'another-model-4',
+          corrected: ['director.model_other_no_word'],
+          case: true,
+          base: true,
+          change: true,
+          model: true,
+        },
+        { id: 'another-model-4', case: true, base: true, change: true, model: true },
+        {
+          id: 'another-model-3',
+          corrected: ['director.redo_kind_from_record', 'director.redo_base_user_build'],
+          case: true,
+          base: true,
+          change: true,
+          model: true,
+        },
+        { id: 'another-model-5', case: true },
+        // "a better model" is a change: CHANGE none is wrong.
+        // R36: the director fills it from "a better model", the answer the studio wrote at f64d7e88.
+        {
+          id: 'another-model-8',
+          corrected: ['director.change_from_model_word'],
+          case: true,
+          base: true,
+          change: true,
+          model: true,
+        },
+      ].map((s, i) => ({ ...s, answer: answers[i]?.[1], parsed: true })),
+    );
+  });
+
+  it('holds the bar over the whole file: 38 of its 38 (R33)', () => {
+    const scores = cases.map((c) => scoreOf(c, analysisLines(c.expect).join('\n')));
+    expect(totalsOf(scores)).toMatchObject({ cases: FILE_N, caseRight: FILE_N, bar: FILE_N, misses: [], passed: true });
+    expect(totalsOf([...scores.slice(SECOND), { ...present(scores[0], 'the first score'), case: false }]).passed).toBe(
+      false,
+    );
+  });
+});

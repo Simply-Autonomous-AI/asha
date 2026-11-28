@@ -1,6 +1,6 @@
 {
   "id": "clerk",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Posts announcements to the board, only with the user's approval.",
   "prompt": "you post announcements to the blackboard, each only after the user approves it.",
   "model": "pico-v2-q8_0",

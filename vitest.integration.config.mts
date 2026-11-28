@@ -7,8 +7,11 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/integration/**/*.test.ts'],
+    // Eight workers, as the unit suite's config says: the default (one per core) saturates a Mac that also serves
+    // models, and a starved model server is what model timeouts are made of.
+    maxWorkers: 8,
     // Not beside an agent suite or eval: its CPU load breaks their timing bounds (tests/helpers/suite-lock.ts).
-    // Then the portal's page, compiled into a folder of this run's own (docs/plans/portal.md R2).
+    // Then the portal's page, compiled into a folder of this run's own (docs/plans/archive/portal.md R2).
     globalSetup: [
       'tests/helpers/run-temp.global.ts',
       'tests/helpers/refuse-agent-suite.global.ts',

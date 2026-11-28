@@ -1,0 +1,198 @@
+// The CLI's context as this process gives it (runCli's CliContext): the composition root main.ts calls, with the
+// process, the paths of this build and the child-process adapters injected, so every value it wires is unit-tested
+// against fakes (the round-1 code review of 2026-11-05, R1-COVERAGE-002: main.ts held all of it, and no test ran it).
+
+import type { ExecFileException, SpawnOptions } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { mkdir, open } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
+import { join } from 'node:path';
+
+import { productionDependencies, startDaemon } from '../daemon/compose.js';
+import { processRunning } from '../daemon/lifetime.js';
+import { writePrivateFile } from '../daemon/private-file/index.js';
+import { JsonLinesLogger } from '../daemon/log.js';
+import { isAlive } from '../daemon/process/index.js';
+import { present } from '../shared/assert-present.js';
+import { buildFingerprint } from '../shared/build.js';
+import { ensureHome } from '../shared/paths.js';
+import { DOWNLOAD_IDLE_MS, SERVER_STOP_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
+import type { CliContext } from './commands.js';
+import { pathExists, readLines } from './interactive.js';
+import { shutdownSignals, type SignalSource } from './signals.js';
+
+/** The bound on `ps`, which answers at once unless the process table is wedged. */
+const PS_TIMEOUT_MS = 2_000;
+
+/** What the CLI reads of its process: Node's `process`, or a fake in tests. */
+export interface CliProcess extends SignalSource {
+  readonly env: NodeJS.ProcessEnv;
+  readonly stdout: { write(text: string): unknown; readonly isTTY: boolean };
+  readonly stderr: { write(text: string): unknown; readonly isTTY: boolean };
+  readonly stdin: NodeJS.ReadableStream & { destroy?: () => void };
+  readonly execPath: string;
+  readonly pid: number;
+  kill(pid: number, signal: NodeJS.Signals): unknown;
+  once(event: 'SIGINT', listener: () => void): unknown;
+  cwd(): string;
+}
+
+/** A child process as the CLI uses one: Node's ChildProcess, or a fake in tests. */
+interface CliChild {
+  readonly pid?: number;
+  once(event: 'spawn', listener: () => void): unknown;
+  once(event: 'error', listener: (error: Error) => void): unknown;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  unref(): void;
+  kill(signal: NodeJS.Signals): unknown;
+}
+
+/** node:child_process's spawn and execFile, as the CLI calls them, and node:tty's isatty. */
+export interface CliAdapters {
+  readonly spawn: (command: string, args: readonly string[], options: SpawnOptions) => CliChild;
+  readonly execFile: (
+    file: string,
+    args: readonly string[],
+    options: { readonly timeout: number; readonly killSignal: NodeJS.Signals },
+    callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+  ) => unknown;
+  readonly isatty: (fd: number) => boolean;
+}
+
+/** This build's files: `self`, the CLI's entry file (main.js), which --server re-runs, and `root`, the repo root. */
+export interface CliPaths {
+  readonly self: string;
+  readonly root: string;
+}
+
+/**
+ * `spawnServer`: a detached `node <self> --server` with this command's environment, its output appended to
+ * serverLog; the pid once it has spawned, or the spawn's error. A new home is created 0700 before anything inside
+ * it (R2); an existing one keeps its mode. The log's descriptor is closed here either way: the child holds its own.
+ */
+export function serverSpawner(spawn: CliAdapters['spawn'], execPath: string, self: string): CliContext['spawnServer'] {
+  return async (paths, env) => {
+    await ensureHome(paths);
+    await mkdir(paths.logsDir, { recursive: true });
+    const log = await open(paths.serverLog, 'a');
+    try {
+      // This command's environment, with the auto-start's idle bound (commands.ts autoStartEnv, idle-shutdown R3).
+      const child = spawn(execPath, [self, '--server'], { detached: true, stdio: ['ignore', log.fd, log.fd], env });
+      // Listen before any await: 'spawn' fires on the next turn of the loop.
+      const started = new Promise<number>((resolvePid, reject) => {
+        child.once('spawn', () => {
+          resolvePid(present(child.pid, "the child process's pid, once it has spawned"));
+        });
+        child.once('error', reject);
+      });
+      child.unref();
+      return await started;
+    } finally {
+      await log.close();
+    }
+  };
+}
+
+/**
+ * `processCommand`: the command line `ps` shows for `pid`, or null when no process holds it — ps exits 1 and prints
+ * nothing then; anything else is a failure (debt-paydown R15), bounded at PS_TIMEOUT_MS.
+ */
+export function processCommandReader(execFile: CliAdapters['execFile']): CliContext['processCommand'] {
+  return (pid) =>
+    new Promise((resolveCommand, reject) => {
+      execFile(
+        'ps',
+        ['-o', 'command=', '-p', String(pid)],
+        { timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' },
+        (error, stdout, stderr) => {
+          if (error === null) resolveCommand(stdout.trim());
+          else if (error.code === 1 && stdout === '' && stderr === '') resolveCommand(null);
+          else {
+            const reason =
+              error.killed === true ? `timed out after ${String(PS_TIMEOUT_MS)} ms` : `exit ${String(error.code)}`;
+            reject(new Error(`ps -o command= -p ${String(pid)} failed: ${reason} ${stderr.trim()}`, { cause: error }));
+          }
+        },
+      );
+    });
+}
+
+/** --portal's opener (docs/plans/archive/portal.md R1): macOS `open` found by PATH, given only the path; its exit and a kill. */
+export function portalOpener(spawn: CliAdapters['spawn']): CliContext['portal']['open'] {
+  return (path) => {
+    const child = spawn('open', [path], { stdio: 'ignore' });
+    const exited = new Promise<number | NodeJS.Signals>((resolveExit, reject) => {
+      child.once('error', reject);
+      // Node gives exactly one of the two: the code of an exit, or the signal that ended the process.
+      child.once('exit', (code, signal) => {
+        resolveExit(code ?? present(signal, 'the signal, since exit gave no code'));
+      });
+    });
+    return {
+      exited,
+      kill: () => {
+        child.kill('SIGKILL');
+      },
+    };
+  };
+}
+
+/** The CLI's context for this process: everything runCli is given, wired to the process, the files and the adapters. */
+export function cliContext(proc: CliProcess, paths: CliPaths, adapters: CliAdapters): CliContext {
+  const { root } = paths;
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
+  return {
+    env: proc.env,
+    stdout: (text) => proc.stdout.write(text),
+    stderr: (text) => proc.stderr.write(text),
+    fetch: globalThis.fetch,
+    root,
+    version,
+    build: buildFingerprint(join(root, 'dist')),
+    pid: proc.pid,
+    startDaemon,
+    createLogger: (harness) =>
+      new JsonLinesLogger({
+        file: join(harness.logsDir, 'daemon.jsonl'),
+        echo: (line) => proc.stderr.write(`${line}\n`),
+        clock: () => new Date(),
+      }),
+    dependencies: productionDependencies,
+    shutdownSignals: shutdownSignals(proc),
+    spawnServer: serverSpawner(adapters.spawn, proc.execPath, paths.self),
+    kill: (pid, signal) => proc.kill(pid, signal),
+    isAlive,
+    processRunning,
+    processCommand: processCommandReader(adapters.execFile),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+    // The bounds the portal's page shares (src/shared/timing.ts, docs/plans/archive/portal.md R18): serverStopMs covers a
+    // daemon's slowest clean stop; uploadAnswerMs and downloadIdleMs are docs/plans/archive/agent-files.md R3a and R12a.
+    timing: {
+      serverStartMs: 20_000,
+      serverStopMs: SERVER_STOP_MS,
+      streamIdleMs: STREAM_IDLE_MS,
+      pollMs: 200,
+      uploadAnswerMs: UPLOAD_ANSWER_MS,
+      downloadIdleMs: DOWNLOAD_IDLE_MS,
+    },
+    terminal: { stdout: proc.stdout.isTTY, stderr: proc.stderr.isTTY },
+    // stdin is read only by a command that asks for lines, once it asks. The terminal stays in its own (canonical)
+    // mode: it edits the line, Ctrl-D ends input, and Ctrl-C reaches asha as SIGINT.
+    input: {
+      lines: { [Symbol.asyncIterator]: () => readLines(proc.stdin)[Symbol.asyncIterator]() },
+      isTerminal: adapters.isatty(0),
+    },
+    interrupt: () =>
+      new Promise<void>((resolveInterrupt) =>
+        proc.once('SIGINT', () => {
+          resolveInterrupt();
+        }),
+      ),
+    loginName: () => userInfo().username,
+    cwd: () => proc.cwd(),
+    homeDir: () => homedir(),
+    pathExists,
+    portal: { writeFile: writePrivateFile, open: portalOpener(adapters.spawn) },
+  };
+}

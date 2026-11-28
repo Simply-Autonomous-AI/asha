@@ -1,5 +1,5 @@
 // P17 · Budgets and circuit breaker: the demo of docs/patterns/p17-budget.md on the real model
-// (docs/plans/patterns-phase-3.md R2, R5). It runs the team's launch and each scenario's message exactly as the page's
+// (docs/plans/archive/patterns-phase-3.md R2, R5). It runs the team's launch and each scenario's message exactly as the page's
 // run-command block gives them — each with its budget on the command, posts= or tokens= — and asserts each scenario
 // only through its checker (tests/agents/patterns/phase-3.ts), whose proof it records. Nothing is faked: the pair
 // would message each other for ever, and the conversation's budget is what ends it.

@@ -6,6 +6,11 @@ import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { writePrivateFile } from '../daemon/private-file/index.js';
+
+/** The licence agreement's name in ASHA_HOME (docs/plans/licence-agreement.md R1). */
+export const LICENCE_AGREEMENT_FILE = 'licence-agreement.json';
+
 export interface HarnessPaths {
   readonly home: string;
   /**
@@ -19,7 +24,7 @@ export interface HarnessPaths {
   readonly daemonFile: string;
   /** The key every llama-server this daemon starts requires; mode 0600. */
   readonly modelServerKey: string;
-  /** `asha --portal`'s forwarding page (docs/plans/portal.md R1): 0600, holding the credential in its URL fragment. */
+  /** `asha --portal`'s forwarding page (docs/plans/archive/portal.md R1): 0600, holding the credential in its URL fragment. */
   readonly portalFile: string;
   readonly logsDir: string;
   /** stdout/stderr of a daemon the CLI started in the background. */
@@ -27,16 +32,24 @@ export interface HarnessPaths {
   readonly agentLogsDir: string;
   readonly stagingDir: string;
   readonly modelsDir: string;
-  /** Saved agent and channel state (docs/plans/agent-persistence.md R2): created only by the first persisted save. */
+  /** Saved agent and channel state (docs/plans/archive/agent-persistence.md R2): created only by the first persisted save. */
   readonly stateDir: string;
   /** Installed extension modules, one directory each (docs/plans/extension-modules.md R1): written only by the CLI. */
   readonly modulesDir: string;
   /** Module secrets, one 0600 file per module in a 0700 directory (R7). */
   readonly secretsDir: string;
+  /** Cloud Connect's folder (docs/plans/cloud-connect-binding.md), 0700, and its binding file: present only while bound. */
+  readonly cloudDir: string;
+  readonly cloudBindingFile: string;
   /** The append-only audit of consequential calls (R14). */
   readonly auditDir: string;
   /** Metered modules' opt-in caps and spend (R18b): written by the daemon, or by --enable-module with no daemon. */
   readonly meteringFile: string;
+  /**
+   * This host's wall times of each ladder rung's ok calls, the last 5 per module, command and rung
+   * (docs/plans/image-generation.md R26): written by the daemon only.
+   */
+  readonly timingsFile: string;
 }
 
 /**
@@ -64,13 +77,16 @@ export function harnessPaths(env: NodeJS.ProcessEnv): HarnessPaths {
     stateDir: join(home, 'state'),
     modulesDir: join(home, 'modules'),
     secretsDir: join(home, 'secrets'),
+    cloudDir: join(home, 'cloud'),
+    cloudBindingFile: join(home, 'cloud', 'binding.json'),
     auditDir: join(home, 'audit'),
     meteringFile: join(home, 'metering.json'),
+    timingsFile: join(home, 'rung-timings.json'),
   };
 }
 
 /**
- * Whether `path` is inside a git tree (docs/plans/agent-persistence.md R2; extension-modules R7, R28): true when the
+ * Whether `path` is inside a git tree (docs/plans/archive/agent-persistence.md R2; extension-modules R7, R28): true when the
  * path, or any directory above it up to `/`, holds an entry named `.git` that is a directory (a repository) or a
  * regular file (a worktree's or a submodule's). Symbolic links are not followed. The path need not exist.
  */
@@ -89,9 +105,37 @@ export async function insideGitTree(path: string): Promise<boolean> {
 }
 
 /**
+ * The home's record that its leftovers in colima's shared VM are settled (docs/plans/asha-vm.md R11): `profile` null
+ * for a home that never ran there, else `"default"` with the sweep's three counts.
+ */
+export const VM_MOVED_FILE = 'vm-moved.json';
+
+/**
  * Creates the home, when it does not exist, readable by this user only (0700),
  * since it holds the daemon's credential. An existing home keeps its mode.
+ *
+ * Then settles a new home at once (docs/plans/asha-vm.md R11): a home with no `vm-moved.json` and no `staging/` gets the
+ * marker, `profile` null, 0600. `staging/` is the one evidence that a home ran in colima's shared VM: every daemon's
+ * start has made it, before it touched colima, since the first slice, and a module install's image build is made in
+ * it; nothing else asha writes says so, and no log's age is read. Every path that makes or first writes a home — the
+ * daemon, the CLI's auto-start, its offline commands — calls this first, so a home made since is marked before
+ * anything else is in it; a home with `staging/` and no marker is from before asha had a VM of its own, left for the
+ * daemon's one sweep. A crash before the marker leaves a home with no `staging/`, which the next call marks.
  */
-export async function ensureHome(paths: HarnessPaths): Promise<void> {
+export async function ensureHome(paths: HarnessPaths, now: () => Date = () => new Date()): Promise<void> {
   await mkdir(paths.home, { recursive: true, mode: 0o700 });
+  const marker = join(paths.home, VM_MOVED_FILE);
+  if ((await exists(marker)) || (await exists(paths.stagingDir))) return;
+  await writePrivateFile(marker, `${JSON.stringify({ profile: null, at: now().toISOString() })}\n`);
+}
+
+/** Whether `path` names an entry, of any kind, not followed if a link; a missing parent is no entry. */
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }

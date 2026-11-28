@@ -6,7 +6,7 @@
 // Compared as R32 compares: after Unicode NFC normalisation and case folding (APFS is case-insensitive by default),
 // on every component of the path — the resolved path, every symbolic link resolved, so a link to `.env` matches.
 // It matches names and paths only: a credential written inside any other file is not caught here (agent-files R2,
-// which the CLI reference says); the daemon refuses an upload holding asha's own two secrets (docs/plans/portal.md R8b).
+// which the CLI reference says); the daemon refuses an upload holding asha's own two secrets (docs/plans/archive/portal.md R8b).
 
 /** One list, in R32's three kinds of entry, and `ASHA_HOME` beside them. */
 const CREDENTIAL_DENY_LIST = {
@@ -21,7 +21,7 @@ const CREDENTIAL_DENY_LIST = {
     'Library/Application Support/Firefox',
     'Library/Safari',
     'Library/Cookies',
-    // Added by docs/plans/agent-files.md R2 (2026-09-30), a cross-plan amendment to extension-modules R32.
+    // Added by docs/plans/archive/agent-files.md R2 (2026-09-30), a cross-plan amendment to extension-modules R32.
     'Library/Application Support/Microsoft Edge',
   ],
   /** A file (the last component) whose name matches one of these; `*` stands for any run of characters. */
@@ -98,7 +98,7 @@ export function deniedBy(resolvedPath: string, props: { readonly ashaHome: strin
 /**
  * The file-name entry (`CREDENTIAL_DENY_LIST.files`) a name alone matches, as the `✗` line says it (`a file named
  * <entry>`), or undefined. The one implementation: `deniedBy` applies it to a path's last component, and the portal's
- * page to a picked file's name, the only part of the list a browser lets a page check (docs/plans/portal.md R8a).
+ * page to a picked file's name, the only part of the list a browser lets a page check (docs/plans/archive/portal.md R8a).
  */
 export function deniedName(name: string): string | undefined {
   const folded = fold(name);

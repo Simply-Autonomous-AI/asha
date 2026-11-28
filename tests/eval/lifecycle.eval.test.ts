@@ -1,4 +1,4 @@
-// The daemon's lifecycle, end to end through ./asha (docs/plans/debt-paydown.md, docs/plans/idle-shutdown.md):
+// The daemon's lifecycle, end to end through ./asha (docs/plans/archive/debt-paydown.md, docs/plans/archive/idle-shutdown.md):
 // - idle-shutdown R5: a daemon killed with SIGKILL takes its llama-server with it, within 10 s, through the watch the
 //   server runs under; the next start finds nothing to sweep.
 // - A11 (R12, R13; D13): a llama-server whose watch and daemon were both killed outright outlives them; the next
@@ -24,6 +24,11 @@ import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
+/**
+ * Every run agrees as a user's command line can (licence-agreement R7): each home's first launch is refused, prints the
+ * agreement, posts it with `how: "flag"` and is repeated; on a command that launches nothing the flag changes nothing.
+ */
+const ACCEPT_ALL_LICENSES = '--accept-all-licenses';
 const MODELS = process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models');
 
 interface Run {
@@ -41,22 +46,27 @@ async function newHome(name: string): Promise<{ readonly home: string; readonly 
 
 function asha(env: NodeJS.ProcessEnv, args: readonly string[], timeoutMs: number): Promise<Run> {
   return new Promise((done, fail) => {
-    execFile(ASHA, [...args], { env, timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
-      if (error?.killed) {
-        fail(
-          new Error(`asha ${args.join(' ')} exceeded ${String(timeoutMs)} ms\nstdout: ${stdout}\nstderr: ${stderr}`),
-        );
-      } else if (error && typeof error.code !== 'number') {
-        const rejection: Error = error;
-        fail(rejection);
-      } else done({ code: typeof error?.code === 'number' ? error.code : 0, stdout, stderr });
-    });
+    execFile(
+      ASHA,
+      [ACCEPT_ALL_LICENSES, ...args],
+      { env, timeout: timeoutMs, killSignal: 'SIGKILL' },
+      (error, stdout, stderr) => {
+        if (error?.killed) {
+          fail(
+            new Error(`asha ${args.join(' ')} exceeded ${String(timeoutMs)} ms\nstdout: ${stdout}\nstderr: ${stderr}`),
+          );
+        } else if (error && typeof error.code !== 'number') {
+          const rejection: Error = error;
+          fail(rejection);
+        } else done({ code: typeof error?.code === 'number' ? error.code : 0, stdout, stderr });
+      },
+    );
   });
 }
 
 /** ./asha started in the background: its output so far, and its end. */
 function background(env: NodeJS.ProcessEnv, args: readonly string[], timeoutMs: number) {
-  const child = spawn(ASHA, [...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(ASHA, [ACCEPT_ALL_LICENSES, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { stdout: '', stderr: '' };
   child.stdout.on('data', (c: Buffer) => (out.stdout += c.toString()));
   child.stderr.on('data', (c: Buffer) => (out.stderr += c.toString()));

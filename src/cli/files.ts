@@ -1,4 +1,4 @@
-// The CLI's side of files for agents (docs/plans/agent-files.md R1–R3a, R7, R8, R12a, R13): the files a message
+// The CLI's side of files for agents (docs/plans/archive/agent-files.md R1–R3a, R7, R8, R12a, R13): the files a message
 // attaches, read and checked here (attach.ts); the channel's space made ready (`POST /v1/channel/space`); the upload
 // of a message's files in one request, streamed from their descriptors; and a returned file fetched and saved under
 // `./asha-files/<channel>/`, never overwriting. The daemon never opens a host path a user names (R3).
@@ -13,19 +13,29 @@ import { MAX_FILES_PER_MESSAGE, fileNameProblem, suffixedName } from '../shared/
 import {
   SPACE_CLOSED,
   daemonRefusedLine,
+  licencesRefusalOf,
   silenceLine,
   spaceBoundRule,
   spaceEvent,
   uploadRefusalLine,
   type SpaceReady,
 } from '../shared/lines.js';
-import { NAME_PATTERN, Routes, type ReturnedFile, type SpaceEvent, type UploadResponse } from '../shared/protocol.js';
+import {
+  NAME_PATTERN,
+  Routes,
+  type LaunchRungs,
+  type ReturnedFile,
+  type SpaceEvent,
+  type UploadResponse,
+} from '../shared/protocol.js';
 import { withTimeout } from '../shared/abort.js';
 import { expandHome, lineAttachments, readAttachment, type OpenAttachment, type PathContext } from './attach.js';
 import type { Ctx } from './commands.js';
+import { idleAbort, type IdleAbort } from './idle-abort.js';
+import { LicencesRefused } from './licences.js';
 
 // The CLI's bounds on an upload's answer and a returned file's body (R3a, R12a; timing.uploadAnswerMs and
-// timing.downloadIdleMs), shared with the portal's page (docs/plans/portal.md R18).
+// timing.downloadIdleMs), shared with the portal's page (docs/plans/archive/portal.md R18).
 export { DOWNLOAD_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
 // Shared with the portal's page (R15): one implementation each, re-exported for the CLI's own modules.
 /** The folder returned files are saved in, under the folder `asha` runs in (the owner's answer to question 5). */
@@ -80,19 +90,18 @@ export async function readMessageFiles(
   return files;
 }
 
-/** The space's usage and the cloud-granted agents its files may reach, from `space_ready`; undefined once a failure is printed. */
+/**
+ * The space's usage and the cloud-granted agents its files may reach, from `space_ready`; undefined once a failure is
+ * printed; or the refusal of the launch the message would make (licence-agreement R3), printed by nobody yet.
+ */
 export async function prepareSpace(
   ctx: Ctx,
   daemon: { readonly port: number; readonly credential: string },
-  request: { readonly channel: string; readonly recipe?: string },
+  request: { readonly channel: string; readonly recipe?: string; readonly rungs?: LaunchRungs },
   events: (body: ReadableStream<Uint8Array>, onChunk: () => void) => AsyncGenerator,
-): Promise<SpaceReady | undefined> {
-  const controller = new AbortController();
-  const stop = () => {
-    controller.abort();
-  };
-  ctx.signal.addEventListener('abort', stop, { once: true });
-  let idle = setTimeout(stop, ctx.timing.streamIdleMs);
+): Promise<SpaceReady | undefined | LicencesRefused> {
+  const idle = idleAbort(ctx.timing.streamIdleMs, ctx.signal);
+  const controller = idle.controller;
   try {
     const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.channelSpace}`, {
       method: 'POST',
@@ -100,6 +109,8 @@ export async function prepareSpace(
       body: JSON.stringify({
         channel: request.channel,
         ...(request.recipe === undefined ? {} : { recipe: request.recipe }),
+        // The rungs the message's own launch takes (docs/plans/model-ladder.md R9), as its conversation sends them.
+        ...(request.rungs === undefined ? {} : { rungs: request.rungs }),
       }),
       signal: controller.signal,
     });
@@ -114,9 +125,11 @@ export async function prepareSpace(
       return undefined;
     }
     for await (const raw of events(response.body, () => {
-      clearTimeout(idle);
-      idle = setTimeout(stop, ctx.timing.streamIdleMs);
+      idle.reset();
     })) {
+      // The launch the message would make, refused for licences not agreed (licence-agreement R3): asked about.
+      const refused = licencesRefusalOf(raw);
+      if (refused !== undefined) return new LicencesRefused(refused, daemon);
       const ready = spaceEvent(ctx, raw as SpaceEvent);
       if (ready === 'failed') return undefined;
       if (ready !== undefined) return ready;
@@ -131,19 +144,19 @@ export async function prepareSpace(
     }
     throw error;
   } finally {
-    clearTimeout(idle);
-    ctx.signal.removeEventListener('abort', stop);
+    idle.dispose();
   }
 }
 
 /**
- * The files that fit the space's bounds by the usage `space_ready` reported (R11): strict, any file past them refuses
- * the message (undefined, said); from a line, each that would pass one is said not attached and left out.
+ * The files that fit the space's bounds by the usage and the bounds `space_ready` reported (R11; docs/plans/film-crew.md
+ * R32): strict, any file past them refuses the message (undefined, said); from a line, each that would pass one is
+ * said not attached and left out.
  */
 export async function withinBounds(
   ctx: Ctx,
   files: OpenAttachment[],
-  usage: { readonly bytes: number; readonly entries: number },
+  usage: Pick<SpaceReady, 'bytes' | 'entries' | 'bounds'>,
   channel: string,
   strict: boolean,
 ): Promise<OpenAttachment[] | undefined> {
@@ -250,34 +263,6 @@ function uploadBody(files: readonly OpenAttachment[]): ReadableStream<Uint8Array
   );
 }
 
-/** An abort controller that aborts when `ctx.signal` does, or when `reset` has not been called for `idleMs`. */
-interface IdleAbort {
-  readonly controller: AbortController;
-  reset(): void;
-  /** Stops the idle timer and detaches from ctx.signal. Always called, in a `finally`. */
-  dispose(): void;
-}
-
-function idleAbort(ctx: Pick<Ctx, 'signal'>, idleMs: number): IdleAbort {
-  const controller = new AbortController();
-  const abandon = () => {
-    controller.abort();
-  };
-  ctx.signal.addEventListener('abort', abandon, { once: true });
-  let idle = setTimeout(abandon, idleMs);
-  return {
-    controller,
-    reset() {
-      clearTimeout(idle);
-      idle = setTimeout(abandon, idleMs);
-    },
-    dispose() {
-      clearTimeout(idle);
-      ctx.signal.removeEventListener('abort', abandon);
-    },
-  };
-}
-
 /** saveReturned's download loop, once answered: writes to `handle`, hashed as it arrives; false once a refusal is printed. */
 async function readDownloadBody(
   response: Response,
@@ -379,7 +364,7 @@ export async function saveReturned(
   }
   let kept = false;
   try {
-    const idle = idleAbort(ctx, ctx.timing.downloadIdleMs);
+    const idle = idleAbort(ctx.timing.downloadIdleMs, ctx.signal);
     const hash = createHash('sha256');
     const state = { size: 0 };
     let downloaded: boolean;

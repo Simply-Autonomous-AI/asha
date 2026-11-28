@@ -1,11 +1,11 @@
 // Staging an agent's docker build context. The context holds exactly what the
 // image contains — the agent's Dockerfile, its tool manifest (image.json), the compiled JS it runs, and the
 // runtime files of the npm packages the agent SDK imports (the OpenTelemetry
-// packages, docs/plans/otel-traces.md R13) — so the source digest over the
+// packages, docs/plans/archive/otel-traces.md R13) — so the source digest over the
 // staged files is a true fingerprint of the image (AGENTS.md §3: a stale label
 // means a rebuild, never a reuse). The packages come from dist/agent-packages/,
 // which `npm run build` makes from a clean offline install of package-lock.json
-// (tools/agent-packages/build.mts; docs/plans/debt-paydown.md R10, R11): an image
+// (tools/agent-packages/build.mts; docs/plans/archive/debt-paydown.md R10, R11): an image
 // build never runs npm or reaches the network, and never copies the checkout's
 // node_modules.
 
@@ -18,8 +18,9 @@ import type { ImageSpec } from '../container-runtime/index.js';
 import type { ImageDefinition } from '../definitions/index.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
+import { stageVendorFiles, VendorStagingUnwired, type VendorStaging } from './vendor.js';
 
-/** The label an image implementing the per-user erase mode carries (docs/plans/agent-persistence.md R1, R16). */
+/** The label an image implementing the per-user erase mode carries (docs/plans/archive/agent-persistence.md R1, R16). */
 export const ERASE_USER_LABEL = 'asha.erase-user';
 /** The label naming the layout version of the state an image keeps (R12). */
 export const STATE_SCHEMA_LABEL = 'asha.state-schema';
@@ -154,6 +155,10 @@ export interface StageAgentImageProps {
   readonly image: Pick<ImageDefinition, 'name' | 'dir' | 'repository' | 'manifest'>;
   /** Parent directory for the per-build context directory. */
   readonly stagingParent: string;
+  /** The download cache and downloader for an image that vendors files (docs/plans/coding-agent.md R5). */
+  readonly vendor?: VendorStaging;
+  /** Reads a file as a stream of chunks (a test counts the reads); the real one by default. */
+  readonly read?: FileReader;
 }
 
 export async function stageAgentImage(props: StageAgentImageProps): Promise<StagedImage> {
@@ -166,6 +171,10 @@ export async function stageAgentImage(props: StageAgentImageProps): Promise<Stag
     [join(root, 'dist', 'images', image.name), join(contextDir, 'app', 'images', image.name)],
     // The manifest: the agent checks at start that it implements exactly the tools declared (agent-tools R1).
     [join(image.dir, 'image.json'), join(contextDir, 'app', 'images', image.name, 'image.json')],
+    // An image running its own agent loop ships that loop's managed configuration (docs/plans/coding-agent.md R8).
+    ...(image.manifest.loopTools === undefined
+      ? []
+      : [[join(image.dir, 'opencode.json'), join(contextDir, 'opencode.json')] as const]),
   ];
   try {
     await mkdir(contextDir, { recursive: true });
@@ -178,6 +187,12 @@ export async function stageAgentImage(props: StageAgentImageProps): Promise<Stag
     const agentPackages = join(root, 'dist', 'agent-packages');
     await requireSource(agentPackages);
     await copyAgentPackages(agentPackages, join(contextDir, 'app'));
+    // The vendored files, checked against their pins, staged before the digest so each sha256 enters the tag (R5).
+    const vendored = image.manifest.vendor ?? [];
+    if (vendored.length > 0) {
+      if (props.vendor === undefined) throw new VendorStagingUnwired(image.name);
+      await stageVendorFiles(image.name, vendored, contextDir, props.vendor, props.read ?? streamFile);
+    }
     return {
       spec: {
         repository: image.repository,

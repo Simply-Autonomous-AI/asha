@@ -1,3 +1,4 @@
+import type { AnswerSchema } from '../../../src/shared/protocol.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,11 +10,12 @@ import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  NO_JOBS,
   ASK_USER,
   ASK_USER_TOOL,
   AgentTelemetry,
   AgentTools,
-  ModelCallFailed,
+  channelFileProblem,
   PostRefused,
   REPLY_WITH_FILES,
   REPLY_WITH_FILES_TOOL,
@@ -66,6 +68,10 @@ import { roleProblems } from '../../helpers/roles.js';
 import { ExtractingModel, FakeEmbedder, wordVector } from './fakes.js';
 import { byCodeUnit } from '../../../src/shared/order.js';
 import { present } from '../../../src/shared/assert-present.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../../src/shared/allowance.js';
+
+/** look_at's file check with no channel space mounted: these tests show no picture. */
+const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
 
 /** When the agent answers: what its clock, and the memory's, say. */
 const NOW = new Date('2026-09-26T12:00:00.000Z');
@@ -414,7 +420,10 @@ describe('the memory agent, end to end with fakes', () => {
       readonly tools?: AgentTools;
       readonly guidance?: readonly GuidanceDocument[];
       readonly nestedCalls?: boolean;
+      readonly singleConsult?: boolean;
+      readonly answerSchema?: AnswerSchema;
       readonly replyWithFiles?: AgentContext['replyWithFiles'];
+      readonly maxTokens?: number;
     } = {},
   ) {
     const roster = options.roster ?? [];
@@ -468,6 +477,8 @@ describe('the memory agent, end to end with fakes', () => {
     const context: AgentContext = {
       handle: 'memo-1',
       channel: 'main',
+      run: '0123abcd',
+      jobs: NO_JOBS,
       // The role the daemon hands over: recipes/memory.json's prompt unless the test gives another recipe's.
       prompt: options.prompt ?? MEMORY_PROMPT,
       guidance: options.guidance ?? [],
@@ -481,7 +492,16 @@ describe('the memory agent, end to end with fakes', () => {
         options.replyWithFiles ??
         (() => Promise.reject(new Error('not used: this recipe does not select reply_with_files'))),
       launchAgent: () => Promise.reject(new Error('not used: the memory recipe has no launch grant')),
+      continueWith: () => Promise.reject(new Error('not used: the memory agent hands itself no next unit')),
+      size: () => Promise.reject(new Error('not used: the memory agent sizes no allowance')),
+      space: () => Promise.reject(new Error('not used: the memory agent reads no space')),
+      resume: () => Promise.reject(new Error('not used: the memory agent keeps no resume record')),
       nestedCalls: options.nestedCalls ?? false,
+      singleConsult: options.singleConsult ?? false,
+      ...(options.answerSchema === undefined ? {} : { answerSchema: options.answerSchema }),
+      noPass: false,
+      maxTokens: options.maxTokens ?? 4_096,
+      modules: [],
       consult: (r) => {
         consults.push(r);
         return Promise.resolve({
@@ -495,7 +515,9 @@ describe('the memory agent, end to end with fakes', () => {
       },
       log,
       roster: readRoster,
-      tools: options.tools ?? new AgentTools({ selected: [], available: new Map(), log: toolsLog }),
+      tools:
+        options.tools ??
+        new AgentTools({ selected: [], available: new Map(), log: toolsLog, channelFileProblem: NO_CHANNEL_SPACE }),
       background: (name, task) => {
         backgrounds.push([name, task]);
       },
@@ -557,6 +579,7 @@ describe('the memory agent, end to end with fakes', () => {
         ],
       ]),
       log: toolsLog,
+      channelFileProblem: NO_CHANNEL_SPACE,
     });
     return { tools, ran, toolsLog };
   }
@@ -588,6 +611,7 @@ describe('the memory agent, end to end with fakes', () => {
         ],
       ]),
       log: toolsLog,
+      channelFileProblem: NO_CHANNEL_SPACE,
     });
     let calls = 0;
     const a = await agent({
@@ -632,7 +656,7 @@ describe('the memory agent, end to end with fakes', () => {
     // Neither call was a pass, so the agent printed nothing.
     expect(a.stdout.mock.calls).toEqual([]);
     expect(a.readRoster.mock.calls).toEqual([[]]);
-    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'asha', RESULT, 'Done.')]]);
+    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'asha', RESULT, 'Done.'), 4_096]]);
     expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
     await Promise.all(a.backgrounds.map(([, task]) => task));
     expect(a.failures).toEqual([]);
@@ -727,9 +751,9 @@ describe('the memory agent, end to end with fakes', () => {
     // Each answered turn is remembered under its own user, as the user's (from is who wrote the message), filed under
     // its conversation and stamped with the time the agent answered.
     expect(remember.mock.calls).toEqual([
-      [ALICE, turn('turn1', 'c1', 'alice', 'My favourite colour is teal', 'Got it.')],
-      [ALICE, turn('turn2', 'c2', 'alice', 'What is my favourite colour?', 'Got it.')],
-      [BOB, turn('turn3', 'c3', 'bob', 'What is my favourite colour?', 'Got it.')],
+      [ALICE, turn('turn1', 'c1', 'alice', 'My favourite colour is teal', 'Got it.'), 4_096],
+      [ALICE, turn('turn2', 'c2', 'alice', 'What is my favourite colour?', 'Got it.'), 4_096],
+      [BOB, turn('turn3', 'c3', 'bob', 'What is my favourite colour?', 'Got it.'), 4_096],
     ]);
     // Each answered turn's write is registered as background work, which an agent told to stop waits for. Once the
     // tasks resolve, every tier they wrote is on disk, as it is once settled (the saves finished) resolves.
@@ -892,8 +916,8 @@ describe('the memory agent, end to end with fakes', () => {
     ]);
     // Only the user's turns are remembered: the call question's and the gather's words are not the user's.
     expect(remember.mock.calls).toEqual([
-      [ALICE, turn('turn1', 'c0', 'alice', TOLD, 'Got it.')],
-      [ALICE, turn('turn2', 'c1', 'alice', REQUEST, '(consulted hewo-2: Say: violet)')],
+      [ALICE, turn('turn1', 'c0', 'alice', TOLD, 'Got it.'), 4_096],
+      [ALICE, turn('turn2', 'c1', 'alice', REQUEST, '(consulted hewo-2: Say: violet)'), 4_096],
     ]);
     expect(backgrounds.map(([name]) => name)).toEqual(['memory.remember', 'memory.remember']);
     await Promise.all(backgrounds.map(([, task]) => task));
@@ -981,7 +1005,9 @@ describe('the memory agent, end to end with fakes', () => {
       },
     ]);
     expect(recall.mock.calls.slice(4)).toEqual([[ALICE, 'Anything else?']]);
-    expect(remember.mock.calls.slice(2)).toEqual([[ALICE, turn('turn3', 'c4', 'alice', 'Anything else?', 'Got it.')]]);
+    expect(remember.mock.calls.slice(2)).toEqual([
+      [ALICE, turn('turn3', 'c4', 'alice', 'Anything else?', 'Got it.'), 4_096],
+    ]);
     expect(backgrounds.map(([name]) => name)).toEqual(['memory.remember', 'memory.remember', 'memory.remember']);
     await Promise.all(backgrounds.map(([, task]) => task));
     expect(consults).toHaveLength(1);
@@ -1063,8 +1089,8 @@ describe('the memory agent, end to end with fakes', () => {
     expect(readRoster.mock.calls).toEqual([[], []]);
     // Remembered under alice, the user the message carries, with from naming the agent that wrote it.
     expect(remember.mock.calls).toEqual([
-      [ALICE, turn('turn1', 'c1', 'hewo-1', DELEGATED, 'Got it.')],
-      [ALICE, turn('turn2', 'c2', 'alice', 'favourite colour?', 'Got it.')],
+      [ALICE, turn('turn1', 'c1', 'hewo-1', DELEGATED, 'Got it.'), 4_096],
+      [ALICE, turn('turn2', 'c2', 'alice', 'favourite colour?', 'Got it.'), 4_096],
     ]);
     expect(backgrounds.map(([name]) => name)).toEqual(['memory.remember', 'memory.remember']);
     await Promise.all(backgrounds.map(([, task]) => task));
@@ -1172,7 +1198,9 @@ describe('the memory agent, end to end with fakes', () => {
     // Neither call was a pass, so the agent printed nothing.
     expect(a.stdout.mock.calls).toEqual([]);
     expect(a.readRoster.mock.calls).toEqual([[]]);
-    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', 'What is teal?', 'Teal is #008080.')]]);
+    expect(a.remember.mock.calls).toEqual([
+      [ALICE, turn('turn1', 'c1', 'alice', 'What is teal?', 'Teal is #008080.'), 4_096],
+    ]);
     expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
     await Promise.all(a.backgrounds.map(([, task]) => task));
     expect(a.failures).toEqual([]);
@@ -1185,6 +1213,134 @@ describe('the memory agent, end to end with fakes', () => {
     expect(a.embedder.calls).toHaveLength(3);
     // The tool's bound was cleared when it answered: no timer is left.
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // The code review's R1-DESIGN-001: the daemon refuses a call asking for more than the recipe's bound, which would
+  // end the agent at its first message, so every model call a turn makes stays within it: the turn's own, and the two
+  // extractions after it, which the bound reaches through remember.
+  it("asks for the smaller of its own bound and its recipe's, on the turn and on each extraction", async () => {
+    const asked = async (bound: number): Promise<{ turn: number[]; extractions: number[]; remembered: number[] }> => {
+      const a = await agent({ maxTokens: bound });
+      await a.handler(delivery('d1', message({ text: 'My favourite colour is teal' })), a.context);
+      await Promise.all(a.backgrounds.map(([, task]) => task));
+      return {
+        turn: a.channelRequests.map((r) => r.maxTokens),
+        extractions: a.model.requests
+          .filter((r) => r.tools?.[0]?.function.name.startsWith('save_'))
+          .map((r) => r.maxTokens),
+        remembered: a.remember.mock.calls.map((call) => call[2]),
+      };
+    };
+    expect([await asked(100), await asked(300), await asked(1_023), await asked(1_024), await asked(4_096)]).toEqual([
+      { turn: [100], extractions: [100, 100], remembered: [100] },
+      { turn: [300], extractions: [300, 300], remembered: [300] },
+      { turn: [1_023], extractions: [300, 300], remembered: [1_023] },
+      { turn: [1_024], extractions: [300, 300], remembered: [1_024] },
+      { turn: [1_024], extractions: [300, 300], remembered: [4_096] },
+    ]);
+  });
+
+  it('a memo whose recipe names answerSchema offers it as reply’s parameters, and posts the fields as lines (image-generation R34)', async () => {
+    const answerSchema: AnswerSchema = {
+      type: 'object',
+      anyOf: [{ type: 'object', properties: { case: { type: 'string' } }, required: ['case'] }],
+    };
+    const a = await agent({
+      answerSchema,
+      respond: () => ({ ok: true, text: '', toolCalls: [{ id: 'r', name: 'reply', arguments: { case: 'new' } }] }),
+    });
+    await a.handler(delivery('d1', message({ text: 'A boat.' })), a.context);
+    expect(a.channelRequests[0]?.tools?.[0]?.function.parameters).toEqual(answerSchema);
+    expect(a.posts.at(-1)?.text).toBe('CASE: new');
+    await Promise.all(a.backgrounds.map(([, task]) => task));
+    expect(a.failures).toEqual([]);
+  });
+
+  it('a memo whose recipe names singleConsult is offered the one-request consult and no send_message, and a consult of two is corrected, never posted (3d-modeler R15a)', async () => {
+    const roster = [
+      { handle: 'hewo-2', recipe: 'hello-world', description: 'Says whatever it is asked to say.' },
+      { handle: 'hewo-3', recipe: 'hello-world', description: 'Says whatever it is asked to say.' },
+    ];
+    let calls = 0;
+    const both = {
+      id: 'k',
+      name: 'consult',
+      arguments: {
+        requests: [
+          { to: 'hewo-2', text: 'Your role?' },
+          { to: 'hewo-3', text: 'Your role?' },
+        ],
+      },
+    };
+    const a = await agent({
+      roster,
+      singleConsult: true,
+      respond: () =>
+        calls++ === 0
+          ? { ok: true, text: '', toolCalls: [both] }
+          : { ok: true, text: '', toolCalls: [{ id: 'r', name: 'reply', arguments: { text: 'One at a time.' } }] },
+    });
+    await a.handler(delivery('d1', message({ text: 'Ask both what they do.' })), a.context);
+
+    const offered = channelTools('memo-1', ['hewo-2', 'hewo-3'], [], true);
+    expect(offered.map((t) => t.function.name)).toEqual(['reply', 'send_message', 'consult', 'list_agents', 'pass']);
+    // Both channel calls, whole: the channel turn's instructions and identity line (two others share the chat), the
+    // one-request consult offered each time, and the second call carrying the corrected consult and its error. The
+    // singleConsult persona's send_message names members only (R15c's handoff), and its instructions say so.
+    const system: ChatMessage = {
+      role: 'system',
+      content: channelInstructions('memo-1', ['hewo-2', 'hewo-3'], MEMORY_PROMPT, true),
+    };
+    const asked: ChatMessage = { role: 'user', content: `${IDENTITY}\n\nThe user wrote:\nAsk both what they do.` };
+    expect(a.channelRequests).toEqual([
+      { messages: [system, asked], maxTokens: 1_024, tools: offered, requireToolCall: true },
+      {
+        messages: [
+          system,
+          asked,
+          { role: 'assistant', content: '', toolCalls: [both] },
+          {
+            role: 'tool',
+            toolCallId: 'k',
+            content:
+              'error: consult asks one member at a time on this channel; it named 2. Consult again for each further member, waiting for each answer.',
+          },
+        ],
+        maxTokens: 1_024,
+        tools: offered,
+        requireToolCall: true,
+      },
+    ]);
+    expect(a.consults).toEqual([]);
+    // The turn's one working status, then the reply: nothing was posted for the corrected consult.
+    expect(a.posts).toEqual([
+      { conversation: 'c1', kind: 'status', text: 'ok' },
+      { conversation: 'c1', kind: 'output', text: 'One at a time.' },
+    ]);
+    expect(a.answers).toEqual([]);
+    expect(a.log.entries).toEqual([]);
+    expect(a.toolsLog.entries).toEqual([]);
+    // Neither call was a pass, so the agent printed nothing.
+    expect(a.stdout.mock.calls).toEqual([]);
+    expect(a.readRoster.mock.calls).toEqual([[]]);
+    // The turn remembered is the reply alone: the corrected consult was never made, so it is no part of the response.
+    const RESPONSE = 'One at a time.';
+    expect(a.remember.mock.calls).toEqual([
+      [ALICE, turn('turn1', 'c1', 'alice', 'Ask both what they do.', RESPONSE), 4_096],
+    ]);
+    // The reply is remembered in the background: settled before the test's folder goes.
+    expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
+    await Promise.all(a.backgrounds.map(([, task]) => task));
+    expect(a.failures).toEqual([]);
+    const EPISODE = `The user wrote: Ask both what they do.\nI answered: ${RESPONSE}`;
+    expect(extractions(a.model)).toEqual(extracted('Ask both what they do.', RESPONSE));
+    expect(embedded(a.embedder, 'query')).toEqual([['Ask both what they do.']]);
+    expect(embedded(a.embedder, 'document')).toEqual([[EPISODE]]);
+    expect(a.embedder.calls).toHaveLength(2);
+    expect(onDisk(a.root, ALICE)).toEqual({
+      'episodic.json': doc('episodic', { records: [stored('turn1', EPISODE)] }),
+      'session.json': doc('session', { turns: [turn('turn1', 'c1', 'alice', 'Ask both what they do.', RESPONSE)] }),
+    });
   });
 
   it('in a call turn, a memo whose recipe grants nested calls is offered consult, with its guidance and selected tools (patterns-phase-3 R33)', async () => {
@@ -1227,7 +1383,7 @@ describe('the memory agent, end to end with fakes', () => {
     expect(a.channelRequests).toEqual([
       {
         messages: [
-          { role: 'system', content: withGuidance(nestedCallInstructions('hewo-2', MEMORY_PROMPT), GUIDE) },
+          { role: 'system', content: withGuidance(nestedCallInstructions('hewo-2', MEMORY_PROMPT, ['hewo-2']), GUIDE) },
           {
             role: 'user',
             content: `${IDENTITY}\n\n${TEAL_MEMORY}\n\nAgent hewo-2 asks you. Your answer goes back to hewo-2 only; the user does not see it:\n${QUESTION}`,
@@ -1260,6 +1416,67 @@ describe('the memory agent, end to end with fakes', () => {
     });
   });
 
+  it('in a call turn with no other agent online, a nested-calls recipe gets the plain call turn: consult offered by neither tools nor instructions (the s5b review R1-RELIABILITY-001)', async () => {
+    const a = await agent({
+      roster: [],
+      nestedCalls: true,
+      respond: () => ({
+        ok: true,
+        text: '',
+        toolCalls: [{ id: 'r', name: 'reply', arguments: { text: 'I keep what users tell me.' } }],
+      }),
+    });
+    const QUESTION = 'What is her favourite colour?';
+    await a.handler(
+      delivery(
+        'd1',
+        message({
+          id: 'q',
+          from: 'hewo-2',
+          kind: 'internal',
+          to: 'memo-1',
+          text: QUESTION,
+          call: { id: 'k9', role: 'question' },
+        }),
+      ),
+      a.context,
+    );
+    // The asker left (or was the only other agent): the turn is callTools/callInstructions — reply and pass
+    // alone, the fourth line without consult; consultTool would have thrown and crashed the callee. Nothing
+    // recalls (no fact on disk), so no memory section stands in the user message.
+    expect(a.channelRequests).toEqual([
+      {
+        messages: [
+          { role: 'system', content: callInstructions('hewo-2', MEMORY_PROMPT) },
+          {
+            role: 'user',
+            content: `${IDENTITY}\n\nAgent hewo-2 asks you. Your answer goes back to hewo-2 only; the user does not see it:\n${QUESTION}`,
+          },
+        ],
+        maxTokens: 1_024,
+        tools: callTools('hewo-2', []),
+        requireToolCall: true,
+      },
+    ]);
+    // Answered on the answer route alone, and not remembered: the question's words are hewo-2's (agent-calls R20).
+    expect(a.answers).toEqual([{ delivery: 'd1', text: 'I keep what users tell me.' }]);
+    expect(a.posts).toEqual([]);
+    expect(a.consults).toEqual([]);
+    expect(a.log.entries).toEqual([]);
+    expect(a.toolsLog.entries).toEqual([]);
+    // The call turn replied; it did not pass, so the agent printed nothing.
+    expect(a.stdout.mock.calls).toEqual([]);
+    expect(a.readRoster.mock.calls).toEqual([[]]);
+    expect(a.remember.mock.calls).toEqual([]);
+    expect(a.backgrounds).toEqual([]);
+    expect(a.failures).toEqual([]);
+    expect(extractions(a.model)).toEqual([]);
+    expect(embedded(a.embedder, 'query')).toEqual([[QUESTION]]);
+    expect(a.embedder.calls).toHaveLength(1);
+    // Nothing was written: no user's memory folder exists.
+    expect(readdirSync(a.root)).toEqual([]);
+  });
+
   // A recipe may select reply_with_files or ask_user (agent-files R12, patterns-phase-3 R23), and serveAgent offers each
   // through its channel map (src/agent-sdk/index.ts). memoryAgent makes one poster per delivery: decide posts a files
   // reply through it and act says the working status through it, so the status is said once whichever comes first. What
@@ -1274,6 +1491,7 @@ describe('the memory agent, end to end with fakes', () => {
         available: new Map(),
         channel: new Map([[name, definition]]),
         log: toolsLog,
+        channelFileProblem: NO_CHANNEL_SPACE,
       }),
       toolsLog,
     };
@@ -1328,7 +1546,7 @@ describe('the memory agent, end to end with fakes', () => {
     // The files reply was not a pass, so the agent printed nothing.
     expect(a.stdout.mock.calls).toEqual([]);
     expect(a.readRoster.mock.calls).toEqual([[]]);
-    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE)]]);
+    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE), 4_096]]);
     expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
     await Promise.all(a.backgrounds.map(([, task]) => task));
     expect(a.failures).toEqual([]);
@@ -1387,7 +1605,7 @@ describe('the memory agent, end to end with fakes', () => {
     // Neither the files reply nor the hand-off was a pass, so the agent printed nothing.
     expect(a.stdout.mock.calls).toEqual([]);
     expect(a.readRoster.mock.calls).toEqual([[]]);
-    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE)]]);
+    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE), 4_096]]);
     expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
     await Promise.all(a.backgrounds.map(([, task]) => task));
     expect(a.failures).toEqual([]);
@@ -1430,7 +1648,7 @@ describe('the memory agent, end to end with fakes', () => {
     // The question was not a pass, so the agent printed nothing.
     expect(a.stdout.mock.calls).toEqual([]);
     expect(a.readRoster.mock.calls).toEqual([[]]);
-    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE)]]);
+    expect(a.remember.mock.calls).toEqual([[ALICE, turn('turn1', 'c1', 'alice', REPORT, RESPONSE), 4_096]]);
     expect(a.backgrounds.map(([name]) => name)).toEqual(['memory.remember']);
     await Promise.all(a.backgrounds.map(([, task]) => task));
     expect(a.failures).toEqual([]);
@@ -1556,12 +1774,6 @@ describe('the memory agent, end to end with fakes', () => {
     readonly requests: readonly ChatRequest[];
   }>([
     {
-      case: 'the model call fails',
-      answer: { ok: false, reason: 'unavailable', detail: 'the model server could not be reached' },
-      error: new ModelCallFailed('unavailable', 'the model server could not be reached'),
-      requests: [alone(ASKED)],
-    },
-    {
       case: 'the model answers with no tool call',
       answer: { ok: true, text: 'I ran out of tokens', toolCalls: [] },
       error: new ToolCallInvalid('the model answered with text instead of a tool call: I ran out of tokens'),
@@ -1609,6 +1821,28 @@ describe('the memory agent, end to end with fakes', () => {
   // act's failures (src/agent-sdk/channel.ts, act and perform): the working status, then the reply posted to the user
   // as an output through the context's post — which can reject. With any error but a refusal, which serveAgent lets end
   // the agent; or with PostRefused, the channel's refusal of a post in a conversation the harness has ended
+
+  it('a failed model call fails the turn, not the member: the user is told, nothing is remembered (agent-calls R20; 2026-11-01)', async () => {
+    const a = await agent({
+      respond: () => ({ ok: false, reason: 'unavailable', detail: 'the model server could not be reached' }),
+    });
+    await a.handler(delivery('d1', message({ text: TEAL })), a.context);
+    // Recall ran for the message, and the roster was read, before the model call failed it.
+    expect(embedded(a.embedder, 'query')).toEqual([[TEAL]]);
+    expect(a.embedder.calls).toHaveLength(1);
+    expect(a.readRoster.mock.calls).toEqual([[]]);
+    // The failure went to the user as a status; nothing was answered, consulted, remembered or written.
+    expect(a.posts).toEqual([
+      { conversation: message().conversation, kind: 'status', text: 'the model call failed — say it again' },
+    ]);
+    expect(a.consults).toEqual([]);
+    expect(a.answers).toEqual([]);
+    expect(a.remember.mock.calls).toEqual([]);
+    expect(a.backgrounds).toEqual([]);
+    expect(a.failures).toEqual([]);
+    expect(readdirSync(a.root)).toEqual([]);
+  });
+
   // (conversation_ended, patterns-phase-3 R18, R19), which serveAgent logs `post.refused` and acks as a normal end of
   // the turn (src/agent-sdk/index.ts) — so a remember run in spite of it would go unseen. Either way the user never
   // got the answer, and remember comes only after act (agent.ts: act → remember): nothing is remembered or written,
@@ -1692,8 +1926,11 @@ describe('the shared prefix across memory agents (prompt-prefix A1: R5, R7, R8; 
     };
   };
 
-  /** Each agent's channel request for one message to everyone, built by the real memoryAgent over its own recall. */
-  async function requests(): Promise<(readonly [string, ChatRequest])[]> {
+  /**
+   * Each agent's channel request for one message to everyone, built by the real memoryAgent over its own recall; each
+   * model passes with `reason`, said in the conversation as `said`.
+   */
+  async function requests(reason: unknown = 'no', said = 'pass: no'): Promise<(readonly [string, ChatRequest])[]> {
     const out: (readonly [string, ChatRequest])[] = [];
     for (const [i, h] of TEN.entries()) {
       const recall = recallOf(h, i);
@@ -1721,7 +1958,7 @@ describe('the shared prefix across memory agents (prompt-prefix A1: R5, R7, R8; 
             return Promise.resolve({
               ok: true,
               text: '',
-              toolCalls: [{ id: 'p', name: 'pass', arguments: { reason: 'no' } }],
+              toolCalls: [{ id: 'p', name: 'pass', arguments: { reason } }],
             });
           },
         },
@@ -1731,8 +1968,14 @@ describe('the shared prefix across memory agents (prompt-prefix A1: R5, R7, R8; 
         },
         log,
         roster,
-        tools: new AgentTools({ selected: [], available: new Map(), log: toolsLog }),
+        tools: new AgentTools({
+          selected: [],
+          available: new Map(),
+          log: toolsLog,
+          channelFileProblem: NO_CHANNEL_SPACE,
+        }),
         background,
+        maxTokens: 4_096,
       } as unknown as AgentContext;
       await memoryAgent({ memory: memory as unknown as AgentMemory, clock: () => NOW, newId: () => 'x' })(
         delivery('d1', message({ channel: 'crowd', text: 'What is my favourite colour?' })),
@@ -1749,13 +1992,20 @@ describe('the shared prefix across memory agents (prompt-prefix A1: R5, R7, R8; 
       // The roster is read once for the message.
       expect(roster.mock.calls, h).toEqual([[]]);
       // The pass is said in the conversation, with its reason.
-      expect(posts, h).toEqual([{ conversation: 'c1', kind: 'status', text: 'pass: no' }]);
+      expect(posts, h).toEqual([{ conversation: 'c1', kind: 'status', text: said }]);
       expect(log.entries, h).toEqual([]);
       expect(toolsLog.entries, h).toEqual([]);
       out.push([h, present(seen[0], 'seen[0]')]);
     }
     return out;
   }
+
+  it('prints and says a bare "pass" for a pass whose reason is not a string, never "pass: [object Object]" (lint-format R11)', async () => {
+    // The agent prints each pass on its stdout, its container log; captured here, never the test run's.
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await requests({ why: 'no' }, 'pass');
+    expect(stdout.mock.calls).toEqual(TEN.map(() => ['pass']));
+  });
 
   it('memo-1 … memo-10, each with its own recall: system message and tools byte-identical, memory only in its own user message', async () => {
     // The agent prints each pass on its stdout; captured here, never the test run's.
@@ -1926,7 +2176,7 @@ describe('the shared prefix across memory agents (prompt-prefix A1: R5, R7, R8; 
   });
 });
 
-describe('the memory agent, persisted (docs/plans/agent-persistence.md R10; A13)', () => {
+describe('the memory agent, persisted (docs/plans/archive/agent-persistence.md R10; A13)', () => {
   it("acks only after the turn's remember and settled for its user: the checkpoint that follows holds what it learned", async () => {
     // Every bound serveAgent and its telemetry arm is on the fake clock: none is reached, and none is left at the end.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1985,11 +2235,13 @@ describe('the memory agent, persisted (docs/plans/agent-persistence.md R10; A13)
       Promise.resolve({
         handle: 'memo-1',
         channel: 'main',
+        run: '0123abcd',
         tools: [],
         prompt: MEMORY_PROMPT,
         guidance: [],
         modules: [],
         persist: ['memory'] as const,
+        bounds: () => DEFAULT_SPACE_BOUNDS,
         deliveries: deliveries(),
       }),
     );
@@ -2009,6 +2261,9 @@ describe('the memory agent, persisted (docs/plans/agent-persistence.md R10; A13)
       consult: (): Promise<never> => Promise.reject(new Error('not used')),
       answerCall: (): Promise<never> => Promise.reject(new Error('not used')),
       roster,
+      size: (): Promise<never> => Promise.reject(new Error('not used')),
+      space: (): Promise<never> => Promise.reject(new Error('not used')),
+      resume: (): Promise<never> => Promise.reject(new Error('not used')),
       blackboardRead: () => Promise.reject(new Error('not used')),
       blackboardPost: () => Promise.reject(new Error('not used')),
       postFiles: () => Promise.reject(new Error('not used')),
@@ -2180,10 +2435,12 @@ describe('the memory agent at stop (the stop-time race: enterprise-targets F2)',
       Promise.resolve({
         handle: 'memo-1',
         channel: 'main',
+        run: '0123abcd',
         tools: [],
         prompt: MEMORY_PROMPT,
         guidance: [],
         modules: [],
+        bounds: () => DEFAULT_SPACE_BOUNDS,
         deliveries: deliveries(),
       }),
     );
@@ -2203,6 +2460,9 @@ describe('the memory agent at stop (the stop-time race: enterprise-targets F2)',
       consult: (): Promise<never> => Promise.reject(new Error('not used')),
       answerCall: (): Promise<never> => Promise.reject(new Error('not used')),
       roster,
+      size: (): Promise<never> => Promise.reject(new Error('not used')),
+      space: (): Promise<never> => Promise.reject(new Error('not used')),
+      resume: (): Promise<never> => Promise.reject(new Error('not used')),
       blackboardRead: () => Promise.reject(new Error('not used')),
       blackboardPost: () => Promise.reject(new Error('not used')),
       postFiles: () => Promise.reject(new Error('not used')),

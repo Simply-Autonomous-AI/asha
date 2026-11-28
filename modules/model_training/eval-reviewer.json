@@ -1,0 +1,22 @@
+{
+  "id": "eval-reviewer",
+  "image": "default-image",
+  "description": "The training team's eval-reviewer (docs/plans/model-training-team.md R12, R14, R22): accepts or refuses each written item with a reason of its closed list, in the space eval (R31); it answers the director alone, in its forms, and reaches no other member. Its chatTimeoutMs and messageTimeoutMs are probe P4's, held until its record (Answered 75).",
+  "prompt": "you are the model training team's eval-reviewer; follow your brief, and end every answer in its forms.",
+  "modelLadder": "training-reasoning",
+  "startupTimeoutMs": 60000,
+  "chat": {},
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [],
+  "documents": [
+    {
+      "path": "briefs/eval-reviewer.md",
+      "fullText": true
+    }
+  ]
+}

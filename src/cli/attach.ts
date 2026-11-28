@@ -1,14 +1,15 @@
-// Attaching the user's files to a message (docs/plans/agent-files.md R1, R2, R13): which words of an interactive
+// Attaching the user's files to a message (docs/plans/archive/agent-files.md R1, R2, R13): which words of an interactive
 // line name a file to attach, and how the CLI reads a file it attaches. The daemon never opens a host path a user
 // names (R3): the CLI reads the bytes and sends them.
 
 import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
-import { open, realpath, stat, type FileHandle } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { lstat, open, realpath, stat, type FileHandle } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 
 import { present } from '../shared/assert-present.js';
 import { deniedBy } from '../shared/credentials.js';
+import { hasErrno } from '../shared/errno.js';
 import { MAX_ATTACHMENT_BYTES, MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
 
 /** Characters rule 4 tries off the end of a word, and off its start. */
@@ -119,6 +120,10 @@ type NamedFile =
 /** What a candidate word names, trying rule 4's forms in order. */
 async function namedFile(word: string, context: PathContext): Promise<NamedFile> {
   if (!isCandidate(word)) return { kind: 'text' };
+  // A path ends at a NUL in the kernel, so no file's path holds one: such a word names nothing, and stays text (rule 7),
+  // never handed to stat, which throws on it (the cleanup review's R2-DESIGN-028; every form tried holds it too). A
+  // `file=` value cannot hold one: a command-line argument is a C string.
+  if (word.includes('\0')) return { kind: 'text' };
   for (const tried of triedForms(word)) {
     const path = resolve(context.cwd, expandHome(tried, context.home));
     let stats: Stats;
@@ -158,13 +163,6 @@ export type AttachmentRead =
 
 const CHUNK = 1 << 20;
 
-/**
- * Reads a file to attach by R2's sequence: resolve it (every link); check the resolved path against the credential
- * deny list; open it read-only with O_NONBLOCK (a FIFO never blocks); fstat the descriptor — a regular file with the
- * resolved path's device and inode, and a link count of 1; hash at most 25,000,001 bytes read from it. The same
- * descriptor then sends its bytes from offset 0 (`bytes`), so no file is held in memory whole; the daemon's sha256
- * check refuses a file that changed in between. A refusal is `{ok: false, rule}`, the descriptor closed.
- */
 /** The ashaHome real path, or its path as given when it is not made yet: nothing to protect, but still refused by name. */
 async function resolveAshaHome(ashaHome: string): Promise<string> {
   try {
@@ -197,6 +195,48 @@ async function hashUpTo(
   return { size, sha256: hash.digest('hex') };
 }
 
+/** The rule for a file that is no longer the one checked: a link, or another file, put in its place or on its path. */
+const CHANGED = 'changed while it was being opened';
+
+/** A walk's step: a component's lstat, or the rule refusing it. */
+type Walked = { readonly ok: true; readonly stats: Stats } | { readonly ok: false; readonly rule: string };
+
+/**
+ * The resolved path walked with lstat, every folder above the file and then the file, top down (R2; extension-modules
+ * R32's walk): realpath resolved every link, so a link met now was put there since, and is refused. The file's own
+ * lstat is the identity the open must match.
+ */
+async function walkResolved(resolved: string): Promise<Walked> {
+  const folders: string[] = [];
+  for (let at = dirname(resolved); at !== dirname(at); at = dirname(at)) folders.unshift(at);
+  for (const folder of folders) {
+    const step = await lstatUnlinked(folder);
+    if (!step.ok) return step;
+  }
+  return lstatUnlinked(resolved);
+}
+
+/** One component's lstat: refused if it is a link, or by refusalOf's rule if the lstat fails. */
+async function lstatUnlinked(at: string): Promise<Walked> {
+  let stats: Stats;
+  try {
+    stats = await lstat(at);
+  } catch (error) {
+    return { ok: false, rule: refusalOf(error) };
+  }
+  return stats.isSymbolicLink() ? { ok: false, rule: CHANGED } : { ok: true, stats };
+}
+
+/**
+ * Reads a file to attach by R2's sequence: its name checked (R13); resolved (every link); the resolved path checked
+ * against the credential deny list; walked with lstat, a link at any component refused (one put there since it was
+ * resolved: the cleanup review's R2-SECURITY-009), the file's identity taken; opened read-only with O_NOFOLLOW (a link
+ * put in its place since is refused, not followed) and O_NONBLOCK (a FIFO never blocks); fstat on the descriptor — a
+ * regular file with the walk's device and inode, a link count of 1, at most 25,000,000 bytes; then at most 25,000,001
+ * bytes hashed from it. The same descriptor then sends its bytes from offset 0 (`bytes`), so no file is held in memory
+ * whole; the daemon's sha256 check refuses a file that changed in between. A refusal is `{ok: false, rule}`, the
+ * descriptor closed; an error no rule names is a defect, and throws.
+ */
 export async function readAttachment(path: string, shown: string, context: PathContext): Promise<AttachmentRead> {
   const name = basename(path).normalize('NFC');
   const nameProblem = fileNameProblem(name, { returned: false });
@@ -211,26 +251,23 @@ export async function readAttachment(path: string, shown: string, context: PathC
   const ashaHome = await resolveAshaHome(context.ashaHome);
   const denied = deniedBy(resolved, { ashaHome });
   if (denied !== undefined) return { ok: false, rule: `on the credential deny list (${denied})` };
-  let named: Stats;
-  try {
-    named = await stat(resolved);
-  } catch (error) {
-    return { ok: false, rule: refusalOf(error) };
-  }
+  const walked = await walkResolved(resolved);
+  if (!walked.ok) return walked;
+  const named = walked.stats;
   if (named.isDirectory()) return { ok: false, rule: 'a directory, not a file' };
   if (!named.isFile()) return { ok: false, rule: 'not a regular file' };
   let handle: FileHandle;
   try {
-    handle = await open(resolved, constants.O_RDONLY | constants.O_NONBLOCK);
+    handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    return { ok: false, rule: refusalOf(error) };
+    // ELOOP: O_NOFOLLOW met a link, put in the file's place since the walk.
+    return { ok: false, rule: (error as NodeJS.ErrnoException).code === 'ELOOP' ? CHANGED : refusalOf(error) };
   }
   let kept = false;
   try {
     const stats = await handle.stat();
     if (!stats.isFile()) return { ok: false, rule: 'not a regular file' };
-    if (stats.dev !== named.dev || stats.ino !== named.ino)
-      return { ok: false, rule: 'changed while it was being opened' };
+    if (stats.dev !== named.dev || stats.ino !== named.ino) return { ok: false, rule: CHANGED };
     if (stats.nlink !== 1) return { ok: false, rule: 'has more than one name (a hard link)' };
     if (stats.size > MAX_ATTACHMENT_BYTES)
       return { ok: false, rule: `over ${MAX_ATTACHMENT_BYTES.toLocaleString('en-US')} bytes` };
@@ -271,8 +308,14 @@ function refusalOf(error: unknown): string {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'no such file';
   if (code === 'EACCES' || code === 'EPERM') return `cannot be read (${code})`;
-  if (code === 'ENXIO' || code === 'EOPNOTSUPP' || code === 'ENODEV') return 'not a regular file';
+  // A socket's open fails ENXIO on Linux and EOPNOTSUPP on macOS, which Node gives no name, so each is known by its
+  // number (hasErrno): matched by name, a file swapped for a socket after its stat threw macOS's unnamed error out of
+  // the line (the modules-install fix's leftovers).
+  if (hasErrno(error, 'ENXIO', 'EOPNOTSUPP', 'ENODEV')) return 'not a regular file';
   if (code === 'ELOOP') return 'a link that does not resolve';
+  // A path past the system's length limits, for a folder's name or the whole path: the user's own input, so a refusal,
+  // never a defect (the cleanup review's R2-DESIGN-028: a long `file=` path threw out of the command).
+  if (code === 'ENAMETOOLONG') return 'the path is too long (ENAMETOOLONG)';
   throw error;
 }
 
@@ -287,6 +330,18 @@ export type LineAttachment =
  */
 export async function lineAttachments(line: string, context: PathContext): Promise<LineAttachment[]> {
   const out: LineAttachment[] = [];
+  try {
+    await attachWords(line, context, out);
+  } catch (error) {
+    // A defect thrown out of a word (an error no rule names): the files the line had opened are closed first.
+    for (const item of out) if (item.kind === 'attach') await item.file.close();
+    throw error;
+  }
+  return out;
+}
+
+/** lineAttachments' words, each pushed onto `out` as it is read. */
+async function attachWords(line: string, context: PathContext, out: LineAttachment[]): Promise<void> {
   const attached = new Set<string>();
   for (const word of lineWords(line)) {
     const named = await namedFile(word, context);
@@ -316,5 +371,4 @@ export async function lineAttachments(line: string, context: PathContext): Promi
     attached.add(resolved);
     out.push({ kind: 'attach', file: read.file });
   }
-  return out;
 }

@@ -1,6 +1,6 @@
 {
   "id": "worker-c",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Says the words it is asked to say.",
   "prompt": "you say the words you are asked to say.",
   "model": "pico-v2-q8_0",

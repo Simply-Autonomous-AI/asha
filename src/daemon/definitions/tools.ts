@@ -1,5 +1,5 @@
 // Which tools an agent is offered, checked once at launch before any container
-// starts (docs/plans/agent-tools.md R1, R2, R13): the recipe selects by name
+// starts (docs/plans/archive/agent-tools.md R1, R2, R13): the recipe selects by name
 // from its image's manifest and the SDK's common tools; the module tools it is
 // granted are added (docs/plans/extension-modules.md R9 — no grant exists
 // until that plan builds its allow list, so launches pass none today); the
@@ -47,7 +47,7 @@ export interface ResolveToolsProps {
   readonly selected: readonly string[];
   readonly image: { readonly name: string; readonly manifest: ImageManifest };
   readonly granted: readonly ModuleGrant[];
-  /** The recipe has a launch grant (docs/plans/patterns-phase-3.md R29): the gateway accepts `launch_agent` from it. */
+  /** The recipe has a launch grant (docs/plans/archive/patterns-phase-3.md R29): the gateway accepts `launch_agent` from it. */
   readonly launch?: boolean;
 }
 
@@ -56,7 +56,7 @@ export interface ToolSelection {
   readonly selected: readonly string[];
   /** The granted module tools' wire names. */
   readonly granted: readonly string[];
-  /** Every name the gateway accepts from this agent: channel, selected, granted, and its image's answer tools. */
+  /** Every name the gateway accepts from this agent: channel, selected, granted, its image's answer and loop tools. */
   readonly allowed: ReadonlySet<string>;
 }
 
@@ -75,6 +75,7 @@ function checkKnown(
     readonly selected: readonly string[];
     readonly imageSource: string;
     readonly answerSource: string;
+    readonly loopSource: string;
   },
   sources: ReadonlyMap<string, readonly string[]>,
 ): void {
@@ -85,6 +86,7 @@ function checkKnown(
       from[0] === 'the channel tools' ||
       from[0] === 'the launch tool (a launch grant)' ||
       from[0] === props.answerSource ||
+      from[0] === props.loopSource ||
       present(from[0], 'the first source declaring this tool name').startsWith('module grant')
     ) {
       throw new ToolSelectionInvalid(
@@ -140,16 +142,24 @@ export function resolveTools(props: ResolveToolsProps): ToolSelection {
   for (const tool of props.image.manifest.tools) declare(tool.name, imageSource);
   const answerSource = `image "${props.image.name}"'s answer tools (images/${props.image.name}/image.json)`;
   for (const name of props.image.manifest.answerTools) declare(name, answerSource);
+  // The tools the image's own loop offers its model (docs/plans/coding-agent.md R7): never selected, never run by the
+  // SDK, but no other source may take their names.
+  const loopTools = props.image.manifest.loopTools ?? [];
+  const loopSource = `image "${props.image.name}"'s loop tools (images/${props.image.name}/image.json)`;
+  for (const tool of loopTools) declare(tool.name, loopSource);
   for (const g of granted) declare(g.wire, g.source);
   checkNoConflicts(file, sources);
-  checkKnown({ file, selected: props.selected, imageSource, answerSource }, sources);
+  checkKnown({ file, selected: props.selected, imageSource, answerSource, loopSource }, sources);
   checkClasses({ file, selected: props.selected, imageSource, tools: props.image.manifest.tools });
-  const count = props.selected.length + granted.length;
-  if (count > MAX_SELECTED_AND_GRANTED) {
+  // An image's loop tools are in its model requests too, so they count (coding-agent R7).
+  const count = props.selected.length + granted.length + loopTools.length;
+  // A scripted image's agent sends no tool to a model, so no request carries these (film-crew decision 48).
+  if (props.image.manifest.scripted !== true && count > MAX_SELECTED_AND_GRANTED) {
+    const loop = loopTools.length === 0 ? '' : ` and its image's loop offers ${String(loopTools.length)}`;
     throw new ToolSelectionInvalid(
       file,
       'too_many_tools',
-      `selects ${String(props.selected.length)} tools and grants ${String(granted.length)} module tools: ${String(count)}, over the limit of ${String(MAX_SELECTED_AND_GRANTED)} ` +
+      `selects ${String(props.selected.length)} tools and grants ${String(granted.length)} module tools${loop}: ${String(count)}, over the limit of ${String(MAX_SELECTED_AND_GRANTED)} ` +
         `(${String(MAX_TOOLS)} per model request, less ${String(CHANNEL_TOOLS_RESERVED)} reserved for the ${String(CHANNEL_TOOL_NAMES.length)} channel tools)`,
     );
   }
@@ -161,6 +171,7 @@ export function resolveTools(props: ResolveToolsProps): ToolSelection {
       ...props.selected,
       ...granted.map((g) => g.wire),
       ...props.image.manifest.answerTools,
+      ...loopTools.map((t) => t.name),
       ...(props.launch === true ? [LAUNCH_AGENT_TOOL_NAME] : []),
     ]),
   };

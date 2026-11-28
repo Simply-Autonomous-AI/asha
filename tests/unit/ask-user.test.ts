@@ -1,4 +1,4 @@
-// Asking the user and answering a conversation (docs/plans/patterns-phase-3.md R23–R27, A12): the SDK's ask_user —
+// Asking the user and answering a conversation (docs/plans/archive/patterns-phase-3.md R23–R27, A12): the SDK's ask_user —
 // offered as the probes offered it, a final call made alone, posted as an output carrying asks; the channel's wait —
 // one ask at a time, ended by the answer, the asker leaving, the window or the end; the answer — accepted only under
 // R25's five conditions, delivered to the asker alone carrying `answers`, under the ask's post span, starting a new
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { NAME, handleHelloWorld } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
 import {
   ASK_USER_TOOL,
   AgentTelemetry,
@@ -28,6 +28,7 @@ import {
   type ModelClient,
   type ToolOutcomeLike,
 } from '../../src/agent-sdk/index.js';
+import { ModelCallFailed } from '../../src/agent-sdk/channel.js';
 import { parseMessageArgs } from '../../src/cli/commands.js';
 import { CallRefused, Channel, NotAwaiting } from '../../src/daemon/channel/index.js';
 import { DaemonTracer, type TraceRecord } from '../../src/daemon/traces/index.js';
@@ -50,6 +51,7 @@ import { traceIdFor } from '../../src/shared/trace-id.js';
 import { MemoryUserLedger, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { ROOT } from '../helpers/pattern-spec.js';
 import { HELLO_WORLD_PERSONA } from '../helpers/recipes.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
 
 const HANDLE = 'clerk-1';
 const QUESTION = 'Approve posting "Office closed Friday."? Answer yes or no.';
@@ -131,10 +133,12 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
     return Promise.resolve({
       handle: HANDLE,
       channel: 'main',
+      run: '0123abcd',
       tools: ['ask_user'],
       prompt: HELLO_WORLD_PERSONA.role,
       guidance: [],
       modules: this.modules,
+      bounds: () => DEFAULT_SPACE_BOUNDS,
       deliveries: deliveries(),
     });
   }
@@ -153,6 +157,15 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
     return Promise.reject(new Error('unused'));
   }
   answerCall(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+  size(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+  space(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+  resume(): Promise<never> {
     return Promise.reject(new Error('unused'));
   }
   roster(): Promise<AgentInfo[]> {
@@ -409,6 +422,21 @@ describe('the wait (R24)', () => {
     expect(() => c.answer({ from: alice.id, conversation, text: 'yes' })).toThrow(NotAwaiting);
   });
 
+  it('refuses an answer while the asking agent is suspended (restarting): it is down, not online (R25, R12; the s1 review R1-DESIGN-024)', () => {
+    const { c, alice, clerk, ask } = channel();
+    const { conversation } = ask();
+    c.suspend(clerk);
+    expect(c.waitingOn(conversation), 'a suspension keeps its wait (only leave and end clear it)').toMatchObject({
+      agent: clerk,
+    });
+    expect(() => c.answer({ from: alice.id, conversation, text: 'yes' })).toThrow(
+      new NotAwaiting(`${clerk}, which asked, is not online (restarting)`),
+    );
+    // And once the restart brings it back, the answer is accepted: nothing was held to drop.
+    c.resume(clerk, 1);
+    expect(c.answer({ from: alice.id, conversation, text: 'yes' })).toMatchObject({ to: clerk });
+  });
+
   it('ends when the harness ends the conversation', () => {
     const { c, alice, ask } = channel();
     const { conversation } = ask();
@@ -648,5 +676,59 @@ describe("the CLI's conversation= and waiting line (R27)", () => {
       working: [],
     });
     expect(out).toEqual([]);
+  });
+});
+
+describe('a failed model call (agent-calls R20; the modeler-3d runs of 2026-11-01)', () => {
+  /** The welcome, then two deliveries; the first delivery's model call fails the way a truncated tool call does. */
+  class FlakyClient extends Client {
+    readonly #reply: ChatResponse;
+    #calls = 0;
+    constructor(replies: ChatResponse[]) {
+      super(replies);
+      this.#reply = present(replies[0], 'the reply');
+    }
+    override chat(request: ChatRequest): Promise<ChatResponse> {
+      this.sent.push(request.messages.map((m) => ({ ...m })));
+      this.offered.push((request.tools ?? []).map((t) => t.function.name));
+      this.#calls += 1;
+      if (this.#calls === 1)
+        return Promise.reject(
+          new ModelCallFailed('truncated', 'the output reached the token limit before a complete tool call'),
+        );
+      return Promise.resolve(this.#reply);
+    }
+    override open() {
+      const d1: Delivery = {
+        deliveryId: 'd1',
+        message: message(),
+        traceparent: `00-${traceIdFor(message().conversation)}-${'b'.repeat(16)}-01`,
+      };
+      const d2: Delivery = { ...d1, deliveryId: 'd2' };
+      async function* deliveries() {
+        await Promise.resolve();
+        yield d1;
+        yield d2;
+      }
+      return Promise.resolve({
+        handle: HANDLE,
+        channel: 'main',
+        run: '0123abcd',
+        tools: ['ask_user'],
+        prompt: HELLO_WORLD_PERSONA.role,
+        guidance: [],
+        modules: [],
+        bounds: () => DEFAULT_SPACE_BOUNDS,
+        deliveries: deliveries(),
+      });
+    }
+  }
+
+  it('fails the turn, not the member: the failed delivery acks with no answer, and the next delivery is answered', async () => {
+    const c = new FlakyClient(replies([call('reply', { text: 'Done.' })]));
+    await serve(c);
+    expect(c.acks).toEqual(['d1', 'd2']);
+    // The second turn's answer went out; the first turn's only record is its failure status line.
+    expect(c.posts.filter((p) => p.kind === 'output').map((p) => p.text)).toEqual(['Done.']);
   });
 });

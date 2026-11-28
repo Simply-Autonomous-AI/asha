@@ -18,6 +18,7 @@ import {
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { parseImageManifest } from '../../src/shared/tools.js';
+import { shipsPublicly } from '../helpers/oss-tree.js';
 
 /** Every file the staged context is made of, each of which the digest must see. */
 const INPUTS: Readonly<Record<string, string>> = {
@@ -314,7 +315,7 @@ describe('stageAgentImage', () => {
   });
 });
 
-describe("stageAgentImage with this repo's package-lock.json and node_modules (docs/plans/otel-traces.md A9)", () => {
+describe("stageAgentImage with this repo's package-lock.json and node_modules (docs/plans/archive/otel-traces.md A9)", () => {
   const REPO = resolve(import.meta.dirname, '..', '..');
   /** The Justification table's eleven installed packages. */
   const ELEVEN = [
@@ -388,4 +389,46 @@ describe("stageAgentImage with this repo's package-lock.json and node_modules (d
     // Its own bound: it copies the real packages and imports them, about 2.3 s in a full unit run, and passed vitest's
     // default 5 s once (2026-10-01, at 5,003 ms) while Spotlight indexed a fresh worktree's node_modules beside it.
   }, 20_000);
+});
+
+describe("every image's model-call bound (decision record chat-margin-default-image, 2026-11-17)", () => {
+  // The agent suites' margin check holds every call to 75 % of AGENT_CHAT_TIMEOUT_MS (tests/agents/support.ts), so an
+  // image whose client waits longer would let a call pass its bound's margin unseen. Every image's HarnessClient takes
+  // the shared bound (what every agent's calls normally take is well inside it: D191).
+  // The images the public export leaves out, the film crew's, are tests/unit/images-tree.test.ts's (the owner's answer
+  // to oss-0-2-8-film-crew; docs/plans/oss-release.md R12).
+  it('every image the public export ships sets chatTimeoutMs once in its main.ts, to AGENT_CHAT_TIMEOUT_MS', async () => {
+    const root = resolve(import.meta.dirname, '../../images');
+    const found: [string, string][] = [];
+    const names = (await readdir(root, { withFileTypes: true }))
+      .filter((e) => e.isDirectory() && shipsPublicly(`images/${e.name}/`))
+      .map((e) => e.name);
+    for (const name of names.toSorted(byCodeUnit)) {
+      const main = join(root, name, 'src', 'main.ts');
+      const text = await readFile(main, 'utf8').catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+        throw error;
+      });
+      for (const match of text.matchAll(/chatTimeoutMs:\s*([^,\n]+)/g))
+        found.push([name, present(match[1], 'the value')]);
+    }
+    // Every image's client must be given a bound (HarnessClient's chatTimeoutMs is required), so every image
+    // directory sets it once in its main.ts: one that sets it elsewhere, or not at all, is missing here.
+    expect(found.map(([name]) => name)).toEqual(names.toSorted(byCodeUnit));
+    expect(found).toEqual([
+      ['coding', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['coding-team-director', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['coding-team-member', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['default-image', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['image-generation-director', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['memory', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['model-training-director', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-coding', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-coding-team-member', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-erase-fails', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-files', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-jobs', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-model-training-members', 'AGENT_CHAT_TIMEOUT_MS'],
+    ]);
+  });
 });

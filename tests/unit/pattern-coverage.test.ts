@@ -1,10 +1,14 @@
 // The pattern demos' coverage is kept current (docs/plans/orchestration-patterns.md
 // R11(a), R15, A12): the Testing page's table has one row per catalogue pattern,
-// P1–P26; every demo the manifest lists is built there; and the manifest itself
-// is a closed list, each pattern once, its page, suite and team present. That
+// P1–P26; every catalogue demo the manifest lists is built there, and every
+// product-team demo whose page says built is listed (docs/plans/nonneural-3d-modeler.md
+// R21); and the manifest itself is a closed list, each pattern once, its page,
+// suites and team present — a product-team demo's team a pack under modules/. That
 // each row's scenario ids are those the plan's #demos subsection lists is
 // pattern-coverage-plan.test.ts's, which stays with the plans in the internal
-// repository (docs/plans/oss-release.md R2, R12).
+// repository (docs/plans/oss-release.md R2, R12). A studio-only page whose studio file
+// the public export leaves out (D3's and D4's, the film crew's since the owner's answer
+// to oss-0-2-8-film-crew) is pattern-coverage-tree.test.ts's (R12).
 
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,25 +18,81 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ManifestInvalid,
+  demoSuites,
   parseManifest,
   patternPrefix,
   readManifest,
+  teamFolder,
   type Demo,
 } from '../../evals/patterns/manifest.js';
 import { readRunBlock } from '../../evals/patterns/run-block.js';
 import { present } from '../../src/shared/assert-present.js';
 import { coverageTable, type CoverageRow } from '../helpers/coverage-table.js';
+import { shipsPublicly } from '../helpers/oss-tree.js';
 import { ROOT } from '../helpers/pattern-spec.js';
 
+/**
+ * docs/patterns/' product-team demo pages (`dNN-<slug>.md`, 3d-modeler R21), by file name, with their text: those
+ * whose studio file, tests/studio/<page slug>.studio.test.ts, the public export ships, so the published clone checks
+ * the pages it can (the rest are tests/unit/pattern-coverage-tree.test.ts's; docs/plans/oss-release.md R12).
+ */
+function productPages(): ReadonlyMap<string, string> {
+  return new Map(
+    readdirSync(join(ROOT, 'docs', 'patterns'))
+      .filter(
+        (f) =>
+          /^d\d{2}-[a-z0-9-]+\.md$/.test(f) &&
+          shipsPublicly(`tests/studio/${f.slice(0, -'.md'.length)}.studio.test.ts`),
+      )
+      .map((f) => [f, readFileSync(join(ROOT, 'docs', 'patterns', f), 'utf8')]),
+  );
+}
+
+/**
+ * A product-team demo's page is its record (3d-modeler R21): one that says built and is not in the manifest is the
+ * catalogue's gap again — its changes read as shared, and nothing lists it for the gate's selection — unless it is
+ * studio only (text-to-image R9): its team cannot launch on the gate's 48 GiB Mac, so it has no manifest entry (the gate
+ * would select its suite), and its page says so with the mark `studio only: <code>npm run eval:studio -- dNN</code>`, its
+ * own id, beside the studio file that runs the page, tests/studio/<page slug>.studio.test.ts (no gate step runs it).
+ */
+function productProblems(
+  manifestPatterns: readonly string[],
+  products: ReadonlyMap<string, string>,
+  studioFiles: ReadonlySet<string>,
+): string[] {
+  const problems: string[] = [];
+  for (const [name, text] of products) {
+    const id = `D${String(Number(name.slice(1, 3)))}`;
+    if (!text.includes('<span class="badge built">built</span>') || manifestPatterns.includes(id)) continue;
+    const studio = /<span>studio only: <code>npm run eval:studio -- (d\d{2})<\/code><\/span>/.exec(text)?.[1];
+    const studioFile = join('tests', 'studio', `${name.slice(0, -'.md'.length)}.studio.test.ts`);
+    if (studio === undefined)
+      problems.push(`${id}: docs/patterns/${name} says built, and it is not listed in the manifest`);
+    else if (studio !== name.slice(0, 3))
+      problems.push(`${id}: docs/patterns/${name}'s studio-only mark names ${studio}, not ${name.slice(0, 3)}`);
+    else if (!studioFiles.has(studioFile))
+      problems.push(`${id}: docs/patterns/${name} is studio only, and ${studioFile} does not exist`);
+  }
+  return problems;
+}
+
 /** Every difference between the coverage table and the manifest, naming the pattern. */
-function coverageProblems(rows: readonly CoverageRow[], manifestPatterns: readonly string[]): string[] {
+function coverageProblems(
+  rows: readonly CoverageRow[],
+  manifestPatterns: readonly string[],
+  products: ReadonlyMap<string, string> = productPages(),
+  studioFiles: ReadonlySet<string> = new Set(
+    readdirSync(join(ROOT, 'tests', 'studio')).map((f) => join('tests', 'studio', f)),
+  ),
+): string[] {
   const problems: string[] = [];
   const ids = Array.from({ length: 26 }, (_, i) => `P${String(i + 1)}`);
   const listed = rows.map((r) => r.pattern);
   for (const id of ids)
     if (listed.filter((p) => p === id).length !== 1)
       problems.push(`${id}: ${String(listed.filter((p) => p === id).length)} rows in the coverage table, not 1`);
-  for (const pattern of manifestPatterns) {
+  // The table is the catalogue's: a product-team demo (D<n>) has no row in it (3d-modeler R21).
+  for (const pattern of manifestPatterns.filter((p) => p.startsWith('P'))) {
     const row = rows.find((r) => r.pattern === pattern);
     if (row === undefined || !/\bbuilt\b/.test(row.status))
       problems.push(`${pattern}: listed in the manifest, and not built in the coverage table`);
@@ -46,6 +106,7 @@ function coverageProblems(rows: readonly CoverageRow[], manifestPatterns: readon
     if (/\bbuilt\b/.test(row.status) && hasPage && !manifestPatterns.includes(row.pattern))
       problems.push(`${row.pattern}: built in the coverage table, with a page, and not listed in the manifest`);
   }
+  problems.push(...productProblems(manifestPatterns, products, studioFiles));
   return problems;
 }
 
@@ -71,7 +132,7 @@ describe('the coverage table (orchestration-patterns R15, A12)', () => {
     ).toEqual(['P26: 0 rows in the coverage table, not 1']);
     const p1Planned = rows.map((r) =>
       r.pattern === 'P1'
-        ? { ...r, status: '<a class="badge planned" href="../plans/patterns-phase-1.md">planned</a>' }
+        ? { ...r, status: '<a class="badge planned" href="../plans/archive/patterns-phase-1.md">planned</a>' }
         : r,
     );
     expect(coverageProblems(p1Planned, manifest)).toEqual([
@@ -83,6 +144,35 @@ describe('the coverage table (orchestration-patterns R15, A12)', () => {
         manifest.filter((p) => p !== 'P3'),
       ),
     ).toEqual(['P3: built in the coverage table, with a page, and not listed in the manifest']);
+  });
+
+  it('a product-team demo needs no row; its page saying built needs its manifest entry (3d-modeler R21)', () => {
+    const rows = coverageTable();
+    // The manifest holds no product-team demo since D1 left (nonneural-3d-modeler-removal R5); the synthetic page d02-x
+    // stands for one outside it.
+    const manifest = readManifest(ROOT).map((d) => d.pattern);
+    const built = new Map([['d02-x.md', '<span>status: <span class="badge built">built</span></span>']]);
+    const building = new Map([['d02-x.md', '<span>status: <span class="badge progress">in progress</span></span>']]);
+    expect(coverageProblems(rows, manifest, built)).toEqual([
+      'D2: docs/patterns/d02-x.md says built, and it is not listed in the manifest',
+    ]);
+    expect(coverageProblems(rows, [...manifest, 'D2'], built)).toEqual([]);
+    expect(coverageProblems(rows, manifest, building)).toEqual([]);
+  });
+
+  it('a built product-team demo outside the manifest passes only as studio only: its own id, its eval file present (text-to-image R9)', () => {
+    const rows = coverageTable();
+    const manifest = readManifest(ROOT).map((d) => d.pattern);
+    const mark = (id: string) =>
+      `<span>status: <span class="badge built">built</span></span><span>studio only: <code>npm run eval:studio -- ${id}</code></span>`;
+    const studio = new Set([join('tests', 'studio', 'd02-x.studio.test.ts')]);
+    expect(coverageProblems(rows, manifest, new Map([['d02-x.md', mark('d02')]]), studio)).toEqual([]);
+    expect(coverageProblems(rows, manifest, new Map([['d02-x.md', mark('d03')]]), studio)).toEqual([
+      "D2: docs/patterns/d02-x.md's studio-only mark names d03, not d02",
+    ]);
+    expect(coverageProblems(rows, manifest, new Map([['d02-x.md', mark('d02')]]), new Set())).toEqual([
+      `D2: docs/patterns/d02-x.md is studio only, and ${join('tests', 'studio', 'd02-x.studio.test.ts')} does not exist`,
+    ]);
   });
 });
 
@@ -133,7 +223,7 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
         suite: 'tests/agents/p05-orchestrator-workers.test.ts',
       },
       { pattern: 'P10', team: 'vote', page: 'docs/patterns/p10-voting.md', suite: 'tests/agents/p10-voting.test.ts' },
-      // Joined once the demo selector was built (docs/plans/demo-selector.md), in patterns-phase-2's build order.
+      // Joined once the demo selector was built (docs/plans/archive/demo-selector.md), in patterns-phase-2's build order.
       { pattern: 'P9', team: 'debate', page: 'docs/patterns/p09-debate.md', suite: 'tests/agents/p09-debate.test.ts' },
       {
         pattern: 'P23',
@@ -213,16 +303,34 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
       },
       // patterns-phase-5's, once its three recorded runs and one under its bound passed (R15).
       { pattern: 'P20', team: 'resume', page: 'docs/patterns/p20-resume.md', suite: 'tests/agents/p20-resume.test.ts' },
+      // The product-team demo D1 followed the patterns from 2026-10-28 until nonneural-3d-modeler-removal (R5).
     ]);
   });
 
-  /** A repo with P1's page, suite and team, for the manifest's path checks. */
+  /** Asserts parseManifest refuses `text` with exactly a ManifestInvalid whose whole message is the file's and `problem`. */
+  function expectRefusal(text: string, problem: string): void {
+    let thrown: unknown;
+    try {
+      parseManifest(text, repo());
+    } catch (error) {
+      thrown = error;
+    }
+    expect(Object.getPrototypeOf(thrown)).toBe(ManifestInvalid.prototype);
+    expect(thrown).toEqual(new ManifestInvalid(problem));
+    expect((thrown as Error).message).toBe(`tests/agents/patterns/demos.json: ${problem}`);
+  }
+
+  /** A repo with P1's page, suite and team, and D1's page, two suites and team pack, for the manifest's path checks. */
   function repo(): string {
     const root = mkdtempSync(join(tmpdir(), 'asha-manifest-'));
     for (const [path, text] of Object.entries({
       'docs/patterns/p01-delegation.md': '# P1\n',
       'tests/agents/p01-delegation.test.ts': '',
       'teams/delegation/team.json': '{}',
+      'docs/patterns/d01-maker.md': '# D1\n',
+      'tests/agents/d01-maker.test.ts': '',
+      'tests/agents/d01-maker-cap.test.ts': '',
+      'modules/maker_pack/team.json': '{}',
     })) {
       mkdirSync(join(root, path, '..'), { recursive: true });
       writeFileSync(join(root, path), text);
@@ -236,8 +344,25 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
     suite: 'tests/agents/p01-delegation.test.ts',
   };
 
-  it('reads a valid entry', () => {
+  const D1 = {
+    pattern: 'D1',
+    team: 'maker_pack',
+    page: 'docs/patterns/d01-maker.md',
+    suite: 'tests/agents/d01-maker.test.ts',
+    extraSuites: ['tests/agents/d01-maker-cap.test.ts'],
+  };
+
+  it('reads a valid entry, a product-team demo with its second suite among them (3d-modeler R21)', () => {
     expect(parseManifest(JSON.stringify([P1]), repo())).toEqual([P1]);
+    expect(parseManifest(JSON.stringify([P1, D1]), repo())).toEqual([P1, D1]);
+    const oneSuite = { pattern: D1.pattern, team: D1.team, page: D1.page, suite: D1.suite };
+    expect(parseManifest(JSON.stringify([oneSuite]), repo())).toEqual([oneSuite]);
+  });
+
+  it("names a demo's team folder and its suites in order (3d-modeler R21)", () => {
+    expect([teamFolder(P1), teamFolder(D1)]).toEqual(['teams/delegation', 'modules/maker_pack']);
+    expect(demoSuites(P1)).toEqual(['tests/agents/p01-delegation.test.ts']);
+    expect(demoSuites(D1)).toEqual(['tests/agents/d01-maker.test.ts', 'tests/agents/d01-maker-cap.test.ts']);
   });
 
   it.each([
@@ -248,22 +373,74 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
       [{ pattern: 'P1', team: 'delegation', page: P1.page }],
       'entry 0: suite must be a non-empty string',
     ],
-    ['a pattern that is no catalogue id', [{ ...P1, pattern: 'P27' }], 'entry 0: "P27" is not a catalogue id P1–P26'],
+    [
+      'a pattern that is no catalogue id',
+      [{ ...P1, pattern: 'P27' }],
+      'entry 0: "P27" is not a catalogue id P1–P26 or a product-team demo id D1–D99',
+    ],
+    ['an entry that is not an object', [null], 'entry 0 must be an object {"pattern", "team", "page", "suite"}'],
     ['one pattern twice', [P1, P1], 'P1 is listed twice'],
     [
       'a page not named after the pattern',
       [{ ...P1, page: 'docs/patterns/p02-delegation.md' }],
-      'P1: page must be docs/patterns/p01-<slug>.md',
+      'P1: page must be docs/patterns/p01-<slug>.md, not docs/patterns/p02-delegation.md',
     ],
     [
       'a suite not named after the page',
       [{ ...P1, suite: 'tests/agents/delegation.test.ts' }],
-      "P1: suite must be tests/agents/<the page's name>.test.ts",
+      "P1: suite must be tests/agents/<the page's name>.test.ts, not tests/agents/delegation.test.ts",
     ],
     ['a team that does not exist', [{ ...P1, team: 'nobody' }], 'P1: teams/nobody/team.json does not exist'],
+    [
+      'a demo id out of either range',
+      [{ ...D1, pattern: 'D0' }],
+      'entry 0: "D0" is not a catalogue id P1–P26 or a product-team demo id D1–D99',
+    ],
+    [
+      "a product-team demo's page not named after it",
+      [{ ...D1, page: 'docs/patterns/p01-delegation.md' }],
+      'D1: page must be docs/patterns/d01-<slug>.md, not docs/patterns/p01-delegation.md',
+    ],
+    [
+      "a product-team demo whose team is no pack under modules/ (a teams/ folder is a pattern's)",
+      [{ ...D1, team: 'delegation' }],
+      'D1: modules/delegation/team.json does not exist',
+    ],
+    [
+      'an extraSuites that is not a list of files',
+      [{ ...D1, extraSuites: 'tests/agents/d01-maker-cap.test.ts' }],
+      'D1: extraSuites must be a non-empty list of suite files',
+    ],
+    ['an empty extraSuites', [{ ...D1, extraSuites: [] }], 'D1: extraSuites must be a non-empty list of suite files'],
+    [
+      'an extra suite not named after the page',
+      [{ ...D1, extraSuites: ['tests/agents/maker-cap.test.ts'] }],
+      "D1: an extra suite must be tests/agents/<the page's name>-<word>.test.ts, not tests/agents/maker-cap.test.ts",
+    ],
+    [
+      'an extra suite listed twice',
+      [{ ...D1, extraSuites: ['tests/agents/d01-maker-cap.test.ts', 'tests/agents/d01-maker-cap.test.ts'] }],
+      'D1: tests/agents/d01-maker-cap.test.ts is listed twice',
+    ],
+    [
+      'an extra suite that does not exist',
+      [{ ...D1, extraSuites: ['tests/agents/d01-maker-more.test.ts'] }],
+      'D1: tests/agents/d01-maker-more.test.ts does not exist',
+    ],
   ])('refuses %s, naming it', (_, value, message) => {
-    expect(() => parseManifest(JSON.stringify(value), repo())).toThrow(ManifestInvalid);
-    expect(() => parseManifest(JSON.stringify(value), repo())).toThrow(`tests/agents/patterns/demos.json: ${message}`);
+    expectRefusal(JSON.stringify(value), message);
+  });
+
+  it('refuses text that is not JSON, naming the parser’s own message', () => {
+    let parsed: string;
+    try {
+      JSON.parse('[');
+      throw new Error('"[" parses');
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      parsed = error.message;
+    }
+    expectRefusal('[', `not valid JSON: ${parsed}`);
   });
 
   /** Each demo whose manifest team is not the team its page's run block launches. */
@@ -309,7 +486,7 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
     expect(
       pageStatusProblems(
         [p9],
-        () => '<span>status: <a class="badge planned" href="../plans/patterns-phase-2.md">planned</a></span>',
+        () => '<span>status: <a class="badge planned" href="../plans/archive/patterns-phase-2.md">planned</a></span>',
       ),
     ).toEqual(['P9: listed in the manifest, and docs/patterns/p09-debate.md still carries a planned badge']);
     expect(pageStatusProblems([p9], () => '# P9\n')).toEqual([
@@ -317,8 +494,12 @@ describe('the demo manifest (orchestration-patterns R11(a))', () => {
     ]);
   });
 
-  it('maps a catalogue id to its prefix', () => {
+  it('maps a catalogue id, or a product-team demo id, to its prefix (3d-modeler R21)', () => {
     expect(['P1', 'P9', 'P12', 'P26'].map(patternPrefix)).toEqual(['p01', 'p09', 'p12', 'p26']);
-    expect(() => patternPrefix('P0')).toThrow();
+    expect(['D1', 'D9', 'D12', 'D99'].map(patternPrefix)).toEqual(['d01', 'd09', 'd12', 'd99']);
+    for (const id of ['P0', 'P27', 'D0', 'D100', 'D01', 'd1', 'X1'])
+      expect(() => patternPrefix(id), id).toThrow(
+        `"${id}" is not a catalogue id P1–P26 or a product-team demo id D1–D99`,
+      );
   });
 });

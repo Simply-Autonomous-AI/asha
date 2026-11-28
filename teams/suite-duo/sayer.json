@@ -1,6 +1,6 @@
 {
   "id": "sayer",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Says whatever it is asked to say.",
   "prompt": "you say what you are asked to say, word for word. That is the only work you do: you cannot translate, write, summarise or look anything up.",
   "model": "qwen3-8b-q4_k_m",

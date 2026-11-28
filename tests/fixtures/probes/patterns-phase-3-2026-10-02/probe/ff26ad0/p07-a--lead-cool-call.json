@@ -1,0 +1,155 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p07-a/lead-cool-call",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "blue-1",
+                "text": "What is your number?"
+              },
+              {
+                "to": "violet-1",
+                "text": "What is your number?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "blue-1",
+                    "text": "What is your number?"
+                  },
+                  {
+                    "to": "violet-1",
+                    "text": "What is your number?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1441,
+          "completionTokens": 52
+        }
+      ],
+      "ms": 4700,
+      "board": [],
+      "requestSha256": "ac5bb1ef8e328dcb2223a62a419f0802f1fca467a6e0daaee1cf981ec9babea3",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "blue-1",
+                "text": "What is your number?"
+              },
+              {
+                "to": "violet-1",
+                "text": "What is your number?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "blue-1",
+                    "text": "What is your number?"
+                  },
+                  {
+                    "to": "violet-1",
+                    "text": "What is your number?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1441,
+          "completionTokens": 52
+        }
+      ],
+      "ms": 1200,
+      "board": [],
+      "requestSha256": "ac5bb1ef8e328dcb2223a62a419f0802f1fca467a6e0daaee1cf981ec9babea3",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "blue-1",
+                "text": "What is your number?"
+              },
+              {
+                "to": "violet-1",
+                "text": "What is your number?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "blue-1",
+                    "text": "What is your number?"
+                  },
+                  {
+                    "to": "violet-1",
+                    "text": "What is your number?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1441,
+          "completionTokens": 52
+        }
+      ],
+      "ms": 1192,
+      "board": [],
+      "requestSha256": "ac5bb1ef8e328dcb2223a62a419f0802f1fca467a6e0daaee1cf981ec9babea3",
+      "ok": true
+    }
+  ]
+}

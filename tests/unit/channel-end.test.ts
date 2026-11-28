@@ -1,4 +1,4 @@
-// The channel's side of a restart and of the end of a conversation (docs/plans/patterns-phase-3.md R12, R18; A8, A10):
+// The channel's side of a restart and of the end of a conversation (docs/plans/archive/patterns-phase-3.md R12, R18; A8, A10):
 // a suspended member keeps its handle and its deliveries, holds new ones and counts as working, and a rejoin then a
 // resume re-sends what it held, in posting order, carrying `restarted`, each bound started afresh; a conversation the
 // harness ends gives its watchers one `error` event and one `channel.conversation_ended` record however many refusals
@@ -432,5 +432,27 @@ describe("a conversation's posts budget (R15, R16, A10)", () => {
         budget: { posts: 2 },
       }),
     ).toThrow("only a user's input carries a budget");
+  });
+});
+
+// docs/plans/coding-agent.md known gap 15: the deliveries a member holds, by id and traceparent, which a repository
+// route's request is matched against; an acked one is no longer held.
+describe('heldDeliveries: the deliveries a member holds, by id and traceparent (coding-agent known gap 15)', () => {
+  it('lists each delivery held in the order made, and drops one once acked', () => {
+    const t = setup();
+    t.join('work');
+    t.ask('work-1', 'first');
+    const first = t.last('work-1');
+    t.ask('work-1', 'second');
+    const second = t.last('work-1');
+    expect(t.channel.heldDeliveries('work-1')).toEqual([
+      { deliveryId: first.deliveryId, traceparent: first.traceparent },
+      { deliveryId: second.deliveryId, traceparent: second.traceparent },
+    ]);
+    expect(t.channel.heldDeliveries('other-1')).toEqual([]);
+    t.channel.ack('work-1', first.deliveryId);
+    expect(t.channel.heldDeliveries('work-1')).toEqual([
+      { deliveryId: second.deliveryId, traceparent: second.traceparent },
+    ]);
   });
 });

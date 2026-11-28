@@ -14,11 +14,11 @@
 <nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Debate With Judge Demo</nav>
 <h1>P9 · Debate with a judge</h1>
 <p class="lede">Two debaters argue assigned stances over two rounds, the second answering the first; a judge gives the verdict.</p>
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green; listed once the <a href="../testing/index.html#selection">demo selector</a> was built</span><span>team: <a href="../../teams/debate/team.json"><code>teams/debate/</code></a></span><span>test: <a href="../../tests/agents/p09-debate.test.ts"><code>tests/agents/p09-debate.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-2.md</code></span></div><div class="callout summary">
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green; listed once the <a href="../testing/index.html#selection">demo selector</a> was built</span><span>team: <a href="../../teams/debate/team.json"><code>teams/debate/</code></a></span><span>test: <a href="../../tests/agents/p09-debate.test.ts"><code>tests/agents/p09-debate.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
 <li>Scenarios: <code>p09-a</code>, as <code>docs/plans/orchestration-patterns.md</code> specifies them.</li>
-<li>Built: its three recorded runs on the pinned model passed, then one under the bound they set, at <code>86bbeaf</code> (runs (<code>docs/plans/patterns-phase-2.md</code>)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.</li>
+<li>Built: its three recorded runs on the pinned model passed, then one under the bound they set, at <code>86bbeaf</code> (runs (<code>docs/plans/archive/patterns-phase-2.md</code>)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.</li>
 <li>Models: <code>judge</code>, <code>optimist</code>, <code>sceptic</code> on <code>qwen3-8b-q4_k_m</code>.</li>
 <li>Each debater's stance is in its own guidance; the judge carries round 1's answers into round 2's question, since no agent remembers a turn.</li>
 </ul>
@@ -102,7 +102,7 @@
 </section>
 <section id="run">
 <h2>Run it</h2>
-<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 34,000 ms, set from its first three recorded runs (<code>docs/plans/patterns-phase-2.md</code> R4) — the largest request, p09-a's 22,446 ms at <code>1303318</code>, times 1.5 (33,669), rounded up to a whole second; the cap is 45,000 ms.</p>
+<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 34,000 ms, set from its first three recorded runs (<code>docs/plans/archive/patterns-phase-2.md</code> R4) — the largest request, p09-a's 22,446 ms at <code>1303318</code>, times 1.5 (33,669), rounded up to a whole second; the cap is 45,000 ms.</p>
 <pre><code class="language-asha-run">./asha --launch team=debate
 # bound: 34000 ms
 # p09-a
@@ -146,7 +146,7 @@ Verdict: FOR. optimist-1 and sceptic-1 have presented their arguments, and the m
 <section id="limits">
 <h2>Limits on a local model</h2>
 <ul>
-<li>Measured in the premise probes (2026-09-29, <code>0be190f</code>), its chain of model turns took 17.6 s with cold prompts and 9.0 s warm (<code>docs/plans/patterns-phase-2.md</code>).</li>
+<li>Measured in the premise probes (2026-09-29, <code>0be190f</code>), its chain of model turns took 17.6 s with cold prompts and 9.0 s warm (<code>docs/plans/archive/patterns-phase-2.md</code>).</li>
 <li>Round 2's question must quote both round-1 answers word for word, stance lines included; a judge that paraphrases fails the proof.</li>
 </ul>
 </section>

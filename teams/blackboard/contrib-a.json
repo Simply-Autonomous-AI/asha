@@ -1,6 +1,6 @@
 {
   "id": "contrib-a",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Adds one item to the list.",
   "prompt": "you add your one item to the shopping list on the blackboard.",
   "model": "pico-v2-q8_0",

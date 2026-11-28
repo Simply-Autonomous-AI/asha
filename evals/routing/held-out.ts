@@ -1,7 +1,7 @@
-// The held-out routing cases (docs/plans/channel-instructions.md, R10): a
+// The held-out routing cases (docs/plans/archive/channel-instructions.md, R10): a
 // guard on a change to the channel layer against a wording fitted to one
 // case's message and roster. Run only with --held-out, so no variant is chosen
-// by them (docs/plans/agent-calls.md, step 5).
+// by them (docs/plans/archive/agent-calls.md, step 5).
 //
 // Shapes:
 // - an agent's question, arriving as a call (its message carries `call`),
@@ -173,7 +173,7 @@ export const HELD_OUT: readonly RoutingCase[] = [
     text: 'Could you say Good night?',
     expect: { tool: 'reply', to: ['user'], text: /good night/i },
   },
-  // Added 2026-09-27 (docs/plans/agent-calls.md R14(d)), before consult exists: more hand-offs, and asks for
+  // Added 2026-09-27 (docs/plans/archive/agent-calls.md R14(d)), before consult exists: more hand-offs, and asks for
   // the agent itself, varied in wording, verb, addressee and roster.
   {
     id: 'held-handoff-could-you-ask',

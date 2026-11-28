@@ -1,5 +1,5 @@
 // Runs a pattern demo's scenario exactly as its page gives it
-// (docs/plans/orchestration-patterns.md R2, R10, A1; docs/plans/patterns-phase-1.md
+// (docs/plans/orchestration-patterns.md R2, R10, A1; docs/plans/archive/patterns-phase-1.md
 // R2, R3): the command from the page's run-command block, its conversation's
 // daemon log records, its deliveries, the agent logs and /workspace files the
 // scenario names (patterns-phase-2 R3) and its team folder read back, its checker run on them,
@@ -70,7 +70,7 @@ export interface ScenarioProps {
    */
   readonly awaitDaemon?: readonly { readonly event: string; readonly handle: string }[];
   /**
-   * The fault the scenario injects around its first command (docs/plans/patterns-phase-3.md R2): `before` runs, and is
+   * The fault the scenario injects around its first command (docs/plans/archive/patterns-phase-3.md R2): `before` runs, and is
    * awaited, before the command is sent; `during` runs while it runs, given the command's run and the time just before
    * it was sent, and is awaited with it. Either failing fails the scenario.
    */
@@ -86,7 +86,7 @@ export interface ScenarioProps {
    */
   readonly members?: { readonly handles: readonly string[]; readonly members: readonly string[] };
   /**
-   * Reads the scenario's board entries through the control API (docs/plans/patterns-phase-4.md R6): the last entry's id
+   * Reads the scenario's board entries through the control API (docs/plans/archive/patterns-phase-4.md R6): the last entry's id
    * before the first command, then every entry after it once the commands have exited.
    */
   readonly board?: true;

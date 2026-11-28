@@ -1,4 +1,4 @@
-// P11 · Blackboard: the demo of docs/patterns/p11-blackboard.md on the real model (docs/plans/patterns-phase-4.md R6,
+// P11 · Blackboard: the demo of docs/patterns/p11-blackboard.md on the real model (docs/plans/archive/patterns-phase-4.md R6,
 // R9). It runs the team's launch and each scenario's command exactly as the page's run-command block gives them, p11-a
 // before p11-b, reads each scenario's board entries through the control API (GET /v1/blackboard: the entries after the
 // last one before its command), and asserts each scenario only through its checker (tests/agents/patterns/phase-4.ts),

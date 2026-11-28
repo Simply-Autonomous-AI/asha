@@ -1,0 +1,11 @@
+{
+  "id": "director",
+  "image": "coding-team-director",
+  "description": "The coding team's director (docs/plans/coding-team.md R13\u2013R17, R27, R33): a scripted image that makes no chat call; it copies the repository in, asks each member in turn, runs the commands of record, and copies the result out. Its ladder is named so the team holds one model. messageTimeoutMs 28,800,000 (8 h, R27).",
+  "prompt": "you run the coding team's protocol exactly as your image's script does \u2014 no model call.",
+  "modelLadder": "coding",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 28800000,
+  "chat": {},
+  "tools": []
+}

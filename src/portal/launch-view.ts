@@ -1,10 +1,18 @@
-// The launch view (docs/plans/portal.md R8; docs/plans/portal-scene-chat.md R14): `--launch recipe=` or `team=` with
+// The launch view (docs/plans/archive/portal.md R8; docs/plans/archive/portal-scene-chat.md R14): `--launch recipe=` or `team=` with
 // `channel=`, through `POST /v1/agents`, each new handle printed one a line as the CLI prints them, by the CLI's own
 // printer. Like a CLI of the daemon's own build, it follows the conversations a persisted launch re-sends
 // (agent-persistence R9 (i)). The name is picked from a drop-down of every recipe or team `GET /v1/definitions` lists,
 // read each time the view is opened, with the chosen entry's details and a list of everything that can be launched.
 
-import { DeltaPrinter, EXIT, LaunchPrinter, daemonRefusedLine, errorReasonOf, type Out } from '../shared/lines.js';
+import {
+  DeltaPrinter,
+  EXIT,
+  LaunchPrinter,
+  daemonRefusedLine,
+  errorReasonOf,
+  licencesRefusalOf,
+  type Out,
+} from '../shared/lines.js';
 import {
   Routes,
   type CatalogRecipe,
@@ -12,41 +20,67 @@ import {
   type DefinitionProblem,
   type DefinitionsResponse,
   type LaunchEvent,
+  type LicencesNotAgreedEvent,
 } from '../shared/protocol.js';
 import { present } from '../shared/assert-present.js';
 import { OTHER, chosenName, fillOptions, isProblem, readCatalog } from './catalog.js';
 import type { DaemonClient } from './client.js';
 import { byId, el, show } from './dom.js';
+import { LicencesRefused, agreeing } from './licences.js';
 import { Lines, report, showFailure } from './view.js';
 
 /** How a launch ended: the state its block shows. */
-export type LaunchState = 'done' | 'failed' | 'stopping';
+type LaunchState = 'done' | 'failed' | 'stopping';
+
+/** How launchAgents ended: its state, or `declined` when the user cancelled the agreement and nothing was called. */
+export type LaunchOutcome = LaunchState | 'declined';
 
 /**
  * Launches a recipe's agent or a team's members on a channel, printing what `--launch` prints into `out`: the one
- * launch the launch view and Run demo share (portal-scene-chat R17).
+ * launch the launch view, Run demo and Run workflow share (portal-scene-chat R17). Refused for licences not agreed, it
+ * asks in `doc`'s dialog and launches once more, or answers `declined` for Cancel (licence-agreement R5).
  */
 export async function launchAgents(
   client: DaemonClient,
+  doc: Document,
   kind: 'recipe' | 'team',
   name: string,
   channel: string,
   given: Out,
-): Promise<LaunchState> {
+): Promise<LaunchOutcome> {
   const deltas = new DeltaPrinter(given.progress);
   const out = deltas.around(given);
   if (name === '') {
     out.stderr(`✗ --launch takes recipe=<recipe> or team=<team>, and optionally channel=<name>\n`);
     return 'failed';
   }
+  return agreeing(
+    { client, doc, out },
+    () => launchOnce(client, { kind, name, channel }, out, deltas),
+    (state) => state,
+  );
+}
+
+/** launchAgents' one launch: how it ended, or its refusal for licences not agreed (licence-agreement R3). */
+async function launchOnce(
+  client: DaemonClient,
+  what: { readonly kind: 'recipe' | 'team'; readonly name: string; readonly channel: string },
+  out: Out,
+  deltas: DeltaPrinter,
+): Promise<LaunchState | LicencesRefused> {
+  const { kind, name, channel } = what;
   const printer = new LaunchPrinter(out, deltas, { team: kind === 'team', follow: true });
   let code: number | undefined;
   let errorReason: string | undefined;
+  let refused: LicencesNotAgreedEvent | undefined;
   try {
     const outcome = await client.stream(
       Routes.agents,
       { method: 'POST', body: { [kind]: name, channel, followResent: true } },
       (raw) => {
+        // Asked about, never printed nor reported: an answer the user gives, not a failure (R5).
+        refused = licencesRefusalOf(raw);
+        if (refused !== undefined) return true;
         errorReason ??= errorReasonOf(raw);
         code = printer.handle(raw as LaunchEvent);
         return code !== undefined;
@@ -54,6 +88,10 @@ export async function launchAgents(
       undefined,
       [400],
     );
+    if (refused !== undefined) {
+      deltas.end();
+      return new LicencesRefused(refused);
+    }
     if (typeof outcome === 'object') {
       out.stderr(daemonRefusedLine('refused the launch', outcome.status, outcome.text));
       await report(client, 'bad_status', `${Routes.agents} ${String(outcome.status)}`, out.stderr);
@@ -151,7 +189,11 @@ export class LaunchView {
   }
 
   private details(entry: CatalogRecipe | CatalogTeam): string {
-    if (!('members' in entry)) return `Model ${entry.model}. ${entry.description}`;
+    if (!('members' in entry)) {
+      // A recipe names a model or a model ladder (docs/plans/model-ladder.md R12): the launch chooses the ladder's rung.
+      const model = entry.model === null ? `Model ladder ${String(entry.modelLadder)}.` : `Model ${entry.model}.`;
+      return `${model} ${entry.description}`;
+    }
     const members = entry.members.map((m) => `${m.name} (${m.recipe})`).join(', ');
     return `${entry.description} Members: ${members}.`;
   }
@@ -207,6 +249,8 @@ export class LaunchView {
     block.setAttribute('data-state', 'sending');
     block.append(head, lines.root);
     this.log.prepend(block);
-    block.setAttribute('data-state', await launchAgents(this.client, kind, name, channel, lines.out()));
+    const launched = await launchAgents(this.client, this.doc, kind, name, channel, lines.out());
+    // Cancel: the block ends failed, its line saying nothing was launched (licence-agreement R5).
+    block.setAttribute('data-state', launched === 'declined' ? 'failed' : launched);
   }
 }

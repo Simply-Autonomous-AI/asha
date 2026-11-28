@@ -1,4 +1,4 @@
-// The status view (docs/plans/portal.md R8, R14): the lines `--status` prints, from `GET /v1/health`; and the stop,
+// The status view (docs/plans/archive/portal.md R8, R14): the lines `--status` prints, from `GET /v1/health`; and the stop,
 // asked to be confirmed first, through `POST /v1/stop`. While the daemon stops, `/v1/health` answers 503 and the view
 // says *stopping*; once a request cannot connect it says the daemon stopped serving and is finishing its stop — never
 // *stopped*, since the daemon then still reclaims its containers and stops its model servers. A daemon that still

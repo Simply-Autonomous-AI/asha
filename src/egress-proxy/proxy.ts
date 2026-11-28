@@ -10,7 +10,7 @@
 // system resolver and REFUSED_RANGES and reads nothing that could change either (R6 (e)); unit tests pass a fake
 // resolver and ranges that leave loopback open, to prove an allowed path end to end.
 
-import { createServer, isIPv4, type Server, type Socket } from 'node:net';
+import { BlockList, createServer, isIP, isIPv4, type Server, type Socket } from 'node:net';
 
 import { present } from '../shared/assert-present.js';
 import { hostAllowed } from '../shared/modules.js';
@@ -177,6 +177,21 @@ export function serverName(record: Buffer): string | undefined {
 /** What readUntil (and readHello, built on it) can resolve with besides the bytes it collected. */
 type ReadOutcome = 'timeout' | 'closed' | 'too_long';
 
+/**
+ * Whether `address` is one interface's: an IP literal and not "any". A listener on any address, which `''` is to
+ * `net.Server.listen` as much as `0.0.0.0` or `::`, or on a name a resolver may answer with one, would take connections
+ * from every network the proxy is on and judge them by one module's list (R6 (c)). `BlockList` compares the addresses'
+ * values, so every spelling of "any" is caught, an IPv4-mapped one too.
+ */
+function isOneInterface(address: string): boolean {
+  const family = isIP(address);
+  if (family === 0) return false;
+  const any = new BlockList();
+  any.addAddress('0.0.0.0', 'ipv4');
+  any.addAddress('::', 'ipv6');
+  return !any.check(address, family === 4 ? 'ipv4' : 'ipv6');
+}
+
 /** One module network's listener: its address, its module, and that module's allowlist. */
 interface Listener {
   readonly module: string;
@@ -195,6 +210,10 @@ export class EgressProxy {
 
   /** Listens on `address:port` for `module`'s connections, judged against `hosts` only. */
   listen(address: string, port: number, module: string, hosts: readonly string[]): Promise<void> {
+    if (!isOneInterface(address))
+      return Promise.reject(
+        new Error(`"${address}" is not one network's address: a listener would not be tied to one module's network`),
+      );
     if (this.listeners.has(address)) return Promise.reject(new Error(`already listening on ${address}`));
     const sockets = new Set<Socket>();
     const server = createServer((socket) => {

@@ -17,8 +17,13 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      # actions/checkout v7.0.1
+      # actions/checkout v7.0.1. Its persist-credentials defaults to true (its action.yml at this sha, read 2026-10-23 by
+      # the cleanup review, R2-SECURITY-002), which leaves the job's GITHUB_TOKEN set for git in every later step, npm
+      # ci's install scripts and the suites among them. No later step needs it: no dependency is fetched by git, and the
+      # tests' git pushes go to bare repositories in temporary folders. So it is not kept.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       # actions/setup-node v7.0.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -28,6 +33,9 @@ jobs:
       - run: npm run lint:unused
       - run: npm run format:check
       - run: brew install gitleaks
+      # The decision model's interpreter, which tests/unit/dependencies.test.ts compiles decider/launch.py under
+      # (rules/gate-and-tests.md).
+      - run: brew install python@3.14
       - run: npm run typecheck
       - run: npm test
       # playwright-core's pinned headless Chromium and Firefox, as tests/helpers/browser.ts names them

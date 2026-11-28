@@ -1,13 +1,13 @@
 // Every pattern scenario's proof can fail without a model
-// (docs/plans/orchestration-patterns.md R13, A10; docs/plans/patterns-phase-1.md
+// (docs/plans/orchestration-patterns.md R13, A10; docs/plans/archive/patterns-phase-1.md
 // R3, A3): each checker runs on its committed fixtures — the passing
 // conversation, which must give no failure, and one per mutation its scenario
 // lists, each of which must fail naming the claim it breaks. The fixtures are
 // printed by the CLI's own tracker and read back by the agent suite's parser
 // (tests/agents/patterns/fixture.ts), as a real run is. The rainbow's p04-a
-// (docs/plans/collaborating-agents.md A6) is here too: its checker is
+// (docs/plans/archive/collaborating-agents.md A6) is here too: its checker is
 // tests/agents/patterns/rainbow.ts, and its bound P4's page's
-// (docs/plans/patterns-phase-2.md R8). Phase 2's checkers are
+// (docs/plans/archive/patterns-phase-2.md R8). Phase 2's checkers are
 // tests/agents/patterns/phase-2.ts (patterns-phase-2 R3, A3), phase 3's
 // tests/agents/patterns/phase-3.ts, as each is built (patterns-phase-3 R3, A3).
 // That the checkers cover exactly the plan's scenarios is pattern-proofs-plan.test.ts's, which stays with the plans

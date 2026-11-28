@@ -51,7 +51,7 @@ body {
   font: 16px/1.6 var(--sans);
   padding: 0 16px 72px;
 }
-/* minmax(0,1fr): a wide <pre> scrolls inside its box instead of widening the page. */
+/* minmax(0,1fr): a wide <pre> wraps inside its box instead of widening the page. */
 main { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; min-width: 0; }
 section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 h1, h2, h3, h4 { text-wrap: balance; line-height: 1.25; margin: 0; }
@@ -68,9 +68,21 @@ a:hover { text-decoration-color: var(--sec); }
 a:focus-visible { outline: 2px solid var(--sec); outline-offset: 2px; }
 strong { font-weight: 600; }
 code { font-family: var(--mono); font-size: 0.86em; background: var(--code-bg); border: 1px solid var(--rule); padding: 0.02em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
-pre { margin: 0; background: #1d2622; color: #e6ede9; border-radius: 8px; padding: 14px 16px; overflow-x: auto; font: 0.84rem/1.6 var(--mono); border-left: 4px solid var(--sec); }
-pre code { background: none; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; color: inherit; }
+/* pre-wrap and anywhere: a prompt or a command wraps inside its box, so reading it never needs a sideways scroll. */
+pre { margin: 0; background: #1d2622; color: #e6ede9; border-radius: 8px; padding: 14px 16px; font: 0.84rem/1.6 var(--mono); border-left: 4px solid var(--sec); white-space: pre-wrap; overflow-wrap: anywhere; }
+pre code { background: none; border: 0; padding: 0; font-size: inherit; overflow-wrap: inherit; color: inherit; white-space: inherit; }
 .pre-label { font: 500 0.74rem/1.4 var(--mono); color: var(--muted); margin-bottom: -8px; overflow-wrap: anywhere; letter-spacing: 0.02em; }
+
+/* A rung's clip, played in the page at the column's width: an 860 px video would otherwise widen the page. */
+figure.clip { margin: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+figure.clip video { display: block; width: 100%; height: auto; background: #000; border: 1px solid var(--rule); border-radius: 8px; }
+figure.clip figcaption { font: 0.82rem/1.5 var(--mono); color: var(--muted); }
+/* A run's pictures: each still as an image, opening on its own in a new tab (the owner, 2026-11-25). */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin: 0 0 18px; }
+figure.still { margin: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+figure.still img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+figure.still figcaption { font: 0.82rem/1.5 var(--mono); color: var(--muted); }
+
 
 /* Header band: a coloured strip across the top, then breadcrumb, title, lede, facts. */
 header.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0 -16px; padding: 28px 16px 22px; background: linear-gradient(180deg, var(--sec-soft), var(--ground)); border-top: 6px solid var(--sec); }

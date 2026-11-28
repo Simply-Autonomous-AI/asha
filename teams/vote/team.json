@@ -1,6 +1,7 @@
 {
   "id": "vote",
   "description": "P10, voting: an aggregator consults three voters with different guidance and reports the majority and the tally.",
+  "entry": "aggregator",
   "members": [
     {
       "name": "aggregator",

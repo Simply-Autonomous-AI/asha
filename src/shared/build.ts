@@ -15,7 +15,7 @@ import { byCodeUnit } from './order.js';
  * `distDir`, each by its relative path and content, in sorted order. The first
  * 12 hex digits. Any rebuild that changes code changes it, committed or not.
  * `distDir/agent-packages/` is left out: the agent packages are not the daemon's
- * code, and every image staging reads them afresh (docs/plans/debt-paydown.md R10).
+ * code, and every image staging reads them afresh (docs/plans/archive/debt-paydown.md R10).
  */
 export function buildFingerprint(distDir: string): string {
   const files: string[] = [];

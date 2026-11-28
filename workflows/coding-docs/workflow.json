@@ -1,0 +1,7 @@
+{
+  "title": "Coding: document the API",
+  "team": "coding_docs",
+  "to": "coder-1",
+  "prompt": "Write a documentation file at `docs/API.md` that describes every exported function in `src/`.",
+  "end": "stop"
+}

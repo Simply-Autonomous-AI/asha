@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" role="img" aria-labelledby="d02-t d02-d">
+  <title id="d02-t">D2 · The Image Generation team</title>
+  <desc id="d02-d">you describe a picture in one message; the director script takes the next build number and consults the writer, whose one answer is the caption; the director runs generate with the caption, which writes the image, its preview and its record; the director consults the critic, the vision model, which looks at the preview and answers ACCEPT or REVISE; on REVISE the director runs one edit; you receive the image and its record.</desc>
+  <style>
+  /* For a viewer showing this diagram on its own: docs/assets/docs.css, by tools/docs/svg-standalone.mts. */
+  svg:root { background: #ffffff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  svg:root .box { fill: #ffffff; stroke: #17211d; stroke-width: 1.2; }
+  svg:root .box.accent { fill: #e0efec; stroke: #0e6b66; }
+  svg:root .box.host { fill: #f1f4f2; stroke: #52605a; stroke-dasharray: 4 3; }
+  svg:root .box.planned { fill: #ece8f8; stroke: #5b44b0; stroke-dasharray: 4 3; }
+  svg:root .label { fill: #17211d; font-size: 13px; }
+  svg:root .label.small { font-size: 11px; fill: #52605a; }
+  svg:root .label.mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+  svg:root .label.title { font-weight: 600; }
+  svg:root .edge { stroke: #0e6b66; stroke-width: 1.5; fill: none; }
+  svg:root .edge.dim { stroke: #52605a; stroke-dasharray: 4 3; }
+  </style>
+  <defs><marker id="d02-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0e6b66"/></marker></defs>
+  <rect class="box" x="20" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="75" y="32" text-anchor="middle">you</text>
+  <path class="edge dim" d="M75 44 V386"/>
+  <rect class="box accent" x="170" y="10" width="130" height="34" rx="5"/>
+  <text class="label mono" x="235" y="32" text-anchor="middle">director</text>
+  <path class="edge dim" d="M235 44 V386"/>
+  <rect class="box accent" x="340" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="395" y="32" text-anchor="middle">writer</text>
+  <path class="edge dim" d="M395 44 V386"/>
+  <rect class="box host" x="490" y="10" width="130" height="34" rx="5"/>
+  <text class="label mono" x="555" y="32" text-anchor="middle">images (host)</text>
+  <path class="edge dim" d="M555 44 V386"/>
+  <text class="label small" x="555" y="56" text-anchor="middle">(HiDream-O1-Image)</text>
+  <rect class="box" x="650" y="10" width="100" height="34" rx="5"/>
+  <text class="label mono" x="700" y="32" text-anchor="middle">critic</text>
+  <path class="edge dim" d="M700 44 V386"/>
+  <text class="label small" x="700" y="56" text-anchor="middle">(vision model)</text>
+  <path class="edge" d="M75 84 V110 H235" marker-end="url(#d02-a)"/>
+  <text class="label small" x="88" y="104">a ceramic coffee mug…</text>
+  <path class="edge" d="M235 116 V142 H395" marker-end="url(#d02-a)"/>
+  <text class="label small" x="248" y="136">consult: caption</text>
+  <path class="edge" d="M395 148 V174 H235" marker-end="url(#d02-a)"/>
+  <text class="label small" x="252" y="168">the caption</text>
+  <path class="edge" d="M235 180 V206 H555" marker-end="url(#d02-a)"/>
+  <text class="label small" x="252" y="200">list_files: b1 is free, then generate(name=b1, seed=1)</text>
+  <path class="edge" d="M555 212 V238 H235" marker-end="url(#d02-a)"/>
+  <text class="label small" x="270" y="232">GENERATED: b1.png, b1-preview.png, b1.json</text>
+  <path class="edge" d="M235 244 V270 H700" marker-end="url(#d02-a)"/>
+  <text class="label small" x="330" y="264">consult: look b1 (b1-preview.png)</text>
+  <path class="edge" d="M700 276 V302 H235" marker-end="url(#d02-a)"/>
+  <text class="label small" x="330" y="296">SEEN: … then ACCEPT, or REVISE: …</text>
+  <path class="edge dim" d="M235 308 V330 H555" marker-end="url(#d02-a)"/>
+  <text class="label small" x="270" y="324">on REVISE, one edit(name=b1e)</text>
+  <path class="edge" d="M235 336 V360 H75" marker-end="url(#d02-a)"/>
+  <text class="label small" x="88" y="354">the image and its record</text>
+  <text class="label small" x="250" y="384">one message, one build; the director's script makes no model call</text>
+</svg>

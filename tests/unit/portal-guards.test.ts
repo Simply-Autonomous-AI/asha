@@ -1,4 +1,4 @@
-// Guards over the portal's sources and its dependency (docs/plans/portal.md A3, A13, A16): the page loads nothing from
+// Guards over the portal's sources and its dependency (docs/plans/archive/portal.md A3, A13, A16): the page loads nothing from
 // the network and renders nothing as markup (R3, R13); no module it serves reaches a `node:` import, and none of its
 // own modules decodes a stream, renders the CLI's lines, or calls fetch outside its one client (R15); the browser-test
 // dependency is test-only, exactly pinned, and runs no install script (R12). Each guard is proven to fail on a fixture
@@ -180,6 +180,9 @@ const EVENT_TYPES = [
   'agent_joined',
   'model_delta',
   'model_done',
+  'tool_start',
+  'tool_progress',
+  'tool_done',
   'error',
   'watching',
   'launched',

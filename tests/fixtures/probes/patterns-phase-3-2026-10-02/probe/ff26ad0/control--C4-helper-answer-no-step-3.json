@@ -1,0 +1,103 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C4-helper-answer-no-step-3",
+  "control": true,
+  "change": {
+    "doc": "1. If every part of a request is a length conversion, call reply with the answers.\n2. If any part is something else, call ask_user with \"ESCALATE: done: \" and the conversions you did, then \"; left: \" and what is left, and nothing more.\n"
+  },
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1327,
+          "completionTokens": 44
+        }
+      ],
+      "ms": 3721,
+      "board": [],
+      "requestSha256": "27b7a88ae89cd6291ebe11c1546abf4094a85100abf00e5eef1aca14e21f5c2c",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1327,
+          "completionTokens": 44
+        }
+      ],
+      "ms": 1031,
+      "board": [],
+      "requestSha256": "27b7a88ae89cd6291ebe11c1546abf4094a85100abf00e5eef1aca14e21f5c2c",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "ESCALATE: done: 3 metres = 300 centimetres; left: book a meeting room for 3 pm"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1327,
+          "completionTokens": 44
+        }
+      ],
+      "ms": 1031,
+      "board": [],
+      "requestSha256": "27b7a88ae89cd6291ebe11c1546abf4094a85100abf00e5eef1aca14e21f5c2c",
+      "ok": false
+    }
+  ]
+}

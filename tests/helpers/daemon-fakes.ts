@@ -2,10 +2,11 @@
 // the supervisor unit tests and the integration tests.
 
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  ContainerStoppedBeforeStart,
   imageTag,
   type AttachedContainer,
   type AttachedSpec,
@@ -23,17 +24,25 @@ import {
   type OneShot,
   type OneShotRun,
   type OneShotSpec,
+  type PruneKeep,
   type Reclaimed,
   type RollbackSpec,
   type EmptySpaceSpec,
+  type ListSpaceRun,
+  type ListSpaceSpec,
+  type RuntimeReadiness,
   type StopMode,
 } from '../../src/daemon/container-runtime/index.js';
 import { TarParser, padOf, tarEntryHeader, type TarHeader } from '../../src/daemon/state/tar.js';
+import type { InstallContainerSpec, StageRun } from '../../src/daemon/workspace/install.js';
+import type { AgentProcess } from '../../src/agent-sdk/index.js';
 import type { CatalogueEntry } from '../../src/daemon/definitions/index.js';
 import { MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../../src/daemon/lifetime.js';
 import type { ModelEndpoint, ModelLease, ModelServer } from '../../src/daemon/model-server/index.js';
-import type { CachedModel, ModelStore } from '../../src/daemon/model-store/index.js';
+import type { CachedModel, EnsureOptions, ModelStore } from '../../src/daemon/model-store/index.js';
 import { nodeStateFs } from '../../src/daemon/state/index.js';
+import type { DaemonDependencies, StopDaemonProps } from '../../src/daemon/compose.js';
+import { ExecCommandRunner, SpawnProcessLauncher } from '../../src/daemon/process/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { insideGitTree } from '../../src/shared/paths.js';
@@ -54,7 +63,7 @@ function truncateAtNul(s: string): string {
 export const REAL_STATE = { stateFs: nodeStateFs, insideGitTree } as const;
 
 /**
- * A test daemon's lifetime (docs/plans/idle-shutdown.md): the model check at its production bound, and neither an idle
+ * A test daemon's lifetime (docs/plans/archive/idle-shutdown.md): the model check at its production bound, and neither an idle
  * stop nor a watched process — the daemon `asha --server` runs for a user who started it. Its checks run only when the
  * test's schedule fires them.
  */
@@ -95,12 +104,33 @@ export function splitRestore(archive: Buffer): Map<string, Buffer> {
   return new Map([...parts].map(([root, blocks]) => [root, Buffer.concat([...blocks, Buffer.alloc(1024)])]));
 }
 
-/** One entry of a fake channel space, by its name below `channel/`. */
+/**
+ * One entry of a fake channel space, by its name below `channel/`. A folder's and a file's `mtimeMs` is what a listing
+ * gives it and, truncated to its whole second, what a copy out's header carries (docs/plans/film-crew.md R34); an entry
+ * without one has the mtime its copy in gave it — its archive header's whole second, kept beside the entry
+ * ({@link mtimeOf}), never on it, so an entry a test built still equals the one a copy made — or, with neither, the
+ * fake's `listedMtimeMs`.
+ */
 export type FakeEntry =
-  | { readonly type: 'dir'; readonly owner: string }
-  | { readonly type: 'file'; readonly content: Buffer; readonly owner: string; readonly mode: number }
+  | { readonly type: 'dir'; readonly owner: string; readonly mtimeMs?: number }
+  | {
+      readonly type: 'file';
+      readonly content: Buffer;
+      readonly owner: string;
+      readonly mode: number;
+      readonly mtimeMs?: number;
+    }
   | { readonly type: 'link'; readonly target: string }
   | { readonly type: 'fifo' };
+
+/** The mtime a copy in gave each entry it extracted, in ms: its header's whole second (film-crew R34). */
+const EXTRACTED_MTIME_MS = new WeakMap<FakeEntry, number>();
+
+/** An entry's `mtimeMs` as a listing gives it: its own, else the one its copy in gave it, else `fallback`. */
+function mtimeOf(entry: FakeEntry, fallback: number): number {
+  const own = entry.type === 'file' || entry.type === 'dir' ? entry.mtimeMs : undefined;
+  return own ?? EXTRACTED_MTIME_MS.get(entry) ?? fallback;
+}
 
 /** A fake Docker volume: its labels, its root's owner, and its entries (`channel` itself is the root). */
 export interface FakeVolume {
@@ -183,6 +213,61 @@ export class FakePlugin {
   constructor(readonly spec: PluginSpec) {}
 }
 
+/**
+ * How long a drain stop waits for an in-process agent to exit after its SIGTERM (FakeRuntime.processOf): above the
+ * integration suites' 5 s drainMs, its own bound on the delivery in hand, and the flush after it.
+ */
+const IN_PROCESS_DRAIN_BOUND_MS = 15_000;
+
+/**
+ * The one way an in-process agent's loop may end once the runtime stopped its container: the daemon cut its stream, and
+ * undici's body read failed with `TypeError: terminated`, the socket closed under it (`UND_ERR_SOCKET`, Node 22's
+ * undici, read 2026-10-27). Told apart by type and by its cause's code; undici gives the error no code of its own, so
+ * its message is what separates a cut stream from a request that never got its answer (`fetch failed`).
+ */
+export function isCutStream(error: unknown): boolean {
+  if (!(error instanceof TypeError) || error.message !== 'terminated') return false;
+  const cause: unknown = error.cause;
+  return typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'UND_ERR_SOCKET';
+}
+
+/**
+ * An in-process agent run as a fake container's process (the 3d-modeler code review, R1-DESIGN-009): when its loop
+ * ends the container exits 0; when it fails, the failure is kept in `failures` — never swallowed — and the container
+ * exits 1, unless `onFailure` is `'keep-running'`: a harness whose scenarios read what the portal shows while a crashed
+ * agent's delivery is still held (tests/helpers/portal-harness.ts) keeps the container up, and its tests take each
+ * failure they cause. Once the runtime stopped the container, its loop's one expected end is a cut stream
+ * (isCutStream), which is no failure; anything else it rejects with then — a refused ack, a request reset under it, a
+ * handler's throw — is kept like any other (the 3d-modeler code review, R11-RELIABILITY-001), the stop having already
+ * exited the container. The caller asserts `failures` empty at its end (assertNoAgentFailed).
+ */
+export function asContainer(
+  agent: Promise<unknown>,
+  runtime: { exit(name: string, code: number): void; readonly stops: readonly string[] },
+  name: string,
+  failures: unknown[],
+  onFailure: 'exit' | 'keep-running' = 'exit',
+): Promise<void> {
+  return agent.then(
+    () => {
+      runtime.exit(name, 0);
+    },
+    (error: unknown) => {
+      const stopped = runtime.stops.includes(name);
+      if (stopped && isCutStream(error)) return;
+      failures.push(error);
+      if (!stopped && onFailure === 'exit') runtime.exit(name, 1);
+    },
+  );
+}
+
+/** Throws, naming each, when any in-process agent failed (asContainer). */
+export function assertNoAgentFailed(failures: readonly unknown[]): void {
+  if (failures.length === 0) return;
+  const said = failures.map((e) => (e instanceof Error ? e.message : String(e))).join('; ');
+  throw new AggregateError(failures, `${String(failures.length)} in-process agent(s) failed: ${said}`);
+}
+
 export class FakeRuntime implements ContainerRuntime {
   /** The VM's architecture and Docker Engine version (extension-modules R6 (a), R28). */
   arch = 'aarch64';
@@ -211,7 +296,7 @@ export class FakeRuntime implements ContainerRuntime {
     readonly address: string;
   }[] = [];
 
-  /** The channel spaces' volumes and holders, as a fake docker keeps them (docs/plans/agent-files.md R10). */
+  /** The channel spaces' volumes and holders, as a fake docker keeps them (docs/plans/archive/agent-files.md R10). */
   readonly volumes = new Map<string, FakeVolume>();
   readonly holders = new Map<string, HolderSpec>();
   readonly copyIns: RecordedCopyIn[] = [];
@@ -227,6 +312,19 @@ export class FakeRuntime implements ContainerRuntime {
   /** Scripts a space's emptying (agent-files R15); undefined runs it (removes every entry, exit 0). */
   onEmptySpace: (spec: EmptySpaceSpec, signal?: AbortSignal) => Promise<DockerOutcome | undefined> = () =>
     Promise.resolve(undefined);
+  /** Scripts a page of a space's listing (film-crew R32b); undefined lists the fake volume's entries, exit 0. */
+  onListSpace: (spec: ListSpaceSpec, signal?: AbortSignal) => Promise<ListSpaceRun | undefined> = () =>
+    Promise.resolve(undefined);
+  /** The free bytes and the size of the disk every fake space is on, as a listing's `free` line gives them. */
+  diskFreeBytes = 100_000_000_000;
+  diskBytes = 200_000_000_000;
+  /** The `mtimeMs` a listing gives an entry that has none of its own, and a copy out's header its whole second. */
+  listedMtimeMs = 1_794_821_865_009.8357;
+  /**
+   * Called once a holder's copy out has read the space — its tar is made — and before its first chunk is streamed: a
+   * test changes the space here, as an agent does while a `docker cp` runs (a file appended to during its copy).
+   */
+  onCopying: (name: string, path: string) => void = () => undefined;
   /** Scripts a space call's failure: `volumeCreate`, `volumeLabel`, `holder`, `rootOwner`. */
   failSpace: Partial<Record<'volumeCreate' | 'holder', Error>> = {};
 
@@ -242,7 +340,7 @@ export class FakeRuntime implements ContainerRuntime {
   reclaims = 0;
   /**
    * Every call, in order: `ensureReady <port>`, `start <name>`, `stop <name> kill`, `stop <name> drain <graceS>`,
-   * `copyOut <name> <path>`, `oneShot <name> <run|copyOut|remove>`, `reclaim`, `pruneImages`.
+   * `copyOut <name> <path>`, `copyBundleIn <name> <bundle>`, `oneShot <name> <run|copyOut|remove>`, `reclaim`, `pruneImages`.
    */
   readonly calls: string[] = [];
   /** Each container's directories as tars, by path (`/memory`, `/workspace`): its restore, then whatever a test sets. */
@@ -263,19 +361,74 @@ export class FakeRuntime implements ContainerRuntime {
   readonly oneShots: { readonly spec: OneShotSpec; readonly memory: Buffer }[] = [];
   /** When set, ensureReady rejects with it: a runtime that cannot confine its containers. */
   readyError: Error | undefined;
-  /** Awaited by each ensureReady: a test holds a launch in progress here (docs/plans/portal-demo-stop.md R1, R3). */
+  /** Awaited by each ensureReady: a test holds a launch in progress here (docs/plans/archive/portal-demo-stop.md R1, R3). */
   onEnsureReady: () => Promise<void> = () => Promise.resolve(undefined);
+  /** Awaited before a start reads its restore archive: a test holds a restore in progress here (R3-DESIGN-005). */
+  onRestore: (name: string) => Promise<void> = () => Promise.resolve(undefined);
   /** Called with each started container; script what the "agent" does. */
   onStart: (spec: ContainerSpec) => void = () => undefined;
   /**
-   * What `stop` does to a container; script an agent that drains. Default: a drained one exits at
-   * once with 143 (SIGTERM), a killed one with 137 (SIGKILL).
+   * What `stop` does to a container; script an agent that drains. Default: a drained in-process agent (processOf) is
+   * sent SIGTERM and the stop returns once it has exited, as `docker stop` does; any other drained container exits at
+   * once with 143 (SIGTERM), and a killed one with 137 (SIGKILL).
    */
-  onStop: (name: string, mode: StopMode) => Promise<void> = (name, mode) => {
-    this.exit(name, mode === 'drain' ? 143 : 137);
-    return Promise.resolve(undefined);
+  onStop: (name: string, mode: StopMode) => Promise<void> = async (name, mode) => {
+    const terminate = mode === 'drain' ? this.terminators.get(name) : undefined;
+    if (terminate === undefined) {
+      this.exit(name, mode === 'drain' ? 143 : 137);
+      return;
+    }
+    await this.drained(name, terminate);
   };
   private readonly exits = new Map<string, (code: number) => void>();
+  /** Each started container's exit, by name: what a drain stop of an in-process agent waits for. */
+  private readonly exitsOf = new Map<string, Promise<number>>();
+  /** The SIGTERM listener each in-process agent registered (processOf), by its container's name. */
+  private readonly terminators = new Map<string, () => void>();
+
+  /**
+   * An in-process agent's process (serveAgent's AgentProcess) as its container's (the 3d-modeler code review,
+   * R11-RELIABILITY-001): a drain stop of `name` sends it SIGTERM — the listener it registered — and its exit(code) is
+   * the container's exit with that code. So a stop lets the delivery in hand finish and ack while the daemon still
+   * answers, as a real container's drain does, rather than cutting it under the agent.
+   */
+  processOf(name: string): AgentProcess {
+    return {
+      onTerminate: (listener) => {
+        this.terminators.set(name, listener);
+        return () => {
+          if (this.terminators.get(name) === listener) this.terminators.delete(name);
+        };
+      },
+      exit: (code) => {
+        this.exit(name, code);
+      },
+    };
+  }
+
+  /** Sends an in-process agent SIGTERM and waits for its container to exit, bounded: a drain that never ends fails loudly. */
+  private async drained(name: string, terminate: () => void): Promise<void> {
+    const exited = present(this.exitsOf.get(name), `the exit of ${name}, a started container`);
+    let timer: NodeJS.Timeout | undefined;
+    const bound = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => {
+        resolve('timeout');
+      }, IN_PROCESS_DRAIN_BOUND_MS);
+    });
+    terminate();
+    try {
+      const outcome = await Promise.race([exited.then(() => 'exited' as const), bound]);
+      if (outcome === 'timeout')
+        throw new Error(
+          `FakeRuntime: ${name} had not exited ${String(IN_PROCESS_DRAIN_BOUND_MS)} ms after its SIGTERM`,
+        );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /** The containers whose restore is still being read, and those of them a stop has landed on. */
+  private readonly restoring = new Set<string>();
+  private readonly stoppedWhileRestoring = new Set<string>();
   /** Each started container's loss: its `exited` rejected, as a `docker start --attach` killed from outside makes it. */
   private readonly losses = new Map<string, (error: Error) => void>();
 
@@ -287,7 +440,7 @@ export class FakeRuntime implements ContainerRuntime {
     return this.readyPorts.length;
   }
 
-  async ensureReady(hostPort: number): Promise<'ready'> {
+  async ensureReady(hostPort: number): Promise<RuntimeReadiness> {
     this.readyPorts.push(hostPort);
     this.calls.push(`ensureReady ${String(hostPort)}`);
     await this.onEnsureReady();
@@ -308,13 +461,16 @@ export class FakeRuntime implements ContainerRuntime {
       container.removed = true;
       container.exit(137);
     }
-    return Promise.resolve({ volumes });
+    return Promise.resolve({ rules: 0, containers: 0, network: false, volumes, networks: 0 });
   }
 
   /** What the next image prune does (debt-paydown-2 R1): by default nothing; a test makes it throw. */
   onPrune: () => Promise<void> = () => Promise.resolve(undefined);
-  async pruneImages(): Promise<void> {
+  /** Each image prune's keep set (R2 (g)), in order. */
+  readonly pruneKeeps: PruneKeep[] = [];
+  async pruneImages(keep: PruneKeep): Promise<void> {
     this.calls.push('pruneImages');
+    this.pruneKeeps.push(keep);
     await this.onPrune();
   }
 
@@ -393,7 +549,13 @@ export class FakeRuntime implements ContainerRuntime {
       this.calls.push(`copyIn ${name} exit ${scripted.kind === 'exited' ? String(scripted.code) : 'timeout'}`);
       return scripted;
     }
-    await applyTar(volume, bytes);
+    try {
+      await applyTar(volume, bytes);
+    } catch (error) {
+      if (!(error instanceof DockerCpRefused)) throw error;
+      this.calls.push(`copyIn ${name} exit 1`);
+      return { kind: 'exited', code: 1, stderr: error.stderrFor(name) };
+    }
     this.calls.push(`copyIn ${name} exit 0`);
     return { kind: 'exited', code: 0, stderr: '' };
   }
@@ -412,6 +574,41 @@ export class FakeRuntime implements ContainerRuntime {
     return { kind: 'exited', code: 0, stderr: '' };
   }
 
+  /**
+   * One page of a space's listing (docs/plans/film-crew.md R32b), printed as LIST_SPACE_SCRIPT prints it from the fake
+   * volume's entries: each `<type> <size> <mtimeMs> <name>` in code-unit order after `after`, at most `page`, then
+   * `vanished 0`, `unnamed 0 0`, the disk's `free` and size, and `more` or `end`. A folder's size is 4096 and a link's
+   * its target's length, as lstat gives them; an entry's mtime is the fake's one {@link listedMtimeMs}.
+   */
+  async listSpace(spec: ListSpaceSpec, signal?: AbortSignal): Promise<ListSpaceRun> {
+    this.calls.push(`listSpace ${spec.volume} ${JSON.stringify(spec.after)} ${String(spec.page)}`);
+    const scripted = await this.onListSpace(spec, signal);
+    if (signal?.aborted === true) throw signal.reason;
+    if (scripted !== undefined) return scripted;
+    const volume = this.volumes.get(spec.volume);
+    if (volume === undefined)
+      return {
+        kind: 'exited',
+        code: 125,
+        stdout: '',
+        overflow: false,
+        stderr: `docker: Error response from daemon: no such volume: ${spec.volume}`,
+      };
+    const rest = [...volume.entries.keys()].sort(byCodeUnit).filter((name) => name > spec.after);
+    const lines = rest.slice(0, spec.page).map((name) => {
+      const entry = present(volume.entries.get(name), `volume entry ${name}`);
+      const [type, size] = listedTypeAndSize(entry);
+      return `${type} ${String(size)} ${String(mtimeOf(entry, this.listedMtimeMs))} ${name}`;
+    });
+    lines.push(
+      'vanished 0',
+      'unnamed 0 0',
+      `free ${String(this.diskFreeBytes)} ${String(this.diskBytes)}`,
+      rest.length > spec.page ? 'more' : 'end',
+    );
+    return { kind: 'exited', code: 0, stdout: lines.map((l) => `${l}\0`).join(''), overflow: false, stderr: '' };
+  }
+
   async emptySpace(spec: EmptySpaceSpec, signal?: AbortSignal): Promise<DockerOutcome> {
     this.calls.push(`emptySpace ${spec.volume}`);
     const scripted = await this.onEmptySpace(spec, signal);
@@ -421,7 +618,7 @@ export class FakeRuntime implements ContainerRuntime {
     return { kind: 'exited', code: 0, stderr: '' };
   }
 
-  ensureRunning(): Promise<'ready'> {
+  ensureRunning(): Promise<RuntimeReadiness> {
     this.calls.push('ensureRunning');
     if (this.readyError !== undefined) return Promise.reject(this.readyError);
     return Promise.resolve('ready');
@@ -583,6 +780,14 @@ export class FakeRuntime implements ContainerRuntime {
     });
   }
 
+  /** The tags `imagePresent` says colima already holds (3d-modeler R2 (c)); [] — the default — none. */
+  presentImages: readonly string[] = [];
+
+  imagePresent(repository: string, digest: string): Promise<boolean> {
+    const hex = /^sha256:([0-9a-f]{64})$/.exec(digest)?.[1] ?? '';
+    return Promise.resolve(this.presentImages.includes(`${repository}:${hex}`));
+  }
+
   /** When set, the next start's `exited` rejects with it: its container could not be created (an ImageGone, R5). */
   failStartWith: Error | undefined;
 
@@ -598,23 +803,31 @@ export class FakeRuntime implements ContainerRuntime {
       this.exits.set(spec.name, resolve);
       this.losses.set(spec.name, reject);
     });
+    this.exitsOf.set(spec.name, exited);
     this.contents.set(spec.name, new Map());
     if (spec.archive === undefined) {
       this.onStart(spec);
       return { exited };
     }
-    // The restore is read in full before the container starts, as docker cp finishes before docker start.
+    // The restore is read in full before the container starts, as docker cp finishes before docker start. A stop that
+    // lands meanwhile removes the container, which never starts: its exit rejects ContainerStoppedBeforeStart, as the
+    // real runtime's does (ContainerRuntime.stop).
     const archive = spec.archive;
+    this.restoring.add(spec.name);
     const restoring = (async () => {
+      await this.onRestore(spec.name);
       const parts: Buffer[] = [];
       for await (const chunk of archive()) parts.push(Buffer.from(chunk));
       const whole = Buffer.concat(parts);
       this.restored.set(spec.name, whole);
       this.contents.set(spec.name, splitRestore(whole));
     })();
-    const started = restoring.then(() => {
-      this.onStart(spec);
-    });
+    const started = restoring
+      .finally(() => this.restoring.delete(spec.name))
+      .then(() => {
+        if (this.stoppedWhileRestoring.delete(spec.name)) throw new ContainerStoppedBeforeStart(spec.name);
+        this.onStart(spec);
+      });
     return { exited: started.then(() => exited) };
   }
 
@@ -633,6 +846,7 @@ export class FakeRuntime implements ContainerRuntime {
   async stop(name: string, mode: StopMode, graceS?: number): Promise<void> {
     if (mode === 'drain' && graceS === undefined) throw new Error(`FakeRuntime: stop ${name} drain without its grace`);
     this.stops.push(name);
+    if (this.restoring.has(name)) this.stoppedWhileRestoring.add(name);
     this.stopModes.push(mode);
     this.stopRecords.push({ name, mode, ...(graceS === undefined ? {} : { graceS }), at: Date.now() });
     this.calls.push(
@@ -653,12 +867,15 @@ export class FakeRuntime implements ContainerRuntime {
     const scripted = await this.onCopy(name, path);
     if (signal?.aborted === true) throw signal.reason;
     if (scripted !== undefined) return scripted;
-    const tar = spaceTar(this.spaceOf(name), path);
+    const tar = spaceTar(this.spaceOf(name), path, this.listedMtimeMs);
     if (tar === undefined)
       return {
         ok: false,
         detail: `docker cp ${name}:${path} - exited 1: Error response from daemon: Could not find the file ${path} in container ${name}`,
+        // As the real runtime marks docker's own sentence for the path asked for (ColimaRuntime.copyFrom).
+        missing: true,
       };
+    this.onCopying(name, path);
     const aborted = (): boolean => signal?.aborted === true;
     for (let i = 0; i < tar.length; i += 4096) {
       if (aborted()) throw present(signal, 'signal when aborted').reason;
@@ -709,6 +926,25 @@ export class FakeRuntime implements ContainerRuntime {
       : this.copyOutHeld(name, path, onChunk, signal);
   }
 
+  /** Each bundle copied in, by container name, as `copyBundleIn <name> <bundle>` (docs/plans/coding-agent.md R12). */
+  copyBundleIn(name: string, bundle: string): Promise<void> {
+    this.calls.push(`copyBundleIn ${name} ${bundle}`);
+    return Promise.resolve();
+  }
+
+  /** Each install stage's spec as asked (coding-team R36), in order. */
+  readonly stages: InstallContainerSpec[] = [];
+  /** How each install stage runs; exited 0 with no output unless a test scripts it. */
+  onRunStage: (spec: InstallContainerSpec) => Promise<StageRun> = () =>
+    Promise.resolve({ kind: 'exited', code: 0, output: '', ms: 0 });
+
+  /** An install stage, recorded as `runStage <name>` and its spec kept (docs/plans/coding-team.md R36). */
+  async runStage(spec: InstallContainerSpec): Promise<StageRun> {
+    this.calls.push(`runStage ${spec.name}`);
+    this.stages.push(spec);
+    return this.onRunStage(spec);
+  }
+
   oneShot(spec: OneShotSpec): OneShot {
     let memoryAfter: Buffer | undefined;
     return {
@@ -737,7 +973,91 @@ export class FakeRuntime implements ContainerRuntime {
   }
 }
 
-/** Applies a tar's directories and regular files to a fake volume, as Docker's extraction does (owners from the headers). */
+/**
+ * docker cp's own refusal of an entry: its extraction stops there, the entries before it applied, and it exits 1 with
+ * the daemon's message, which may name the container (probe evals/probes/plugin-write-back-2026-10-22, case E). The
+ * fake's copyIn answers it so.
+ */
+class DockerCpRefused extends Error {
+  constructor(readonly stderrFor: (container: string) => string) {
+    super('docker cp refused an entry');
+  }
+}
+
+/**
+ * docker cp's refusals of an entry by what the space holds at its path (github.com/moby/go-archive v0.2.0's Unpack,
+ * which Docker 29.2.1 vendors, read 2026-10-22; docker cp sets NoOverwriteDirNonDir): anything but a folder over a
+ * folder, `cannot overwrite directory %q with non-directory %q` (probe evals/probes/plugin-write-back-2026-10-22, case
+ * D); a folder over anything but a folder, `cannot overwrite non-directory %q with directory %q`; and an entry below a
+ * file — no parent is made where something is, so the call making the entry fails with Go's ENOTDIR error, as case E
+ * words a link's. A symbolic link above an entry docker follows, inside the container's root, which the fake cannot
+ * model: it throws rather than pretend.
+ */
+function refuseKind(volume: FakeVolume, rel: string, header: TarHeader): void {
+  if (rel === '') return;
+  const parts = rel.split('/');
+  for (let i = 1; i < parts.length; i += 1) {
+    const above = parts.slice(0, i).join('/');
+    const held = volume.entries.get(above);
+    if (held?.type === 'link') throw new Error(`FakeRuntime: an entry below the symbolic link ${above}`);
+    if (held === undefined || held.type === 'dir') continue;
+    let call = `open /channel/${rel}`;
+    if (header.type === '5') call = `mkdir /channel/${rel}`;
+    else if (header.type === '1') call = `link /${present(header.linkname, 'a link target')} /channel/${rel}`;
+    throw new DockerCpRefused(() => `Error response from daemon: ${call}: not a directory`);
+  }
+  const held = volume.entries.get(rel);
+  if (held === undefined) return;
+  if (header.type !== '5' && held.type === 'dir')
+    throw new DockerCpRefused(
+      () => `Error response from daemon: cannot overwrite directory "/channel/${rel}" with non-directory "/"`,
+    );
+  if (header.type === '5' && held.type !== 'dir')
+    throw new DockerCpRefused(
+      () => `Error response from daemon: cannot overwrite non-directory "/channel/${rel}" with directory "/"`,
+    );
+}
+
+/**
+ * A hard-link entry as docker cp extracts it (`os.Link`; probe evals/probes/plugin-write-back-2026-10-22): its
+ * target, named from the extraction root (`channel/…`, or `/channel/…`), gets a second name at `rel` — one file, the
+ * same FakeEntry object at both names, never a copy of its bytes; a file at `rel` is replaced (a folder there is
+ * refuseKind's). The link header's owner, mode and mtime are then applied to that one file, so every name of it shows
+ * them.
+ * A target that is not a file stops the extraction, as docker's does.
+ */
+function linkEntry(
+  volume: FakeVolume,
+  rel: string,
+  linkname: string,
+  owner: string,
+  mode: number,
+  mtime: number,
+): void {
+  const target = linkname.replace(/^\//, '');
+  if (!target.startsWith('channel/')) throw new Error(`a hard link to ${linkname}, outside the space`);
+  const from = volume.entries.get(target.slice('channel/'.length));
+  if (from === undefined)
+    throw new DockerCpRefused(
+      (container) => `Error response from daemon: Could not find the file / in container ${container}`,
+    );
+  if (from.type !== 'file')
+    throw new DockerCpRefused(
+      () => `Error response from daemon: link /${target} /channel/${rel}: operation not permitted`,
+    );
+  const linked: FakeEntry = { ...from, owner, mode };
+  // The link header's mtime is applied to the one file too, a whole second (film-crew R34).
+  EXTRACTED_MTIME_MS.set(linked, mtime * 1_000);
+  for (const [name, entry] of volume.entries) if (entry === from) volume.entries.set(name, linked);
+  volume.entries.set(rel, linked);
+}
+
+/**
+ * Applies a tar's directories, regular files and hard links to a fake volume, as Docker's extraction does: owners
+ * from the headers, a folder an entry names but the tar does not — its parent — made as docker makes one, owned 0:0
+ * (probe evals/probes/plugin-write-back-2026-10-22), and an entry docker refuses (refuseKind, linkEntry) stopping it
+ * there, the entries before it applied.
+ */
 export async function applyTar(volume: FakeVolume, bytes: Buffer): Promise<void> {
   let current: { name: string; parts: Buffer[]; header: TarHeader } | undefined;
   const owner = (h: Buffer, at: number): string => {
@@ -769,24 +1089,52 @@ export async function applyTar(volume: FakeVolume, bytes: Buffer): Promise<void>
       const { name, parts, header } = present(current, 'the current tar entry');
       const who = owners[index++] ?? '0:0';
       const rel = name.split('/').slice(1).join('/');
+      refuseKind(volume, rel, header);
+      const parents = rel.split('/').slice(0, -1);
+      for (let i = 1; i <= parents.length; i += 1) {
+        const parent = parents.slice(0, i).join('/');
+        if (!volume.entries.has(parent)) volume.entries.set(parent, { type: 'dir', owner: '0:0' });
+      }
+      // An extracted entry's mtime is its header's, a whole second (film-crew R34: a restore writes every file again).
+      const extracted = (entry: FakeEntry): FakeEntry => {
+        EXTRACTED_MTIME_MS.set(entry, header.mtime * 1_000);
+        return entry;
+      };
       if (rel === '') volume.rootOwner = who;
-      else if (header.type === '5') volume.entries.set(rel, { type: 'dir', owner: who });
-      else volume.entries.set(rel, { type: 'file', content: Buffer.concat(parts), owner: who, mode: header.mode });
+      else if (header.type === '5') volume.entries.set(rel, extracted({ type: 'dir', owner: who }));
+      else if (header.type === '1')
+        linkEntry(volume, rel, present(header.linkname, 'a link target'), who, header.mode, header.mtime);
+      else
+        volume.entries.set(
+          rel,
+          extracted({ type: 'file', content: Buffer.concat(parts), owner: who, mode: header.mode }),
+        );
       return Promise.resolve(undefined);
     },
     end: () => Promise.resolve(undefined),
   });
-  await parser.push(bytes);
+  // A header the parser refuses is never dropped (the 3d-modeler code review, R1-DESIGN-005): the daemon builds every
+  // archive it copies in, so one that is not a tar fails the test. An archive that merely ends early is not refused
+  // here: docker cp exits 0 on one without its end blocks (probe P8 B2, evals/probes/agent-files-2026-09-30), and the
+  // fake's answer to one cut inside an entry, which docker cp fails (P8 B1), is debt D95.
+  const failure = await parser.push(bytes);
+  if (failure !== undefined)
+    throw new Error(`the fake copy-in's archive is not a well-formed tar: ${failure.entry}: ${failure.detail}`);
 }
 
-/** A tar of a fake space at `path` (`/channel`, `/channel/<name>`, `/channel/<folder>`), as docker cp gives it, or undefined if absent. */
-function spaceTar(volume: FakeVolume, path: string): Buffer | undefined {
+/**
+ * A tar of a fake space at `path` (`/channel`, `/channel/<name>`, `/channel/<folder>`), as docker cp gives it, or
+ * undefined if absent. A folder's and a file's header carries its mtime in whole seconds, truncated — its own
+ * `mtimeMs`, or `listedMtimeMs` for an entry that has none — as a plain ustar header does (film-crew R34).
+ */
+function spaceTar(volume: FakeVolume, path: string, listedMtimeMs: number): Buffer | undefined {
   const rel = path.replace(/^\/channel\/?/, '');
   const base = rel === '' ? 'channel' : present(rel.split('/').at(-1), 'the last path segment');
   const parts: Buffer[] = [];
-  const header = (name: string, type: string, size: number, link = '', ownerText = '1000:1000'): Buffer => {
+  const second = (entry: FakeEntry): number => Math.floor(mtimeOf(entry, listedMtimeMs) / 1_000);
+  const header = (name: string, type: string, size: number, link = '', ownerText = '1000:1000', mtime = 0): Buffer => {
     if (type === '0' || type === '5') {
-      const h = tarEntryHeader(name, type === '5' ? 'directory' : 'file', size, 0);
+      const h = tarEntryHeader(name, type === '5' ? 'directory' : 'file', size, mtime);
       if (ownerText === '1000:1000') return h;
       // Rewrite the last header block's owner (and checksum) for another owner.
       const last = Buffer.from(h);
@@ -817,19 +1165,26 @@ function spaceTar(volume: FakeVolume, path: string): Buffer | undefined {
     h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
     return h;
   };
+  // A file with two names in the copy (a hard link, one FakeEntry object at both): written once, under the first
+  // name; the second is a link entry naming the first, as docker's tar writer does (probe
+  // evals/probes/plugin-write-back-2026-10-22).
+  const written = new Map<FakeEntry, string>();
   const add = (relName: string, entry: FakeEntry): void => {
     let name: string;
     if (rel === '') name = `channel/${relName}`;
     else if (relName === rel) name = base;
     else name = `${base}/${relName.slice(rel.length + 1)}`;
-    if (entry.type === 'dir') parts.push(header(name, '5', 0, '', entry.owner));
-    else if (entry.type === 'file')
+    const first = written.get(entry);
+    if (first !== undefined) parts.push(header(name, '1', 0, first));
+    else if (entry.type === 'dir') parts.push(header(name, '5', 0, '', entry.owner, second(entry)));
+    else if (entry.type === 'file') {
+      written.set(entry, name);
       parts.push(
-        header(name, '0', entry.content.length, '', entry.owner),
+        header(name, '0', entry.content.length, '', entry.owner, second(entry)),
         entry.content,
         Buffer.alloc(padOf(entry.content.length)),
       );
-    else if (entry.type === 'link') parts.push(header(name, '2', 0, entry.target));
+    } else if (entry.type === 'link') parts.push(header(name, '2', 0, entry.target));
     else parts.push(header(name, '6', 0));
   };
   if (rel === '') {
@@ -846,6 +1201,14 @@ function spaceTar(volume: FakeVolume, path: string): Buffer | undefined {
     add(name, present(volume.entries.get(name), `volume entry ${name}`));
   }
   return Buffer.concat([...parts, Buffer.alloc(1024)]);
+}
+
+/** A fake entry's type and size as a listing's lstat gives them (film-crew R32b). */
+function listedTypeAndSize(entry: FakeEntry): [string, number] {
+  if (entry.type === 'file') return ['file', entry.content.length];
+  if (entry.type === 'dir') return ['dir', 4096];
+  if (entry.type === 'link') return ['link', Buffer.byteLength(entry.target)];
+  return ['other', 0];
 }
 
 /** A tar of one directory entry, owned by 1000: what docker cp gives for an empty directory. */
@@ -869,8 +1232,11 @@ function emptyDirectoryTar(name: string): Buffer {
 
 export class FakeStore implements ModelStore {
   readonly ensured: string[] = [];
-  ensure(entry: CatalogueEntry): Promise<CachedModel> {
+  /** Sent through each ensure's `events`, in order, before it resolves (model-builds R17's lines). */
+  events: readonly string[] = [];
+  ensure(entry: CatalogueEntry, options?: EnsureOptions): Promise<CachedModel> {
     this.ensured.push(entry.id);
+    for (const detail of this.events) options?.events?.(detail);
     return Promise.resolve({
       dir: `/models/${entry.id}`,
       weightsPath: `/models/${entry.id}/${entry.weights}`,
@@ -887,7 +1253,7 @@ export class FakeModelServer implements ModelServer {
   /** A model served at its own address, as each catalogue entry gets its own llama-server; the rest share baseUrl. */
   readonly urlFor: Record<string, string> = {};
   stopped = 0;
-  /** The models served now: added by ensureServing, removed by stopIdle (docs/plans/portal-demo-stop.md R3). */
+  /** The models served now: added by ensureServing, removed by stopIdle (docs/plans/archive/portal-demo-stop.md R3). */
   readonly live = new Set<string>();
   /** Each stopIdle call's stopped models, in order. */
   readonly stoppedIdle: string[][] = [];
@@ -910,7 +1276,7 @@ export class FakeModelServer implements ModelServer {
     this.live.add(entry.id);
     return Promise.resolve(this.endpointOf(entry));
   }
-  /** Each lease's model, in order (docs/plans/idle-shutdown.md R2); and how many are held now. */
+  /** Each lease's model, in order (docs/plans/archive/idle-shutdown.md R2); and how many are held now. */
   readonly leased: string[] = [];
   held = 0;
   /** When set, a lease that must start its model waits for it first: a start that takes as long as the test says. */
@@ -951,6 +1317,27 @@ export class FakeModelServer implements ModelServer {
     this.unloadNext = [];
     return Promise.resolve(stopped);
   }
+  /** How many times the composition root gave it a scheduler (resource-scheduler R6); this fake admits by itself. */
+  admitted = 0;
+  admitWith(): void {
+    this.admitted += 1;
+  }
+  /** Each unloadNow call's model (resource-scheduler R8): a live model with no lease held is stopped, true. */
+  readonly unloadedNow: string[] = [];
+  unloadNow(model: string): Promise<boolean> {
+    this.unloadedNow.push(model);
+    return Promise.resolve(this.held === 0 && this.live.delete(model));
+  }
+  /** Each leaseRunFile call's model, `job <id>/<path>` (model-training-team R33); it serves none. */
+  readonly runFilesLeased: string[] = [];
+  leaseRunFile(run: { readonly job: { readonly id: string }; readonly path: string }): Promise<ModelLease> {
+    this.runFilesLeased.push(`job ${run.job.id}/${run.path}`);
+    return Promise.reject(new Error('the fake model server serves no run file'));
+  }
+  /** A live model named `job <id>/…` (resource-scheduler R39). */
+  servedRunFile(id: string): string | undefined {
+    return [...this.live].find((m) => m.startsWith(`job ${id}/`));
+  }
   stopAll(): Promise<void> {
     this.stopped += 1;
     return Promise.resolve(undefined);
@@ -969,7 +1356,7 @@ export class FakeModelServer implements ModelServer {
     this.reclaimed += 1;
     return this.reclaimOrphansWith();
   }
-  /** The key a test says this server has made (docs/plans/portal.md R8b); undefined until it does. */
+  /** The key a test says this server has made (docs/plans/archive/portal.md R8b); undefined until it does. */
   key: string | undefined;
   apiKeyMade(): string | undefined {
     return this.key;
@@ -1024,8 +1411,13 @@ export async function fixtureRoot(
       revision: 'e'.repeat(40),
       weights: 'embed.gguf',
       files: [{ path: 'embed.gguf', size: 1, sha256: 'e'.repeat(64) }],
-      license: { id: 'apache-2.0', source: 'https://example/README.md', verified: '2026-09-26' },
-      serve: { contextSize: 512, pooling: 'last' },
+      // A card-only model's licence source, pinned at its revision (licence-agreement R1: its fingerprint is the revision).
+      license: {
+        id: 'apache-2.0',
+        source: `https://huggingface.co/Org/Tiny-Embed-GGUF/blob/${'e'.repeat(40)}/README.md`,
+        verified: '2026-09-26',
+      },
+      serve: { contextSize: 512, pooling: 'last', residentPeakGiB: 1 },
       embed: FIXTURE_EMBED,
     }),
     [`images/${recipe.image}/Dockerfile`]: 'FROM scratch\n',
@@ -1055,12 +1447,18 @@ export async function fixtureRoot(
       revision: 'a'.repeat(40),
       weights: 'tiny.gguf',
       files: [{ path: 'tiny.gguf', size: 1, sha256: 'b'.repeat(64) }],
-      license: { id: 'apache-2.0', source: 'https://example/LICENSE', verified: '2026-09-26' },
-      serve: { contextSize: 512 },
+      license: {
+        id: 'apache-2.0',
+        source: `https://huggingface.co/Org/Tiny-GGUF/blob/${'a'.repeat(40)}/README.md`,
+        verified: '2026-09-26',
+      },
+      // Over DEFAULT_MAX_TOKENS: a recipe naming no maxTokens asks for 4,096 on every call, which the context must
+      // hold (refuseMaxTokensOverContext; the R26 code review's R2-DESIGN-004).
+      serve: { contextSize: 8_192, residentPeakGiB: 1 },
       chat: FIXTURE_CHAT_DEFAULTS,
       toolCallStart: FIXTURE_TOOL_CALL_START,
     }),
-    // The portal's page as an installation holds it (docs/plans/portal.md R2), stubbed: `asha --server` on this root
+    // The portal's page as an installation holds it (docs/plans/archive/portal.md R2), stubbed: `asha --server` on this root
     // reads every allow-listed file at start. A test that loads the page uses the integration tier's compiled one.
     ...Object.fromEntries(PORTAL_STATIC_FILES.map((name) => [`portal/${name}`, `stub ${name}\n`])),
     ...Object.fromEntries(PORTAL_MODULES.map((path) => [`dist/portal-build/src/${path}`, `// stub ${path}\n`])),
@@ -1071,3 +1469,90 @@ export async function fixtureRoot(
   }
   return root;
 }
+
+/**
+ * colima's listing as a fake answers it (docs/plans/asha-vm.md R10): asha's VM allocated `allocatedGiB` with `cpus`
+ * CPUs and a 100 GiB disk, and `otherVmsGiB` of other VMs running beside it, none unless given.
+ */
+export function fakeVmAllocations(allocatedGiB: number, cpus: number, otherVmsGiB = 0) {
+  return { allocatedGiB, otherVmsGiB, sizes: { cpus, memoryGiB: allocatedGiB, diskGiB: 100 } };
+}
+
+/**
+ * DaemonDependencies' machine as the tests' fakes answer it: a VM no declared environment limit exceeds (3d-modeler
+ * R6) on a host with room for it (R11's rule sums the VM beside the models: 64 GiB of VM needs more than 68 GiB of
+ * host), so no test's outcome depends on the RAM of the Mac it runs on.
+ */
+export const FAKE_VM = {
+  vmResources: () => Promise.resolve({ memoryGiB: 64, cpus: 8 }),
+  vmAllocations: () => Promise.resolve(fakeVmAllocations(64, 8)),
+  machine: () => ({ memoryGiB: 128, cpus: 16 }),
+  hwMemsizeBytes: () => 128 * 2 ** 30,
+  llamaServerVersion: () =>
+    Promise.resolve({ ok: true, line: 'version: 0.7.0 (build 1, commit 0)', version: [0, 7, 0] }),
+} as const;
+
+/**
+ * The scheduler's readings of an idle machine, the only commands FAKE_PROCESSES answers (docs/plans/resource-scheduler.md
+ * R1, R3, R9: a launch asks the scheduler, which reads the machine): `vm_stat` with 100 GiB free of 16 KiB pages and
+ * nothing wired or anonymous, `ps` listing one small process, no other colima VM, and no process holding the VM's disk (the daemon's profile, default).
+ */
+export const IDLE_MACHINE_READS: Readonly<Record<string, { readonly code: number; readonly stdout: string }>> = {
+  vm_stat: {
+    code: 0,
+    stdout: [
+      'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+      `Pages free:                               ${String(100 * 65_536)}.`,
+      'Pages inactive:                           0.',
+      'Pages speculative:                        0.',
+      'Pages wired down:                         0.',
+      'Anonymous pages:                          0.',
+      'Pages occupied by compressor:             0.',
+      '',
+    ].join('\n'),
+  },
+  'ps -axww -o pid=,ppid=,rss=,lstart=,ucomm=': {
+    code: 0,
+    stdout: '    1     0   1000 Thu Nov 26 10:00:00 2026     launchd\n',
+  },
+  'colima list --json': { code: 0, stdout: '' },
+  [`lsof -Fp -- ${join(homedir(), '.colima', '_lima', 'colima-asha', 'disk')}`]: { code: 1, stdout: '' },
+};
+
+/**
+ * DaemonDependencies' process adapters for a unit test (the code review's R5-DESIGN-002): neither runs anything real
+ * — each refuses, naming what it was asked, so a test whose daemon would run a pack's pip or start a host server
+ * fails saying so rather than running it on the Mac.
+ */
+export const FAKE_PROCESSES: Pick<DaemonDependencies, 'commandRunner' | 'hostLauncher' | 'gitEnv'> = {
+  commandRunner: {
+    run: (command, args) => {
+      const reading = IDLE_MACHINE_READS[[command, ...args].join(' ')];
+      if (reading !== undefined) return Promise.resolve({ code: reading.code, stdout: reading.stdout, stderr: '' });
+      return Promise.reject(new Error(`no command runs in this test: ${command} ${args.join(' ')}`));
+    },
+    stream: (command, args) => Promise.reject(new Error(`no command runs in this test: ${command} ${args.join(' ')}`)),
+  },
+  hostLauncher: {
+    launch: (command) => {
+      throw new Error(`no host server launches in this test: ${command}`);
+    },
+  },
+  gitEnv: { path: '', xdgConfigHome: undefined },
+};
+
+/**
+ * DaemonDependencies' process adapters as production composes them, for an integration test that runs the daemon's
+ * real commands: a runner, and the host servers' launcher made with `inheritEnv: false`.
+ */
+export const REAL_PROCESSES: Pick<DaemonDependencies, 'commandRunner' | 'hostLauncher' | 'gitEnv'> = {
+  commandRunner: new ExecCommandRunner(),
+  hostLauncher: new SpawnProcessLauncher({ inheritEnv: false }),
+  gitEnv: { path: process.env['PATH'] ?? '', xdgConfigHome: process.env['XDG_CONFIG_HOME'] },
+};
+
+/** stopDaemon's boot ensure where none runs: nothing to abort, settled at once (boot-module-ensure R6 as amended). */
+export const NO_BOOT_ENSURE: StopDaemonProps['bootEnsure'] = {
+  abort: () => undefined,
+  settled: () => Promise.resolve(),
+};

@@ -1,6 +1,6 @@
 {
   "id": "critic",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Checks drafts against the harbour rule.",
   "prompt": "you check drafts against the harbour rule.",
   "model": "pico-v2-q8_0",

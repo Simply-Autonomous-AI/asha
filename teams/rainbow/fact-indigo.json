@@ -1,6 +1,6 @@
 {
   "id": "fact-indigo",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Knows one number and the colour it stands for.",
   "prompt": "you know one number and the colour it stands for, and tell it when you are asked.",
   "model": "pico-v2-q8_0",

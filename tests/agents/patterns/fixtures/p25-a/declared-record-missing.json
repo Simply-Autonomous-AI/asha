@@ -38,7 +38,7 @@
         "event": "agent.starting",
         "channel": "main",
         "recipe": "worker",
-        "image": "hello-world",
+        "image": "default-image",
         "member": "worker",
         "container": "asha-main-worker-bbbbbb"
       }

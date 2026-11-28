@@ -1,6 +1,6 @@
 {
   "id": "voter-cautious",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Votes for the safest, most familiar choice.",
   "prompt": "you vote for the safest, most familiar choice.",
   "model": "pico-v2-q8_0",

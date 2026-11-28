@@ -1,4 +1,4 @@
-// A recipe's documents (docs/plans/collaborating-agents.md R2, R3, R12): read
+// A recipe's documents (docs/plans/archive/collaborating-agents.md R2, R3, R12): read
 // from the recipe's own folder when its agent is launched, checked before any
 // container starts, and then placed in the agent's /workspace by the container
 // runtime. A document that is missing, lies outside the folder (through a
@@ -88,7 +88,7 @@ export class DocumentNotText extends Error {
 }
 
 export interface LoadDocumentsProps {
-  readonly recipe: Recipe;
+  readonly recipe: Pick<Recipe, 'id' | 'documents'>;
   /** The recipe file, named in every error. */
   readonly file: string;
   /** The recipe's folder: every document's path is relative to it, and every document must resolve inside it. */

@@ -1,0 +1,28 @@
+{
+  "id": "coder",
+  "image": "coding-team-member",
+  "description": "The coding team's coder (docs/plans/coding-team.md R12): changes the code until the test command passes, or disputes a test (R16), in one headless opencode session a consult. Its memberTask is R27’s rule over step 11’s records (evals/probes/coding-team-2026-11-28/records/step11-run1/), never below coding-agent M1’s figures, and messageTimeoutMs its bound and 30,000.",
+  "prompt": "you are the coding team's coder; follow the document you are given.",
+  "modelLadder": "coding",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 690000,
+  "chat": {},
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "documents": [
+    {
+      "path": "briefs/coder.md",
+      "fullText": false
+    }
+  ],
+  "memberTask": {
+    "callLimit": 120,
+    "opencodeBoundMs": 660000,
+    "memoryGiB": 2,
+    "cpus": 3
+  }
+}

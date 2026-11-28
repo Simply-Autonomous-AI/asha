@@ -21,6 +21,9 @@ export class ExtractionFailed extends Error {
   }
 }
 
+/** The most an extraction asks for; a recipe's smaller `maxTokens` lowers it, since the daemon refuses a call asking for more. */
+const MAX_TOKENS = 300;
+
 const listTool = (name: string, description: string, item: string, max: number): ToolDefinition => ({
   type: 'function',
   function: {
@@ -84,6 +87,7 @@ async function extract(
   turn: Turn,
   user: string,
   max: number,
+  maxTokens: number,
 ): Promise<string[]> {
   const request: ChatRequest = {
     messages: [
@@ -93,7 +97,7 @@ async function extract(
         content: `Already known (do NOT repeat or paraphrase these):\n${knownList(known)}\n\nThe exchange:\n${exchange(turn, user)}`,
       },
     ],
-    maxTokens: 300,
+    maxTokens: Math.min(maxTokens, MAX_TOKENS),
     tools: [tool],
     requireToolCall: true,
   };
@@ -125,22 +129,30 @@ function jsonType(value: unknown): string {
   return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }
 
-/** Facts about the user from one turn remembered in their scope; `user` is the scope's, against which writerOf names the turn's writer. */
+/**
+ * Facts about the user from one turn remembered in their scope; `user` is the scope's, against which writerOf names the
+ * turn's writer; `maxTokens` is the recipe's bound on a model call.
+ */
 export function extractFacts(
   model: ModelClient,
   known: readonly string[],
   turn: Turn,
   user: string,
+  maxTokens: number,
 ): Promise<string[]> {
-  return extract(model, 'fact', FACTS_SYSTEM, SAVE_FACTS, known, turn, user, 3);
+  return extract(model, 'fact', FACTS_SYSTEM, SAVE_FACTS, known, turn, user, 3, maxTokens);
 }
 
-/** Procedures from one turn remembered in a user's scope; `user` is the scope's, against which writerOf names the turn's writer. */
+/**
+ * Procedures from one turn remembered in a user's scope; `user` is the scope's, against which writerOf names the turn's
+ * writer; `maxTokens` is the recipe's bound on a model call.
+ */
 export function extractProcedures(
   model: ModelClient,
   known: readonly string[],
   turn: Turn,
   user: string,
+  maxTokens: number,
 ): Promise<string[]> {
-  return extract(model, 'procedure', PROCEDURES_SYSTEM, SAVE_PROCEDURES, known, turn, user, 2);
+  return extract(model, 'procedure', PROCEDURES_SYSTEM, SAVE_PROCEDURES, known, turn, user, 2, maxTokens);
 }

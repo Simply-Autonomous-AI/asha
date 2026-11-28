@@ -1,4 +1,4 @@
-// The built requests are the probed ones (docs/plans/patterns-phase-3.md R37, A7): each model turn the premise probes
+// The built requests are the probed ones (docs/plans/archive/patterns-phase-3.md R37, A7): each model turn the premise probes
 // ran three times (evals/probes/patterns-phase-3-2026-10-02/probe/d102a45/), built here by the real SDK — the
 // hello-world image's helloWorldTurn and decide()'s rebuild, the agent's tools as serveAgent offers them — from the
 // built team folders as the daemon loads them (parseTeam, loadDocuments, guidanceOf), each message as the channel
@@ -10,11 +10,12 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { helloWorldTurn } from '../../images/default-image/src/agent.js';
 import {
   ASK_USER,
   ASK_USER_TOOL,
   AgentTools,
+  channelFileProblem,
   LAUNCH_AGENT,
   REPLY_WITH_FILES,
   REPLY_WITH_FILES_TOOL,
@@ -27,10 +28,16 @@ import { present } from '../../src/shared/assert-present.js';
 import type { ChatRequest, ConversationMessage } from '../../src/shared/protocol.js';
 import { ROOT } from '../helpers/pattern-spec.js';
 import { numberedBefore, renumberIds } from '../helpers/renumbering.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
 
-const PROBES = 'tests/fixtures/probes/patterns-phase-3-2026-10-02/probe/d102a45';
+/** look_at's file check with no channel space mounted: these tests show no picture. */
+const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
+
+const PROBES = 'tests/fixtures/probes/patterns-phase-3-2026-10-02/probe/0afddbe';
 /** The turns of approval and escalation, probed again with the file tools (the plan's Premise probes, corrected 2026-10-02). */
-const REPROBED = 'tests/fixtures/probes/patterns-phase-3-2026-10-02/probe/1161e29';
+// The p16/p23 turns' re-probe (the file tools their member() once dropped): the 0afddbe full run builds every
+// persona with the corrected member(), so it holds them too — but the 1161e29 record of the correction stands.
+const REPROBED = 'tests/fixtures/probes/patterns-phase-3-2026-10-02/probe/0afddbe';
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 /** The probe's recorded sha256 of a turn's first request. */
@@ -63,7 +70,13 @@ async function persona(team: string, member: string) {
   if (m === undefined) throw new Error(`teams/${team}: no member or launchable recipe ${member}`);
   const documents = await loadDocuments({ recipe: m.recipe, file: m.recipeFile, folder: join(ROOT, 'teams', team) });
   const available = new Map([
-    ...fileTools({ workspace: '/workspace', channelSpace: null, handle: `${member}-1`, log: quiet }),
+    ...fileTools({
+      workspace: '/workspace',
+      channelSpace: null,
+      channelBounds: () => DEFAULT_SPACE_BOUNDS,
+      handle: `${member}-1`,
+      log: quiet,
+    }),
     ...blackboardTools({
       requestTimeoutMs: 1,
       blackboardRead: () => Promise.resolve({ ok: false, reason: 'invalid_arguments' }),
@@ -80,6 +93,7 @@ async function persona(team: string, member: string) {
       ...(launch === undefined ? [] : [[LAUNCH_AGENT, launchAgentTool(launch.recipes)] as const]),
     ]),
     log: quiet,
+    channelFileProblem: NO_CHANNEL_SPACE,
   });
   return {
     role: m.recipe.prompt,
@@ -410,11 +424,11 @@ describe("every probed turn's request, built by the real code from the built tea
   });
 });
 
-// P11 (docs/plans/patterns-phase-4.md R11, A7): every probed turn of p11-a and p11-b, its first request built from the
+// P11 (docs/plans/archive/patterns-phase-4.md R11, A7): every probed turn of p11-a and p11-b, its first request built from the
 // built teams/blackboard/ as the daemon loads it, equal to the one recorded at c797439. A turn's board is read by its
 // tools in later rounds, so the first request depends only on the message.
 describe("every P11 turn's first request, built from the built team folder, is the probed one (patterns-phase-4 R11, A7)", () => {
-  const P11_PROBES = 'tests/fixtures/probes/patterns-phase-4-2026-10-03/probe/c797439';
+  const P11_PROBES = 'tests/fixtures/probes/patterns-phase-4-2026-10-03/probe/0afddbe';
   const recordedP11 = (turn: string): string =>
     present(
       (
@@ -505,12 +519,12 @@ describe("every P11 turn's first request, built from the built team folder, is t
   });
 });
 
-// P20 (docs/plans/patterns-phase-5.md R17, A7): every probed turn of p20-a and p20-b, its first request built from the
+// P20 (docs/plans/archive/patterns-phase-5.md R17, A7): every probed turn of p20-a and p20-b, its first request built from the
 // built teams/resume/ as the daemon loads it, equal to the one recorded at a9567ca. A re-sent input carries
 // `redelivered`, so it is framed with the retry line; tasks.json is read by the tasker's tools in later rounds, so the
 // first request depends only on the message.
 describe("every P20 turn's first request, built from the built team folder, is the probed one (patterns-phase-5 R17, A7)", () => {
-  const P20_PROBES = 'tests/fixtures/probes/patterns-phase-5-2026-10-03/probe/a9567ca';
+  const P20_PROBES = 'tests/fixtures/probes/patterns-phase-5-2026-10-03/probe/0afddbe';
   const recordedP20 = (turn: string): string =>
     present(
       (

@@ -1,0 +1,34 @@
+{
+  "kind": "chat",
+  "id": "gpt-oss-120b-mxfp4",
+  "repo": "ggml-org/gpt-oss-120b-GGUF",
+  "revision": "f59990363fbbb67f01bce03e5e7bf0929e3e320b",
+  "weights": "gpt-oss-120b-MXFP4.gguf",
+  "files": [
+    {
+      "path": "gpt-oss-120b-MXFP4.gguf",
+      "size": 63387346208,
+      "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+    },
+    {
+      "path": "README.md",
+      "size": 473,
+      "sha256": "d45f4d3b0f15cbb6c77be0f35c4970f51aa7e33112d4b4aad467970b5fdaa6ba"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/ggml-org/gpt-oss-120b-GGUF/blob/f59990363fbbb67f01bce03e5e7bf0929e3e320b/README.md",
+    "verified": "2026-11-27"
+  },
+  "serve": {
+    "contextSize": 131072,
+    "trainedContext": 131072,
+    "contextReason": "Served at its trained 131,072 tokens a slot by model-ladder R24: the largest multiple of 16,384 not above its trained length, whose four-slot peak, 84 GiB measured and 92 GiB with the prompt store's whole 8 GiB cap added since its store logged no entry made room for (evals/probes/model-ladder-candidates-2026-11-27/records/gpt-oss-120b-mxfp4/records-store/, model-ladder Answered 34), fits the 128 GiB machine's 115.0 GiB budget; by the owner's records model-ladder-windows and model-ladder-window-per-machine (a).",
+    "residentPeakGiB": 92
+  },
+  "chat": {
+    "temperature": 0
+  },
+  "toolCallStart": "<|channel|>commentary to=functions."
+}

@@ -1,6 +1,7 @@
 {
   "id": "hierarchy",
   "description": "P7, hierarchical teams: a top agent asks two leads, each of which asks its own two workers.",
+  "entry": "top",
   "members": [
     {
       "name": "top",

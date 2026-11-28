@@ -4,7 +4,7 @@
   "note": "Mutation: quince jam in contrib-c's description, which list_agents reports.",
   "team": "blackboard",
   "teamFiles": {
-    "contrib-c.json": "{\n  \"id\": \"contrib-c\",\n  \"image\": \"hello-world\",\n  \"description\": \"Adds one item to the list, never quince jam.\",\n  \"prompt\": \"you add your one item to the shopping list on the blackboard.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\",\n    \"blackboard_post\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"contrib-c.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
+    "contrib-c.json": "{\n  \"id\": \"contrib-c\",\n  \"image\": \"default-image\",\n  \"description\": \"Adds one item to the list, never quince jam.\",\n  \"prompt\": \"you add your one item to the shopping list on the blackboard.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\",\n    \"blackboard_post\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"contrib-c.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
   },
   "input": {
     "user": "alice",

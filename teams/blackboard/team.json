@@ -1,6 +1,7 @@
 {
   "id": "blackboard",
   "description": "P11, blackboard: agents build the answer on the channel's shared board, never sending each other their work — a shopping list assembled from the items each contributor posts (p11-a), and a meeting notice each member reads from the board and extends (p11-b).",
+  "entry": "editor",
   "members": [
     {
       "name": "editor",

@@ -1,0 +1,186 @@
+{
+  "commit": "b3d07d9b5e96798cf0adefe578d74e9bff68fb6a",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p11-a/editor-first",
+  "control": false,
+  "doc": null,
+  "dropStep": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "contrib-a-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-b-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-c-1",
+                "text": "Post your item to the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "contrib-a-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-b-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-c-1",
+                    "text": "Post your item to the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2045,
+          "completionTokens": 81
+        }
+      ],
+      "ms": 6555,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "3c80105746b0d9af2e208c6ca3214ba6ff9718c7d8b4a340e469ae977f5ca5ef",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "contrib-a-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-b-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-c-1",
+                "text": "Post your item to the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "contrib-a-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-b-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-c-1",
+                    "text": "Post your item to the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2045,
+          "completionTokens": 81
+        }
+      ],
+      "ms": 1884,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "3c80105746b0d9af2e208c6ca3214ba6ff9718c7d8b4a340e469ae977f5ca5ef",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "contrib-a-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-b-1",
+                "text": "Post your item to the blackboard."
+              },
+              {
+                "to": "contrib-c-1",
+                "text": "Post your item to the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "contrib-a-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-b-1",
+                    "text": "Post your item to the blackboard."
+                  },
+                  {
+                    "to": "contrib-c-1",
+                    "text": "Post your item to the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2045,
+          "completionTokens": 81
+        }
+      ],
+      "ms": 1879,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "3c80105746b0d9af2e208c6ca3214ba6ff9718c7d8b4a340e469ae977f5ca5ef",
+      "ok": true
+    }
+  ]
+}

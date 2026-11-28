@@ -1,4 +1,4 @@
-// The daemon's side of traces (docs/plans/otel-traces.md): the trace ID and
+// The daemon's side of traces (docs/plans/archive/otel-traces.md): the trace ID and
 // traceparent (R2, R2a), the daemon's span records (R4), the trace files — by
 // UTC day, capped, kept seven days (R10, A7) — and what the traces route
 // accepts and answers (R3, R12).

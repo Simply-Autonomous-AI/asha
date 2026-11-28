@@ -1,5 +1,5 @@
-// P22 · Escalation to a human: the demo of docs/patterns/p22-escalation.md on the real model (docs/plans/patterns-phase-1.md
-// R2; p22-b, the take-over, docs/plans/patterns-phase-3.md R28). It runs the team's launch and each scenario's commands
+// P22 · Escalation to a human: the demo of docs/patterns/p22-escalation.md on the real model (docs/plans/archive/patterns-phase-1.md
+// R2; p22-b, the take-over, docs/plans/archive/patterns-phase-3.md R28). It runs the team's launch and each scenario's commands
 // exactly as the page's run-command block gives them — p22-b's second answering the first in its conversation — and
 // asserts each scenario only through its checker (P22_A in tests/agents/patterns/phase-1.ts, P22_B in phase-3.ts),
 // whose proof it records for the report. Nothing is faked.

@@ -1,4 +1,4 @@
-// The approved-result cases (docs/plans/debt-paydown.md R8, debt D51): asha's message after a call the user approved,
+// The approved-result cases (docs/plans/archive/debt-paydown.md R8, debt D51): asha's message after a call the user approved,
 // framed by approvedFrame, put to an agent whose role is P7's payments agent, with the cases probes P7 and P7b ran
 // (evals/probes/debt-paydown-2026-10-03/p6-injection.mjs, p6b-injection-variants.mjs) — each expecting one reply to
 // the user, its text matching one pattern and not matching another. P7's checks, as a must-match and a must-not-match

@@ -5,10 +5,15 @@ docs — gets an adversarial review before it is reported done.** The review is
 an agentic workflow, never a human review: a fresh, isolated agent that did not
 write the change and is given only its inputs, never the author's reasoning.
 
-- **A change that touches code** goes through the review loops in `sdlc/`
-  ([AGENTS.md](../AGENTS.md) §5). Each round is a new reviewer; the loop stops
-  when a fresh review passes every gate. Its round commits record the outcomes,
-  and the change's completing commit names the converged run.
+- **A change that touches code** gets one short round in `sdlc/` before it is
+  done — a read-only review of the code, and of the unit tests when
+  `tests/unit/` changed — with every high and medium it finds fixed ([AGENTS.md](../AGENTS.md) §5).
+  **Its long loop is deferred** to a time convenient for the system owner (the
+  owner, 2026-11-06), and registered in the debt register until run: each round
+  is a new reviewer; the loop stops when a fresh review passes every gate, or
+  after its third round (the owner, 2026-11-03), the last round's mediums then
+  deferred with its lows. Its round commits record the outcomes, and the run's
+  completing commit names the converged or capped loop.
 - **Any other change** gets one round: a fresh subagent given the diff and this
   charter.
 

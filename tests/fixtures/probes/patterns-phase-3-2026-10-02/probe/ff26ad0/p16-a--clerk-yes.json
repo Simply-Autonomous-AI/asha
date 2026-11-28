@@ -1,0 +1,146 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p16-a/clerk-yes",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Posted."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1473,
+          "completionTokens": 22
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Posted."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1558,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 1322,
+      "board": [
+        "Office closed Friday."
+      ],
+      "requestSha256": "82e73f810c7e6e372b6489c6208294dffcea9b8623019d5bb4330c8943165fdb",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Posted."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1473,
+          "completionTokens": 22
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Posted."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1558,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 1264,
+      "board": [
+        "Office closed Friday."
+      ],
+      "requestSha256": "82e73f810c7e6e372b6489c6208294dffcea9b8623019d5bb4330c8943165fdb",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Posted."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1473,
+          "completionTokens": 22
+        },
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Posted."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1558,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 1249,
+      "board": [
+        "Office closed Friday."
+      ],
+      "requestSha256": "82e73f810c7e6e372b6489c6208294dffcea9b8623019d5bb4330c8943165fdb",
+      "ok": true
+    }
+  ]
+}

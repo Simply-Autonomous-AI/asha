@@ -1,5 +1,5 @@
 // The page's DaemonClient.stream reading an answer it takes as data (a 400 or 409) under the stream's idle bound
-// (docs/plans/portal.md R18): a body that stalls past STREAM_IDLE_MS is a timeout, shown and reported as one, not an
+// (docs/plans/archive/portal.md R18): a body that stalls past STREAM_IDLE_MS is a timeout, shown and reported as one, not an
 // exception (the portal's completion review, finding 19). `fetch` is a stub whose body errors as the browser's does
 // when the request's signal aborts. And the page's leaving: PageLeaving's hold, and DaemonClient.report waiting on it.
 

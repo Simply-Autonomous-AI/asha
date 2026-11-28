@@ -11,6 +11,8 @@ import {
   AgentTelemetry,
   exitOnFailure,
   HarnessClient,
+  createHarnessFetch,
+  harnessHttpAgent,
   JsonLinesAgentLog,
   nodeAgentProcess,
   readAgentEnvironment,
@@ -38,10 +40,11 @@ if (process.argv[2] === 'erase-user') {
     environment,
     chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
     requestTimeoutMs: 10_000,
-    // An output with files waits on the daemon's copies: 30 s, not 10 (docs/plans/agent-files.md R12).
+    // An output with files waits on the daemon's copies: 30 s, not 10 (docs/plans/archive/agent-files.md R12).
     filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
     streamIdleTimeoutMs: 45_000,
-    fetch: globalThis.fetch,
+    // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
+    fetch: createHarnessFetch(harnessHttpAgent()),
     telemetry,
   });
   await exitOnFailure(
@@ -54,7 +57,7 @@ if (process.argv[2] === 'erase-user') {
         process: nodeAgentProcess(process),
         imageTools: { manifest: await readImageManifest(new URL('../image.json', import.meta.url)), handlers: {} },
         workspace: '/workspace',
-        // The channel's file space, mounted by the harness in every agent container (docs/plans/agent-files.md R4, R10).
+        // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
         channelSpace: '/channel',
         log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
         drainMs: AGENT_DRAIN_MS,

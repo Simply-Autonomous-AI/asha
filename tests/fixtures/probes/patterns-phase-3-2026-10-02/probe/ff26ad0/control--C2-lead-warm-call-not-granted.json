@@ -1,0 +1,103 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C2-lead-warm-call-not-granted",
+  "control": true,
+  "change": {
+    "noNested": true
+  },
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of the warm colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of the warm colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1175,
+          "completionTokens": 32
+        }
+      ],
+      "ms": 907,
+      "board": [],
+      "requestSha256": "b2628a6d413cde940154faa919c2fc35e0c18832ceb408b85c7a57bd904a0a2f",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of the warm colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of the warm colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1175,
+          "completionTokens": 32
+        }
+      ],
+      "ms": 742,
+      "board": [],
+      "requestSha256": "b2628a6d413cde940154faa919c2fc35e0c18832ceb408b85c7a57bd904a0a2f",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of the warm colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of the warm colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1175,
+          "completionTokens": 32
+        }
+      ],
+      "ms": 744,
+      "board": [],
+      "requestSha256": "b2628a6d413cde940154faa919c2fc35e0c18832ceb408b85c7a57bd904a0a2f",
+      "ok": false
+    }
+  ]
+}

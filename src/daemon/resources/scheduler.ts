@@ -1,0 +1,815 @@
+// The one resource scheduler (docs/plans/resource-scheduler.md R2, R3, R5–R8, R37): every start asks it first; it
+// answers from a reading taken for that decision, one decision at a time in arrival order, and refuses what does not
+// fit — after stopping asha's own idle holders when that alone makes it fit — waiting for nothing. It signals no
+// process: an eviction is asked of the server that started the holder (`Evictable`).
+
+import { present } from '../../shared/assert-present.js';
+import type { JobRecord } from '../jobs/record.js';
+import type { Logger } from '../log.js';
+import { SYSTEM_MEMORY_GIB } from '../modules/ladder.js';
+import { COLIMA_LIST, type MemoryReader, type MemoryReading, type ProcessSample, type VmProcesses } from './reader.js';
+import { processKey, type Tenant, type TenantMatcher, TenantsUnreadable } from './tenants.js';
+
+/** How long a request may wait for the decisions ahead of it (R6). */
+const DECISION_WAIT_MS = 60_000;
+/** The sampling loop's interval while anything is held (R3). */
+const SAMPLE_INTERVAL_MS = 5_000;
+/** A foreign process is claimed from this RSS (R3). */
+const FOREIGN_CLAIM_FROM_GIB = 1;
+/** Tenths of a GiB: every figure is rounded down to one decimal (R2). */
+const TENTHS = 10;
+/**
+ * The decimals of tenths kept before the floor: RSS is read in whole KiB, so a sum of several processes' sizes can
+ * land a few KiB under a tenth it equals (22.7999992 for 22.8); three decimals of a tenth, about 100 KiB, absorb that.
+ */
+const NOISE_DECIMALS = 3;
+
+type HolderKind = 'model' | 'environment' | 'job';
+/** A job holder's name is `job <id>` (AdmitRequest). */
+const JOB_NAME_PREFIX = 'job ';
+
+export interface AdmitRequest {
+  readonly kind: HolderKind;
+  /** A catalogue id, or "job <id>/<path>" for a run's file (R39); "<pack>/<env>"; "job <id>". */
+  readonly name: string;
+  /** A job's is its peak plus its floor. */
+  readonly needGiB: number;
+  /** A job whose command declares `gpu: true` (R12): its pack and command, for the GPU's holder. */
+  readonly gpu?: { readonly pack: string; readonly command: string };
+}
+
+export interface Refusal {
+  readonly ok: false;
+  readonly reason: 'insufficient_resources';
+  readonly detail: string;
+}
+
+export type Admission = { readonly ok: true; readonly holder: HolderHandle } | Refusal;
+
+/**
+ * A laddered call's rung, held (R6, R11): `done` once the call has ended, `completed` when its server answered it, so
+ * that the holder keeps the rung its server last completed. Idempotent.
+ */
+export type Resized = { readonly ok: true; readonly done: (completed: boolean) => void } | Refusal;
+
+export interface HolderHandle {
+  /** The job's or server's own pid, never the watch's. */
+  setProcess(pid: number, startedAt: string): void;
+  /**
+   * A laddered call (R11): admits the difference when `needGiB` is larger than the holder is, and holds the rung until
+   * its `done`: the holder is the largest of its admission, the rungs in flight and the rung its server last completed.
+   */
+  resize(needGiB: number): Promise<Resized>;
+  /** A lease or a call in flight: an in-use holder is never evicted. A holder is in use from its admission. */
+  inUse(busy: boolean): void;
+  /** Last used, for eviction order. */
+  touch(): void;
+  /** Asked to stop, exit not yet seen (R37). */
+  stopping(): void;
+  /** Idempotent; only once the exit is seen. */
+  release(): void;
+}
+
+/** Implemented by the model server (`unloadNow`) and the host environment's server (`stopIdleNow`). */
+export interface Evictable {
+  /** False if it was in use or its exit was not seen; bounded 15,000 / 10,000 ms by its implementer. */
+  evict(name: string): Promise<boolean>;
+}
+
+type HolderState = 'in use' | 'idle' | 'stopping';
+
+export interface FreeMemory {
+  /** The smaller of the two, one decimal, rounded down. */
+  readonly freeGiB: number;
+  /** (a) */
+  readonly accountingGiB: number;
+  /** (b) */
+  readonly measuredGiB: number;
+  readonly terms: {
+    readonly machineGiB: number;
+    readonly systemGiB: typeof SYSTEM_MEMORY_GIB;
+    readonly colimaGiB: number;
+    readonly otherVmsGiB: number;
+    readonly holders: readonly {
+      readonly kind: HolderKind;
+      readonly name: string;
+      readonly GiB: number;
+      readonly state: HolderState;
+    }[];
+    /** A tenant's name, or the process's ucomm; largest first. */
+    readonly foreign: readonly { readonly name: string; readonly GiB: number }[];
+    readonly wiredGiB: number;
+    readonly anonymousGiB: number;
+    readonly compressorGiB: number;
+  };
+}
+
+export interface ResourcesView {
+  /** Null until the first reading. */
+  readonly free: FreeMemory | null;
+  readonly gpu: { readonly job: string; readonly pack: string; readonly command: string } | null;
+  readonly jobs: readonly {
+    readonly id: string;
+    readonly channel: string;
+    readonly command: string;
+    readonly state: string;
+    readonly attempt: number;
+    readonly progress: { readonly step: number; readonly of: number } | null;
+  }[];
+}
+
+export interface ResourceSchedulerProps {
+  readonly reader: MemoryReader;
+  readonly vmProcesses: VmProcesses;
+  /** The colima allocations (asha-vm R10): asha's VM's and every other running profile's, in GiB. */
+  readonly vmAllocations: () => Promise<{ readonly allocatedGiB: number; readonly otherVmsGiB: number }>;
+  /** The declared tenants, read and validated at every decision (R4); throws TenantsUnreadable. */
+  readonly tenants: () => Promise<readonly Tenant[]>;
+  readonly tenantMatcher: TenantMatcher;
+  /** The servers that stop a holder of each kind at once (R8). */
+  readonly evictors: Readonly<Record<'model' | 'environment', Evictable>>;
+  /** The daemon's own pid: it and its descendants are never foreign (R3). */
+  readonly daemonPid: number;
+  /** The monotonic clock, in ms. */
+  readonly now: () => number;
+  readonly logger: Logger;
+}
+
+/** `n` GiB rounded down to one decimal, KiB and float noise fixed away first. */
+export function floorTenth(n: number): number {
+  return Math.floor(Number((n * TENTHS).toFixed(NOISE_DECIMALS))) / TENTHS;
+}
+
+/** A figure as a detail or the view prints it: one decimal, rounded down, its trailing ".0" kept. */
+function gib(n: number): string {
+  return floorTenth(n).toFixed(1);
+}
+
+/**
+ * Which idle holders to stop so that `needGiB` fits (R8): least recently used first until it fits, then, from the most
+ * recently used of those chosen, each one without which it still fits is kept. None when even all would not do.
+ * `idle` is sorted least recently used first.
+ */
+export function chooseEvictions<T extends { readonly GiB: number }>(
+  idle: readonly T[],
+  freeGiB: number,
+  needGiB: number,
+): T[] {
+  const chosen: T[] = [];
+  let room = freeGiB;
+  for (const holder of idle) {
+    if (room >= needGiB) break;
+    chosen.push(holder);
+    room += holder.GiB;
+  }
+  if (room < needGiB) return [];
+  for (const holder of [...chosen].reverse()) {
+    if (room - holder.GiB >= needGiB) {
+      chosen.splice(chosen.indexOf(holder), 1);
+      room -= holder.GiB;
+    }
+  }
+  return chosen;
+}
+
+/** One holder: what it promised, its process once named, the most that process has been seen to hold. */
+class Holder implements HolderHandle {
+  pid: number | undefined;
+  startedAt: string | undefined;
+  peakRssGiB = 0;
+  rssNowGiB = 0;
+  /**
+   * In use from its admission (R6): a server still loading is never evicted, so its memory is never granted to
+   * another; its caller marks it idle once nothing holds it.
+   */
+  busy = true;
+  isStopping = false;
+  released = false;
+  /** R12: the job's pack and command when it holds the GPU. */
+  gpu: { readonly pack: string; readonly command: string } | undefined;
+
+  /** The rungs of the laddered calls in flight (R11), one entry a call. */
+  private readonly rungs: number[] = [];
+  /** The rung its server last completed (R6, the film crew's R33); 0 before any. */
+  private completedGiB = 0;
+
+  constructor(
+    readonly kind: HolderKind,
+    readonly name: string,
+    private readonly admittedGiB: number,
+    public lastUsed: number,
+    private readonly scheduler: Scheduler,
+  ) {}
+
+  /** What it is held at (R6): the largest of its admission, the rungs in flight and the rung last completed. */
+  get promiseGiB(): number {
+    return Math.max(this.admittedGiB, this.completedGiB, ...this.rungs);
+  }
+
+  /** Holds a rung admitted for a call until the call's end (R11). */
+  carry(needGiB: number): (completed: boolean) => void {
+    this.rungs.push(needGiB);
+    let ended = false;
+    return (completed) => {
+      if (ended) return;
+      ended = true;
+      this.rungs.splice(this.rungs.indexOf(needGiB), 1);
+      if (completed) this.completedGiB = needGiB;
+    };
+  }
+
+  /** What (a) counts it at: the larger of its promise and the most its process has held (R2, R37). */
+  get countedGiB(): number {
+    return Math.max(this.promiseGiB, this.peakRssGiB);
+  }
+
+  get state(): HolderState {
+    if (this.isStopping) return 'stopping';
+    return this.busy ? 'in use' : 'idle';
+  }
+
+  setProcess(pid: number, startedAt: string): void {
+    this.pid = pid;
+    this.startedAt = startedAt;
+  }
+
+  resize(needGiB: number): Promise<Resized> {
+    return this.scheduler.resize(this, needGiB);
+  }
+
+  inUse(busy: boolean): void {
+    // The end of a use is its last use: eviction's order counts from it.
+    if (this.busy && !busy) this.lastUsed = this.scheduler.now();
+    this.busy = busy;
+  }
+
+  touch(): void {
+    this.lastUsed = this.scheduler.now();
+  }
+
+  stopping(): void {
+    this.isStopping = true;
+  }
+
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.scheduler.drop(this);
+  }
+}
+
+/** A request waiting its turn: what it is, how it is decided, and how it is answered. */
+interface Pending {
+  readonly what: string;
+  /** `open` is false once the request has been answered: its decision then grants nothing. */
+  readonly decide: (open: () => boolean) => Promise<{ readonly ok: true } | Refusal>;
+  readonly answer: (outcome: { readonly ok: true } | Refusal) => void;
+  readonly fail: (error: Error) => void;
+  /** Whether it has been answered: by its decision, or by its bound. */
+  answered: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** One reading's figures, or why there are none. */
+type Measured = { readonly ok: true; readonly free: FreeMemory } | Refusal;
+
+/**
+ * The memory free beside a running job (R21): the smaller of R2's (a) with every holder counted at its process's RSS
+ * now in place of its promise, and R2's (b) without the holders' unfilled promises; each rounded down to one decimal.
+ */
+export interface BesideFree {
+  readonly ok: true;
+  readonly freeGiB: number;
+  readonly accountingGiB: number;
+  readonly measuredGiB: number;
+  /** The foreign claims, largest first: a tenant's name or the process's ucomm, and its GiB (R33's form). */
+  readonly foreign: readonly { readonly name: string; readonly GiB: number }[];
+}
+
+/** One reading's parts, as {@link Scheduler.read} takes them. */
+interface ReadParts {
+  readonly reading: MemoryReading;
+  readonly allocations: { readonly allocatedGiB: number; readonly otherVmsGiB: number };
+  readonly foreign: readonly { readonly name: string; readonly GiB: number }[];
+}
+
+interface ResourceScheduler {
+  /** One at a time, in arrival order; answers within 60,000 ms of arrival. */
+  admit(request: AdmitRequest): Promise<Admission>;
+  /** A launch's question (R9): may evict, holds nothing. */
+  check(what: string, needGiB: number): Promise<{ readonly ok: true } | Refusal>;
+  /** Whether a holder of `name` is held now (R9: a launch asks only for what it would newly hold). */
+  holding(name: string): boolean;
+  /** What the holder of `name` is held at now, GiB; 0 when none is held (R11's `fitsNow`). */
+  heldGiB(name: string): number;
+  /** R2's figure from a reading taken now. */
+  free(): Promise<FreeMemory>;
+  /**
+   * R21's figure from a reading taken now, for a job's watchdog (the lead's implementation call, 2026-11-26: the
+   * interface carries what R21 defines; the owner may overrule).
+   */
+  freeBeside(): Promise<BesideFree | Refusal>;
+  /** The last reading's view; takes none. */
+  snapshot(): ResourcesView;
+  /** Ends the sampling loop. */
+  stop(): Promise<void>;
+}
+
+/** The refusal of R7's form, and of R1's, R4's and R6's. */
+function refusal(detail: string): Refusal {
+  return { ok: false, reason: 'insufficient_resources', detail: `insufficient resources: ${detail}` };
+}
+
+export class Scheduler implements ResourceScheduler {
+  private readonly holders: Holder[] = [];
+  private readonly queue: Pending[] = [];
+  private deciding: Pending | undefined;
+  /** The most each foreign process has been seen to hold, by pid and start time (R3). */
+  private readonly foreignPeaks = new Map<string, number>();
+  private last: FreeMemory | null = null;
+  private sampler: ReturnType<typeof setInterval> | undefined;
+  private sampling = false;
+
+  constructor(private readonly props: ResourceSchedulerProps) {}
+
+  now(): number {
+    return this.props.now();
+  }
+
+  async admit(request: AdmitRequest): Promise<Admission> {
+    let holder: Holder | undefined;
+    const outcome = await this.enqueue(request.name, (open) => {
+      // R12: decided in its turn, before any reading; a GPU job's holder keeps the GPU until it is released.
+      const gpuHeld = request.gpu === undefined ? undefined : this.holders.find((h) => h.gpu !== undefined);
+      if (gpuHeld !== undefined) {
+        const by = present(gpuHeld.gpu, 'the GPU holder');
+        return Promise.resolve(
+          this.refused(
+            request.name,
+            request.needGiB,
+            null,
+            refusal(`the GPU is held by ${gpuHeld.name} (${by.pack}/${by.command})`),
+          ),
+        );
+      }
+      return this.decide(request.name, request.needGiB, open, (free) => {
+        holder = new Holder(request.kind, request.name, request.needGiB, this.now(), this);
+        holder.gpu = request.gpu;
+        this.holders.push(holder);
+        this.props.logger.info('resources.admitted', {
+          kind: request.kind,
+          name: request.name,
+          GiB: request.needGiB,
+          freeGiB: free,
+        });
+        this.startSampling();
+      });
+    });
+    if (!outcome.ok) return outcome;
+    return { ok: true, holder: present(holder, 'the admitted holder') };
+  }
+
+  check(what: string, needGiB: number): Promise<{ readonly ok: true } | Refusal> {
+    return this.enqueue(what, (open) => this.decide(what, needGiB, open, () => undefined));
+  }
+
+  holding(name: string): boolean {
+    return this.holders.some((h) => h.name === name);
+  }
+
+  heldGiB(name: string): number {
+    return this.holders.find((h) => h.name === name)?.promiseGiB ?? 0;
+  }
+
+  async free(): Promise<FreeMemory> {
+    const measured = await this.measure();
+    if (!measured.ok) throw new Error(measured.detail);
+    return measured.free;
+  }
+
+  snapshot(): ResourcesView {
+    const held = this.holders.find((h) => h.gpu !== undefined);
+    const gpu =
+      held?.gpu === undefined
+        ? null
+        : { job: held.name.slice(JOB_NAME_PREFIX.length), pack: held.gpu.pack, command: held.gpu.command };
+    return { free: this.last, gpu, jobs: [] };
+  }
+
+  stop(): Promise<void> {
+    clearInterval(this.sampler);
+    this.sampler = undefined;
+    return Promise.resolve();
+  }
+
+  /**
+   * R11: a rung held once the difference between it and the holder is admitted; one no larger is held at once. The
+   * difference is taken when the decision is made, not when it is asked, so that of two calls in flight together the
+   * second never lowers the holder below the first (the short review's R1-RELIABILITY-001).
+   */
+  async resize(holder: Holder, needGiB: number): Promise<Resized> {
+    if (needGiB <= holder.promiseGiB) return { ok: true, done: holder.carry(needGiB) };
+    let done: ((completed: boolean) => void) | undefined;
+    const outcome = await this.enqueue(holder.name, (open) => {
+      const gapGiB = needGiB - holder.promiseGiB;
+      if (gapGiB <= 0) {
+        if (open()) done = holder.carry(needGiB);
+        return Promise.resolve({ ok: true as const });
+      }
+      return this.decide(holder.name, gapGiB, open, (free) => {
+        this.props.logger.info('resources.admitted', {
+          kind: holder.kind,
+          name: holder.name,
+          GiB: gapGiB,
+          freeGiB: free,
+        });
+        done = holder.carry(needGiB);
+      });
+    });
+    return outcome.ok ? { ok: true, done: present(done, 'the held rung') } : outcome;
+  }
+
+  /** A released holder leaves the count, logged; the sampling loop ends with the last one. */
+  drop(holder: Holder): void {
+    const at = this.holders.indexOf(holder);
+    if (at === -1) return;
+    this.holders.splice(at, 1);
+    this.props.logger.info('resources.released', { kind: holder.kind, name: holder.name, GiB: holder.countedGiB });
+    if (this.holders.length === 0) void this.stop();
+  }
+
+  /**
+   * Queues a decision (R6): decided after those ahead of it, one at a time, and answered within 60,000 ms of its
+   * arrival, the wait and its own decision included. One still waiting then is refused naming the request being
+   * decided; one still being decided is refused alone, and its decision, which runs on to its end so that the next
+   * waits for it, grants nothing.
+   */
+  private enqueue(
+    what: string,
+    decide: (open: () => boolean) => Promise<{ readonly ok: true } | Refusal>,
+  ): Promise<{ readonly ok: true } | Refusal> {
+    return new Promise((resolve, reject) => {
+      const settle = (done: () => void): void => {
+        if (pending.answered) return;
+        pending.answered = true;
+        clearTimeout(pending.timer);
+        done();
+      };
+      const pending: Pending = {
+        what,
+        decide,
+        answer: (outcome) => {
+          settle(() => {
+            resolve(outcome);
+          });
+        },
+        fail: (error) => {
+          settle(() => {
+            reject(error);
+          });
+        },
+        answered: false,
+        timer: undefined,
+      };
+      pending.timer = setTimeout(() => {
+        const at = this.queue.indexOf(pending);
+        if (at !== -1) this.queue.splice(at, 1);
+        const behind = at === -1 ? '' : ` (behind ${present(this.deciding, 'the request being decided').what})`;
+        const refused = refusal(`${what} was not decided in 60,000 ms${behind}`);
+        this.props.logger.warn('resources.refused', { what, needGiB: null, freeGiB: null, detail: refused.detail });
+        pending.answer(refused);
+      }, DECISION_WAIT_MS);
+      this.queue.push(pending);
+      this.next();
+    });
+  }
+
+  /** Decides the request at the head of the queue, when none is being decided. */
+  private next(): void {
+    if (this.deciding !== undefined) return;
+    const pending = this.queue.shift();
+    if (pending === undefined) return;
+    this.deciding = pending;
+    pending
+      .decide(() => !pending.answered)
+      .then(pending.answer, (error: unknown) => {
+        pending.fail(error as Error);
+      })
+      .finally(() => {
+        this.deciding = undefined;
+        this.next();
+      });
+  }
+
+  /**
+   * One decision (R7, R8): a reading; if `needGiB` fits, `grant`; else the idle holders whose stop makes it fit are
+   * stopped together and a second reading decides once. None stopped when no set of them would do.
+   */
+  private async decide(
+    what: string,
+    needGiB: number,
+    open: () => boolean,
+    grant: (freeGiB: number) => void,
+  ): Promise<{ readonly ok: true } | Refusal> {
+    const first = await this.measure();
+    if (!first.ok) return this.refused(what, needGiB, null, first);
+    if (needGiB <= first.free.freeGiB) {
+      if (open()) grant(first.free.freeGiB);
+      return { ok: true };
+    }
+    const idle = this.holders
+      .filter((h) => h.kind !== 'job' && h.state === 'idle')
+      .sort((a, b) => a.lastUsed - b.lastUsed)
+      .map((h) => ({ holder: h, GiB: h.countedGiB }));
+    const chosen = chooseEvictions(idle, first.free.freeGiB, needGiB);
+    if (chosen.length === 0) return this.refused(what, needGiB, first.free, this.detail(what, needGiB, first.free));
+    await Promise.all(chosen.map(({ holder }) => this.evict(holder, what)));
+    const second = await this.measure();
+    if (!second.ok) return this.refused(what, needGiB, null, second);
+    if (needGiB <= second.free.freeGiB) {
+      if (open()) grant(second.free.freeGiB);
+      return { ok: true };
+    }
+    return this.refused(what, needGiB, second.free, this.detail(what, needGiB, second.free));
+  }
+
+  /** Stops one idle holder through its server (R8): released when its exit was seen, `stopping` when not (R37). */
+  private async evict(holder: Holder, forWhat: string): Promise<void> {
+    const kind = holder.kind === 'job' ? undefined : holder.kind;
+    const evictor = this.props.evictors[present(kind, 'an evictable holder')];
+    const idleMs = this.now() - holder.lastUsed;
+    let stopped: boolean;
+    let failure: unknown = new Error(`its exit was not seen`);
+    try {
+      stopped = await evictor.evict(holder.name);
+    } catch (error) {
+      stopped = false;
+      failure = error;
+    }
+    if (stopped) {
+      this.props.logger.info('resources.evicted', {
+        holder: holder.name,
+        GiB: holder.countedGiB,
+        idleMs,
+        for: forWhat,
+      });
+      holder.release();
+      return;
+    }
+    holder.stopping();
+    this.props.logger.error('resources.evict_failed', {
+      holder: holder.name,
+      GiB: holder.countedGiB,
+      pid: holder.pid ?? null,
+      error: failure,
+    });
+  }
+
+  /** A refusal, logged at warn (R7). */
+  private refused(what: string, needGiB: number, free: FreeMemory | null, refused: Refusal): Refusal {
+    this.props.logger.warn('resources.refused', {
+      what,
+      needGiB,
+      freeGiB: free?.freeGiB ?? null,
+      detail: refused.detail,
+    });
+    return refused;
+  }
+
+  /** R7's detail. */
+  private detail(what: string, needGiB: number, free: FreeMemory): Refusal {
+    const { terms } = free;
+    const parts = [
+      `${String(terms.machineGiB)} GiB less the system's ${String(terms.systemGiB)}`,
+      `colima's ${String(terms.colimaGiB)}`,
+      ...(terms.otherVmsGiB > 0 ? [`other colima VMs ${String(terms.otherVmsGiB)} GiB`] : []),
+      ...terms.holders.map((h) => `${h.name} ${gib(h.GiB)} GiB`),
+      ...terms.foreign.map((f) => `${f.name} ${gib(f.GiB)} GiB`),
+    ];
+    return refusal(
+      `${what} needs ${String(needGiB)} GiB and ${gib(free.freeGiB)} GiB is free (${parts.join(', ')}; ${gib(free.measuredGiB)} GiB measured available)`,
+    );
+  }
+
+  async freeBeside(): Promise<BesideFree | Refusal> {
+    const parts = await this.read();
+    if (!parts.ok) return parts;
+    const { reading, allocations, foreign } = parts;
+    this.last = this.figures(reading, allocations, foreign);
+    const now = this.holders.reduce((n, h) => n + h.rssNowGiB, 0);
+    const claimed = foreign.reduce((n, f) => n + f.GiB, 0);
+    const accounting =
+      reading.totalGiB - SYSTEM_MEMORY_GIB - allocations.allocatedGiB - allocations.otherVmsGiB - now - claimed;
+    const measured = reading.totalGiB - reading.wiredGiB - reading.anonymousGiB - reading.compressorGiB;
+    return {
+      ok: true,
+      freeGiB: floorTenth(Math.min(accounting, measured)),
+      accountingGiB: floorTenth(accounting),
+      measuredGiB: floorTenth(measured),
+      foreign,
+    };
+  }
+
+  /** A reading and R2's figure from it; or why not. */
+  private async measure(): Promise<Measured> {
+    const parts = await this.read();
+    if (!parts.ok) return parts;
+    const free = this.figures(parts.reading, parts.allocations, parts.foreign);
+    this.last = free;
+    return { ok: true, free };
+  }
+
+  /** A reading, the tenants, the VMs' allocations and processes, the holders observed in it; or why not. */
+  private async read(): Promise<({ readonly ok: true } & ReadParts) | Refusal> {
+    let reading: MemoryReading;
+    let vmPids: ReadonlySet<number>;
+    let allocations: { readonly allocatedGiB: number; readonly otherVmsGiB: number };
+    try {
+      reading = await this.props.reader.read();
+      try {
+        allocations = await this.props.vmAllocations();
+      } catch (error) {
+        // The reader and the VM finder log their own failures (R1); this one is read from colima's listing here.
+        this.props.logger.error('resources.read_failed', { command: COLIMA_LIST, error });
+        throw error;
+      }
+      vmPids = await this.props.vmProcesses.pids(reading);
+    } catch (error) {
+      return refusal(`the machine's memory could not be read (${(error as Error).message})`);
+    }
+    let tenants: readonly Tenant[];
+    try {
+      tenants = await this.props.tenants();
+    } catch (error) {
+      const file = error instanceof TenantsUnreadable ? error.file : null;
+      this.props.logger.error('resources.tenants_unreadable', { file, error });
+      return refusal(`the tenants file could not be read (${(error as Error).message})`);
+    }
+    let foreign: { readonly name: string; readonly GiB: number }[];
+    try {
+      foreign = await this.foreign(reading, vmPids, tenants);
+    } catch (error) {
+      return refusal(`the machine's memory could not be read (${(error as Error).message})`);
+    }
+    this.observeHolders(reading);
+    return { ok: true, reading, allocations, foreign };
+  }
+
+  /** Each holder's process in this reading: its RSS now and at most; a `stopping` holder whose process is gone, dropped (R37). */
+  private observeHolders(reading: MemoryReading): void {
+    const byKey = new Map(reading.processes.map((p) => [processKey(p), p]));
+    for (const holder of [...this.holders]) {
+      if (holder.pid === undefined || holder.startedAt === undefined) continue;
+      const process = byKey.get(processKey({ pid: holder.pid, startedAt: holder.startedAt }));
+      if (process === undefined) {
+        holder.rssNowGiB = 0;
+        if (holder.isStopping) holder.release();
+        continue;
+      }
+      holder.rssNowGiB = process.rssGiB;
+      holder.peakRssGiB = Math.max(holder.peakRssGiB, process.rssGiB);
+    }
+  }
+
+  /**
+   * The foreign claims of a reading (R3, R4): every process that is not the daemon, not its descendant and not a VM's;
+   * a declared tenant's at the larger of its claim and the most it has held, any other's at the most it has held when
+   * that is 1 GiB or more. Claims are kept by pid and start time and dropped when the pair is gone.
+   */
+  private async foreign(
+    reading: MemoryReading,
+    vmPids: ReadonlySet<number>,
+    tenants: readonly Tenant[],
+  ): Promise<{ readonly name: string; readonly GiB: number }[]> {
+    const ours = this.descendants(reading.processes);
+    const foreign = reading.processes.filter((p) => !ours.has(p.pid) && !vmPids.has(p.pid));
+    const live = new Set(foreign.map(processKey));
+    for (const key of [...this.foreignPeaks.keys()]) if (!live.has(key)) this.foreignPeaks.delete(key);
+    this.props.tenantMatcher.forget(live);
+    const claims: { name: string; GiB: number }[] = [];
+    for (const process of foreign) {
+      const key = processKey(process);
+      const peak = Math.max(this.foreignPeaks.get(key) ?? 0, process.rssGiB);
+      this.foreignPeaks.set(key, peak);
+      const tenant = await this.props.tenantMatcher.tenantOf(process, tenants);
+      if (tenant !== undefined) claims.push({ name: tenant.name, GiB: Math.max(tenant.claimGiB, peak) });
+      else if (peak >= FOREIGN_CLAIM_FROM_GIB) claims.push({ name: process.ucomm, GiB: peak });
+    }
+    return claims.sort((a, b) => b.GiB - a.GiB);
+  }
+
+  /** The daemon's pid and every process descended from it by parent pid. */
+  private descendants(processes: readonly ProcessSample[]): ReadonlySet<number> {
+    const ours = new Set([this.props.daemonPid]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const p of processes) {
+        if (!ours.has(p.pid) && ours.has(p.ppid)) {
+          ours.add(p.pid);
+          grew = true;
+        }
+      }
+    }
+    return ours;
+  }
+
+  /** R2: (a) the accounting figure and (b) the measured one, and their terms. */
+  private figures(
+    reading: MemoryReading,
+    allocations: { readonly allocatedGiB: number; readonly otherVmsGiB: number },
+    foreign: readonly { readonly name: string; readonly GiB: number }[],
+  ): FreeMemory {
+    const held = this.holders.reduce((n, h) => n + h.countedGiB, 0);
+    const claimed = foreign.reduce((n, f) => n + f.GiB, 0);
+    const accounting =
+      reading.totalGiB - SYSTEM_MEMORY_GIB - allocations.allocatedGiB - allocations.otherVmsGiB - held - claimed;
+    const unfilled = this.holders.reduce((n, h) => n + Math.max(0, h.promiseGiB - h.rssNowGiB), 0);
+    const measured = reading.totalGiB - reading.wiredGiB - reading.anonymousGiB - reading.compressorGiB - unfilled;
+    return {
+      freeGiB: floorTenth(Math.min(accounting, measured)),
+      accountingGiB: floorTenth(accounting),
+      measuredGiB: floorTenth(measured),
+      terms: {
+        machineGiB: reading.totalGiB,
+        systemGiB: SYSTEM_MEMORY_GIB,
+        colimaGiB: allocations.allocatedGiB,
+        otherVmsGiB: allocations.otherVmsGiB,
+        holders: this.holders.map((h) => ({ kind: h.kind, name: h.name, GiB: h.countedGiB, state: h.state })),
+        foreign,
+        wiredGiB: reading.wiredGiB,
+        anonymousGiB: reading.anonymousGiB,
+        compressorGiB: reading.compressorGiB,
+      },
+    };
+  }
+
+  /** R3: a reading every 5,000 ms while anything is held; a tick whose reading is still out is skipped. */
+  private startSampling(): void {
+    if (this.sampler !== undefined) return;
+    this.sampler = setInterval(() => {
+      if (this.sampling) return;
+      this.sampling = true;
+      // A failed reading is logged where it failed (the reader, the VMs' listing and finder, the tenants' read, the
+      // tenant's lsof); the next tick tries again.
+      void this.measure().finally(() => {
+        this.sampling = false;
+      });
+    }, SAMPLE_INTERVAL_MS);
+  }
+}
+
+/** The view's jobs (R33): each job not discarded, its id, channel, command, state, attempt and progress, in order. */
+export function viewJobs(records: readonly JobRecord[]): ResourcesView['jobs'] {
+  return records
+    .filter((r) => !r.discarded)
+    .map((r) => ({
+      id: r.id,
+      channel: r.channel,
+      command: r.command,
+      state: r.state,
+      attempt: r.attempt,
+      progress: r.progress === null ? null : { step: r.progress.step, of: r.progress.of },
+    }));
+}
+
+/** The view R33 prints: `asha --resources`' text, every GiB rounded down to one decimal. */
+export function formatResources(view: ResourcesView): string {
+  const lines: string[] = [];
+  const free = view.free;
+  if (free === null) lines.push('free: no reading yet');
+  else {
+    const { terms } = free;
+    lines.push(
+      `free ${gib(free.freeGiB)} GiB (accounting ${gib(free.accountingGiB)}, measured ${gib(free.measuredGiB)})`,
+      `  machine ${String(terms.machineGiB)} GiB, the system's ${String(terms.systemGiB)}, colima ${String(terms.colimaGiB)}, other colima VMs ${String(terms.otherVmsGiB)}`,
+      '  holders',
+      ...listed(terms.holders.map((h) => `    ${holderLabel(h)} ${gib(h.GiB)} GiB ${h.state}`)),
+      '  foreign',
+      ...listed(terms.foreign.map((f) => `    ${f.name} ${gib(f.GiB)} GiB`)),
+      `  measured: wired ${gib(terms.wiredGiB)}, anonymous ${gib(terms.anonymousGiB)}, compressor ${gib(terms.compressorGiB)}`,
+    );
+  }
+  lines.push(view.gpu === null ? 'gpu free' : `gpu job ${view.gpu.job} (${view.gpu.pack}/${view.gpu.command})`);
+  lines.push('jobs');
+  lines.push(
+    ...listed(
+      view.jobs.map((j) => {
+        const step = j.progress === null ? '' : ` step ${String(j.progress.step)} of ${String(j.progress.of)}`;
+        return `  ${j.id} ${j.channel} ${j.command} ${j.state} attempt ${String(j.attempt)}${step}`;
+      }),
+      '  ',
+    ),
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+/** A holder as the view names it: a job by its name, "job <id>"; any other by its kind and name. */
+function holderLabel(holder: { readonly kind: HolderKind; readonly name: string }): string {
+  return holder.kind === 'job' ? holder.name : [holder.kind, holder.name].join(' ');
+}
+
+/** A list's lines, or its one `none` line. */
+function listed(lines: readonly string[], indent = '    '): readonly string[] {
+  return lines.length === 0 ? [`${indent}none`] : lines;
+}

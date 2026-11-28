@@ -1,19 +1,21 @@
-// The CLI's side of files for agents (docs/plans/agent-files.md R1, R2, R3a, R7, R8, R12a, R13; A1, A2, A5, A6, A10),
+// The CLI's side of files for agents (docs/plans/archive/agent-files.md R1, R2, R3a, R7, R8, R12a, R13; A1, A2, A5, A6, A10),
 // against a fake daemon that serves the space stream, reads the upload's streamed body, answers the conversation and
 // serves returned files — recording, in one order, what the CLI asked and what it printed.
 
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isatty } from 'node:tty';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { EXIT, USAGE, runCli, type CliContext } from '../../src/cli/commands.js';
+import { cliContext } from '../../src/cli/process-context.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import type {
@@ -86,10 +88,16 @@ class FakeDaemon {
   /** The reply's files, and how each is served. */
   returned: ReturnedFile[] = [];
   readonly served = new Map<string, () => Response>();
-  /** Samples of process.memoryUsage().arrayBuffers while an upload's body is read. */
+  /**
+   * Samples of process.memoryUsage().arrayBuffers while an upload's body is read, each after a full collection — taken
+   * only when `sampleMemory` is set, by the one test that reads them (the unit-test review's R2-LAT-003).
+   */
   readonly memory: number[] = [];
+  sampleMemory = false;
   /** Extra events of a launch. */
   launch: LaunchEvent[] = [];
+  /** The agents the lookup of a message without to= finds online (team-default-recipient R3). */
+  agents: unknown[] = [];
   watch: WatchEvent[] = [];
   /** Open watch streams: a posted conversation's reply reaches them too, after the post, as the channel's watchers. */
   private readonly watchers: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -98,6 +106,10 @@ class FakeDaemon {
     const u = new URL(url);
     if (u.pathname === '/v1/health') return json(200, health);
     this.order.push(`${init?.method ?? 'GET'} ${u.pathname}`);
+    // The default addressee's lookup (team-default-recipient R3), in `order` with the rest: `agents` online, none unless
+    // a test sets them, so a message here is to everyone.
+    if (u.pathname === '/v1/telemetry')
+      return json(200, { channel: u.searchParams.get('channel'), agents: this.agents });
     if (u.pathname === '/v1/channel/space') return this.handleSpace(init);
     if (u.pathname === '/v1/channel/files' && init?.method === 'POST') return this.handleUpload(u, init);
     if (u.pathname.startsWith('/v1/channel/files/')) return this.serveRequestedFile(u, init);
@@ -117,8 +129,10 @@ class FakeDaemon {
     let size = 0;
     for await (const chunk of init.body as ReadableStream<Uint8Array>) {
       // What the CLI holds, not what it has let go and the collector has not reclaimed yet: collected, then sampled.
-      collect();
-      this.memory.push(process.memoryUsage().arrayBuffers);
+      if (this.sampleMemory) {
+        collect();
+        this.memory.push(process.memoryUsage().arrayBuffers);
+      }
       // Kept only up to 1 MiB, the rest counted: a 20 MB body is never held here either.
       if (size < 1 << 20) parts.push(Buffer.from(chunk));
       size += chunk.byteLength;
@@ -157,11 +171,10 @@ class FakeDaemon {
       { type: 'posted', message: posted, working: ['hewo-1'] },
       { type: 'message', message: reply, working: [] },
     ];
+    // The channel's watchers see the reply as soon as the post is answered: a session waits for its view (R12a), so no
+    // delay is needed to put the view after the post (the unit-test review's R2-LAT-002).
     const view: WatchEvent = { type: 'message', message: reply };
-    for (const w of this.watchers)
-      setTimeout(() => {
-        w.enqueue(new TextEncoder().encode(sseEvent(view)));
-      }, 5);
+    for (const w of this.watchers) w.enqueue(new TextEncoder().encode(sseEvent(view)));
     return sse(events);
   }
 
@@ -263,6 +276,12 @@ async function setup(over: Partial<CliContext> = {}, lines?: readonly string[]) 
     spawnServer: () => Promise.reject(new Error('no daemon is started here')),
     kill: () => undefined,
     isAlive: () => true,
+    // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+    processRunning: () => {
+      throw new Error('processRunning not expected');
+    },
+    // The real clock, which these bounds have always read.
+    now: () => Date.now(),
     sleep: () => Promise.resolve(),
     // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
     processCommand: () => Promise.resolve(null),
@@ -276,7 +295,10 @@ async function setup(over: Partial<CliContext> = {}, lines?: readonly string[]) 
     },
     ...NOT_INTERACTIVE,
     ...NO_PORTAL,
-    ...(lines === undefined ? {} : { input: { lines: fromLines(lines), isTerminal: false } }),
+    // A session's `/watch` and `/quit` are commands: no root folder here bears their names.
+    ...(lines === undefined
+      ? {}
+      : { input: { lines: fromLines(lines), isTerminal: false }, pathExists: () => Promise.resolve(false) }),
     loginName: () => 'olga',
     cwd: () => cwd,
     homeDir: () => userHome,
@@ -304,6 +326,10 @@ function fromLines(lines: readonly string[]): AsyncIterable<string> {
   };
 }
 
+/** The space's refusal status, and the idle bound a silent space is given up after, in ms. */
+const SPACE_REFUSED = 400;
+const SPACE_IDLE_MS = 50;
+
 describe('file= on a single message (R1, A1)', () => {
   it('repeats: two files attach in one upload, posted with the upload id; file=~/x expands to the home folder', async () => {
     const t = await setup();
@@ -321,7 +347,14 @@ describe('file= on a single message (R1, A1)', () => {
     expect(t.d.conversations).toEqual([
       { user: 'olga', channel: 'lab', message: 'two files', attachments: 'u'.repeat(32) },
     ]);
-    expect(t.d.order).toEqual(['POST /v1/channel/space', 'POST /v1/channel/files', 'POST /v1/conversations']);
+    // Its addressee looked up first, before anything is uploaded (team-default-recipient R3, R5): no team online, so
+    // to everyone.
+    expect(t.d.order).toEqual([
+      'GET /v1/telemetry',
+      'POST /v1/channel/space',
+      'POST /v1/channel/files',
+      'POST /v1/conversations',
+    ]);
   });
 
   it('file= with --interactive is a usage error: ✗ and USAGE, exit 2', async () => {
@@ -345,8 +378,38 @@ describe('file= on a single message (R1, A1)', () => {
     const t = await setup();
     await writeFile(join(t.cwd, 'a.txt'), 'A');
     expect(await runCli(['channel=lab', `message=${join(t.cwd, 'a.txt')}`], t.ctx)).toBe(EXIT.ok);
-    expect(t.d.order).toEqual(['POST /v1/conversations']);
+    expect(t.d.order).toEqual(['GET /v1/telemetry', 'POST /v1/conversations']);
     expect(t.d.conversations[0]).not.toHaveProperty('attachments');
+  });
+
+  it('a message whose addressee is ambiguous is refused before its file= is uploaded: exit 2, nothing sent (R5)', async () => {
+    const t = await setup();
+    await writeFile(join(t.cwd, 'a.txt'), 'A');
+    const agent = (handle: string, team: string, teamEntry: string, entry: boolean) => ({
+      handle,
+      recipe: handle.replace(/-\d+$/, ''),
+      team,
+      teamEntry,
+      entry,
+      model: 'm',
+      deliveries: 0,
+      modelCalls: 0,
+      lastModelCallMs: null,
+      modelCallsInFlight: 0,
+      lastError: null,
+    });
+    t.d.agents = [agent('director-1', 'image_generation', 'director', true), agent('lead-1', 'duo', 'lead', true)];
+    expect(await runCli(['channel=lab', 'file=a.txt', 'message=x'], t.ctx)).toBe(EXIT.usage);
+    expect([t.err, t.d.order, t.d.conversations]).toEqual([
+      [
+        '✗ the message names no agent and channel lab has more than one it could mean: choose one of to=director-1, to=lead-1, to=everyone\n',
+      ],
+      [
+        'GET /v1/telemetry',
+        'stderr ✗ the message names no agent and channel lab has more than one it could mean: choose one of to=director-1, to=lead-1, to=everyone',
+      ],
+      [],
+    ]);
   });
 });
 
@@ -391,6 +454,56 @@ describe('what cannot attach (R2, R11; A2)', () => {
     }
   });
 
+  // src/cli/files.ts's own coverage (licence-agreement step 2's fixes): a file named twice, more files than a message
+  // takes, a refusal after a file was opened, and an upload answer naming a file the CLI may not name.
+  it('a file named twice by file= is attached once', async () => {
+    const t = await setup();
+    await writeFile(join(t.cwd, 'a.txt'), 'A');
+    expect(await runCli(['channel=lab', 'file=a.txt', 'file=./a.txt', 'message=twice'], t.ctx)).toBe(EXIT.ok);
+    expect(t.d.uploads.map((u) => [u.manifest, u.bytes.toString()])).toEqual([
+      [[{ name: 'a.txt', size: 1, sha256: sha('A') }], 'A'],
+    ]);
+    // Dropped without a word: one upload, and the message posted with it (the unit-test review's R2-ASR-001, R2-MCK-003).
+    expect([t.err, t.d.order, t.d.conversations]).toEqual([
+      [],
+      ['GET /v1/telemetry', 'POST /v1/channel/space', 'POST /v1/channel/files', 'POST /v1/conversations'],
+      [{ user: 'olga', channel: 'lab', message: 'twice', attachments: 'u'.repeat(32) }],
+    ]);
+  });
+
+  it('eleven files by file=: ✗ naming the eleventh, more than 10 files, exit 1, nothing sent', async () => {
+    const t = await setup();
+    const names = Array.from({ length: 11 }, (_, i) => `f${String(i)}.txt`);
+    for (const name of names) await writeFile(join(t.cwd, name), name);
+    expect(await runCli(['channel=lab', ...names.map((n) => `file=${n}`), 'message=many'], t.ctx)).toBe(EXIT.failed);
+    expect(t.err).toEqual(['✗ f10.txt: more than 10 files\n']);
+    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual([]);
+  });
+
+  it('a file= refused after another was read: ✗ naming it, exit 1, nothing sent', async () => {
+    const t = await setup();
+    await writeFile(join(t.cwd, 'a.txt'), 'A');
+    expect(await runCli(['channel=lab', 'file=a.txt', 'file=./missing.txt', 'message=x'], t.ctx)).toBe(EXIT.failed);
+    expect(t.err).toEqual(['✗ ./missing.txt: no such file\n']);
+    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual([]);
+  });
+
+  it('an upload answered with a path outside its upload folder fails the message, nothing posted', async () => {
+    const t = await setup();
+    await writeFile(join(t.cwd, 'a.txt'), 'A');
+    const answered = { name: 'a.txt', size: 1, sha256: sha('A'), path: '/channel/elsewhere/a.txt' };
+    t.d.uploadAnswer = () => json(200, { upload: 'u'.repeat(32), files: [answered] });
+    const failure = await runCli(['channel=lab', 'file=a.txt', 'message=x'], t.ctx).catch((e: unknown) => e);
+    expect(failure).toStrictEqual(
+      new Error(`the daemon answered an upload with a file it may not name: ${JSON.stringify(answered)}`),
+    );
+    expect([t.err, t.d.order, t.d.conversations]).toEqual([
+      [],
+      ['GET /v1/telemetry', 'POST /v1/channel/space', 'POST /v1/channel/files'],
+      [],
+    ]);
+  });
+
   it('the same paths as words of an interactive line: ⚠ not attached each, the line posted as typed with no attachment', async () => {
     const t0 = await setup();
     const r = await refusals(t0);
@@ -402,7 +515,10 @@ describe('what cannot attach (R2, R11; A2)', () => {
       expect(await runCli(['--interactive', 'channel=lab'], run.ctx)).toBe(EXIT.ok);
       expect(run.err).toEqual(named.map(([p, rule]) => `⚠ not attached ${p}: ${rule}\n`));
       expect(run.d.conversations).toEqual([{ user: 'olga', channel: 'lab', message: line }]);
-      expect(run.d.order.filter((o) => !o.startsWith('stderr'))).toEqual(['POST /v1/conversations']);
+      expect(run.d.order.filter((o) => !o.startsWith('stderr'))).toEqual([
+        'GET /v1/telemetry',
+        'POST /v1/conversations',
+      ]);
     } finally {
       r.close();
     }
@@ -414,13 +530,42 @@ describe('what cannot attach (R2, R11; A2)', () => {
     t.d.space = [{ type: 'space_ready', channel: 'lab', bytes: 0, entries: 999, cloudAgents: [] }];
     expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], t.ctx)).toBe(EXIT.failed);
     expect(t.err).toEqual(["✗ ./a.txt: channel lab's file space would hold more than 1,000 entries\n"]);
-    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual(['POST /v1/channel/space']);
+    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual(['GET /v1/telemetry', 'POST /v1/channel/space']);
 
     const i = await setup({ cwd: () => t.cwd }, ['see ./a.txt']);
     i.d.space = t.d.space;
     expect(await runCli(['--interactive', 'channel=lab'], i.ctx)).toBe(EXIT.ok);
     expect(i.err).toEqual(["⚠ not attached ./a.txt: channel lab's file space would hold more than 1,000 entries\n"]);
     expect(i.d.conversations).toEqual([{ user: 'olga', channel: 'lab', message: 'see ./a.txt' }]);
+  });
+
+  // docs/plans/film-crew.md R32: space_ready's bounds are the space's own ceilings, which an allowance raises.
+  it('checks a file against the bounds space_ready reports, not the defaults: admitted into a space an allowance raised, and refused past the raised figure, naming it', async () => {
+    const t = await setup();
+    await writeFile(join(t.cwd, 'a.txt'), 'A');
+    const bounds = { bytes: 3_523_400_000, entries: 3_828, fileBytes: 25_000_000, returnMs: 20_000 };
+    // 999 entries and 256,000,000 bytes: past both defaults with one more file, inside the raised bounds.
+    t.d.space = [{ type: 'space_ready', channel: 'lab', bytes: 256_000_000, entries: 999, cloudAgents: [], bounds }];
+    expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], t.ctx)).toBe(EXIT.ok);
+    expect(t.err).toEqual([]);
+    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual([
+      'GET /v1/telemetry',
+      'POST /v1/channel/space',
+      'POST /v1/channel/files',
+      'POST /v1/conversations',
+    ]);
+
+    const entries = await setup({ cwd: () => t.cwd });
+    entries.d.space = [{ type: 'space_ready', channel: 'lab', bytes: 0, entries: 3_827, cloudAgents: [], bounds }];
+    expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], entries.ctx)).toBe(EXIT.failed);
+    expect(entries.err).toEqual(["✗ ./a.txt: channel lab's file space would hold more than 3,828 entries\n"]);
+
+    const bytes = await setup({ cwd: () => t.cwd });
+    bytes.d.space = [
+      { type: 'space_ready', channel: 'lab', bytes: 3_523_400_000, entries: 0, cloudAgents: [], bounds },
+    ];
+    expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], bytes.ctx)).toBe(EXIT.failed);
+    expect(bytes.err).toEqual(["✗ ./a.txt: channel lab's file space would hold more than 3,523,400,000 bytes\n"]);
   });
 
   it.each([
@@ -447,12 +592,14 @@ describe('what cannot attach (R2, R11; A2)', () => {
   it('the upload carries its bound: no answer within it, ✗ upload to channel lab: no answer in <bound>, exit 1, nothing posted', async () => {
     const t = await setup();
     await writeFile(join(t.cwd, 'a.txt'), 'A');
+    const asked = Promise.withResolvers<undefined>();
     const ctx: CliContext = {
       ...t.ctx,
       timing: { ...t.ctx.timing, uploadAnswerMs: 100 },
       fetch: async (input: string | URL | Request, init?: RequestInit) => {
         // The fake daemon never answers the upload: only the CLI's own bound ends it, by aborting the request.
         if (requestUrl(input).includes('/v1/channel/files') && init?.method === 'POST') {
+          asked.resolve(undefined);
           return new Promise<Response>((_, reject) =>
             init.signal?.addEventListener('abort', () => {
               reject(present(init.signal, 'init.signal').reason as Error);
@@ -462,22 +609,173 @@ describe('what cannot attach (R2, R11; A2)', () => {
         return t.d.fetch.fetch(input, init);
       },
     };
+    // The bound is AbortSignal.timeout's (src/shared/abort.ts), which fake timers do not move: the upload's — the one
+    // asked for 100 ms — is a signal the test fires once the upload is waiting, never waited out (the unit-test
+    // review's R2-LAT-002). Every other bound is the real one, and none is reached.
+    const bound = new AbortController();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeouts = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => (ms === 100 ? bound.signal : realTimeout(ms)));
     // The bounds the real CLI runs with (completion review, finding 7: this asserted the test's own context): the
-    // constants, and main.ts passing them — it runs on import, so its source is read.
+    // constants, and the context this process's CLI is given passing them — read from the context cliContext builds
+    // (src/cli/process-context.ts; until 2026-11-05 main.ts held it, ran on import, and its source text was read).
     const { UPLOAD_ANSWER_MS, DOWNLOAD_IDLE_MS } = await import('../../src/cli/files.js');
     expect([UPLOAD_ANSWER_MS, DOWNLOAD_IDLE_MS]).toEqual([260_000, 30_000]);
-    // main.ts passes both constants (completion review, finding 7); Prettier's 120 columns put them on two lines,
-    // so the source-text assertion follows the same formatting and still asserts both.
-    expect(await readFile(new URL('../../src/cli/main.ts', import.meta.url), 'utf8')).toContain(
-      'uploadAnswerMs: UPLOAD_ANSWER_MS,\n    downloadIdleMs: DOWNLOAD_IDLE_MS',
+    const built = await mkdtemp(join(tmpdir(), 'asha-cli-built-'));
+    await writeFile(join(built, 'package.json'), JSON.stringify({ version: '9.9.9' }));
+    await mkdir(join(built, 'dist'));
+    await writeFile(join(built, 'dist', 'main.js'), 'export {};\n');
+    const { timing } = cliContext(
+      process,
+      { self: join(built, 'dist', 'main.js'), root: built },
+      { spawn, execFile, isatty },
     );
-    expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], ctx)).toBe(EXIT.failed);
+    expect([timing.uploadAnswerMs, timing.downloadIdleMs]).toEqual([260_000, 30_000]);
+    try {
+      const running = runCli(['channel=lab', 'file=./a.txt', 'message=x'], ctx);
+      await asked.promise;
+      expect([timeouts.mock.calls.filter(([ms]) => ms === 100), t.err]).toEqual([[[100]], []]);
+      bound.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+      expect(await running).toBe(EXIT.failed);
+    } finally {
+      timeouts.mockRestore();
+    }
     expect(t.err).toEqual(['✗ upload to channel lab: no answer in 0.1 s\n']);
     expect(t.d.conversations).toEqual([]);
   });
 
+  it('the file space refused, closed before ready, or silent past the idle bound: its line, exit 1, nothing uploaded or posted', async () => {
+    /**
+     * Each space request whole: its URL, method, headers and body — the channel the message is for (the unit-test
+     * review of step 3, R1-MCK-007), sent with the daemon's credential (round 2's R2-MCK-004).
+     */
+    const spaceRequests: unknown[] = [];
+    const silent = (init: RequestInit | undefined) =>
+      new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => {
+          reject(present(init.signal, 'init.signal').reason as Error);
+        }),
+      );
+    const answers: ((init: RequestInit | undefined) => Promise<Response>)[] = [
+      () => Promise.resolve(json(SPACE_REFUSED, { error: 'bad' })),
+      () => Promise.resolve(sse([{ type: 'phase', phase: 'space', detail: 'measuring' }])),
+    ];
+    /** A message with a file, its space answered by `answer`; `asked` settles once the space is asked for. */
+    const start = async (answer: (init: RequestInit | undefined) => Promise<Response>) => {
+      const t = await setup();
+      await writeFile(join(t.cwd, 'a.txt'), 'A');
+      const asked = Promise.withResolvers<undefined>();
+      const ctx: CliContext = {
+        ...t.ctx,
+        timing: { ...t.ctx.timing, streamIdleMs: SPACE_IDLE_MS },
+        fetch: (input, init) => {
+          if (!requestUrl(input).endsWith('/v1/channel/space')) return t.d.fetch.fetch(input, init);
+          const sent = present(init, 'init');
+          spaceRequests.push([requestUrl(input), sent.method, sent.headers, JSON.parse(sent.body as string)]);
+          asked.resolve(undefined);
+          return answer(init);
+        },
+      };
+      return { t, asked: asked.promise, running: runCli(['channel=lab', 'file=a.txt', 'message=x'], ctx) };
+    };
+    const outcomes: unknown[] = [];
+    for (const answer of answers) {
+      const { t, running } = await start(answer);
+      // The order holds each request but the space's, and each stderr line: nothing uploaded, nothing posted.
+      outcomes.push([await running, t.err, t.d.order]);
+    }
+    // The silent space: its idle bound moved on a fake clock, not waited out (R1-LAT-001). It is armed before the space
+    // is asked for, so the clock is faked first; nothing ends one millisecond short of the bound.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { t, asked, running } = await start(silent);
+      let code: number | undefined;
+      void running.then((exit) => (code = exit));
+      await asked;
+      await vi.advanceTimersByTimeAsync(SPACE_IDLE_MS - 1);
+      const before = [code, [...t.err]];
+      await vi.advanceTimersByTimeAsync(1);
+      outcomes.push([await running, t.err, t.d.order, before]);
+    } finally {
+      vi.useRealTimers();
+    }
+    const spaceRequest = [
+      'http://127.0.0.1:4321/v1/channel/space',
+      'POST',
+      { 'content-type': 'application/json', authorization: `Bearer ${CREDENTIAL}` },
+      { channel: 'lab' },
+    ];
+    expect([outcomes, spaceRequests]).toEqual([
+      [
+        [
+          EXIT.failed,
+          ['✗ the daemon refused the file space of channel lab: HTTP 400: {"error":"bad"}\n'],
+          ['GET /v1/telemetry', 'stderr ✗ the daemon refused the file space of channel lab: HTTP 400: {"error":"bad"}'],
+        ],
+        [
+          EXIT.failed,
+          ["✗ the daemon closed the file space's stream before it was ready; see its log\n"],
+          ['GET /v1/telemetry', "stderr ✗ the daemon closed the file space's stream before it was ready; see its log"],
+        ],
+        [
+          EXIT.failed,
+          ['✗ no word from the daemon for 50 ms; see its log\n'],
+          ['GET /v1/telemetry', 'stderr ✗ no word from the daemon for 50 ms; see its log'],
+          [undefined, []],
+        ],
+      ],
+      [spaceRequest, spaceRequest, spaceRequest],
+    ]);
+  });
+
+  it('the file space interrupted by Ctrl-C ends the session, saying nothing; a space that fails outright is thrown', async () => {
+    // The space's own abort (idleAbort's outer signal, src/cli/idle-abort.ts): Ctrl-C while the space is asked for.
+    const t0 = await setup();
+    await writeFile(join(t0.cwd, 'a.txt'), 'A');
+    const asked = Promise.withResolvers<undefined>();
+    let interrupt: (() => void) | undefined;
+    const i = await setup({ cwd: () => t0.cwd }, ['see ./a.txt', 'never read']);
+    const interrupted: CliContext = {
+      ...i.ctx,
+      interrupt: () => new Promise<void>((resolve) => (interrupt = resolve)),
+      fetch: (input, init) => {
+        if (!requestUrl(input).endsWith('/v1/channel/space')) return i.d.fetch.fetch(input, init);
+        asked.resolve(undefined);
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener('abort', () => {
+            reject(present(init.signal, 'init.signal').reason as Error);
+          }),
+        );
+      },
+    };
+    const running = runCli(['--interactive', 'channel=lab'], interrupted);
+    await asked.promise;
+    present(interrupt, 'the session listening for Ctrl-C')();
+    const session = [await running, i.err, i.d.conversations];
+    // Neither an interrupt nor the space's silence: the fetch's own failure, thrown.
+    const failing: CliContext = {
+      ...t0.ctx,
+      fetch: (input, init) =>
+        requestUrl(input).endsWith('/v1/channel/space')
+          ? Promise.reject(new TypeError('fetch failed'))
+          : t0.d.fetch.fetch(input, init),
+    };
+    const thrown = await runCli(['channel=lab', 'file=./a.txt', 'message=x'], failing).then(
+      (code) => code,
+      (error: unknown) => error,
+    );
+    expect([session, thrown, t0.err, t0.d.conversations]).toEqual([
+      [EXIT.interrupted, [], []],
+      new TypeError('fetch failed'),
+      [],
+      [],
+    ]);
+  });
+
   it("a file of 20,000,000 bytes is uploaded with the CLI's added memory below 20,000,000 bytes", async () => {
     const t = await setup();
+    t.d.sampleMemory = true;
     await writeFile(join(t.cwd, 'big.bin'), Buffer.alloc(20_000_000, 7));
     collect();
     const before = process.memoryUsage().arrayBuffers;
@@ -517,6 +815,7 @@ describe('the attached line and the cloud warning (R7, R8; A5, A10)', () => {
       { type: 'space_ready', channel: 'lab', bytes: 0, entries: 0, cloudAgents: ['cloudy-1', 'web-researcher'] },
     ];
     expect(await runCli(['channel=lab', 'recipe=web-researcher', 'file=./a.txt', 'message=x'], t.ctx)).toBe(EXIT.ok);
+    // recipe= names the addressee, so nothing is looked up (team-default-recipient R3).
     expect(t.d.order).toEqual([
       'POST /v1/channel/space',
       'stderr ⚠ cloudy-1 is cloud-granted: files on channel lab may leave this machine',
@@ -550,7 +849,7 @@ describe('the attached line and the cloud warning (R7, R8; A5, A10)', () => {
     t.d.space = [{ type: 'error', reason: 'bad_request', detail: 'no agent on channel lab to read the file' }];
     expect(await runCli(['channel=lab', 'file=./a.txt', 'message=x'], t.ctx)).toBe(EXIT.failed);
     expect(t.err).toEqual(['✗ bad_request: no agent on channel lab to read the file\n']);
-    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual(['POST /v1/channel/space']);
+    expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual(['GET /v1/telemetry', 'POST /v1/channel/space']);
   });
 });
 
@@ -645,32 +944,120 @@ describe('returned files saved (R12a, R13; A6)', () => {
     expect(t.err).toEqual(['✗ file out.txt: the download was cut short after 5 of 10 bytes (terminated)\n']);
     expect(await readdir(join(t.cwd, 'asha-files', 'lab'))).toEqual([]);
 
-    const s = await setup({
-      timing: {
-        serverStartMs: 200,
-        serverStopMs: 200,
-        streamIdleMs: 5_000,
-        pollMs: 1,
-        uploadAnswerMs: 260_000,
-        downloadIdleMs: 100,
-      },
-    });
-    const stalled = serveFile(s.d, 'out.txt', Buffer.from('0123456789'));
-    s.d.served.set(
-      stalled.id,
-      () =>
-        new Response(
-          new ReadableStream({
-            start: (c) => {
-              c.enqueue(new TextEncoder().encode('012'));
+    // The stall: three bytes, then nothing. Its idle bound moved on a fake clock, not waited out (the unit-test review's
+    // R2-LAT-002). The body is pulled only when the CLI reads (highWaterMark 0), so its second pull — `stalled` — comes
+    // after the CLI took the three bytes and re-armed its bound; nothing ends one millisecond short of it.
+    const s = await setup();
+    const stalledFile = serveFile(s.d, 'out.txt', Buffer.from('0123456789'));
+    const stalled = Promise.withResolvers<undefined>();
+    let stallPulls = 0;
+    const stallCtx: CliContext = {
+      ...s.ctx,
+      timing: { ...s.ctx.timing, downloadIdleMs: 100 },
+      fetch: (input, init) => {
+        if (!requestUrl(input).endsWith(`/v1/channel/files/${stalledFile.id}`)) return s.d.fetch.fetch(input, init);
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull: (c) => {
+              stallPulls += 1;
+              if (stallPulls === 1) {
+                c.enqueue(new TextEncoder().encode('012'));
+                return;
+              }
+              stalled.resolve(undefined);
+              return new Promise<void>((resolve) =>
+                init?.signal?.addEventListener('abort', () => {
+                  c.error(present(init.signal, 'init.signal').reason);
+                  resolve();
+                }),
+              );
             },
-          }),
-          { status: 200 },
-        ),
-    );
-    expect(await runCli(['channel=lab', 'message=go'], s.ctx)).toBe(EXIT.failed);
+          },
+          { highWaterMark: 0 },
+        );
+        return Promise.resolve(new Response(body, { status: 200 }));
+      },
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let code: number | undefined;
+      const running = runCli(['channel=lab', 'message=go'], stallCtx);
+      void running.then((exit) => (code = exit));
+      await stalled.promise;
+      await vi.advanceTimersByTimeAsync(99);
+      const before = [code, [...s.err]];
+      await vi.advanceTimersByTimeAsync(1);
+      expect([await running, before, stallPulls]).toEqual([EXIT.failed, [undefined, []], 2]);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(s.err).toEqual(['✗ file out.txt: no bytes for 0.1 s\n']);
     expect(await readdir(join(s.cwd, 'asha-files', 'lab'))).toEqual([]);
+  });
+
+  it.each([
+    [
+      'answered HTTP 500',
+      (d: FakeDaemon, file: ReturnedFile) => {
+        d.served.set(file.id, () => json(500, { error: 'gone' }));
+      },
+      {},
+      'the daemon answered HTTP 500: {"error":"gone"}',
+    ],
+    ['more bytes than the reply named', () => undefined, { size: 4 }, 'more than its 4 bytes arrived'],
+    ['fewer bytes, the stream ending whole', () => undefined, { size: 12 }, '10 bytes arrived, not 12'],
+    [
+      'named by an id that is not one',
+      () => undefined,
+      { id: 'not-an-id' },
+      'the daemon named it by an id that is not one',
+    ],
+  ] as const)(
+    'a download %s: ✗ file out.txt: <rule>, exit 1, no file saved',
+    async (_l, serve, over: Partial<ReturnedFile>, rule) => {
+      const t = await setup();
+      const file = serveFile(t.d, 'out.txt', Buffer.from('0123456789'), over);
+      serve(t.d, file);
+      expect(await runCli(['channel=lab', 'message=go'], t.ctx)).toBe(EXIT.failed);
+      expect(t.err).toEqual([`✗ file out.txt: ${rule}\n`]);
+      expect(
+        await readdir(join(t.cwd, 'asha-files', 'lab')).catch((e: unknown) => (e as { code: string }).code),
+      ).toEqual(over.id === undefined ? [] : 'ENOENT');
+      // The message posted, then its file asked for — never one named by an id that is not one (R2-MCK-003).
+      expect([t.d.conversations, t.d.order]).toEqual([
+        [{ user: 'olga', channel: 'lab', message: 'go' }],
+        [
+          'GET /v1/telemetry',
+          'POST /v1/conversations',
+          ...(over.id === undefined ? [`GET /v1/channel/files/${file.id}`] : []),
+          `stderr ✗ file out.txt: ${rule}`,
+        ],
+      ]);
+    },
+  );
+
+  it('a save folder that cannot be made — the working folder gone — fails with its mkdir error, nothing saved', async () => {
+    const t = await setup();
+    const gone = join(t.cwd, 'gone');
+    serveFile(t.d, 'out.txt', Buffer.from('0123456789'));
+    const failure = await runCli(['channel=lab', 'message=go'], { ...t.ctx, cwd: () => gone }).catch((e: unknown) => e);
+    // fs.mkdir's own error, rethrown as it is (the unit-test review's R2-ASR-003): its class, message and errno fields.
+    expect([failure instanceof Error, failure]).toStrictEqual([
+      true,
+      Object.assign(new Error(`ENOENT: no such file or directory, mkdir '${join(gone, 'asha-files')}'`), {
+        errno: -2,
+        code: 'ENOENT',
+        syscall: 'mkdir',
+        path: join(gone, 'asha-files'),
+      }),
+    ]);
+    expect([t.out, t.err, t.d.order, t.d.conversations, await readdir(t.cwd)]).toEqual([
+      ['Here you are.\n'],
+      [],
+      ['GET /v1/telemetry', 'POST /v1/conversations'],
+      [{ user: 'olga', channel: 'lab', message: 'go' }],
+      [],
+    ]);
   });
 
   it("bytes that differ from the reply's sha256: ✗ naming both, no file saved", async () => {
@@ -695,13 +1082,19 @@ describe('returned files saved (R12a, R13; A6)', () => {
   });
 
   it("--watch prints each returned file's name, size and sha256, and saves nothing", async () => {
+    // Ctrl-C once the stream's last event, m3, has printed — never on a clock (the unit-test review's R2-LAT-001): the
+    // watch is interrupted on the event the test waits for, and a file line printed wrong or not at all still ends it.
+    let interrupt: Parameters<CliContext['shutdownSignals']>[0] | undefined;
+    const printed: string[] = [];
     const t = await setup({
-      shutdownSignals: (handler) => (
-        setTimeout(() => {
-          handler('SIGINT');
-        }, 50),
-        () => undefined
-      ),
+      shutdownSignals: (handler) => {
+        interrupt = handler;
+        return () => undefined;
+      },
+      stdout: (text) => {
+        printed.push(text);
+        if (text.includes('[m3]')) present(interrupt, 'the watch subscribed to Ctrl-C')('SIGINT');
+      },
     });
     const file: ReturnedFile = { id: 'a'.repeat(32), name: 'out.txt', size: 3, sha256: sha('abc') };
     t.d.watch = [
@@ -710,11 +1103,14 @@ describe('returned files saved (R12a, R13; A6)', () => {
         type: 'message',
         message: msg({ id: 'm2', from: 'hewo-1', to: 'olga', kind: 'output', text: 'Here.', files: [file] }),
       },
+      { type: 'message', message: msg({ id: 'm3', conversation: 'm3', text: 'Bye.' }) },
     ];
     expect(await runCli(['--watch', 'channel=lab'], t.ctx)).toBe(EXIT.ok);
-    expect(t.out.join('')).toBe(
-      `00:00:00Z [m1] output hewo-1 → olga: Here.\n  file out.txt (3 bytes, sha256 ${sha('abc')})\n`,
-    );
+    expect([printed.join(''), t.err, t.d.order]).toEqual([
+      `00:00:00Z [m1] output hewo-1 → olga: Here.\n  file out.txt (3 bytes, sha256 ${sha('abc')})\n00:00:00Z [m3] input olga → all agents: Bye.\n`,
+      [],
+      ['GET /v1/channel'],
+    ]);
     await expect(lstat(join(t.cwd, 'asha-files'))).rejects.toThrow('ENOENT');
   });
 });

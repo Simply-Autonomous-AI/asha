@@ -1,0 +1,11 @@
+{
+  "id": "coder",
+  "image": "default-image",
+  "description": "The fixture coder.",
+  "prompt": "You code.",
+  "modelLadder": "coding",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 600000,
+  "chat": {},
+  "tools": []
+}

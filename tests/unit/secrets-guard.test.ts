@@ -1,4 +1,4 @@
-// The guard that the daemon's secrets cannot reach a container (docs/plans/control-api-auth.md
+// The guard that the daemon's secrets cannot reach a container (docs/plans/archive/control-api-auth.md
 // R3 and R8, A4): the code that starts containers — the supervisor and the container
 // runtime — never names the control credential, daemon.json or the model server's key, and
 // the contracts a container is built from declare no member that could carry one.

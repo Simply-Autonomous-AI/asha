@@ -1,9 +1,15 @@
 // The module side of the framing (docs/plans/extension-modules.md R34): src/module-runtime/runtime.ts `handleLine`,
-// the code inside every ToolModule's and ModelProvider's container.
+// the code inside every ToolModule's and ModelProvider's container, and `runModule`, the process around it (R5, R37),
+// against a real module folder and streams.
 
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
-import { handleLine, type ModuleEntry, type ServeModuleProps } from '../../src/module-runtime/runtime.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import { handleLine, runModule, type ModuleEntry, type ServeModuleProps } from '../../src/module-runtime/runtime.js';
 
 function serve(kind: ServeModuleProps['kind'], entry: ModuleEntry, secrets: Record<string, string> = {}) {
   const written: string[] = [];
@@ -137,5 +143,156 @@ describe('handleLine (R34)', () => {
       'module.request_invalid',
     ]);
     expect(s.logs[1]).toEqual({ event: 'module.request_invalid', detail: 'a request has a string id and tool' });
+  });
+});
+
+describe('runModule (R5, R7, R34, R37)', () => {
+  /** A module folder with this manifest and entry file. */
+  async function moduleFolder(manifest: unknown, entry = ''): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-module-'));
+    await writeFile(join(dir, 'module.json'), JSON.stringify(manifest));
+    await writeFile(join(dir, 'index.mjs'), entry);
+    return dir;
+  }
+  /** `dir`'s module run on streams: every line it wrote, how the process exited, and a line sent to it. */
+  async function running(dir: string, env: Record<string, string> = {}, write?: () => void) {
+    const stdin = new PassThrough();
+    const stdout: unknown[] = [];
+    const stderr: unknown[] = [];
+    const exit = vi.fn<(code: number) => void>();
+    await runModule(
+      {
+        env,
+        stdin,
+        stdout: { write: write ?? ((text: string) => stdout.push(JSON.parse(text))) },
+        stderr: { write: (text: string) => stderr.push(JSON.parse(text)) },
+        exit,
+      },
+      dir,
+    );
+    return { stdin, stdout, stderr, exit };
+  }
+  const SECRET_ECHO = `export const call = async (tool, args, context) => ({ ok: true, result: { tool, args, secrets: context.secrets } });`;
+  const answered = (r: { stdout: unknown[] }, count: number) =>
+    vi.waitFor(
+      () => {
+        expect(r.stdout).toHaveLength(count);
+      },
+      { timeout: 2_000, interval: 1 },
+    );
+
+  it("imports a ToolModule's entry, gives it only the secrets its manifest declares, and answers its calls", async () => {
+    const dir = await moduleFolder({ kind: 'ToolModule', entry: 'index.mjs', secrets: ['KEY'] }, SECRET_ECHO);
+    const r = await running(dir, { KEY: 'v', OTHER: 'never given' });
+    r.stdin.write(`${JSON.stringify({ id: 'a', tool: 't', arguments: { x: 1 } })}\n`);
+    await answered(r, 1);
+    expect(r.stdout).toEqual([{ id: 'a', ok: true, result: { tool: 't', args: { x: 1 }, secrets: { KEY: 'v' } } }]);
+    expect(r.stderr).toEqual([]);
+    expect(r.exit.mock.calls).toEqual([]);
+  });
+
+  it("serves a ModelProvider's chat as a provider, never its call", async () => {
+    const dir = await moduleFolder(
+      { kind: 'ModelProvider', entry: 'index.mjs', secrets: [] },
+      `export const chat = async () => ({ ok: true, result: { text: 'hi', toolCalls: [] }, usage: { promptTokens: 1, completionTokens: 2 } });`,
+    );
+    const r = await running(dir);
+    r.stdin.write(`${JSON.stringify({ id: 'a', tool: 'chat', arguments: {} })}\n`);
+    await answered(r, 1);
+    expect(r.stdout).toEqual([
+      {
+        id: 'a',
+        ok: true,
+        result: { text: 'hi', toolCalls: [] },
+        usage: { promptTokens: 1, completionTokens: 2 },
+      },
+    ]);
+  });
+
+  it('serves a line split across writes, and a CRLF line, as one request each', async () => {
+    const dir = await moduleFolder({ kind: 'ToolModule', entry: 'index.mjs', secrets: [] }, SECRET_ECHO);
+    const r = await running(dir);
+    r.stdin.write('{"id":"a",');
+    r.stdin.write('"tool":"t"}\r\n');
+    await answered(r, 1);
+    expect(r.stdout).toEqual([{ id: 'a', ok: true, result: { tool: 't', args: {}, secrets: {} } }]);
+    expect(r.stderr).toEqual([]);
+  });
+
+  it('refuses a manifest of another kind, reading no secret and importing no entry', async () => {
+    const dir = await moduleFolder(
+      { kind: 'CommandPlugin', entry: 'index.mjs', secrets: ['MISSING'] },
+      `throw new Error('imported');`,
+    );
+    await expect(running(dir)).rejects.toThrow(
+      new Error('the module base runs a ToolModule or a ModelProvider, not CommandPlugin'),
+    );
+  });
+
+  it("refuses a declared secret not in the container's environment, importing no entry", async () => {
+    const dir = await moduleFolder(
+      { kind: 'ToolModule', entry: 'index.mjs', secrets: ['KEY'] },
+      `throw new Error('imported');`,
+    );
+    await expect(running(dir)).rejects.toThrow(new Error("the secret KEY is not in this container's environment"));
+  });
+
+  it('rejects with the read error for a folder with no manifest, and the parse error for a manifest not JSON', async () => {
+    const empty = await mkdtemp(join(tmpdir(), 'asha-module-'));
+    const missing = await running(empty).catch((e: unknown) => e);
+    expect((missing as NodeJS.ErrnoException).code).toBe('ENOENT');
+    await writeFile(join(empty, 'module.json'), '{nope');
+    await expect(running(empty)).rejects.toThrow(SyntaxError);
+  });
+
+  it.each([
+    ['an Error, with its message', new Error('EPIPE'), 'EPIPE'],
+    ['anything else, as its text', 'stdout gone', 'stdout gone'],
+  ])('stdout refusing the answer is logged and exits 1: %s', async (_, thrown, detail) => {
+    const dir = await moduleFolder({ kind: 'ToolModule', entry: 'index.mjs', secrets: [] }, SECRET_ECHO);
+    const r = await running(dir, {}, () => {
+      throw thrown as Error;
+    });
+    r.stdin.write(`${JSON.stringify({ id: 'a', tool: 't' })}\n`);
+    await vi.waitFor(
+      () => {
+        expect(r.exit.mock.calls).toEqual([[1]]);
+      },
+      { timeout: 2_000, interval: 1 },
+    );
+    expect(r.stderr).toEqual([
+      { event: 'module.handler_failed', tool: 't', detail },
+      { event: 'module.runtime_failed', detail },
+    ]);
+  });
+
+  it('an answer JSON cannot hold is answered as a failure and logged, and the process stays up', async () => {
+    const dir = await moduleFolder(
+      { kind: 'ToolModule', entry: 'index.mjs', secrets: [] },
+      `export const call = async () => ({ ok: true, result: 1n });`,
+    );
+    const r = await running(dir);
+    r.stdin.write(`${JSON.stringify({ id: 'a', tool: 't' })}\n`);
+    await answered(r, 1);
+    expect(r.stdout).toEqual([
+      { id: 'a', ok: false, reason: 'module_unavailable', detail: 'the module failed; see the daemon log' },
+    ]);
+    expect(r.stderr).toEqual([
+      { event: 'module.handler_failed', tool: 't', detail: expect.stringContaining('BigInt') as string },
+    ]);
+    expect(r.exit.mock.calls).toEqual([]);
+  });
+
+  it("stdin's end ends the process with 0", async () => {
+    const dir = await moduleFolder({ kind: 'ToolModule', entry: 'index.mjs', secrets: [] }, SECRET_ECHO);
+    const r = await running(dir);
+    r.stdin.end();
+    await vi.waitFor(
+      () => {
+        expect(r.exit.mock.calls).toEqual([[0]]);
+      },
+      { timeout: 2_000, interval: 1 },
+    );
+    expect(r.stdout).toEqual([]);
   });
 });

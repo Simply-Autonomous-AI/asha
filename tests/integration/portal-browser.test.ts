@@ -1,4 +1,4 @@
-// The portal's page in the pinned headless browsers, against the real daemon (docs/plans/portal.md A4, A5, A14, A20,
+// The portal's page in the pinned headless browsers, against the real daemon (docs/plans/archive/portal.md A4, A5, A14, A20,
 // A22), each in Chromium and in Firefox, the owner's default browser (R12): the page prints what the CLI prints for
 // the same messages and the same channel; text from agents reaches it only as text; and attaching files from it checks
 // what a browser lets a page check, then leaves the bytes to the daemon (R8a, R8b).
@@ -205,6 +205,17 @@ for (const name of BROWSERS) {
         'failed',
         '✗ topic= and to= cannot be given together: a message goes to a topic or to one agent\n',
       ]);
+      // A topic= that is not a topic name: the CLI's refusal, word for word, nothing sent (R4-DESIGN-001).
+      const cliBad = await h.cli(['user=alice', 'channel=lab', 'topic=Bad', 'message=x'], { fetch: recording });
+      const bad = await send(p.page, { to: '', topic: 'Bad', text: 'x' });
+      expect([cliBad.code, bad.state, bad.errors]).toEqual([
+        2,
+        'failed',
+        '✗ topic= must be a topic name (/^[a-z][a-z0-9-]{0,31}$/), not Bad\n',
+      ]);
+      // The CLI's line is the page's, the CLI's usage after it.
+      expect(`✗ ${cliBad.err.split('\n')[0] ?? ''}\n`).toBe(bad.errors);
+      expect(cliBodies).toHaveLength(2);
       expect(pageBodies).toHaveLength(2);
       expect([p.errors, p.violations]).toEqual([[], []]);
     });

@@ -1,6 +1,6 @@
 {
   "id": "debater-c",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Counts indigo and violet as one colour.",
   "prompt": "you count indigo and violet as one colour.",
   "model": "qwen3-8b-q4_k_m",

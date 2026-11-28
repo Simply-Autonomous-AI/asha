@@ -1,0 +1,21 @@
+{
+  "id": "coding",
+  "description": "The fixture ladder of the model-ladder tests: three rungs, best first.",
+  "eval": "evals/coding-team",
+  "evalRuns": 15,
+  "minContextSize": 8192,
+  "rungs": [
+    {
+      "model": "big-model",
+      "passed": null
+    },
+    {
+      "model": "mid-model",
+      "passed": null
+    },
+    {
+      "model": "small-model",
+      "passed": null
+    }
+  ]
+}

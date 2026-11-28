@@ -134,7 +134,7 @@ export class Approvals {
   }
 
   /**
-   * The requests of agents a channel's stop ended (docs/plans/portal-demo-stop.md R2): each cancelled and removed, so
+   * The requests of agents a channel's stop ended (docs/plans/archive/portal-demo-stop.md R2): each cancelled and removed, so
    * its id reads `unknown` from here. Another channel's are kept. Resolves with how many were dropped.
    */
   dropFor(tokens: ReadonlySet<string>): number {

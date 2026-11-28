@@ -1,5 +1,6 @@
-/* The asha portal's one stylesheet (docs/plans/portal.md). Light theme; the scene's colours are the web site's robot
-   crew's (site/styles.css in the web repo at e960b4f), but for --scene-failure, the harness's own (demo-scene-refresh R8).
+/* The asha portal's one stylesheet (docs/plans/archive/portal.md). Light theme; the scene's colours are the web site's robot
+   crew's (site/styles.css in the web repo at e960b4f), but for --scene-failure, the harness's own (demo-scene-refresh R8),
+   and each robot's shell, its agent's --agent-<n> (since 2026-11-05, the owner's request).
    Nothing loads from the network (R3). */
 
 :root {
@@ -14,9 +15,6 @@
   --warn: #9a5b00;
   --bad: #b3261e;
   --scene-floor: #d3e0fb;
-  --scene-shell: #2f6bff;
-  --scene-shell-2: #4a7eff;
-  --scene-shell-3: #1f58e6;
   --scene-visor: #0e1b3d;
   --scene-eyes: #ffffff;
   --scene-tread: #173a8c;
@@ -29,6 +27,22 @@
   --bubble-internal: #f4f6fb;
   --bubble-output: #e8f6ee;
   --bubble-offline: #fdecea;
+  /* Each agent's colour, given to each member of a channel in turn (docs/plans/portal-agent-activity.md R2;
+     src/portal/agent-colour.ts), ordered so the first few given are the furthest apart: every one at least 4.5:1
+     against each agent bubble's background and the panel, and every two at least 15 apart by CIEDE2000
+     (tests/unit/agent-colour.test.ts). */
+  --agent-0: #701a75;
+  --agent-1: #365314;
+  --agent-2: #c2410c;
+  --agent-3: #0e7490;
+  --agent-4: #be185d;
+  --agent-5: #1e3a8a;
+  --agent-6: #9333ea;
+  --agent-7: #7f1d1d;
+  --agent-8: #134e4a;
+  --agent-9: #2563eb;
+  --agent-10: #047857;
+  --agent-11: #713f12;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -171,6 +185,29 @@ pre:empty { display: none; }
 .chat-msg header { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; font-size: 11.5px; color: var(--muted); }
 .chat-msg header .who { font-weight: 600; color: var(--ink); }
 .chat-msg .text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+/* A returned image drawn inline (3d-modeler R18): a thumbnail, as many to a row as fit, its full size one Download away. */
+.chat-msg img.preview { width: 96px; height: 96px; margin: 6px 6px 0 0; background: #fff; border: 1px solid var(--line); border-radius: 4px; vertical-align: top; object-fit: contain; }
+/* Its link opens the full image in a new tab (portal-agent-activity R1). */
+.chat-msg a.preview-link { display: inline-block; vertical-align: top; cursor: zoom-in; }
+.chat-msg a.preview-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+/* A returned video plays inline (video-generation R20): a frame tall enough to see it, its own controls on it. */
+.chat-msg video.preview { display: block; width: 288px; max-width: 100%; margin: 6px 6px 0 0; background: #000; border: 1px solid var(--line); border-radius: 4px; vertical-align: top; }
+/* Its link opens the same video in a new window (video-generation R20, amended 2026-11-15); the player keeps its clicks. */
+.chat-msg .preview-video { display: inline-block; vertical-align: top; max-width: 100%; }
+.chat-msg a.preview-open { display: inline-block; margin: 2px 0 0; font-size: 12px; }
+.chat-msg.from-user a.preview-open { color: #fff; }
+.chat-msg a.preview-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+/* A returned sound plays inline (docs/plans/film-crew.md R26): a player as wide as a video's, its name its title. */
+.chat-msg audio.preview { display: block; width: 288px; max-width: 100%; margin: 6px 6px 0 0; }
+/* A returned document, drawn as its text (docs/plans/film-crew.md R26): closed until its name is clicked, its text
+   wrapped and scrolled inside the bubble; and the Show button of a bubble whose previews the thread dropped. */
+.chat-msg details.preview-document { margin: 6px 0 0; max-width: 100%; }
+.chat-msg details.preview-document summary { cursor: pointer; font-size: 13px; }
+.chat-msg details.preview-document pre {
+  margin: 4px 0 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12px; background: #fff; color: #111; border: 1px solid var(--line); border-radius: 6px;
+}
+.chat-msg button.show-previews { display: block; margin: 6px 0 0; padding: 2px 10px; font-size: 13px; }
 .chat-msg.from-user { align-self: flex-end; border-radius: 12px 12px 4px 12px; background: var(--accent); color: #fff; }
 .chat-msg.from-user header, .chat-msg.from-user header .who { color: #e6edff; }
 .chat-msg.kind-internal { background: var(--bubble-internal); border: 1px dashed var(--line); }
@@ -179,6 +216,21 @@ pre:empty { display: none; }
    supervisor's restarting, restart-failed and restart-limit lines while it is (docs/plans/demo-scene-refresh.md R7, R16). */
 .chat-msg.agent-offline { background: var(--bubble-offline); border: 1px solid var(--bad); }
 .chat-msg.agent-offline .text { color: var(--bad); font-weight: 600; }
+/* An agent's colour (portal-agent-activity R2): its bubble's left bar and its name; the user's and the harness's stay. */
+[data-colour="0"] { --agent: var(--agent-0); }
+[data-colour="1"] { --agent: var(--agent-1); }
+[data-colour="2"] { --agent: var(--agent-2); }
+[data-colour="3"] { --agent: var(--agent-3); }
+[data-colour="4"] { --agent: var(--agent-4); }
+[data-colour="5"] { --agent: var(--agent-5); }
+[data-colour="6"] { --agent: var(--agent-6); }
+[data-colour="7"] { --agent: var(--agent-7); }
+[data-colour="8"] { --agent: var(--agent-8); }
+[data-colour="9"] { --agent: var(--agent-9); }
+[data-colour="10"] { --agent: var(--agent-10); }
+[data-colour="11"] { --agent: var(--agent-11); }
+.chat-msg.from-agent[data-colour] { border-left: 4px solid var(--agent); }
+.chat-msg.from-agent[data-colour] header .who { color: var(--agent); }
 .chat-label { font-weight: 700; text-transform: uppercase; font-size: 10px; letter-spacing: 0.05em; color: var(--accent-dark); }
 .note { align-self: center; max-width: 94%; text-align: center; font-size: 12px; color: var(--muted); }
 .note p { margin: 0; overflow-wrap: anywhere; }
@@ -187,14 +239,52 @@ pre:empty { display: none; }
 .note.warning { color: var(--warn); background: #fff8e6; border: 1px solid #f3dca4; border-radius: 8px; padding: 3px 10px; }
 .writing { margin: 0; font-size: 12px; font-style: italic; color: var(--muted); }
 .writing-lines { display: flex; flex-direction: column; gap: 2px; }
+/* A module tool call in flight, its elapsed time ticking (portal-agent-activity R6), in its agent's colour. */
+.tool-lines { display: flex; flex-direction: column; gap: 2px; }
+.tool-call { margin: 0; padding: 1px 8px; font-size: 12px; color: var(--muted); border-left: 3px solid var(--agent, var(--line)); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* Its changing counts in a pill that goes with the line when the call ends (the owner, 2026-11-15), filled to the
+   steps done (--done, set once a step is heard); the ` · ` before it is for a reader of the text only. */
+.tool-pill { display: inline-block; margin-left: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, var(--panel)) var(--done, 0%), var(--panel) var(--done, 0%)); white-space: nowrap; }
+.tool-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.note.tool { color: var(--muted); }
 
-/* The message box under the thread (R15). */
-.compose { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
+/* The message box under the thread (R15; the owner, 2026-11-06: a paperclip inside the field, as a chat app's
+   composer: the text is one line that grows with it, its icons pinned to the field's bottom). */
+.compose { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 .compose[hidden] { display: none; }
-.compose label { flex: 0 0 auto; }
-.compose label.grow { flex: 1 1 12em; }
-.compose textarea { resize: none; }
-.compose p { margin: 0; flex-basis: 100%; font-size: 12px; }
+.compose-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.compose-meta label { flex: 0 1 auto; flex-direction: row; align-items: center; gap: 6px; }
+.compose-meta select { width: auto; min-width: 8em; }
+.compose-meta p { margin: 0; font-size: 12px; }
+.compose-box {
+  position: relative; display: flex; align-items: center; gap: 4px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.compose-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(47 107 255 / 0.12); }
+/* One line — 7 + 20 + 7 = 34 px, the icons' own height, so its text is centred on them — grown to 140 px by
+   watch-view.ts as the text wraps, its icons then at the bottom. */
+.compose-box textarea {
+  flex: 1 1 auto; min-height: 34px; max-height: 140px; padding: 7px 4px; line-height: 20px;
+  border: 0; background: transparent; resize: none;
+}
+.compose-box textarea:focus { outline: none; border-color: transparent; }
+.compose-files { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.compose-icon, .compose-send {
+  flex: none; align-self: flex-end; width: 34px; height: 34px; padding: 0; display: grid; place-items: center;
+  border-radius: 8px;
+}
+.compose-icon { border: 1px solid transparent; background: transparent; color: var(--muted); }
+.compose-icon:hover { border-color: var(--line); color: var(--accent); }
+.compose-send { border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+.compose-send:hover { background: var(--accent-dark); }
+.compose-icon:active, .compose-send:active { transform: scale(0.94); }
+.compose-icon:focus-visible, .compose-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.compose-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; }
+.compose-picked[hidden] { display: none; }
+.compose-picked .picked { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.compose-picked img { width: 48px; height: 48px; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; }
+.compose-picked video { width: 96px; height: 54px; background: #000; border: 1px solid var(--line); border-radius: 4px; }
 label.grow { flex: 1 1 16em; }
 
 /* The send view's exchanges (R9, R10): the chat, or the command-line view's lines — the send view's only (the launch
@@ -232,6 +322,26 @@ table.help td:first-child { width: 40%; }
 #status-output, #state-output, #reset-output {
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 2.5em;
 }
+
+/* The licence agreement's dialog (licence-agreement R5): modal over the page, its notices' text kept as written. */
+.licence-dialog {
+  width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 48px); overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; color: var(--ink); background: var(--panel);
+}
+.licence-dialog::backdrop { background: rgb(14 27 61 / 0.45); }
+.licence-dialog h2 { margin: 0 0 12px; font-size: 18px; }
+.licence-dialog h3 { margin: 14px 0 4px; font-size: 15px; font-family: var(--mono); }
+.licence-dialog ul { margin: 0; padding-left: 20px; }
+.licence-dialog li { overflow-wrap: anywhere; }
+.licence-dialog .model { font-family: var(--mono); font-size: 13px; }
+.licence-dialog .source { font-size: 13px; color: var(--muted); }
+.licence-dialog a.source { color: var(--accent-dark); }
+.licence-dialog .notice-text {
+  margin: 0; padding: 8px 10px; white-space: pre-wrap; font-size: 13px;
+  background: #fff8e6; border: 1px solid #f3dca4; border-radius: 7px;
+}
+.licence-dialog .closing { color: var(--muted); font-size: 13px; }
+.licence-dialog .actions { justify-content: flex-end; margin-top: 14px; }
 
 @media (max-width: 760px) {
   main { padding: 12px 12px 32px; }

@@ -2,12 +2,16 @@
 // own entry through the real module runtime (`handleLine`, the code inside the module container) with `fetch` replaced
 // by a recorded fake, and checks what every module owes the harness, whatever its vendor:
 //
-//   - exactly one response line per request, carrying the request's id, and delta lines only before it;
-//   - a failure's reason drawn from its kind's closed set (TOOL_FAILURE_REASONS or MODEL_FAILURE_REASONS);
+//   - exactly one response line per request, carrying the request's id, and delta lines only before it, and only from
+//     a provider's chat: the module host fails a module on a delta from any other call;
+//   - a failure's reason drawn from the closed set the module host accepts from its kind (MODULE_TOOL_FAILURE_REASONS,
+//     every tool reason but the decision model's own, or MODEL_FAILURE_REASONS);
 //   - every fetch to a host the manifest lists, over https, and nothing else reaching the network (the fake is the
-//     only `fetch`, and it fails the test on an unlisted host);
+//     only `fetch`: it rejects a call to an unlisted host, and the run fails after it whether or not the module
+//     swallowed that rejection);
 //   - each secret sent only as the Authorization header to a listed host, never in a URL, a body, a response, a
-//     delta or a log line (R7, R24).
+//     delta or a log line (R7, R24), whether the module passes a URL and an init or a Request object, and whatever
+//     its body's type (read as text; a body the contract cannot read fails the run).
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -20,7 +24,7 @@ import { present } from '../../src/shared/assert-present.js';
 import { parseModuleManifest, type ModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { MODEL_FAILURE_REASONS } from '../../src/shared/protocol.js';
-import { TOOL_FAILURE_REASONS } from '../../src/shared/tools.js';
+import { MODULE_TOOL_FAILURE_REASONS } from '../../src/shared/tools.js';
 import { fixtureSecret } from './modules.js';
 
 const MODULES_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'modules');
@@ -58,43 +62,67 @@ function loadManifest(id: string): ModuleManifest {
 
 async function loadEntry(id: string): Promise<ModuleEntry> {
   const manifest = loadManifest(id);
+  if (manifest.kind === 'TeamPack') throw new Error(`module ${id} is a team pack: it has no entry to import`);
   return (await import(pathToFileURL(join(MODULES_ROOT, id, manifest.entry)).href)) as ModuleEntry;
 }
 
-function headersOf(init: RequestInit | undefined): Record<string, string> {
+function headersOf(headers: ConstructorParameters<typeof Headers>[0]): Record<string, string> {
   const out: Record<string, string> = {};
-  new Headers(init?.headers).forEach((value, key) => (out[key] = value));
+  new Headers(headers).forEach((value, key) => (out[key] = value));
   return out;
+}
+
+/**
+ * The request as `fetch` would send it, whatever shape the module passed: a `Request` object's method, headers and
+ * body, with an `init` over them as fetch applies it (its headers replace the request's), and any body (a string,
+ * bytes, a form, a Blob, a stream) read as text, so the secrets check sees every byte sent. A body that cannot be read
+ * is a rejection, which the run fails on though the module caught it.
+ */
+async function recordedCall(input: string | URL | Request, init: RequestInit | undefined): Promise<FetchCall> {
+  const request = input instanceof Request ? input : undefined;
+  const sent = init?.body ?? undefined;
+  let body: string | undefined;
+  if (sent !== undefined) body = await new Response(sent).text();
+  else if (request !== undefined && request.body !== null) body = await request.clone().text();
+  return {
+    url: String(input instanceof Request ? input.url : input),
+    method: init?.method ?? request?.method ?? 'GET',
+    headers: headersOf(init?.headers ?? request?.headers),
+    body,
+  };
 }
 
 /**
  * The fake `fetch` a contract run installs: records the call, rejects anything off the manifest's allow-list
  * (host and https), then hands off to `answer` for the response or its thrown failure. Extracted out of
- * `runContract` so that function's own branching stays under the cognitive-complexity limit; exactly the logic
- * that lambda had, as a non-async function (R6's `require-await`) whose two failure sites reject instead of
- * throwing, since an async function's own throw was already a rejection, never a synchronous one (PRINCIPLES §9).
+ * `runContract` so that function's own branching stays under the cognitive-complexity limit. Every failure is a
+ * rejection, as a real fetch's is, never a synchronous throw (PRINCIPLES §9); a body it cannot read is also kept in
+ * `unreadable`, which fails the run.
  */
 function fakeFetch(
   manifest: ModuleManifest,
   answer: (call: FetchCall, index: number) => FakeAnswer,
   calls: FetchCall[],
+  unreadable: string[],
 ): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
-  return (input, init) => {
-    const url = String(input instanceof Request ? input.url : input);
-    const call: FetchCall = {
-      url,
-      method: init?.method ?? 'GET',
-      headers: headersOf(init),
-      body: typeof init?.body === 'string' ? init.body : undefined,
-    };
-    calls.push(call);
-    const host = new URL(url).hostname;
-    if (!manifest.hosts.includes(host) || new URL(url).protocol !== 'https:')
-      return Promise.reject(
-        new Error(`contract: the module fetched ${url}, not an https URL on a host its manifest lists`),
+  return async (input, init) => {
+    let call: FetchCall;
+    try {
+      call = await recordedCall(input, init);
+    } catch (error) {
+      unreadable.push(`${String(input instanceof Request ? input.url : input)}: ${(error as Error).message}`);
+      throw new Error(
+        `contract: the module sent a request body the contract cannot read: ${(error as Error).message}`,
+        {
+          cause: error,
+        },
       );
+    }
+    calls.push(call);
+    if (!isListed(manifest, call.url))
+      throw new Error(`contract: the module fetched ${call.url}, not an https URL on a host its manifest lists`);
     const picked = answer(call, calls.length - 1);
-    if ('throws' in picked) return Promise.reject(picked.throws);
+    if ('throws' in picked) throw picked.throws;
     const chunks = typeof picked.body === 'string' ? [picked.body] : picked.body;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -102,18 +130,21 @@ function fakeFetch(
         controller.close();
       },
     });
-    return Promise.resolve(new Response(stream, { status: picked.status }));
+    return new Response(stream, { status: picked.status });
   };
 }
 
 /**
  * The one-response-last contract: every written line is itself one JSON object on one line, carries the
- * request's id, and the last is the one with `ok`; every earlier line is a `{ delta, id }` pair. Returns what
- * `runContract` hands back to its caller. Extracted out of `runContract` for its cognitive complexity.
+ * request's id, and the last is the one with `ok`; every earlier line is a `{ delta, id }` pair, and there is none
+ * unless the call is a provider's chat, the one call the module host streams (it fails the module on a delta from any
+ * other); a failure's reason is one the host accepts from the module's kind. Returns what `runContract` hands back to
+ * its caller. Extracted out of `runContract` for its cognitive complexity.
  */
 function assertSingleResponse(
   written: readonly string[],
   manifest: ModuleManifest,
+  tool: string,
 ): {
   readonly lines: readonly Readonly<Record<string, unknown>>[];
   readonly response: Readonly<Record<string, unknown>>;
@@ -128,11 +159,26 @@ function assertSingleResponse(
   const response = present(responses[0], 'the one response line');
   const deltas = lines.slice(0, -1).map((line) => line['delta']);
   for (const line of lines.slice(0, -1)) expect(Object.keys(line).sort(byCodeUnit)).toEqual(['delta', 'id']);
+  const streams = manifest.kind === 'ModelProvider' && tool === 'chat';
+  expect(deltas.length === 0 || streams, "contract: a delta only on a provider's chat").toBe(true);
   if (response['ok'] === false) {
-    const reasons: readonly string[] = manifest.kind === 'ModelProvider' ? MODEL_FAILURE_REASONS : TOOL_FAILURE_REASONS;
-    expect(reasons).toContain(response['reason']);
+    const reasons: readonly string[] =
+      manifest.kind === 'ModelProvider' ? MODEL_FAILURE_REASONS : MODULE_TOOL_FAILURE_REASONS;
+    expect(reasons, "contract: a failure's reason is one the module host accepts from this kind").toContain(
+      response['reason'],
+    );
   }
   return { lines, response, deltas };
+}
+
+/** Whether `url` is one the manifest allows: https, on a host it lists. */
+const isListed = (manifest: ModuleManifest, url: string): boolean =>
+  manifest.hosts.includes(new URL(url).hostname) && new URL(url).protocol === 'https:';
+
+/** Every call the module made on the manifest's allow-list: one off it fails the run, though the module caught it. */
+function assertCallsListed(manifest: ModuleManifest, calls: readonly FetchCall[]): void {
+  const off = calls.filter((call) => !isListed(manifest, call.url)).map((call) => call.url);
+  expect(off, 'contract: every fetch is an https URL on a host the manifest lists').toEqual([]);
 }
 
 /** Each secret only as the Authorization header to a listed host, never anywhere else a line was written or logged. */
@@ -163,13 +209,16 @@ export async function runContract(props: {
   readonly arguments: unknown;
   readonly answer: (call: FetchCall, index: number) => FakeAnswer;
   readonly idempotencyKey?: string;
+  /** The module's own entry unless a test of the contract itself names another, run under the module's manifest. */
+  readonly entry?: ModuleEntry;
 }): Promise<ContractRun> {
   const manifest = loadManifest(props.id);
-  const entry = await loadEntry(props.id);
+  const entry = props.entry ?? (await loadEntry(props.id));
   const secrets = Object.fromEntries(manifest.secrets.map((name) => [name, fixtureSecret(name)]));
   const calls: FetchCall[] = [];
+  const unreadable: string[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = fakeFetch(manifest, props.answer, calls);
+  globalThis.fetch = fakeFetch(manifest, props.answer, calls, unreadable);
   const written: string[] = [];
   const logs: Record<string, unknown>[] = [];
   try {
@@ -192,7 +241,9 @@ export async function runContract(props: {
     globalThis.fetch = original;
   }
 
-  const { lines, response, deltas } = assertSingleResponse(written, manifest);
+  expect(unreadable, 'contract: every request body is one the contract can read').toEqual([]);
+  assertCallsListed(manifest, calls);
+  const { lines, response, deltas } = assertSingleResponse(written, manifest, props.tool);
   assertSecretsConfined(secrets, calls, written, logs);
   return { lines, response, deltas, calls, logs };
 }

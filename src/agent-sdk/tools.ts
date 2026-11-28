@@ -1,4 +1,4 @@
-// An agent's own tools (docs/plans/agent-tools.md R1, R3–R5, R8): the tools its
+// An agent's own tools (docs/plans/archive/agent-tools.md R1, R3–R5, R8): the tools its
 // recipe selects — the SDK's common tools and its image's — offered after the
 // channel tools, and run for the model inside decide()'s tool rounds. Every
 // call is bounded (R5); its arguments are checked against the tool's schema
@@ -9,7 +9,7 @@
 
 import { createHash } from 'node:crypto';
 
-import type { ToolCall, ToolDefinition } from '../shared/protocol.js';
+import { MAX_CHAT_AUDIO, MAX_CHAT_IMAGES, type ToolCall, type ToolDefinition } from '../shared/protocol.js';
 import {
   argumentsProblem,
   parseToolParameters,
@@ -94,6 +94,10 @@ export class AgentToolsInvalid extends Error {
 /** The content a turn's tool results have carried so far. One per turn. */
 export class TurnBudget {
   used = 0;
+  /** The image paths attached this turn (docs/plans/nonneural-3d-modeler.md R10), by `look_at`; the next model call carries them. */
+  readonly images: string[] = [];
+  /** The WAV paths attached this turn (docs/plans/film-crew.md R35), by `listen_to`; the next model call carries them. */
+  readonly audio: string[] = [];
 }
 
 /** The own tools of one agent, as decide() uses them. */
@@ -110,7 +114,7 @@ export const NO_OWN_TOOLS: TurnTools = {
   run: () => Promise.resolve(JSON.stringify({ error: 'unknown_tool' })),
 };
 
-/** The six common tools as the model sees them (R8–R10). */
+/** The common tools as the model sees them (R8–R10; look_at, 3d-modeler R10; listen_to, film-crew R35). */
 export const COMMON_TOOL_DEFINITIONS: Readonly<Record<CommonToolName, ToolDefinition>> = {
   list_files: tool(
     'list_files',
@@ -161,6 +165,69 @@ export const COMMON_TOOL_DEFINITIONS: Readonly<Record<CommonToolName, ToolDefini
     { text: { type: 'string', description: 'The note' } },
     ['text'],
   ),
+  look_at: tool(
+    'look_at',
+    `Show the model up to ${String(MAX_CHAT_IMAGES)} images from /channel with your next model call of this turn: previews of what you are looking at (a 512×512 preview each; the images are not tool-result bytes and do not count against your result budget). Returns JSON {attached: n}.`,
+    {
+      paths: {
+        type: 'array',
+        items: { type: 'string', description: 'A /channel/… path' },
+        minItems: 1,
+        maxItems: MAX_CHAT_IMAGES,
+        description: `The channel files to show, 1 to ${String(MAX_CHAT_IMAGES)} of them`,
+      },
+    },
+    ['paths'],
+  ),
+  listen_to: tool(
+    'listen_to',
+    `Let the model hear up to ${String(MAX_CHAT_AUDIO)} WAV files from /channel with your next model call of this turn: listening pieces, each at most 60 s and 2,000,000 bytes (a scene's mix is heard in the listening pieces mix writes, never the 48 kHz mix). The sounds are not tool-result bytes and do not count against your result budget. Returns JSON {attached: n}.`,
+    {
+      paths: {
+        type: 'array',
+        items: { type: 'string', description: 'A /channel/… path to a .wav' },
+        minItems: 1,
+        maxItems: MAX_CHAT_AUDIO,
+        description: `The channel WAV files to hear, 1 to ${String(MAX_CHAT_AUDIO)} of them`,
+      },
+    },
+    ['paths'],
+  ),
+};
+
+/** The wire name of `look_at` (docs/plans/nonneural-3d-modeler.md R10). */
+const LOOK_AT = 'look_at';
+/** The wire name of `listen_to` (docs/plans/film-crew.md R35). */
+const LISTEN_TO = 'listen_to';
+/** `look_at` as the offered tool (R10): AgentTools.run answers it from the turn's budget, so this handler is never reached;
+ * its bound is the bound of look_at's file check (film-crew decision 92). */
+const LOOK_AT_TOOL: ToolImplementation = {
+  definition: COMMON_TOOL_DEFINITIONS.look_at,
+  parameters: parseToolParameters(COMMON_TOOL_DEFINITIONS.look_at.function.parameters),
+  timeoutMs: 10_000,
+  run: () => Promise.resolve(failed('invalid_arguments')),
+};
+/** `listen_to` as the offered tool (film-crew R35): answered from the turn's budget as look_at is, with look_at's bound. */
+const LISTEN_TO_TOOL: ToolImplementation = {
+  definition: COMMON_TOOL_DEFINITIONS.listen_to,
+  parameters: parseToolParameters(COMMON_TOOL_DEFINITIONS.listen_to.function.parameters),
+  timeoutMs: LOOK_AT_TOOL.timeoutMs,
+  run: () => Promise.resolve(failed('invalid_arguments')),
+};
+/** The tools AgentTools answers itself from the turn's budget — the attaches — by wire name. */
+const ATTACH_TOOLS: ReadonlyMap<string, ToolImplementation> = new Map([
+  [LOOK_AT, LOOK_AT_TOOL],
+  [LISTEN_TO, LISTEN_TO_TOOL],
+]);
+/** What one attach tool fills, and its bound in a turn: look_at's images (12), listen_to's sounds (4). */
+interface Attach {
+  readonly tool: string;
+  readonly list: (budget: TurnBudget) => string[];
+  readonly max: number;
+}
+const ATTACHES: Readonly<Record<string, Attach>> = {
+  [LOOK_AT]: { tool: LOOK_AT, list: (budget) => budget.images, max: MAX_CHAT_IMAGES },
+  [LISTEN_TO]: { tool: LISTEN_TO, list: (budget) => budget.audio, max: MAX_CHAT_AUDIO },
 };
 
 function tool(
@@ -207,10 +274,17 @@ export interface AgentToolsProps {
   /** Every tool the agent could offer: the common tools and its image's. */
   readonly available: ReadonlyMap<string, ToolImplementation>;
   /**
-   * The channel tools a recipe may select (docs/plans/agent-files.md R12's reply_with_files), by name: offered among
+   * The channel tools a recipe may select (docs/plans/archive/agent-files.md R12's reply_with_files), by name: offered among
    * the selected definitions, and never run here — decide() posts them as it posts reply. Default: none.
    */
   readonly channel?: ReadonlyMap<string, ToolDefinition>;
+  /**
+   * Why a `/channel/…` path `look_at` or `listen_to` names is no file the model can be shown, or undefined when it is one
+   * (docs/plans/nonneural-3d-modeler.md R10, as amended by film-crew decision 92): the file tools'
+   * `channelFileProblem` on the agent's channel space. A path holding no file is the model's mistake, answered as data
+   * that it can correct, never a model call the gateway refuses and the turn lost.
+   */
+  readonly channelFileProblem: (path: string) => Promise<ToolFailureReason | undefined>;
   readonly log: AgentLog;
 }
 
@@ -221,7 +295,9 @@ export class AgentTools implements TurnTools {
 
   constructor(private readonly props: AgentToolsProps) {
     const channel = props.channel ?? new Map<string, ToolDefinition>();
-    const missing = props.selected.filter((name) => !props.available.has(name) && !channel.has(name));
+    const missing = props.selected.filter(
+      (name) => !props.available.has(name) && !channel.has(name) && !ATTACH_TOOLS.has(name),
+    );
     if (missing.length > 0) {
       const quoted = missing.map((n) => `"${n}"`).join(', ');
       throw new AgentToolsInvalid(`the welcome selects ${quoted}, which this agent does not implement`);
@@ -229,14 +305,24 @@ export class AgentTools implements TurnTools {
     this.offered = new Map(
       props.selected
         .filter((name) => !channel.has(name))
-        .map((name) => [name, present(props.available.get(name), `available tool "${name}"`)]),
+        .map((name) => [
+          name,
+          ATTACH_TOOLS.get(name) ?? present(props.available.get(name), `available tool "${name}"`),
+        ]),
     );
     this.definitions = props.selected.map(
-      (name) => channel.get(name) ?? present(props.available.get(name), `available tool "${name}"`).definition,
+      (name) =>
+        channel.get(name) ??
+        (ATTACH_TOOLS.get(name) ?? present(props.available.get(name), `available tool "${name}"`)).definition,
     );
   }
 
   async run(call: ToolCall, budget: TurnBudget): Promise<string> {
+    // `look_at` (docs/plans/nonneural-3d-modeler.md R10) and `listen_to` (film-crew R35) are the turn's attaches: their
+    // state is the budget's, the one per-turn object run() already holds — so they are answered here, before the tool
+    // map, and their handlers never run.
+    const attach = Object.hasOwn(ATTACHES, call.name) ? ATTACHES[call.name] : undefined;
+    if (attach !== undefined) return this.attach(attach, call, budget);
     // A selected channel tool is decide()'s to post: reaching here is a defect in the turn loop, not the model's mistake.
     if (this.props.channel?.has(call.name) === true)
       throw new Error(`${call.name} is a channel tool: decide() posts it, it is never run as a tool`);
@@ -249,8 +335,10 @@ export class AgentTools implements TurnTools {
     let timer: NodeJS.Timeout | undefined;
     const bound = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => {
-        controller.abort();
+        // The bound is settled before the handler is told to stop: a handler that rejects at once from its abort
+        // listener has still timed out (R5), and its rejection is logged below as after the timeout (R4).
         resolve('timeout');
+        controller.abort();
       }, implementation.timeoutMs);
     });
     const running = implementation.run(call.arguments, controller.signal);
@@ -300,5 +388,88 @@ export class AgentTools implements TurnTools {
   private fail(tool: string, reason: ToolFailureReason): string {
     this.props.log.warn('tool.failed', { tool, reason });
     return JSON.stringify({ error: reason });
+  }
+
+  /**
+   * `look_at` (docs/plans/nonneural-3d-modeler.md R10) and `listen_to` (docs/plans/film-crew.md R35): 1 to `max`
+   * `/channel/…` paths by the file tools' path rule (12 images, 4 sounds), at most `max` attached in a turn in all —
+   * past it, `invalid_arguments`. The paths are recorded on the budget and returned as `{attached: n}`, a result under
+   * 200 bytes: the images and sounds are not tool-result bytes and do not count against R3's bounds. The gateway checks
+   * the bytes (an image's format and size; a sound's WAV header, size and length).
+   */
+  private async attach({ tool: name, list, max }: Attach, call: ToolCall, budget: TurnBudget): Promise<string> {
+    const raw = call.arguments['paths'];
+    const attached = list(budget);
+    const bad = (): string => this.fail(name, 'invalid_arguments');
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > max) return bad();
+    const paths: string[] = [];
+    for (const path of raw) {
+      if (typeof path !== 'string' || !path.startsWith('/channel/')) return bad();
+      const rel = path.slice('/channel/'.length);
+      // No empty or climbing segment, no NUL, and a file below the root: `/channel/.` names the root itself (the
+      // short review of 538b1123, R1-DESIGN-001: either reached the file check, which threw, and lost the turn).
+      const segments = rel.split('/');
+      if (
+        rel.includes('//') ||
+        rel.includes('\0') ||
+        segments.includes('..') ||
+        segments.every((s) => s === '' || s === '.')
+      )
+        return bad();
+      paths.push(path);
+    }
+    // Each path is attached once in a turn: one named twice, in this call or an earlier one, is not added again.
+    const named = [...new Set(paths)];
+    const fresh = named.filter((path) => !attached.includes(path));
+    if (attached.length + fresh.length > max) return bad();
+    // Each new path must name a file (film-crew decision 92): the first problem goes back to the model, nothing
+    // attached, so it can correct the call — a path holding no file otherwise reached the gateway, which refused the
+    // whole model call and lost the turn (film-script-review at 7c98e278). Bounded as every tool call is (R5).
+    const problem = await this.boundedProblem(name, fresh);
+    if (problem !== undefined) return this.fail(name, problem);
+    const content = JSON.stringify({ attached: named.length });
+    const bytes = Buffer.byteLength(content, 'utf8');
+    // A refused call attaches nothing: the budget is checked before the paths are recorded.
+    if (budget.used + bytes > MAX_TURN_RESULT_BYTES) return this.fail(name, 'turn_budget_exceeded');
+    attached.push(...fresh);
+    budget.used += bytes;
+    this.props.log.info('tool.called', {
+      tool: name,
+      resultBytes: bytes,
+      resultSha256: createHash('sha256').update(content).digest('hex'),
+    });
+    return content;
+  }
+
+  /** The first of `paths`' problems, in order, within an attach's bound: `timeout` past it; a throw is the tool's crash. */
+  private async boundedProblem(tool: string, paths: readonly string[]): Promise<ToolFailureReason | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const bound = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => {
+        resolve('timeout');
+      }, LOOK_AT_TOOL.timeoutMs);
+    });
+    const checking = (async (): Promise<ToolFailureReason | undefined> => {
+      for (const path of paths) {
+        const problem = await this.props.channelFileProblem(path);
+        if (problem !== undefined) return problem;
+      }
+      return undefined;
+    })();
+    let outcome: ToolFailureReason | 'timeout' | undefined;
+    try {
+      outcome = await Promise.race([checking, bound]);
+    } catch (error) {
+      this.props.log.error('tool.crashed', { tool, error });
+      throw new ToolCrashed(tool, { cause: error });
+    } finally {
+      clearTimeout(timer);
+    }
+    // A check that throws after its bound is still recorded, never swallowed (R4).
+    if (outcome === 'timeout')
+      checking.catch((error: unknown) => {
+        this.props.log.error('tool.crashed', { tool, afterTimeout: true, error });
+      });
+    return outcome;
   }
 }

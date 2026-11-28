@@ -1,44 +1,30 @@
-// The send view (docs/plans/portal.md R4, R8, R8a; docs/plans/portal-scene-chat.md R9, R10, R14): a session of
+// The send view (docs/plans/archive/portal.md R4, R8, R8a; docs/plans/archive/portal-scene-chat.md R9, R10, R14): a session of
 // messages on a channel, each sent through `POST /v1/conversations` with the body the CLI sends (converse.ts, the one
 // implementation the watch view shares), shown as a chat — your message on the right, each reply on the left, each ✗
 // and ⚠ line a note — newest at the bottom, the page following it; or, in the command-line view, its replies, ✗ and ⚠
 // lines and --verbose details printed by the CLI's own code (src/shared/lines.ts). Each is marked done or failed where
 // the CLI's exit code would say so. Files picked go with the next message, checked as R8a says, then sent as `file=`
-// sends them. The recipe is picked from a drop-down of `GET /v1/definitions`' recipes.
+// sends them (attach-files.ts, which the watch view's message box shares). The recipe is picked from a drop-down of `GET /v1/definitions`' recipes.
 
-import { deniedName } from '../shared/credentials.js';
-import { MAX_ATTACHMENT_BYTES, MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
+import { clockTime, fileLine, returnedFiles, waitingLine, type Out } from '../shared/lines.js';
 import {
-  attachedLine,
-  clockTime,
-  cloudWarning,
-  daemonRefusedLine,
-  errorReasonOf,
-  fileLine,
-  returnedFiles,
-  spaceBoundRule,
-  spaceEvent,
-  SPACE_CLOSED,
-  waitingLine,
-  type Out,
-  type SpaceReady,
-} from '../shared/lines.js';
-import {
-  Routes,
+  HARNESS_HANDLE,
+  NAME_PATTERN,
   budgetOfText,
   type ConversationBudgetRequest,
   type ConversationEvent,
   type ConversationRequest,
   type ReturnedFile,
-  type SpaceEvent,
 } from '../shared/protocol.js';
 import { present } from '../shared/assert-present.js';
+import type { AgentColours } from './agent-colour.js';
+import { attachFiles } from './attach-files.js';
 import { chosenName, fillOptions, OTHER, readCatalog } from './catalog.js';
 import { FOLLOW_WITHIN_PX } from './chat-thread.js';
-import { DaemonClient, sha256Hex } from './client.js';
+import type { DaemonClient } from './client.js';
 import { converse, type MessageState } from './converse.js';
 import { appendText, byId, el, show } from './dom.js';
-import { Lines, persistedCheckbox, report, showFailure } from './view.js';
+import { Lines, persistedCheckbox, saveReturnedFile, showFailure } from './view.js';
 
 export class SendView {
   private readonly form: HTMLFormElement;
@@ -50,6 +36,8 @@ export class SendView {
     private readonly win: Window,
     private readonly client: DaemonClient,
     defaultUser: string | undefined,
+    /** The page's agents' colours, shared with the Watch view (portal-agent-activity R2). */
+    private readonly colours: AgentColours,
   ) {
     const doc = win.document;
     this.form = byId(doc, 'send-form', HTMLFormElement);
@@ -116,7 +104,8 @@ export class SendView {
 
   /**
    * The first reason the message is refused — R27's conversation= beside a new message's own keys, R21's topic=
-   * beside to=, a bad budget, no user or no text — or `undefined` to send it, in the CLI's own order and words.
+   * beside to= or not a topic name, a bad budget, no user or no text — or `undefined` to send it, in the CLI's own
+   * order and words.
    */
   private refusalLine(fields: {
     readonly answers: string;
@@ -152,6 +141,9 @@ export class SendView {
     // patterns-phase-3 R21: as the CLI refuses topic= beside to=, nothing sent.
     if (topic !== '' && to !== '')
       return '✗ topic= and to= cannot be given together: a message goes to a topic or to one agent\n';
+    // As the CLI refuses a topic= that is not a topic name, before any file is uploaded (R4-DESIGN-001).
+    if (topic !== '' && !NAME_PATTERN.test(topic))
+      return `✗ topic= must be a topic name (${String(NAME_PATTERN)}), not ${topic}\n`;
     if (typeof budget === 'string') return `✗ ${budget}\n`;
     if (user === '') return '✗ type a user ID: who you are on the channel (asha --portal fills in your login name)\n';
     if (text === '') return '✗ type a message\n';
@@ -322,9 +314,12 @@ export class SendView {
   ): Promise<MessageState> {
     const conversed = await converse({
       client: this.client,
+      doc: this.doc,
       request,
       out: this.chatOut(block.lines, block.exchange),
-      ...(files.length === 0 ? {} : { attach: (out: Out) => this.attach(out, request, files) }),
+      ...(files.length === 0
+        ? {}
+        : { attach: (out: Out) => attachFiles({ client: this.client, request, files, out }) }),
       onEvent: (event, out) => {
         for (const file of returnedFiles(event)) this.returned(out, request.channel, file, block.files);
         this.reply(event, block.exchange);
@@ -344,12 +339,15 @@ export class SendView {
     if (streamed.type !== 'message' || streamed.message.kind !== 'output') return;
     const message = streamed.message;
     const doc = this.doc;
+    // An agent's reply carries its member's colour on its channel (portal-agent-activity R2); the harness's own does not.
+    const colour: Readonly<Record<string, string>> =
+      message.from === HARNESS_HANDLE ? {} : { 'data-colour': String(this.colours.of(message.channel, message.from)) };
     this.follow(() => {
       exchange.append(
         el(
           doc,
           'article',
-          { class: 'chat-msg from-agent kind-output', 'data-from': message.from },
+          { class: 'chat-msg from-agent kind-output', 'data-from': message.from, ...colour },
           el(
             doc,
             'header',
@@ -386,104 +384,6 @@ export class SendView {
     into.append(button);
   }
 
-  /** The first rule one of `files[i]` breaks, in the CLI's own order: its name, the deny list, its size, the count (R8a). */
-  private fileNameRule(file: File, i: number): string | undefined {
-    const denied = deniedName(file.name);
-    return (
-      fileNameProblem(file.name, { returned: false }) ??
-      (denied === undefined ? undefined : `on the credential deny list (${denied})`) ??
-      (file.size > MAX_ATTACHMENT_BYTES ? `over ${MAX_ATTACHMENT_BYTES.toLocaleString('en-US')} bytes` : undefined) ??
-      (i >= MAX_FILES_PER_MESSAGE ? `more than ${String(MAX_FILES_PER_MESSAGE)} files` : undefined)
-    );
-  }
-
-  /** Streams the channel's file space ready for `request` (R8a): its cloud warnings said here once it is, or the
-   * refusal shown and 'failed' — a bad status, the stream cut, or it ending with no space ready. */
-  private async openSpace(out: Out, request: ConversationRequest): Promise<SpaceReady | 'failed'> {
-    let ready: SpaceReady | undefined;
-    let errorReason: string | undefined;
-    const outcome = await this.client.stream(
-      Routes.channelSpace,
-      {
-        method: 'POST',
-        body: { channel: request.channel, ...(request.recipe === undefined ? {} : { recipe: request.recipe }) },
-      },
-      (raw) => {
-        errorReason ??= errorReasonOf(raw);
-        const answer = spaceEvent(out, raw as SpaceEvent);
-        if (answer === 'failed') return true;
-        if (answer !== undefined) ready = answer;
-        return answer !== undefined;
-      },
-      undefined,
-      [400],
-    );
-    if (typeof outcome === 'object') {
-      out.stderr(
-        daemonRefusedLine(`refused the file space of channel ${request.channel}`, outcome.status, outcome.text),
-      );
-      await report(this.client, 'bad_status', `${Routes.channelSpace} ${String(outcome.status)}`, out.stderr);
-      return 'failed';
-    }
-    if (outcome === 'ended') {
-      out.stderr(SPACE_CLOSED);
-      const cut = this.client.cut(Routes.channelSpace);
-      await report(this.client, present(cut.reason, 'cut.reason'), present(cut.detail, 'cut.detail'), out.stderr);
-      return 'failed';
-    }
-    if (ready === undefined) {
-      if (errorReason !== undefined)
-        await report(this.client, 'stream_error', `${Routes.channelSpace} ${errorReason}`, out.stderr);
-      return 'failed';
-    }
-    return ready;
-  }
-
-  /**
-   * R8a: every picked file checked in order — the name rules, the deny list's file-name entries, the size, the count —
-   * then the space made ready, its cloud warnings said, its bounds checked; each file's sha256; one upload. The upload's
-   * id, or 'failed' once a refusal is shown. The page never checks a file's bytes for secrets: the daemon does (R8b).
-   */
-  private async attach(out: Out, request: ConversationRequest, files: readonly File[]): Promise<string> {
-    for (const [i, file] of files.entries()) {
-      const rule = this.fileNameRule(file, i);
-      if (rule !== undefined) {
-        out.stderr(`✗ ${file.name}: ${rule}\n`);
-        return 'failed';
-      }
-    }
-    const space = await this.openSpace(out, request);
-    if (space === 'failed') return 'failed';
-    for (const agent of space.cloudAgents) out.stderr(cloudWarning(agent, request.channel));
-    // Strict, as file= is: every file before this one is kept, or the message was refused at it.
-    let keptBytes = 0;
-    for (const [i, file] of files.entries()) {
-      const rule = spaceBoundRule(request.channel, space, { count: i, bytes: keptBytes }, file.size);
-      if (rule !== undefined) {
-        out.stderr(`✗ ${file.name}: ${rule}\n`);
-        return 'failed';
-      }
-      keptBytes += file.size;
-    }
-    // One file's bytes held at a time while its sha256 is taken.
-    const manifest: { name: string; size: number; sha256: string }[] = [];
-    for (const file of files) manifest.push({ name: file.name, size: file.size, sha256: await sha256Hex(file) });
-    const answer = await this.client.upload(
-      request.channel,
-      present(request.user, 'request.user'),
-      `${JSON.stringify(manifest)}\n`,
-      files,
-    );
-    if (!answer.ok) {
-      out.stderr(answer.line);
-      return 'failed';
-    }
-    answer.answer.files.forEach((f, i) => {
-      out.progress(attachedLine(present(files[i], 'files[i]').name, f));
-    });
-    return answer.answer.upload;
-  }
-
   /** A returned file: its line as the CLI prints it, and a button that downloads it through the browser (R8). */
   private returned(out: Out, channel: string, file: ReturnedFile, into: HTMLElement): void {
     const doc = this.doc;
@@ -494,23 +394,8 @@ export class SendView {
         button.disabled = true;
         status.textContent = ' downloading…';
         try {
-          const got = await this.client.download(file);
-          if (!got.ok) {
-            status.textContent = '';
-            out.stderr(`✗ file ${file.name}: ${got.rule}\n`);
-            if (got.report !== undefined) await report(this.client, got.report.reason, got.report.detail, out.stderr);
-            return;
-          }
-          const url = URL.createObjectURL(got.blob);
-          const a = el(doc, 'a', { href: url, download: file.name });
-          doc.body.append(a);
-          a.click();
-          a.remove();
-          URL.revokeObjectURL(url);
-          status.textContent = ` saved through the browser (${String(file.size)} bytes, sha256 checked)`;
-        } catch (error) {
-          status.textContent = '';
-          await showFailure(this.client, error, out.stderr);
+          const saved = await saveReturnedFile(doc, this.client, file, out.stderr);
+          status.textContent = saved ? ` saved through the browser (${String(file.size)} bytes, sha256 checked)` : '';
         } finally {
           button.disabled = false;
         }

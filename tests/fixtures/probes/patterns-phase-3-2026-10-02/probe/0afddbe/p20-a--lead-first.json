@@ -1,0 +1,80 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p20-a/lead-first",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "launch_agent",
+              "arguments": {
+                "recipe": "helper"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1306,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 3557,
+      "board": [],
+      "requestSha256": "3f0794f4814c11ab68a76da3b257d2efe104aa2bbb0060eb077a4c702a8f8131",
+      "ok": true
+    },
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "launch_agent",
+              "arguments": {
+                "recipe": "helper"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1306,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 428,
+      "board": [],
+      "requestSha256": "3f0794f4814c11ab68a76da3b257d2efe104aa2bbb0060eb077a4c702a8f8131",
+      "ok": true
+    },
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "launch_agent",
+              "arguments": {
+                "recipe": "helper"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1306,
+          "completionTokens": 18
+        }
+      ],
+      "ms": 420,
+      "board": [],
+      "requestSha256": "3f0794f4814c11ab68a76da3b257d2efe104aa2bbb0060eb077a4c702a8f8131",
+      "ok": true
+    }
+  ]
+}

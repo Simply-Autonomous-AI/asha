@@ -7,11 +7,11 @@ description: P9 · Debate with a judge — two debaters argue assigned stances o
 
 Two debaters argue assigned stances over two rounds, the second answering the first; a judge gives the verdict.
 
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/debate/team.json"><code>teams/debate/</code></a></span><span>test: <a href="../../tests/agents/p09-debate.test.ts"><code>tests/agents/p09-debate.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-2.md</code></span></div>
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/debate/team.json"><code>teams/debate/</code></a></span><span>test: <a href="../../tests/agents/p09-debate.test.ts"><code>tests/agents/p09-debate.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
 > - Scenarios: `p09-a`, as `docs/plans/orchestration-patterns.md` specifies them.
-> - Built: its three recorded runs on the pinned model passed, then one under the bound they set, at `86bbeaf` (runs (`docs/plans/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
+> - Built: its three recorded runs on the pinned model passed, then one under the bound they set, at `86bbeaf` (runs (`docs/plans/archive/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `judge`, `optimist`, `sceptic` on `qwen3-8b-q4_k_m`.
 > - Each debater's stance is in its own guidance; the judge carries round 1's answers into round 2's question, since no agent remembers a turn.
 
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 34,000 ms, set from its first three recorded runs (`docs/plans/patterns-phase-2.md` R4) — the largest request, p09-a's 22,446 ms at `1303318`, times 1.5 (33,669), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 34,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p09-a's 22,446 ms at `1303318`, times 1.5 (33,669), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=debate
@@ -79,7 +79,7 @@ Verdict: FOR. optimist-1 and sceptic-1 have presented their arguments, and the m
 
 ## Limits on a local model {#limits}
 
-- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 17.6 s with cold prompts and 9.0 s warm (`docs/plans/patterns-phase-2.md`).
+- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 17.6 s with cold prompts and 9.0 s warm (`docs/plans/archive/patterns-phase-2.md`).
 - Round 2's question must quote both round-1 answers word for word, stance lines included; a judge that paraphrases fails the proof.
 
 ## Its report {#report}

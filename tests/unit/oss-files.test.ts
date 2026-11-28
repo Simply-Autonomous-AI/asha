@@ -47,15 +47,25 @@ describe('the files a public repository carries (oss-release R22–R24, R38; A18
     expect(files.filter((f) => !existsSync(join(ROOT, f)))).toEqual([]);
   });
 
-  it("CONTRIBUTING.md holds the agreement's sentence verbatim in its section, and links CLA.md only from gate G3 on", () => {
+  it("CONTRIBUTING.md's agreement section holds the sentence verbatim, and from gate G3 on the link to CLA.md and the How to sign: and Where signatures are kept: paragraphs, and nothing else", () => {
     const text = read('CONTRIBUTING.md');
     const start = text.indexOf('\n## The contributor licence agreement\n');
     expect(start).toBeGreaterThan(-1);
     const end = text.indexOf('\n## ', start + 1);
     const section = end === -1 ? text.slice(start) : text.slice(start, end);
-    expect(section).toContain(CLA_SENTENCE);
+    // Its paragraphs, the two R22 names by their opening words alone (step 8 wrote them from what G3 settled).
+    const paragraphs = section
+      .split('\n\n')
+      .slice(1)
+      .map((paragraph) => paragraph.trim())
+      .filter((paragraph) => paragraph !== '')
+      .map((paragraph) => /^(How to sign:|Where signatures are kept:) /.exec(paragraph)?.[1] ?? paragraph);
     const recorded = g3() !== undefined || existsSync(join(ROOT, 'CLA.md'));
-    expect(section.includes('](./CLA.md)') || section.includes('](CLA.md)')).toBe(recorded);
+    expect(paragraphs).toEqual(
+      recorded
+        ? [CLA_SENTENCE, 'The agreement is [CLA.md](./CLA.md).', 'How to sign:', 'Where signatures are kept:']
+        : [CLA_SENTENCE],
+    );
     for (const what of [
       'npm run docs',
       'npm run check',
@@ -80,7 +90,7 @@ describe('the files a public repository carries (oss-release R22–R24, R38; A18
     );
   });
 
-  it('SECURITY.md gives one channel and "the latest release only", and neither GitHub\'s private reporting nor a time to answer', () => {
+  it('SECURITY.md gives one channel and "the latest release only", links what asha guards, and gives neither GitHub\'s private reporting nor a time to answer', () => {
     const text = read('SECURITY.md');
     expect(text).toContain('**admin@SimplyAutonomous.AI**');
     expect(text).toContain('Please do not open a public issue');
@@ -89,6 +99,12 @@ describe('the files a public repository carries (oss-release R22–R24, R38; A18
     expect(text).not.toMatch(/\b\d+\s*(?:hours?|days?|weeks?|business days)\b/i);
     for (const guard of ['`127.0.0.1`', 'needs a credential', "reach no port of your Mac but the daemon's"])
       expect(text, guard).toContain(guard);
+    // R23: what asha guards, "with links", each to a page the tree holds.
+    const links = [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => present(m[1], "a link's target"));
+    expect({ links, missing: links.filter((link) => !existsSync(join(ROOT, link))) }).toEqual({
+      links: ['./docs/architecture/index.md', './docs/testing/index.md'],
+      missing: [],
+    });
   });
 
   it('CODE_OF_CONDUCT.md is the Contributor Covenant 2.1 as fetched, but for its contact, admin@SimplyAutonomous.AI', () => {
@@ -112,7 +128,18 @@ describe('the files a public repository carries (oss-release R22–R24, R38; A18
   });
 });
 
-/** Each property R26 requires that `workflow` lacks, named. */
+/**
+ * Each checkout step of `workflow` that keeps the job's token for git in every later step, named (the cleanup review's
+ * R2-SECURITY-002: no later step needs it).
+ */
+function checkoutProblems(workflow: string): string[] {
+  return [...workflow.matchAll(/^ {6}- uses: actions\/checkout@\S+\n((?: {8}.*\n)*)/gm)]
+    .map((m) => m[1] ?? '')
+    .filter((step) => !step.includes('        with:\n') || !step.includes('          persist-credentials: false\n'))
+    .map(() => "actions/checkout keeps the job's token for every later step: no persist-credentials: false");
+}
+
+/** Each property R26 requires that `workflow` lacks, named; and each checkout that keeps the job's token. */
 function workflowProblems(workflow: string): string[] {
   const problems: string[] = [];
   if (!/^on:\n {2}push:\n {2}pull_request:$/m.test(workflow)) problems.push('not on push and pull_request');
@@ -127,19 +154,32 @@ function workflowProblems(workflow: string): string[] {
       problems.push(`${String(job[1])}: runs in a private repository`);
     if (!/runs-on: macos-15$/m.test(body)) problems.push(`${String(job[1])}: not on macos-15`);
   }
+  problems.push(...checkoutProblems(workflow));
   for (const m of workflow.matchAll(/uses: ([^\s@]+)@(\S+)/g))
     if (!/^[0-9a-f]{40}$/.test(m[2] ?? ''))
       problems.push(`${String(m[1])} pinned by ${String(m[2])}, not a full commit sha`);
-  for (const step of [
+  problems.push(...stepProblems(workflow));
+  return problems;
+}
+
+/** Each step R26 requires that `workflow` lacks, named; and the integration tests run before the browsers they need. */
+function stepProblems(workflow: string): string[] {
+  const problems = [
     'npm ci',
     'brew install gitleaks',
+    'brew install python@3.14',
     'npm run typecheck',
     'npm test',
     INSTALL_STEP,
     'npm run test:integration',
     'npm run scan:secrets',
-  ])
-    if (!workflow.includes(`- run: ${step}\n`)) problems.push(`no step: ${step}`);
+  ]
+    .filter((step) => !workflow.includes(`- run: ${step}\n`))
+    .map((step) => `no step: ${step}`);
+  const browsers = workflow.indexOf(`- run: ${INSTALL_STEP}\n`);
+  const integration = workflow.indexOf('- run: npm run test:integration\n');
+  if (integration !== -1 && browsers > integration)
+    problems.push(`npm run test:integration runs before the browsers are installed (${INSTALL_STEP})`);
   return problems;
 }
 
@@ -150,7 +190,7 @@ describe('the CI workflow (oss-release R26, A20)', () => {
     expect(workflowProblems(workflow)).toEqual([]);
   });
 
-  it("names each break: the private guard, the permissions, an action pinned by a tag, gitleaks' install", () => {
+  it("names each break: the private guard, the permissions, an action pinned by a tag, checkout's kept token, gitleaks' and Python's installs", () => {
     expect(workflowProblems(workflow.replace('    if: ${{ !github.event.repository.private }}\n', ''))).toEqual([
       'check: runs in a private repository',
     ]);
@@ -160,9 +200,42 @@ describe('the CI workflow (oss-release R26, A20)', () => {
     expect(workflowProblems(workflow.replace(/actions\/checkout@[0-9a-f]{40}/, 'actions/checkout@v7'))).toEqual([
       'actions/checkout pinned by v7, not a full commit sha',
     ]);
+    expect(workflowProblems(workflow.replace('          persist-credentials: false\n', ''))).toEqual([
+      "actions/checkout keeps the job's token for every later step: no persist-credentials: false",
+    ]);
     expect(workflowProblems(workflow.replace('      - run: brew install gitleaks\n', ''))).toEqual([
       'no step: brew install gitleaks',
     ]);
+    // The unit suite compiles decider/launch.py under Homebrew's Python 3.14; CI lacked it until 2026-10-23.
+    expect(workflowProblems(workflow.replace('      - run: brew install python@3.14\n', ''))).toEqual([
+      'no step: brew install python@3.14',
+    ]);
+  });
+
+  // The rest of R26's properties, each broken alone (the cleanup review's R2-SEM-118).
+  it.each([
+    ['no pull_request trigger', 'on:\n  push:\n  pull_request:\n', 'on:\n  push:\n', ['not on push and pull_request']],
+    ['no push trigger', 'on:\n  push:\n  pull_request:\n', 'on:\n  pull_request:\n', ['not on push and pull_request']],
+    ['another runner', 'runs-on: macos-15\n', 'runs-on: macos-14\n', ['check: not on macos-15']],
+    ['no job with a runner', '    runs-on: macos-15\n', '', ['no job']],
+    ...['npm ci', 'npm run typecheck', 'npm test', 'npm run test:integration', 'npm run scan:secrets'].map(
+      (step): [string, string, string, string[]] => [
+        `no ${step} step`,
+        `      - run: ${step}\n`,
+        '',
+        [`no step: ${step}`],
+      ],
+    ),
+    [
+      'the integration tests before the browser install',
+      `      - run: ${INSTALL_STEP}\n      - run: npm run test:integration\n`,
+      `      - run: npm run test:integration\n      - run: ${INSTALL_STEP}\n`,
+      [`npm run test:integration runs before the browsers are installed (${INSTALL_STEP})`],
+    ],
+  ])('names %s', (_, from, to, problems) => {
+    const broken = workflow.replace(from, to);
+    expect(broken, `${from}: nothing to break`).not.toBe(workflow);
+    expect(workflowProblems(broken)).toEqual(problems);
   });
 
   it('installs the browsers the browser tests check for, as README.md and CONTRIBUTING.md tell a contributor to', () => {
@@ -186,23 +259,40 @@ describe('package.json (oss-release R27, A21)', () => {
 
   it('is named asha, private, under LICENSE, by the company, with a description and keywords', () => {
     expect([pkg['name'], pkg['private'], pkg['license']]).toEqual(['asha', true, 'SEE LICENSE IN LICENSE']);
-    if (gate('gate G1') === undefined)
-      expect(pkg['author']).toBe('SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>');
+    // R27: the company's name now (the owner, 2026-10-11), and from gate G1 on its name as filed, which G1's row gives.
+    const g1 = gate('gate G1');
+    const filed = g1 === undefined ? undefined : /^The company is filed: \*([^*]+)\*/.exec(g1[2] ?? '')?.[1];
+    expect({ author: pkg['author'], filed }).toEqual({
+      author: 'SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>',
+      filed: g1 === undefined ? undefined : 'SimplyAutonomous.AI, LLC',
+    });
     expect(typeof pkg['description']).toBe('string');
     expect(pkg['keywords']).toEqual(expect.arrayContaining(['agents', 'multi-agent']));
   });
 
-  it('carries no repository, homepage or bugs until gate G2 records the organization', () => {
-    if (gate('gate G2') === undefined && existsSync(PLAN))
-      expect(['repository', 'homepage', 'bugs'].filter((k) => k in pkg)).toEqual([]);
-  });
-
-  it("names one repository in its repository, homepage and bugs, and the README's clone command clones it", () => {
-    // The repository moved to the owner's organization on 2026-10-18; each of these named the old address until then.
-    const repo = String(pkg['repository']);
-    expect(repo).toMatch(/^https:\/\/github\.com\/[\w.-]+\/asha$/);
-    expect([pkg['homepage'], pkg['bugs']]).toEqual([`${repo}#readme`, `${repo}/issues`]);
-    expect(read('README.md')).toContain(`git clone ${repo}.git\n`);
+  // R27: none of the three before gate G2, and from it on the organization's repository. G2 is recorded, and the
+  // published tree, which holds no plans, is the organization's: there, as here, the three are asserted. The
+  // repository moved to the organization Simply-Autonomous-AI on 2026-10-18 (the plan's status row of that day);
+  // each named the old account's address until then, whose redirects end if an asha is made there again.
+  it("carries no repository, homepage or bugs before gate G2, and from it on the organization's, which the README clones", () => {
+    const fields = Object.fromEntries(
+      ['repository', 'homepage', 'bugs'].filter((k) => k in pkg).map((k) => [k, pkg[k]]),
+    );
+    const recorded = gate('gate G2') !== undefined || !existsSync(PLAN);
+    expect(fields).toEqual(
+      recorded
+        ? {
+            repository: 'https://github.com/Simply-Autonomous-AI/asha',
+            homepage: 'https://github.com/Simply-Autonomous-AI/asha#readme',
+            bugs: 'https://github.com/Simply-Autonomous-AI/asha/issues',
+          }
+        : {},
+    );
+    expect(
+      read('README.md')
+        .split('\n')
+        .filter((line) => line.startsWith('git clone ')),
+    ).toEqual(['git clone https://github.com/Simply-Autonomous-AI/asha.git']);
   });
 });
 
@@ -230,22 +320,31 @@ describe('THIRD_PARTY_LICENSES.md (oss-release R29, A22)', () => {
     expect(rowsOf('Packages asha runs with').sort((a, b) => byCodeUnit(String(a[0]), String(b[0])))).toEqual(want);
   });
 
-  it('counts every development package under its licence', () => {
-    const counts = new Map<string, number>();
+  it('counts every development package under its licence, and names each of them once', () => {
+    // Per licence, the lockfile's paths and their distinct names: a package installed at two paths
+    // (eslint-visitor-keys) is counted twice and named once.
+    const byLicence = new Map<string, { paths: number; names: Set<string> }>();
     for (const [path, p] of Object.entries(lock.packages))
-      if (path !== '' && p.dev === true)
-        counts.set(p.license ?? 'none declared', (counts.get(p.license ?? 'none declared') ?? 0) + 1);
-    expect(
-      new Map(
-        rowsOf('Packages used only to build and test').map((r) => [
-          present(r[0], 'licence'),
-          Number(/^(\d+):/.exec(r[1] ?? '')?.[1]),
-        ]),
-      ),
-    ).toEqual(counts);
+      if (path !== '' && p.dev === true) {
+        const licence = p.license ?? 'none declared';
+        const row = byLicence.get(licence) ?? { paths: 0, names: new Set<string>() };
+        row.paths += 1;
+        row.names.add(path.replace(/^.*node_modules\//, ''));
+        byLicence.set(licence, row);
+      }
+    const want = [...byLicence]
+      .sort(([a], [b]) => byCodeUnit(a, b))
+      .map(([licence, { paths, names }]) => [
+        licence,
+        `${String(paths)}: ${[...names]
+          .sort(byCodeUnit)
+          .map((name) => `\`${name}\``)
+          .join(', ')}`,
+      ]);
+    expect(rowsOf('Packages used only to build and test')).toEqual(want);
   });
 
-  it("lists every catalogue model with its repository, revision, licence and the licence file's address", () => {
+  it("lists every catalogue model with its repository, revision, licence, the licence file's address and the catalogue's check of it", () => {
     const catalogue = readdirSync(join(ROOT, 'catalogue'))
       .filter((f) => f.endsWith('.json'))
       .sort(byCodeUnit)
@@ -255,17 +354,24 @@ describe('THIRD_PARTY_LICENSES.md (oss-release R29, A22)', () => {
             id: string;
             repo: string;
             revision: string;
-            license: { id: string; source: string };
+            license: { id: string; source: string; verified: string };
           },
       );
     expect(catalogue.length).toBeGreaterThan(5);
-    expect(rowsOf('Models').map((r) => r.slice(0, 5))).toEqual(
+    // Every column but the licence file's copyright line, which only the file at Hugging Face holds; of the Read
+    // column, the catalogue's date of its own licence check (license.verified), the date the file was read only by
+    // its form.
+    expect(
+      rowsOf('Models').map((r) => [r.length, ...r.slice(0, 5), r[6]?.replace(/^\d{4}-\d{2}-\d{2} \(/, '<read> (')]),
+    ).toEqual(
       catalogue.map((c) => [
+        7,
         `\`${c.id}\``,
         `\`${c.repo}\``,
         `\`${c.revision}\``,
         c.license.id,
         `<${c.license.source}>`,
+        `<read> (catalogue ${c.license.verified})`,
       ]),
     );
   });

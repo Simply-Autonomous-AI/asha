@@ -34,15 +34,16 @@ import { fileURLToPath } from 'node:url';
 
 import { Definitions } from '../../src/daemon/definitions/index.js';
 import { JsonLinesLogger } from '../../src/daemon/log.js';
+import { standaloneResources } from '../../src/daemon/compose.js';
 import { LlamaCppServer, realOrphanSweep } from '../../src/daemon/model-server/index.js';
 import { writePrivateFile } from '../../src/daemon/private-file/index.js';
-import { HuggingFaceModelStore } from '../../src/daemon/model-store/index.js';
+import { HuggingFaceModelStore, volumeFreeBytes } from '../../src/daemon/model-store/index.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 import { SpawnProcessLauncher } from '../../src/daemon/process/launcher.js';
 import { isAlive } from '../../src/daemon/process/pid-lock.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
-import { MAX_CORRECTIONS, MAX_ROUNDS, helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { MAX_CORRECTIONS, MAX_ROUNDS, helloWorldTurn } from '../../images/default-image/src/agent.js';
 import { CASES, caseMessage, type RoutingCase } from './cases.js';
 import { recipePersona, teamMemberPersona } from './persona.js';
 import { RAINBOW_CASES, RAINBOW_SUPERVISOR, RAINBOW_TEAM } from './rainbow.js';
@@ -134,6 +135,12 @@ async function main(): Promise<void> {
     stallTimeoutMs: 60_000,
     pid: process.pid,
     isAlive,
+    freeBytes: volumeFreeBytes,
+    now: () => Date.now(),
+    rateFile: join(
+      process.env['ASHA_HOME'] || join(homedir(), '.simplyautonomous', 'harness'),
+      'model-fetch-rate.json',
+    ),
   });
   // As the daemon does: a fresh key per run in a 0600 file of its own, never on llama-server's command line.
   const server = new LlamaCppServer({
@@ -148,6 +155,14 @@ async function main(): Promise<void> {
     orphans: realOrphanSweep,
     now: () => Date.now(),
   });
+  // Admitted as the daemon admits a start (resource-scheduler R6): refused, naming the memory, when it does not fit.
+  const resources = standaloneResources(
+    runner,
+    logger,
+    process.env['ASHA_HOME'] || join(homedir(), '.simplyautonomous', 'harness'),
+    { model: { evict: (model) => server.unloadNow(model) }, environment: { evict: () => Promise.resolve(false) } },
+  );
+  server.admitWith({ admit: (request) => resources.scheduler.admit(request), startedAtOf: resources.startedAtOf });
 
   const table: string[] = [];
   const below: string[] = [];
@@ -246,6 +261,7 @@ async function main(): Promise<void> {
     }
   } finally {
     await server.stopAll();
+    await resources.scheduler.stop();
   }
   process.stdout.write(`${'model'.padEnd(18)} ${plan.cases.map((c) => c.id).join('  ')}\n${table.join('\n')}\n`);
   printSkipped(plan.skipped, args.gate);

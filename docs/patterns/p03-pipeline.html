@@ -14,11 +14,11 @@
 <nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Pipeline Pattern Demo</nav>
 <h1>P3 · Sequential pipeline</h1>
 <p class="lede">Each stage does its part and hands the result to the next; the last stage replies. Here three stages each add one colour to a list only they know.</p>
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/pipeline/team.json"><code>teams/pipeline/</code></a></span><span>test: <a href="../../tests/agents/p03-pipeline.test.ts"><code>tests/agents/p03-pipeline.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-1.md</code>, its runs</span></div><div class="callout summary">
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/pipeline/team.json"><code>teams/pipeline/</code></a></span><span>test: <a href="../../tests/agents/p03-pipeline.test.ts"><code>tests/agents/p03-pipeline.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-1.md</code>, its runs</span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
 <li>Scenarios: <code>p03-a</code>, as <code>docs/plans/orchestration-patterns.md</code> specifies them.</li>
-<li>Built: its three recorded runs with every member on <code>qwen3-8b-q4_k_m</code> passed, then one under the bound they set (runs (<code>docs/plans/patterns-phase-1.md</code>)); moved 2026-10-10 by <code>docs/plans/demo-model-pico.md</code> R3, with every member on <code>pico-v2-q8_0</code> (it has no router): three recorded runs passed at <code>6eed097</code> with the move, then one under the bound they set at <code>8dd3a26</code> (runs (<code>evals/probes/demo-model-pico-runs-2026-10-09/README.md</code>)); its checker's every claim is also unit-tested on fixtures.</li>
+<li>Built: its three recorded runs with every member on <code>qwen3-8b-q4_k_m</code> passed, then one under the bound they set (runs (<code>docs/plans/archive/patterns-phase-1.md</code>)); moved 2026-10-10 by <code>docs/plans/archive/demo-model-pico.md</code> R3, with every member on <code>pico-v2-q8_0</code> (it has no router): three recorded runs passed at <code>6eed097</code> with the move, then one under the bound they set at <code>8dd3a26</code> (runs (<code>evals/probes/demo-model-pico-runs-2026-10-09/README.md</code>)); its checker's every claim is also unit-tested on fixtures.</li>
 <li>Models: <code>stage-a</code>, <code>stage-b</code>, <code>stage-c</code> on <code>pico-v2-q8_0</code>.</li>
 </ul>
 </div>
@@ -93,7 +93,7 @@
 </section>
 <section id="run">
 <h2>Run it</h2>
-<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 24,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on <code>pico-v2-q8_0</code> (<code>docs/plans/demo-model-pico.md</code> R3) — the largest request, p03-a's 15,769 ms in run 3 at <code>6eed097</code> with the move, times 1.5 (23,653.5), rounded up to a whole second; the cap is 45,000 ms. <em>Before, with every member on <code>qwen3-8b-q4_k_m</code>:</em> 24,000 ms, set from its first three recorded runs (<code>docs/plans/patterns-phase-1.md</code> R4) — the largest request, p03-a's 15,643 ms at <code>fb55f7e</code>, times 1.5, rounded up to a whole second; the cap is 45,000 ms.</p>
+<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 24,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on <code>pico-v2-q8_0</code> (<code>docs/plans/archive/demo-model-pico.md</code> R3) — the largest request, p03-a's 15,769 ms in run 3 at <code>6eed097</code> with the move, times 1.5 (23,653.5), rounded up to a whole second; the cap is 45,000 ms. <em>Before, with every member on <code>qwen3-8b-q4_k_m</code>:</em> 24,000 ms, set from its first three recorded runs (<code>docs/plans/archive/patterns-phase-1.md</code> R4) — the largest request, p03-a's 15,643 ms at <code>fb55f7e</code>, times 1.5, rounded up to a whole second; the cap is 45,000 ms.</p>
 <pre><code class="language-asha-run">./asha --launch team=pipeline
 # bound: 24000 ms
 # p03-a
@@ -102,7 +102,7 @@
 </section>
 <section id="transcript">
 <h2>A real transcript</h2>
-<p>Recorded at <code>8dd3a26</code> (clean tree), <code>docs/plans/demo-model-pico.md</code>'s fourth run (R3 (d)), with its sub-agents on <code>pico-v2-q8_0</code>, from its results file <code>evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p03-pipeline.json</code>: each scenario's command as the suite ran it (it adds <code>--verbose</code>, which prints the <code>›</code> progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as <code>› &lt;handle&gt; &lt;tool&gt;: …</code>, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on <code>qwen3-8b-q4_k_m</code>, is in this page's history (<code>git show 8dd3a26:docs/patterns/p03-pipeline.md</code>).</p>
+<p>Recorded at <code>8dd3a26</code> (clean tree), <code>docs/plans/archive/demo-model-pico.md</code>'s fourth run (R3 (d)), with its sub-agents on <code>pico-v2-q8_0</code>, from its results file <code>evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p03-pipeline.json</code>: each scenario's command as the suite ran it (it adds <code>--verbose</code>, which prints the <code>›</code> progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as <code>› &lt;handle&gt; &lt;tool&gt;: …</code>, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on <code>qwen3-8b-q4_k_m</code>, is in this page's history (<code>git show 8dd3a26:docs/patterns/p03-pipeline.md</code>).</p>
 <p><strong>p03-a</strong> — exit 0, 14,292 ms:</p>
 <pre><code class="language-text">$ ./asha --verbose to=stage-a-1 user=alice message=&quot;Build the colour list.&quot;
 › alice → stage-a-1 on main: Build the colour list.
@@ -130,9 +130,9 @@ list: red, orange, yellow
 <h2>Limits on a local model</h2>
 <ul>
 <li>With every member on <code>pico-v2-q8_0</code> (it has no router) (demo-model-pico, 2026-10-10): its largest request took 15,769 ms in the three recorded runs and 14,292 ms in the fourth, under its bound of 24,000 ms. The limits after it were measured with every member on <code>qwen3-8b-q4_k_m</code>, before the move; one about a sub-agent was not measured again on <code>pico-v2-q8_0</code>.</li>
-<li>Two of the three stages must forward instead of replying, which the general channel instructions — &quot;every result … goes through reply&quot; — say otherwise; the guidance says to forward, and the line before every recipe's guidance says the guidance wins (<code>docs/plans/patterns-phase-1.md</code> R7).</li>
+<li>Two of the three stages must forward instead of replying, which the general channel instructions — &quot;every result … goes through reply&quot; — say otherwise; the guidance says to forward, and the line before every recipe's guidance says the guidance wins (<code>docs/plans/archive/patterns-phase-1.md</code> R7).</li>
 <li>Each colour is in one stage's guidance only, and the proof checks it. That shows the list passed through each stage in order (the transcript), not that a stage could not guess a colour: red, orange, yellow is the rainbow's own start, so the facts are not synthetic (orchestration-patterns' convention); the claims that each internal message carries exactly the colours so far are what show each stage added its own.</li>
-<li>Measured (2026-09-29, runs (<code>docs/plans/patterns-phase-1.md</code>)): passed its first run at <code>90c3eec</code> with no change to its guidance; three model turns in series take 14–16 s, the longest of the five, so its bound is 24 s.</li>
+<li>Measured (2026-09-29, runs (<code>docs/plans/archive/patterns-phase-1.md</code>)): passed its first run at <code>90c3eec</code> with no change to its guidance; three model turns in series take 14–16 s, the longest of the five, so its bound is 24 s.</li>
 </ul>
 </section>
 <section id="report">

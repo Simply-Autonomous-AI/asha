@@ -1,0 +1,378 @@
+{
+  "id": "suite_image_generation",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "files": {
+    "analyst.json": "f6e17f518618ebf7bd7b493d7772182ae5f7a408f34a01d86bff02eb721cf487",
+    "checks/fixture-crop.jpg": "30f9cb43d383dea6a6ac799920c59e9d1610d1ac75566ad19669c741144be41b",
+    "checks/fixture-landscape-preview.png": "ed30c5f3d848b0e04314f88dd5d6a7ddbb28b7d2278f47444ec18ba4bca46429",
+    "checks/fixture-landscape.png": "89ca4b0da4050eb56d3f9385cbae8a6c3a8e84fd9899fb9664163fcd4a908059",
+    "checks/fixture-portrait-preview.png": "0ccbe26e52f4b949411ebd61912933bcf26c73877fdd559a34451cae002d3d38",
+    "checks/fixture-portrait.png": "515fc1ed823d129765223991228b915111d39ccb620782e870969cad3aa064b0",
+    "checks/fixture-preview.png": "80d2a3f2619ea78e23d0639dd57aaaf4b3410071f855d3d1a4df1843106ec817",
+    "checks/fixture.jpg": "13552bd85710a23841defe737dbc528689d9951e1965610e087988e997ae7b55",
+    "checks/fixture.png": "9027abf8b6c5c16a89b00236db7eda157b1ec60a7bfa102990ec16602cf39ff3",
+    "checks/fixture.py": "4edb9ba5358b5f82f172c1dc09509f4348fbec9ab92eea3512b5a1a5f817b7e5",
+    "critic.json": "68c0611f855fd7cf7433bf4c28dbfd41c2e1845ceb6ea270184df50c0d576495",
+    "director.json": "d180cabc072002d7ff69935b11bcbb75f1a746241a12981abc50d52e37934be5",
+    "python/imagesfx/licences.json": "e995be5663407117cd0f2a1ecd4360dac6a8a5839e08b54891e2bac2f50e2940",
+    "python/imagesfx/requirements.lock": "e9a62adcdbdab86c6d0531f510aa476c55d9ab8814a169888395104b2c607458",
+    "team.json": "0f6a3404f4783ad37b30c7492211c473d77a7d6b74dbbc9db1c7d018ee2d7147",
+    "writer.json": "d09d5f49ab8f27cb266e30d6b23d5245dbdb74e9ec447d1a9644e9beb5666357"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-11-03"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [
+    {
+      "id": "imagesfx",
+      "mode": "container",
+      "python": "3.14",
+      "lock": "python/imagesfx/requirements.lock",
+      "licences": "python/imagesfx/licences.json",
+      "limits": {
+        "memoryGiB": 1,
+        "cpus": 1
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "generate",
+      "env": "imagesfx",
+      "description": "The suite's stand-in for image_generation's generate, on the rung the `pipeline` argument names (docs/plans/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [
+        "python",
+        "-I",
+        "-B",
+        "/opt/asha/checks/fixture.py",
+        "generate"
+      ],
+      "fixed": [],
+      "arguments": {
+        "prompt": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "description": "The caption to draw, 1 to 2,000 characters"
+        },
+        "aspect": {
+          "type": "enum",
+          "values": [
+            "square",
+            "portrait",
+            "landscape"
+          ],
+          "description": "The image's shape"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "The sampling seed; the director uses the build number, or a redo's base's seed"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the three files go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: b<n> for a build's image, b<n>e for its edit"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "hidream-i1-full",
+            "fixture-small",
+            "fixture-default",
+            "fixture-big"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "option": "--request",
+          "description": "For the record alone: the user's message that started the build, as one line"
+        },
+        "case": {
+          "type": "enum",
+          "values": [
+            "new",
+            "edit-build",
+            "edit-upload",
+            "redo-generate",
+            "redo-edit"
+          ],
+          "option": "--case",
+          "description": "For the record alone: how the analyst read the request (image-generation R28)"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^b[1-9][0-9]{0,14}e?$",
+          "option": "--base",
+          "description": "For the record alone: a redo's earlier build, b<n> or b<n>e"
+        }
+      },
+      "required": [
+        "prompt",
+        "aspect",
+        "seed",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "fixture-default",
+        "rungs": [
+          {
+            "value": "hidream-i1-full",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1000,
+            "steps": 50,
+            "summary": "The film crew's base rung, by the reference's name: copies the asked shape's image, 50 steps; the image team reaches it only as film-crew decision 64 says",
+            "models": []
+          },
+          {
+            "value": "fixture-small",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1,
+            "steps": 2,
+            "summary": "The fixture's smallest rung: copies the committed image, 2 steps recorded",
+            "models": []
+          },
+          {
+            "value": "fixture-default",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 2,
+            "steps": 4,
+            "summary": "The fixture's default rung: copies the committed image, 4 steps recorded",
+            "models": []
+          },
+          {
+            "value": "fixture-big",
+            "peakGiB": 2,
+            "benchmarkSeconds": 4,
+            "steps": 8,
+            "summary": "The fixture's rung that never fits the imagesfx container's 1 GiB, so the daemon refuses it",
+            "models": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "edit",
+      "env": "imagesfx",
+      "description": "The suite's stand-in for image_generation's edit of a PNG or JPEG, on the rung the `pipeline` argument names (docs/plans/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [
+        "python",
+        "-I",
+        "-B",
+        "/opt/asha/checks/fixture.py",
+        "edit"
+      ],
+      "fixed": [],
+      "arguments": {
+        "image": {
+          "type": "path",
+          "mode": "read",
+          "recursive": false,
+          "description": "The image to edit: a build image, /channel/b<n>.png, or a PNG or JPEG the user attached, /channel/upload-<16 hex>/<name>"
+        },
+        "instruction": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "description": "What to change, 1 to 2,000 characters"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "The sampling seed; the director uses the build number, or a redo's base's seed"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the three files go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: b<n> for a build's image, b<n>e for its edit"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "qwen-image-edit-2511-lightning",
+            "fixture-small",
+            "fixture-default",
+            "fixture-big"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        },
+        "aspect": {
+          "type": "enum",
+          "values": [
+            "square",
+            "portrait",
+            "landscape"
+          ],
+          "option": "--aspect",
+          "description": "The edited image's shape: its input is first padded to it, centred, with its border's colour, never cut or scaled (film-crew decision 119). Without it, the edit keeps its input's shape"
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "option": "--request",
+          "description": "For the record alone: the user's message that started the build, as one line"
+        },
+        "case": {
+          "type": "enum",
+          "values": [
+            "new",
+            "edit-build",
+            "edit-upload",
+            "redo-generate",
+            "redo-edit"
+          ],
+          "option": "--case",
+          "description": "For the record alone: how the analyst read the request (image-generation R28)"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^b[1-9][0-9]{0,14}e?$",
+          "option": "--base",
+          "description": "For the record alone: a redo's earlier build, b<n> or b<n>e"
+        }
+      },
+      "required": [
+        "image",
+        "instruction",
+        "seed",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "fixture-default",
+        "rungs": [
+          {
+            "value": "qwen-image-edit-2511-lightning",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1000,
+            "steps": 4,
+            "summary": "The film crew's edit rung, by the reference's name: copies its input's shape's image, 4 steps; the image team reaches it only as film-crew decision 64 says",
+            "models": []
+          },
+          {
+            "value": "fixture-small",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1,
+            "steps": 2,
+            "summary": "The fixture's smallest rung: copies the committed image, 2 steps recorded",
+            "models": []
+          },
+          {
+            "value": "fixture-default",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 2,
+            "steps": 4,
+            "summary": "The fixture's default rung: copies the committed image, 4 steps recorded",
+            "models": []
+          },
+          {
+            "value": "fixture-big",
+            "peakGiB": 2,
+            "benchmarkSeconds": 4,
+            "steps": 8,
+            "summary": "The fixture's rung that never fits the imagesfx container's 1 GiB, so the daemon refuses it",
+            "models": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "crops",
+      "env": "imagesfx",
+      "description": "The suite's stand-in for image_generation's crops (docs/plans/film-crew.md R17a, R52): checks the figures as the real command does, copies the committed fixture-crop.jpg as <name>f<i>.jpg for each and writes <name>-crops.json with the manifest the real command computes for the image's size.",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [
+        "python",
+        "-I",
+        "-B",
+        "/opt/asha/checks/fixture.py",
+        "crops"
+      ],
+      "fixed": [],
+      "arguments": {
+        "image": {
+          "type": "path",
+          "mode": "read",
+          "recursive": false,
+          "description": "The image to cut from, at its full size: /channel/<name>.png, or a PNG or JPEG in the channel"
+        },
+        "figures": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9 ;]{0,159}$",
+          "description": "The located figures, at most five joined by '; ': <person|animal> f01 <x0> <y0> <x1> <y1>, the box in the image's 0-1000 coordinates; crops refuses any other form"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the crops and the manifest go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: <name>f<i>.jpg for figure i, <name>-crops.json for the manifest"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "cpu"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        }
+      },
+      "required": [
+        "image",
+        "figures",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "cpu",
+        "rungs": [
+          {
+            "value": "cpu",
+            "peakGiB": 0.5,
+            "benchmarkSeconds": 1,
+            "steps": 1,
+            "summary": "Model-free: copies the committed crop for each figure",
+            "models": []
+          }
+        ]
+      }
+    }
+  ]
+}

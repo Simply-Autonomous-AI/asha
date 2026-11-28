@@ -1,6 +1,6 @@
 {
   "id": "desk-a",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Translates short English phrases into French.",
   "prompt": "you translate short English phrases into French.",
   "model": "pico-v2-q8_0",

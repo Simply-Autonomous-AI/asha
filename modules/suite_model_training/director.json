@@ -1,0 +1,48 @@
+{
+  "id": "director",
+  "image": "model-training-director",
+  "description": "The twin's director (docs/plans/model-training-team.md R12, Tests and the twin): the same scripted image as model_training's, its blocks this pack's twin (python/twin/blocks.py), so the suite runs the whole team without training, converting or measuring; no model call. messageTimeoutMs 262,800,000, as R25 sets the director's: the largest job bound and an hour for the calls around it. chatTimeoutMs 2,220,000, the harness's own bound on an agent's model call (AGENT_CHAT_TIMEOUT_MS), since the twin's served calls have no probe of their own (model_training's is P3's). Its run-facts.md, the facts its image reads at every delivery as one json block (Answered 79), is twin-base's: the base its train takes, served as qwen3-8b-q4_k_m.",
+  "prompt": "you run the training team's turns exactly as your image's script does — no model call.",
+  "model": "qwen3-8b-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 262800000,
+  "chatTimeoutMs": 2220000,
+  "chat": {
+    "temperature": 0
+  },
+  "documents": [
+    {
+      "path": "run-facts.md",
+      "fullText": false
+    }
+  ],
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [
+    "suite_model_training/inspect",
+    "suite_model_training/import_rows",
+    "suite_model_training/export_rows",
+    "suite_model_training/review_data",
+    "suite_model_training/leak",
+    "suite_model_training/screen",
+    "suite_model_training/adapt_dataset",
+    "suite_model_training/export_evals",
+    "suite_model_training/validate_evals",
+    "suite_model_training/parity",
+    "suite_model_training/train",
+    "suite_model_training/fuse",
+    "suite_model_training/quantise",
+    "suite_model_training/measure",
+    "suite_model_training/score",
+    "suite_model_training/defects",
+    "suite_model_training/influence",
+    "suite_model_training/delta",
+    "suite_model_training/card"
+  ],
+  "selfDelivery": true,
+  "datasets": true
+}

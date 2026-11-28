@@ -1,6 +1,7 @@
 {
   "id": "consensus",
   "description": "P23, iterative consensus: a moderator runs rounds until three debaters with different first answers agree, at most three.",
+  "entry": "moderator",
   "members": [
     {
       "name": "moderator",

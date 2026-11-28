@@ -1,0 +1,14 @@
+{
+  "chosen": {
+    "window": 114688,
+    "peakGiB": 35,
+    "largestResidentGiB": 33.94,
+    "timings": "window-114688-timings.jsonl",
+    "e1CallMs": 119971,
+    "longestFirstChunkMs": 197213,
+    "longestGapMs": 7632
+  },
+  "verdicts": {
+    "114688": "chosen"
+  }
+}

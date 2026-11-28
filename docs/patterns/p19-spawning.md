@@ -7,11 +7,11 @@ description: P19 · Dynamic spawning of workers — a lead brings a new worker o
 
 A lead brings a new worker onto the channel when it needs one, and calls it in the same turn.
 
-<div class="facts"><span>written 2026-10-02</span><span>status: <span class="badge built">built</span> 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/spawner/team.json"><code>teams/spawner/</code></a></span><span>test: <a href="../../tests/agents/p19-spawning.test.ts"><code>tests/agents/p19-spawning.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-3.md</code>, its runs</span></div>
+<div class="facts"><span>written 2026-10-02</span><span>status: <span class="badge built">built</span> 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/spawner/team.json"><code>teams/spawner/</code></a></span><span>test: <a href="../../tests/agents/p19-spawning.test.ts"><code>tests/agents/p19-spawning.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-3.md</code>, its runs</span></div>
 
 > [!SUMMARY]
 > - Scenario: `p19-a`, as `docs/plans/orchestration-patterns.md` specifies it.
-> - Built: its three recorded runs on the pinned model passed, then one under the bound they set, at `2168282` (runs (`docs/plans/patterns-phase-3.md`)); its checker's every claim is also unit-tested on fixtures.
+> - Built: its three recorded runs on the pinned model passed, then one under the bound they set, at `2168282` (runs (`docs/plans/archive/patterns-phase-3.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `lead` on `qwen3-8b-q4_k_m`.
 > - The team has one member, `lead`, whose recipe grants it `launch: {"recipes": ["helper"], "maxPerConversation": 1}`; `helper.json` sits in the folder, no member's ([launching](../architecture/channel.md#launching)).
 > - lead-1 calls `launch_agent`; once helper-1 is online, the turn's next request is rebuilt with helper-1 on the roster, so the same turn can `consult` it. helper-1 is stopped when the conversation settles. The chat shows the launch as it begins, `lead-1: launching a new helper agent`, before helper-1 joins and greets (since 2026-10-16, `docs/plans/demo-scene-refresh.md` R14).
@@ -34,7 +34,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send the scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 21,000 ms, set from its first three recorded runs (`docs/plans/patterns-phase-3.md` R4) — the largest request, p19-a's 13,934 ms at `869a0d2`, times 1.5 (20,901), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send the scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 21,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-3.md` R4) — the largest request, p19-a's 13,934 ms at `869a0d2`, times 1.5 (20,901), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=spawner

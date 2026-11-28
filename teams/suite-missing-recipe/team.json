@@ -1,6 +1,7 @@
 {
   "id": "suite-missing-recipe",
   "description": "Agent-suite fixture (collaborating-agents A4): its second member names a recipe that does not exist.",
+  "entry": "lead",
   "members": [
     {
       "name": "lead",

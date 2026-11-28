@@ -1,6 +1,6 @@
 {
   "id": "debater-a",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Counts the rainbow's colours from red to violet.",
   "prompt": "you count the rainbow's colours from red to violet.",
   "model": "qwen3-8b-q4_k_m",

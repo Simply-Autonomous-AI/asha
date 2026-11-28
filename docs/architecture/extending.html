@@ -19,7 +19,7 @@
 <ul>
 <li>A new agent from existing parts is one JSON file, a recipe; new behaviour is an image; a new model is a catalogue entry; a tool or hosted model from outside is a module; a new platform is an adapter.</li>
 <li>Every change carries tests, docs in the same commit, one review, and a green <code>npm run check</code>.</li>
-<li>An image uses only the agent SDK (with the OpenTelemetry packages it sends spans with) and Node's standard library; <code>hello-world</code> is the reference.</li>
+<li>An image uses only the agent SDK (with the OpenTelemetry packages it sends spans with) and Node's standard library; <code>default-image</code> is the reference.</li>
 <li>An adapter is wired only in <code>productionDependencies</code>; if a consumer must change, the contract leaks.</li>
 </ul>
 </div>
@@ -144,8 +144,8 @@
 </figure>
 <ul>
 <li><strong>Tests</strong> for every change to logic; a new guard is proven to fail (PRINCIPLES §3).</li>
-<li><strong>Docs in the same commit</strong> (PRINCIPLES §15, AGENTS.md §4), new pages listed in <a href="../index.html"><code>docs/index.html</code></a>; <strong>the code-review loop</strong> in <code>sdlc/</code>, converged (AGENTS.md §5).</li>
-<li><strong>A green gate:</strong> <code>npm run check</code> (lint → format check → typecheck → secret scan → unit → integration → build → demo selection → agents → eval → routing).</li>
+<li><strong>Docs in the same commit</strong> (PRINCIPLES §15, AGENTS.md §4), new pages listed in <a href="../index.html"><code>docs/index.html</code></a>; <strong>the short code review</strong> in <code>sdlc/</code>, its long loop deferred to the system owner (AGENTS.md §5).</li>
+<li><strong>A green gate:</strong> <code>npm run check</code> (lint → format check → typecheck → secret scan → unit → integration → build → demo selection → agents → the film crew team → eval → routing).</li>
 </ul>
 <div class="callout warning">
 <p class="callout-title">Simplicity first (PRINCIPLES §7)</p>
@@ -160,7 +160,7 @@
 <li>Write its <code>prompt</code>: the agent's role, which goes into its instructions as <code>Your role: &lt;prompt&gt;</code> on every turn. The image carries none: the same image with another prompt is another agent.</li>
 <li>Optionally, name Markdown <code>documents</code> in the recipe's folder — a numbered workflow, guidance — each <code>{&quot;path&quot;, &quot;fullText&quot;}</code> (<a href="recipes.html#documents">documents</a>). A full-text document is in the system prompt on every turn (all of them together at most 8 KiB); the rest the agent reads with its file tools. A recipe with documents selects the four file tools.</li>
 <li>If a test asserts its output exactly, set <code>&quot;chat&quot;: { &quot;temperature&quot;: 0 }</code> (AGENTS.md §3).</li>
-<li>Select its tools in <code>tools</code>: any of the six common tools, its image's own, <code>reply_with_files</code> for an agent that returns files to the user and <code>ask_user</code> for one that asks the user and waits for the answer (<a href="channel.html#tools">agent tools</a>, <a href="channel.html#files">returning files</a>, <a href="channel.html#asking">asking the user</a>); <code>[]</code> for none. At most 11 with any granted module tools; a name no source declares, or an image tool of class <code>command</code> or <code>network</code>, fails the launch before anything starts.</li>
+<li>Select its tools in <code>tools</code>: any of the six common tools that attach nothing, <code>look_at</code> to show its model <code>/channel</code> images (a model with a projector), <code>listen_to</code> to let it hear up to four <code>/channel</code> WAV files of at most 60 s each (a model whose entry names <code>serve.audio</code>, <code>docs/plans/film-crew.md</code> R35), its image's own, <code>reply_with_files</code> for an agent that returns files to the user and <code>ask_user</code> for one that asks the user and waits for the answer (<a href="channel.html#tools">agent tools</a>, <a href="channel.html#files">returning files</a>, <a href="channel.html#asking">asking the user</a>); <code>[]</code> for none. At most 11 with any granted module tools; a name no source declares, or an image tool of class <code>command</code> or <code>network</code>, fails the launch before anything starts.</li>
 <li>Try it: <code>./asha recipe=&lt;name&gt; message=&quot;…&quot;</code>.</li>
 </ol>
 <div class="callout tip">
@@ -181,7 +181,7 @@
 <p>A team is several agents launched together on one channel, each under its own name — the unit of a multi-agent demo (<a href="recipes.html#team">team spec</a>).</p>
 <ol>
 <li>Create <code>teams/&lt;team&gt;/</code> and, in it, one recipe per kind of member (as <a href="#recipe">above</a>; two members may share a recipe) and every document those recipes name. Nothing a member needs may live outside the folder: a document that links out fails the launch.</li>
-<li>Write <code>teams/&lt;team&gt;/team.json</code>: <code>{&quot;id&quot;: &quot;&lt;team&gt;&quot;, &quot;description&quot;: &quot;…&quot;, &quot;members&quot;: [{&quot;name&quot;: &quot;lead&quot;, &quot;recipe&quot;: &quot;lead.json&quot;}, …]}</code> — 1 to 10 members, in launch order. Each <code>name</code> is the member's handle base, so <code>lead</code> is <code>lead-1</code> on a fresh channel and other members address it by that; it matches <code>/^[a-z][a-z0-9-]{0,31}$/</code>, is not <code>user</code> or <code>asha</code>, and does not end in <code>-&lt;digits&gt;</code>.</li>
+<li>Write <code>teams/&lt;team&gt;/team.json</code>: <code>{&quot;id&quot;: &quot;&lt;team&gt;&quot;, &quot;description&quot;: &quot;…&quot;, &quot;members&quot;: [{&quot;name&quot;: &quot;lead&quot;, &quot;recipe&quot;: &quot;lead.json&quot;}, …]}</code> — 1 to 20 members, in launch order. Each <code>name</code> is the member's handle base, so <code>lead</code> is <code>lead-1</code> on a fresh channel and other members address it by that; it matches <code>/^[a-z][a-z0-9-]{0,31}$/</code>, is not <code>user</code> or <code>asha</code>, and does not end in <code>-&lt;digits&gt;</code>. A team whose work outgrows a channel's fixed bounds — 32 posts a conversation, 256,000,000 bytes and 1,000 entries of files, 1,000 returned files, 25,000,000 bytes a file — declares an <code>allowance</code> here, by unit of work, and a scripted member sizes the channel from it as the work goes (<a href="recipes.html#team">teams</a>; <a href="channel.html#allowance">an allowance</a>). A team whose work must go on after a daemon restart persists <code>&quot;files&quot;</code> and names its entry member in <code>resume</code>: that member says when it is working (<code>context.resume(true)</code>) and when it is done, and a relaunch that restores the files sends it the team's <code>resume.text</code> (<a href="channel.html#resume">a resume record</a>).</li>
 <li>Try it: <code>./asha --launch team=&lt;team&gt;</code> prints every member's handle; <code>./asha to=lead-1 message=&quot;…&quot;</code> then talks to one of them.</li>
 </ol>
 <div class="table-wrap">
@@ -200,10 +200,12 @@
 <p class="callout-title">No npm in an image</p>
 <p>Besides the compiled code and <code>image.json</code>, only the runtime files of the harness's own pinned <code>dependencies</code> are staged into the build context, copied from the build's clean install of the lockfile, <code>dist/agent-packages/</code> (never the checkout's <code>node_modules/</code>); no <code>npm install</code> runs at a launch and the image build has no network (<a href="recipes.html#image">image spec</a>). A new npm package for an image is a new dependency: it needs the owner's approval and passes the <a href="index.html#otel-licences">dependency guard</a>.</p>
 </div>
-<p class="pre-label">images/hello-world/src/main.ts — wiring only</p><pre><code>import {
+<p class="pre-label">images/default-image/src/main.ts — wiring only</p><pre><code>import {
   AgentTelemetry,
   exitOnFailure,
   HarnessClient,
+  createHarnessFetch,
+  harnessHttpAgent,
   JsonLinesAgentLog,
   nodeAgentProcess,
   readAgentEnvironment,
@@ -220,12 +222,17 @@ const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) =&gt; process.stdout.write(`${line}\n`));
 const client = new HarnessClient({
   environment,
+  // The shared bound, 2,220 s: three times the 27B&#39;s normal write at the slowest rates observed on the studio (the
+  // owner, 2026-11-18, film-crew decision 86: &quot;Just add 2x-3x buffer on top of whatever is observed, for agent
+  // timeouts.&quot;). It was 60 s from 2026-11-17 (record chat-margin-default-image) and 180 s for the geometry modeler
+  // before that; the margin check holds every call to 75 % of it.
   chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
   requestTimeoutMs: 10_000,
-  // An output with files waits on the daemon&#39;s copies: 30 s, not 10 (docs/plans/agent-files.md R12).
+  // An output with files waits on the daemon&#39;s copies: 30 s, not 10 (docs/plans/archive/agent-files.md R12).
   filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
   streamIdleTimeoutMs: 45_000,
-  fetch: globalThis.fetch,
+  // node:http, not Node&#39;s fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
+  fetch: createHarnessFetch(harnessHttpAgent()),
   telemetry,
 });
 
@@ -235,36 +242,44 @@ const log = new JsonLinesAgentLog({ write: (line) =&gt; process.stdout.write(lin
 console.log(`joining the channel as ${NAME}`);
 await exitOnFailure(
   async () =&gt; {
-  await serveAgent({
-    client,
-    telemetry,
-    name: NAME,
-    handler: handleHelloWorld,
-    process: nodeAgentProcess(process),
-    // image.json is staged beside the compiled code. Its one tool, hold, is offered only to a recipe that selects it
-    // (docs/plans/patterns-phase-2.md R7).
-    imageTools: { manifest: await readImageManifest(new URL(&#39;../image.json&#39;, import.meta.url)), handlers: { [HOLD]: holdHandler(log) } },
-    workspace: &#39;/workspace&#39;,
-    // The channel&#39;s file space, mounted by the harness in every agent container (docs/plans/agent-files.md R4, R10).
-    channelSpace: &#39;/channel&#39;,
-    log,
-    // On SIGTERM, the bound on finishing started work; shorter than the harness&#39;s stop grace.
-    drainMs: AGENT_DRAIN_MS,
-    onJoined: ({ handle, channel }) =&gt; console.log(`joined channel &quot;${channel}&quot; as ${handle}`),
-  });
-  console.log(&#39;the harness closed the channel; exiting&#39;);
+    await serveAgent({
+      client,
+      telemetry,
+      name: NAME,
+      handler: handleHelloWorld,
+      process: nodeAgentProcess(process),
+      // image.json is staged beside the compiled code. Its one tool, hold, is offered only to a recipe that selects it
+      // (docs/plans/archive/patterns-phase-2.md R7).
+      imageTools: {
+        manifest: await readImageManifest(new URL(&#39;../image.json&#39;, import.meta.url)),
+        handlers: { [HOLD]: holdHandler(log) },
+      },
+      workspace: &#39;/workspace&#39;,
+      // The channel&#39;s file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
+      channelSpace: &#39;/channel&#39;,
+      log,
+      // On SIGTERM, the bound on finishing started work; shorter than the harness&#39;s stop grace.
+      drainMs: AGENT_DRAIN_MS,
+      onJoined: ({ handle, channel }) =&gt; {
+        console.log(`joined channel &quot;${channel}&quot; as ${handle}`);
+      },
+    });
+    console.log(&#39;the harness closed the channel; exiting&#39;);
   },
   nodeAgentProcess(process),
   // Captured in the agent&#39;s log, then exit 1 at once (exitOnFailure); serveAgent has flushed the spans.
-  (error) =&gt; console.error(&#39;failed&#39;, error),
+  (error) =&gt; {
+    console.error(&#39;failed&#39;, error);
+  },
 );
 </code></pre>
+<p><em>Corrected 2026-11-03 by the code review of text-to-image step 4 (R2-DOCS-008): this copy had drifted from the file, showing Node's own fetch, which cuts a module call at 300 s, and the 60 s bound; an image passes <code>harnessFetch</code> (since the code review of <code>74477a00</code>, R1-DESIGN-002, the fetch <code>createHarnessFetch(harnessHttpAgent())</code> makes), and <code>tests/unit/docs.test.ts</code> now holds every block labelled &quot;wiring only&quot; to its file.</em></p>
 <p>A main runs <code>serveAgent</code> through <code>exitOnFailure</code> (<a href="../../src/agent-sdk/index.ts"><code>src/agent-sdk/index.ts</code></a>): a failure is reported, then the process exits 1 at once. Setting only <code>process.exitCode</code> left a failed agent running — its channel stream and timers keep Node's loop alive — connected and silent until the harness's delivery bound killed it (agent-persistence's agent suite, 2026-09-29). A unit test (<a href="../../tests/unit/agent-exit.test.ts"><code>tests/unit/agent-exit.test.ts</code></a>) checks that every image's main does this.</p>
-<p class="pre-label">images/hello-world/src/agent.ts — the handler, with the persona its recipe gives it</p><pre><code>/** The base name this agent joins the channel under; the channel numbers it (hewo-1, hewo-2, …). */
+<p class="pre-label">images/default-image/src/agent.ts — the handler, with the persona its recipe gives it</p><pre><code>/** The base name this agent joins the channel under; the channel numbers it (hewo-1, hewo-2, …). */
 export const NAME = &#39;hewo&#39;;
 
 /**
- * Bound on generated tokens per model call. 1,024 since agent calls (docs/plans/agent-calls.md R20): a nine-request
+ * Bound on generated tokens per model call. 1,024 since agent calls (docs/plans/archive/agent-calls.md R20): a nine-request
  * consult took 180–196 tokens and nine parallel send_message calls 271, against the former 256 (probe P2). A bound,
  * not a target: at temperature 0 it changes no output that completed within the old bound.
  */
@@ -298,18 +313,20 @@ export const handleHelloWorld: DeliveryHandler = async (delivery, context) =&gt;
     maxCorrections: MAX_CORRECTIONS,
     tools: context.tools,
   });
-  for (const call of calls.filter((c) =&gt; c.name === PASS)) console.log(`pass: ${String(call.arguments[&#39;reason&#39;])}`);
+  // The pass printed as the conversation says it, through the SDK&#39;s own text: a reason that is not a string is a
+  // bare `pass`, never `pass: [object Object]` (lint-format R11).
+  for (const call of calls.filter((c) =&gt; c.name === PASS)) console.log(passStatus(passReason(call)));
   await act(calls, others, delivery, context);
 };
 </code></pre>
-<p><strong>Implementing a tool of the image's own.</strong> Declare it in <code>images/&lt;name&gt;/image.json</code> — <code>{&quot;tools&quot;: [{&quot;name&quot;, &quot;description&quot;, &quot;parameters&quot;, &quot;class&quot;: &quot;files&quot;, &quot;timeoutMs&quot;}]}</code>, <code>parameters</code> in the JSON Schema subset <code>src/shared/tools.ts</code> checks (<code>type: &quot;object&quot;</code>, <code>properties</code> of <code>string</code>, <code>integer</code>, <code>number</code> or <code>boolean</code>, optional <code>required</code>, <code>minimum</code>, <code>enum</code>), <code>timeoutMs</code> at most 60,000 (<a href="recipes.html#image">the manifest</a>) — and pass one handler per declared tool in <code>serveAgent</code>'s <code>imageTools.handlers</code>: <code>(args, signal) =&gt; Promise&lt;{ok: true, value} | {ok: false, reason}&gt;</code>, where <code>reason</code> is one of <a href="channel.html#tools">the closed set</a>, <code>value</code> serializes to at most 8 KiB, and <code>signal</code> aborts at the bound. Arguments are checked before the handler runs; a throw fails the turn and is logged as <code>tool.crashed</code>. A declared tool with no handler, or a handler with no declaration, fails the agent's start. A tool that runs a command or sends a request is never an image tool: it is a <a href="#module">module</a>. A recipe then selects it by name in <code>tools</code>. <code>hello-world</code>'s one tool, <code>hold</code> (<a href="../../images/hello-world/src/hold.ts"><code>hold.ts</code></a>, <a href="channel.html#tools">agent tools</a>), is the example: its handler is built in <code>main.ts</code> with the agent's log and passed as <code>handlers: { [HOLD]: holdHandler(log) }</code>.</p>
+<p><strong>Implementing a tool of the image's own.</strong> Declare it in <code>images/&lt;name&gt;/image.json</code> — <code>{&quot;tools&quot;: [{&quot;name&quot;, &quot;description&quot;, &quot;parameters&quot;, &quot;class&quot;: &quot;files&quot;, &quot;timeoutMs&quot;}]}</code>, <code>parameters</code> in the JSON Schema subset <code>src/shared/tools.ts</code> checks (<code>type: &quot;object&quot;</code>, <code>properties</code> of <code>string</code>, <code>integer</code>, <code>number</code>, <code>boolean</code> or <code>array</code>, optional <code>required</code>, <code>minimum</code>, <code>maximum</code> (never below <code>minimum</code>), <code>enum</code>, and on an <code>array</code> <code>items</code>, <code>minItems</code> and <code>maxItems</code>), <code>timeoutMs</code> at most 60,000 (<a href="recipes.html#image">the manifest</a>) — and pass one handler per declared tool in <code>serveAgent</code>'s <code>imageTools.handlers</code>: <code>(args, signal) =&gt; Promise&lt;{ok: true, value} | {ok: false, reason}&gt;</code>, where <code>reason</code> is one of <a href="channel.html#tools">the closed set</a>, <code>value</code> serializes to at most 8 KiB, and <code>signal</code> aborts at the bound. Arguments are checked before the handler runs; a throw fails the turn and is logged as <code>tool.crashed</code>. A declared tool with no handler, or a handler with no declaration, fails the agent's start. A tool that runs a command or sends a request is never an image tool: it is a <a href="#module">module</a>. A recipe then selects it by name in <code>tools</code>. <code>hello-world</code>'s one tool, <code>hold</code> (<a href="../../images/default-image/src/hold.ts"><code>hold.ts</code></a>, <a href="channel.html#tools">agent tools</a>), is the example: its handler is built in <code>main.ts</code> with the agent's log and passed as <code>handlers: { [HOLD]: holdHandler(log) }</code>.</p>
 <p><strong><code>/workspace</code>.</strong> Every image creates <code>/workspace</code> owned by <code>node</code> (the Dockerfiles' <code>RUN … mkdir -p /workspace &amp;&amp; chown node:node /workspace</code>), where the file tools act; <code>serveAgent</code> refuses to start without it (<code>WorkspaceUnavailable</code>).</p>
 <p>The larger example, <code>images/memory</code>, adds <a href="memory.html#cycle">memory</a> around <code>decide</code> and <code>act</code>.</p>
 <h3 id="image-steps">Steps</h3>
 <ol>
 <li>Create <code>images/&lt;name&gt;/src/main.ts</code> (wiring) and <code>images/&lt;name&gt;/src/agent.ts</code> with your <code>NAME</code> (a base name matching <code>/^[a-z][a-z0-9-]{0,31}$/</code>, not <code>user</code>) and handler. The handler builds its persona from <code>context.prompt</code>, <code>context.guidance</code> and <code>context.tools.definitions</code>: the role is the recipe's, never the image's (<code>tests/unit/image-prompts.test.ts</code> fails on an image module exporting one). Keep the handler's work inside the recipe's <code>messageTimeoutMs</code>, or the harness stops the agent; work it starts and does not await (as the memory agent's write) goes to <code>context.background</code>, so a stop waits for it (<a href="channel.html#stop">stopping</a>); pass <code>drainMs: AGENT_DRAIN_MS</code> to <code>serveAgent</code>; a recipe that selects tools needs a bound at which 11 model calls fit (<a href="channel.html#tools">the tool loop</a>).</li>
 <li>Create <code>images/&lt;name&gt;/image.json</code>: <code>{&quot;tools&quot;: []}</code>, or the tools the image implements (above).</li>
-<li>Copy <a href="../../images/hello-world/Dockerfile"><code>images/hello-world/Dockerfile</code></a>, changing only the <code>ENTRYPOINT</code> path to <code>/app/images/&lt;name&gt;/src/main.js</code>; keep the base image pinned by digest, and keep the <code>/workspace</code> line.</li>
+<li>Copy <a href="../../images/default-image/Dockerfile"><code>images/default-image/Dockerfile</code></a>, changing only the <code>ENTRYPOINT</code> path to <code>/app/images/&lt;name&gt;/src/main.js</code>; keep the base image pinned by digest, and keep the <code>/workspace</code> line.</li>
 <li>Add a recipe whose <code>image</code> is <code>&lt;name&gt;</code> and whose <code>tools</code> selects what it needs (<a href="#recipe">above</a>).</li>
 <li><code>npm run build</code>: <code>tsconfig.build.json</code> already includes <code>images/*/src/**/*.ts</code>. The daemon builds the image on first use as <code>asha-image-&lt;name&gt;:&lt;digest hex&gt;</code>, and builds a new tag when the staged files' digest (<code>asha.source</code>) changes.</li>
 <li><code>./asha recipe=&lt;recipe&gt; message=&quot;…&quot;</code>; the container's output is in <code>&lt;home&gt;/logs/agents/&lt;container&gt;.log</code>.</li>
@@ -323,6 +340,7 @@ export const handleHelloWorld: DeliveryHandler = async (delivery, context) =&gt;
 </tbody>
 </table>
 </div>
+<p><strong>An image that runs its own agent loop</strong> (<code>docs/plans/coding-agent.md</code> R6, R7): it declares the tools that loop offers its model in <code>image.json</code>'s <code>loopTools</code>, and its SDK process serves the loop a model API, the loop shim (<a href="../../src/agent-sdk/loop-shim.ts"><code>src/agent-sdk/loop-shim.ts</code></a>), on <code>127.0.0.1:41800</code> in the container: <code>POST /v1/chat/completions</code>, forwarded unchanged to the harness's chat route with the run's token, within the task's call limit and bounded by silence alone: no byte within the welcome's <code>firstChunkBoundMs</code> before the answer's head, or within its <code>idleBoundMs</code> after any byte, each plus <code>LOOP_SILENCE_MARGIN_MS</code> (5,000 ms), the same two figures opencode's own <code>headerTimeout</code> and <code>chunkTimeout</code> are given; a call that keeps sending is never cut. Anything that runs in that container can make the agent's model calls through the shim, within those limits; that is accepted. No model server's address is in the container.</p>
 </section>
 <section id="model">
 <h2>Add a model</h2>
@@ -334,7 +352,7 @@ export const handleHelloWorld: DeliveryHandler = async (delivery, context) =&gt;
 <tr><td><strong>Pinned by Hugging Face commit sha and a sha256 per file</strong></td><td>A name or a branch (<code>main</code>) is never a pin.</td></tr>
 <tr><td><strong>Licence verified for the exact repo and revision</strong></td><td>Not the family's (PRINCIPLES §12): its id, URL at that revision, and date read.</td></tr>
 <tr><td><strong>No licence file?</strong></td><td>The card's <code>README.md</code> at that revision is pinned in <code>files</code> and <code>license.source</code> (the owner, 2026-09-26).</td></tr>
-<tr><td><strong>Commercially permissive licences only</strong></td><td>The owner's requirement.</td></tr>
+<tr><td><strong>Commercially permissive licences, or one the owner lists</strong></td><td>The owner's requirement; the list is today the DINOv3 License and, since 2026-11-05, the Llama 3.1 Community License. Each user agrees to every model's licence before use (at their first launch that uses it, <code>docs/plans/licence-agreement.md</code>).</td></tr>
 <tr><td><strong>GGUF or safetensors only</strong></td><td>The schema rejects <code>.bin</code>, <code>.pt</code>, <code>.pth</code>, <code>.pkl</code>, <code>.ckpt</code>.</td></tr>
 </tbody>
 </table>
@@ -372,7 +390,7 @@ export const handleHelloWorld: DeliveryHandler = async (delivery, context) =&gt;
 <ol start="2">
 <li><p><strong>Write <code>module.json</code></strong>, the closed manifest (<a href="modules.html#manifest">fields</a>): <code>id</code> (lower case, digits, <code>_</code>), <code>kind</code>, <code>version</code>, <code>entry</code>, the sha256 of each file (<code>shasum -a 256 index.mjs package-lock.json</code>), the licence with its URL and the date you read it, every host, every secret, each tool with a description the model reads, its classes and its <code>timeoutMs</code>, and the cost model. A tool that returns text from outside is <code>untrusted-input</code>; every tool of a module with a host is <code>egress</code>; one that changes something outside the machine is <code>consequential</code>, and is never called without the user's approval. A paid service needs a written estimate on the module's page and the owner's approval in <code>cost.approved</code> before any live call (PRINCIPLES §7). Add a <code>package-lock.json</code> listing no package.</p>
 </li>
-<li><p><strong>Test it against a fake, never the vendor.</strong> The <a href="../../tests/helpers/module-contract.ts">contract suite</a> (<code>runContract</code>) runs your entry through the real module runtime with <code>fetch</code> replaced by a fake built from the vendor's documented answer, and checks the framing, the reason set, the hosts and that each secret goes only into the <code>Authorization</code> header to a listed host. Assert the exact request and result of every path, as <a href="../../tests/unit/reference-module-calls.test.ts"><code>tests/unit/reference-module-calls.test.ts</code></a> does, and prove each guard fails (<a href="../../tests/unit/reference-modules.test.ts"><code>reference-modules.test.ts</code></a> recomputes the sha256 values).</p>
+<li><p><strong>Test it against a fake, never the vendor.</strong> The <a href="../../tests/helpers/module-contract.ts">contract suite</a> (<code>runContract</code>) runs your entry through the real module runtime with <code>fetch</code> replaced by a fake built from the vendor's documented answer, and checks the framing (a delta only from a provider's <code>chat</code>), the reason set the host accepts from your kind, the hosts and that each secret goes only into the <code>Authorization</code> header to a listed host, whatever shape your request takes. Assert the exact request and result of every path, as <a href="../../tests/unit/reference-module-calls.test.ts"><code>tests/unit/reference-module-calls.test.ts</code></a> does, and prove each guard fails (<a href="../../tests/unit/reference-modules.test.ts"><code>reference-modules.test.ts</code></a> recomputes the sha256 values).</p>
 </li>
 <li><p><strong>Install it and grant it.</strong></p>
 </li>
@@ -412,32 +430,20 @@ asha --enable-module id=&lt;id&gt; conversation=0.10 day=1 month=10    # a meter
 </table>
 </div>
 <p>Fakes are in <a href="../../tests/helpers/daemon-fakes.ts"><code>tests/helpers/daemon-fakes.ts</code></a>; the process-level fakes (<code>FakeRunner</code>, <code>FakeLauncher</code>, <code>FakeFetch</code>, <code>RecordingLogger</code>) in <a href="../../tests/helpers/fakes.ts"><code>tests/helpers/fakes.ts</code></a>.</p>
-<p class="pre-label">src/daemon/compose.ts — productionDependencies</p><pre><code>export function productionDependencies(paths: HarnessPaths, logger: Logger): DaemonDependencies {
+<p class="pre-label">src/daemon/compose.ts — productionDependencies, an excerpt (… marks what is left out; the file is the source)</p><pre><code>export function productionDependencies(paths: HarnessPaths, logger: Logger): DaemonDependencies {
   const runner = new ExecCommandRunner();
   const launcher = new SpawnProcessLauncher();
+  …
   return {
-    runtime: new ColimaRuntime({ runner, launcher, logger, profile: &#39;default&#39; }),
-    modelServer: new LlamaCppServer({
-      runner,
-      launcher,
-      logger,
-      fetch: globalThis.fetch,
-      logDir: paths.logsDir,
-      readyTimeoutMs: 120_000,
-    }),
-    store: new HuggingFaceModelStore({
-      modelsDir: paths.modelsDir,
-      baseUrl: &#39;https://huggingface.co&#39;,
-      fetch: globalThis.fetch,
-      logger,
-      stallTimeoutMs: 60_000,
-      pid: process.pid,
-      isAlive,
-    }),
+    runtime: new ColimaRuntime({ runner, launcher, …, logger, profile: &#39;default&#39;, … }),
+    modelServer: new LlamaCppServer({ runner, launcher, logger, …, readyTimeoutMs: 120_000, … }),
+    store: new HuggingFaceModelStore({ modelsDir: paths.modelsDir, baseUrl: &#39;https://huggingface.co&#39;, …, stallTimeoutMs: 60_000, … }),
     fetch: globalThis.fetch,
+    …
   };
 }
 </code></pre>
+<p>Besides the three contracts above, <code>DaemonDependencies</code> holds the rest of what the daemon touches outside itself — the state filesystem, the git-tree check, the VM's resources and the machine's memory, the command runner the boot's pack runtime uses and the host servers' launcher — each a field a test fills with a double (<a href="../../tests/helpers/daemon-fakes.ts"><code>tests/helpers/daemon-fakes.ts</code></a>: <code>REAL_STATE</code>, <code>FAKE_VM</code>, <code>FAKE_PROCESSES</code>). <em>(Until 2026-11-03 this listing was given whole and had drifted from the code: the code review's R5-DOCS-001.)</em></p>
 <h3 id="adapter-steps">Steps</h3>
 <ol>
 <li><strong>Justify it in writing</strong> (PRINCIPLES §7, AGENTS.md §2): the closest thing that exists, why it cannot be extended, and what the adapter costs.</li>

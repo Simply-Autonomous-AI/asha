@@ -67,6 +67,7 @@ const SHIPPED = [
   'AGENTS.md',
   'CLAUDE.md',
   'PRINCIPLES.md',
+  'opencode.json',
   'principles/05-evidence.md',
   'rules/README.md',
   'sdlc/README.md',

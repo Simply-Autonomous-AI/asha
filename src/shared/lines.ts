@@ -1,4 +1,4 @@
-// What the daemon's streams say, as lines (docs/plans/portal.md R15): the one implementation of how a conversation
+// What the daemon's streams say, as lines (docs/plans/archive/portal.md R15): the one implementation of how a conversation
 // settles and its outcome, and of every line the CLI prints for a conversation, a watch, a launch, a file space, an
 // upload and a returned file. The CLI and the portal's page both import it, so the page shows exactly what the CLI
 // prints. Browser-safe: it imports only modules that import nothing.
@@ -9,18 +9,25 @@
 import {
   DEFAULT_CHANNEL,
   HARNESS_HANDLE,
+  type AgreementLists,
   type ChannelMessage,
   type ChannelStopEvent,
   type ConversationEvent,
   type ConversationMessage,
   type LaunchEvent,
+  type LicencesNotAgreedEvent,
   type ModelDeltaEvent,
   type ModelDoneEvent,
+  type OnlinePhase,
   type ReturnedFile,
+  type SpaceBounds,
   type SpaceEvent,
+  type ToolDoneEvent,
+  type ToolProgressEvent,
+  type ToolStartEvent,
   type WatchEvent,
 } from './protocol.js';
-import { SPACE_MAX_BYTES, SPACE_MAX_ENTRIES } from './files.js';
+import { DEFAULT_SPACE_BOUNDS } from './allowance.js';
 
 /** Where lines go. */
 export interface Out {
@@ -31,6 +38,17 @@ export interface Out {
 
 /** 130 is the conventional exit code for an interrupt (128 + SIGINT); only --interactive uses it (cli-interactive R6). */
 export const EXIT = { ok: 0, failed: 1, usage: 2, interrupted: 130 } as const;
+
+/**
+ * A launch's phase line, `› <phase>: <detail>`: progress, printed only with --verbose — but for the model ladder's
+ * choice (docs/plans/model-ladder.md R7), the one choice the user did not make, and a workspace team's kept results
+ * (docs/plans/coding-team.md R21), the disk its records hold until the user deletes them, which are always on stderr.
+ */
+function printPhase(out: Out, event: { readonly phase: OnlinePhase; readonly detail: string }): void {
+  const line = `› ${event.phase}: ${event.detail}\n`;
+  if (event.phase === 'model_ladder' || event.phase === 'kept_results') out.stderr(line);
+  else out.progress(line);
+}
 
 /** Indents the continuation lines of a multi-line message under its first line. */
 function indent(text: string): string {
@@ -43,7 +61,7 @@ export function errorLine(event: { readonly reason: string; readonly detail: str
 }
 
 /**
- * Prints model deltas as they arrive (docs/plans/model-streaming.md R7): a line opening with `›`, the handle and the
+ * Prints model deltas as they arrive (docs/plans/archive/model-streaming.md R7): a line opening with `›`, the handle and the
  * part — `thinking`, `text`, or the tool's name — whenever the call or the part changes, then each fragment as it
  * comes. The line is ended when its call's `model_done` arrives, and before any other line (`around`).
  */
@@ -127,7 +145,7 @@ export class ConversationTracker {
       else this.replies += 1;
       this.out.progress(`› output ${message.from} → ${String(message.to)}:\n`);
       this.out.stdout(`${message.text}\n`);
-      // An ask (docs/plans/patterns-phase-3.md R27): the command that answers it, always shown.
+      // An ask (docs/plans/archive/patterns-phase-3.md R27): the command that answers it, always shown.
       if (message.asks === true) this.out.stderr(waitingLine(message));
     } else {
       this.out.progress(`› internal ${message.from} → ${message.to ?? 'all agents'}: ${indent(message.text)}\n`);
@@ -138,13 +156,24 @@ export class ConversationTracker {
   handle(event: ConversationEvent): number | undefined {
     switch (event.type) {
       case 'phase':
-        this.out.progress(`› ${event.phase}: ${event.detail}\n`);
+        printPhase(this.out, event);
         return undefined;
       case 'model_delta':
         this.props.deltas?.delta(event);
         return undefined;
       case 'model_done':
         this.props.deltas?.done(event);
+        return undefined;
+      // A module tool call the daemon makes for an agent (portal-agent-activity R5): as progress.
+      case 'tool_start':
+        this.out.progress(`› tool ${toolCallWords(event)}${estimateWords(event)}\n`);
+        return undefined;
+      // Its progress (docs/plans/image-generation.md R25), the same words as --watch's line.
+      case 'tool_progress':
+        this.out.progress(`› tool ${event.handle} → ${event.tool} ${toolProgressWords(event)}\n`);
+        return undefined;
+      case 'tool_done':
+        this.out.progress(`› tool ${event.handle} → ${event.tool} ${toolOutcomeWords(event)}\n`);
         return undefined;
       case 'announced':
         this.out.progress(`› ${event.message.from}: ${indent(event.message.text)}\n`);
@@ -198,7 +227,7 @@ export class ConversationTracker {
 }
 
 /**
- * The line an ask prints (docs/plans/patterns-phase-3.md R27): who waits, and the command that answers it — the
+ * The line an ask prints (docs/plans/archive/patterns-phase-3.md R27): who waits, and the command that answers it — the
  * conversation's asker as user=, the channel only when it is not `main`, `…` where the answer goes.
  */
 export function waitingLine(message: Pick<ConversationMessage, 'from' | 'channel' | 'user' | 'conversation'>): string {
@@ -222,6 +251,72 @@ export function silenceLine(ms: number): string {
 /** A message's time as the CLI prints it: `HH:MM:SSZ`, UTC (portal-scene-chat R8 shows it the same way). */
 export function clockTime(at: string): string {
   return `${at.slice(11, 19)}Z`;
+}
+
+/** Below this many milliseconds a tool call's duration is said to a tenth of a second (portal-agent-activity R5). */
+const TENTHS_BELOW_MS = 10_000;
+const MS_PER_SECOND = 1_000;
+const SECONDS_PER_MINUTE = 60;
+
+/** A tool call's duration in words (R5): `2.4 s` below 10 s, whole seconds from there (`173 s`). */
+export function durationWords(ms: number): string {
+  const seconds = ms / MS_PER_SECOND;
+  return ms < TENTHS_BELOW_MS ? `${seconds.toFixed(1)} s` : `${String(Math.round(seconds))} s`;
+}
+
+/** The time a tool call has run so far, as a clock (R6): `m:ss` — `0:07`, `1:42`, `61:05`; never below `0:00`. */
+export function elapsedClock(ms: number): string {
+  const whole = Math.max(0, Math.floor(ms / MS_PER_SECOND));
+  const seconds = String(whole % SECONDS_PER_MINUTE).padStart(2, '0');
+  return `${String(Math.floor(whole / SECONDS_PER_MINUTE))}:${seconds}`;
+}
+
+/** Who calls which tool, and with what (R5, R6): `director-1 → generate (prompt "…", aspect square)`. */
+export function toolCallWords(event: ToolStartEvent): string {
+  const what = event.summary === '' ? '' : ` (${event.summary})`;
+  return `${event.handle} → ${event.tool}${what}`;
+}
+
+/** What a laddered call's first run on this host says in place of an estimate (docs/plans/image-generation.md R26). */
+export const FIRST_RUN_WORDS = 'first run here, no estimate yet';
+
+/**
+ * A laddered call's estimate, as its start's line ends (docs/plans/image-generation.md R25, R26): ` · about 30 s`, its
+ * rung's time on this host; ` · first run here, no estimate yet` for a rung with none; or '' for a call with no ladder.
+ */
+function estimateWords(event: ToolStartEvent): string {
+  if (event.estimateSeconds !== undefined) return ` · about ${String(event.estimateSeconds)} s`;
+  return event.firstRunHere === true ? ` · ${FIRST_RUN_WORDS}` : '';
+}
+
+/** A span of ms as whole seconds, rounded (R25's `about <s> s left`). */
+export function wholeSeconds(ms: number): number {
+  return Math.round(ms / MS_PER_SECOND);
+}
+
+/** A call's time left in words (R25): `about 30 s left`, never below `about 0 s left`. */
+export function leftWords(seconds: number): string {
+  return `about ${String(Math.max(0, seconds))} s left`;
+}
+
+/**
+ * A call's progress in words (R25): `step 3 of 16 · about 30 s left`, `left` its seconds left; `step 1 of 16` alone
+ * when there is no telling (`left` undefined).
+ */
+export function stepWords(step: number, total: number, left: number | undefined): string {
+  const done = `step ${String(step)} of ${String(total)}`;
+  return left === undefined ? done : `${done} · ${leftWords(left)}`;
+}
+
+/** A progress event in words (R25): its step, its total and its `leftMs` as whole seconds, when it has one. */
+export function toolProgressWords(event: ToolProgressEvent): string {
+  return stepWords(event.step, event.total, event.leftMs === undefined ? undefined : wholeSeconds(event.leftMs));
+}
+
+/** How a tool call ended (R5, R6): `done in 173 s`, or `failed (timeout) after 12 s`. */
+export function toolOutcomeWords(event: ToolDoneEvent): string {
+  const took = durationWords(event.durationMs);
+  return event.outcome === 'ok' ? `done in ${took}` : `failed (${event.outcome}) after ${took}`;
 }
 
 /**
@@ -249,6 +344,16 @@ export function formatWatchEvent(event: Exclude<WatchEvent, { type: 'watching' |
       return `+ ${event.agent} joined the channel\n`;
     case 'agent_left':
       return `- ${event.agent} left the channel: ${event.detail}\n`;
+    // A module tool call the daemon makes for an agent, begun and ended (portal-agent-activity R5).
+    case 'tool_start':
+      return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${toolCallWords(event)}${estimateWords(event)}\n`;
+    // Its progress (docs/plans/image-generation.md R25).
+    case 'tool_progress':
+      return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${event.handle} → ${event.tool} ${toolProgressWords(event)}\n`;
+    case 'tool_done': {
+      const ended = toolOutcomeWords(event);
+      return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${event.handle} → ${event.tool} ${ended}\n`;
+    }
     case 'model_delta':
     case 'model_done':
       return undefined;
@@ -294,7 +399,10 @@ export class WatchPrinter {
         return 'failed';
       case 'message':
       case 'agent_joined':
-      case 'agent_left': {
+      case 'agent_left':
+      case 'tool_start':
+      case 'tool_progress':
+      case 'tool_done': {
         const line = formatWatchEvent(event);
         if (line !== undefined) this.out.stdout(line);
         return undefined;
@@ -307,7 +415,7 @@ export class WatchPrinter {
   }
 }
 
-/** What a view of a channel is told about each watch event (the portal's scene, docs/plans/portal.md R9). */
+/** What a view of a channel is told about each watch event (the portal's scene, docs/plans/archive/portal.md R9). */
 export interface WatchObserver {
   watching(channel: string, agents: readonly string[]): void;
   message(message: ChannelMessage): void;
@@ -315,6 +423,11 @@ export interface WatchObserver {
   left(agent: string): void;
   delta(event: ModelDeltaEvent): void;
   done(event: ModelDoneEvent): void;
+  /** A module tool call begun, and ended (portal-agent-activity R6). */
+  toolStarted(event: ToolStartEvent): void;
+  /** Its progress, between the two (docs/plans/image-generation.md R25). */
+  toolProgress(event: ToolProgressEvent): void;
+  toolDone(event: ToolDoneEvent): void;
   error(): void;
 }
 
@@ -343,6 +456,18 @@ export function observeWatchEvent(event: WatchEvent, observer: WatchObserver): v
     }
     case 'model_done': {
       observer.done(event);
+      return;
+    }
+    case 'tool_start': {
+      observer.toolStarted(event);
+      return;
+    }
+    case 'tool_progress': {
+      observer.toolProgress(event);
+      return;
+    }
+    case 'tool_done': {
+      observer.toolDone(event);
       return;
     }
     case 'error': {
@@ -375,13 +500,13 @@ function printConversationMessage(out: Out, message: ChannelMessage): void {
 /** The line a launch stream that ended or was cut before it finished ends with. */
 export const LAUNCH_CLOSED = '✗ the daemon closed the launch before it finished; see its log\n';
 
-/** What a channel's stop prints when no agent is on the channel (docs/plans/portal-demo-stop.md R4). */
+/** What a channel's stop prints when no agent is on the channel (docs/plans/archive/portal-demo-stop.md R4). */
 export function noAgentOnChannelLine(channel: string): string {
   return `✗ no agent is on channel "${channel}"\n`;
 }
 
 /**
- * A channel's stop printing (docs/plans/portal-demo-stop.md R4, R5): the agents being stopped as progress, each agent
+ * A channel's stop printing (docs/plans/archive/portal-demo-stop.md R4, R5): the agents being stopped as progress, each agent
  * stopped and each model server stopped on stdout, a failure on stderr. `handle` returns an exit code once the stop is
  * over; `ended` gives it when the stream ends first. The CLI's `--stop channel=` and the portal's Stop demo share it.
  */
@@ -437,7 +562,7 @@ export class LaunchPrinter {
     const { team, follow } = this.props;
     switch (event.type) {
       case 'phase':
-        out.progress(`› ${event.phase}: ${event.detail}\n`);
+        printPhase(out, event);
         return undefined;
       case 'announced':
         out.progress(`› ${event.message.from}: ${event.message.text}\n`);
@@ -499,11 +624,13 @@ export class LaunchPrinter {
   }
 }
 
-/** A file space's usage and the cloud-granted agents its files may reach, from `space_ready`. */
+/** A file space's usage, its own ceilings and the cloud-granted agents its files may reach, from `space_ready`. */
 export interface SpaceReady {
   readonly bytes: number;
   readonly entries: number;
   readonly cloudAgents: readonly string[];
+  /** What the space may hold (docs/plans/film-crew.md R32): the defaults from a daemon that sends none. */
+  readonly bounds: Pick<SpaceBounds, 'bytes' | 'entries'>;
 }
 
 /**
@@ -516,10 +643,15 @@ export function spaceEvent(out: Out, event: SpaceEvent): SpaceReady | 'failed' |
   let result: SpaceReady | 'failed' | undefined;
   switch (event.type) {
     case 'phase':
-      out.progress(`› ${event.phase}: ${event.detail}\n`);
+      printPhase(out, event);
       break;
     case 'space_ready':
-      result = { bytes: event.bytes, entries: event.entries, cloudAgents: event.cloudAgents };
+      result = {
+        bytes: event.bytes,
+        entries: event.entries,
+        cloudAgents: event.cloudAgents,
+        bounds: event.bounds ?? DEFAULT_SPACE_BOUNDS,
+      };
       break;
     case 'error':
       out.stderr(errorLine(event));
@@ -577,28 +709,69 @@ export function uploadRefusalLine(channel: string, status: number, body: string)
 }
 
 /**
- * The space bound one more file would pass (agent-files R11), by the usage `space_ready` reported and the files already
- * kept for this upload, or undefined when it fits. The upload's folder is one entry beside its files.
+ * The space bound one more file would pass (agent-files R11), by the usage and the bounds `space_ready` reported — the
+ * space's own ceilings, which an allowance raises (docs/plans/film-crew.md R32) — and the files already kept for this
+ * upload, or undefined when it fits. The upload's folder is one entry beside its files.
  */
 export function spaceBoundRule(
   channel: string,
-  usage: { readonly bytes: number; readonly entries: number },
+  space: {
+    readonly bytes: number;
+    readonly entries: number;
+    readonly bounds: Pick<SpaceBounds, 'bytes' | 'entries'>;
+  },
   kept: { readonly count: number; readonly bytes: number },
   size: number,
 ): string | undefined {
-  const entries = usage.entries + 1 + kept.count + 1;
-  if (entries > SPACE_MAX_ENTRIES)
-    return `channel ${channel}'s file space would hold more than ${SPACE_MAX_ENTRIES.toLocaleString('en-US')} entries`;
-  if (usage.bytes + kept.bytes + size > SPACE_MAX_BYTES)
-    return `channel ${channel}'s file space would hold more than ${SPACE_MAX_BYTES.toLocaleString('en-US')} bytes`;
+  const { bounds } = space;
+  const entries = space.entries + 1 + kept.count + 1;
+  if (entries > bounds.entries)
+    return `channel ${channel}'s file space would hold more than ${bounds.entries.toLocaleString('en-US')} entries`;
+  if (space.bytes + kept.bytes + size > bounds.bytes)
+    return `channel ${channel}'s file space would hold more than ${bounds.bytes.toLocaleString('en-US')} bytes`;
   return undefined;
 }
 
-/** The reason of a stream's `error` event, or undefined for any other event: the page reports it (docs/plans/portal.md R6). */
+/** The reason of a stream's `error` event, or undefined for any other event: the page reports it (docs/plans/archive/portal.md R6). */
 export function errorReasonOf(event: unknown): string | undefined {
   if (typeof event !== 'object' || event === null) return undefined;
   const { type, reason } = event as { type?: unknown; reason?: unknown };
   return type === 'error' && typeof reason === 'string' ? reason : undefined;
+}
+
+/**
+ * A launch's refusal for licences not agreed (docs/plans/licence-agreement.md R3), or undefined for any other event: the
+ * one event a launching command or page asks about (R5, R6) instead of printing it.
+ */
+export function licencesRefusalOf(event: unknown): LicencesNotAgreedEvent | undefined {
+  return errorReasonOf(event) === 'licences_not_agreed' ? (event as LicencesNotAgreedEvent) : undefined;
+}
+
+/** R2's closing sentence: every agreement shown ends with it, at the terminal and in the page's dialog. */
+export const AGREEMENT_CLOSING =
+  'asha asks again only for a licence or notice it adds or changes later, once, at the first launch that uses it.';
+
+/** What the terminal asks after it has shown an agreement (R6). */
+export const LICENCES_QUESTION = 'Type yes to agree to these licences and launch: ';
+
+/** An agreement not given — any answer but `yes`, the end of input, or the page's Cancel (R5, R6). */
+export const LICENCES_NOT_AGREED_LINE = '✗ licences not agreed: nothing was launched.\n';
+
+/** A refusal met with no terminal to ask at and no `--accept-all-licenses` (R6). */
+export const LICENCES_NO_TERMINAL_LINE =
+  '✗ licences not agreed: run this at a terminal to agree, or add --accept-all-licenses.\n';
+
+/**
+ * An agreement as the terminal shows it (R2, R6): each licence by id with its models and each one's source, then each
+ * pack's notice in full, then R2's closing sentence.
+ */
+export function agreementText(lists: AgreementLists): string {
+  const licences = lists.licences.map((l) => {
+    const models = l.models.map((m) => `    ${m.id}: ${m.source}\n`).join('');
+    return `  ${l.id}\n${models}`;
+  });
+  const notices = lists.notices.map((n) => `  the ${n.pack} pack's notice:\n    ${indent(n.text)}\n`);
+  return `Launching this needs your agreement to these model licences and pack notices:\n${[...licences, ...notices].join('')}${AGREEMENT_CLOSING}\n`;
 }
 
 /** The line a channel stream that ended or was cut ends with. */

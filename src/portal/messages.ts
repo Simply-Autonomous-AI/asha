@@ -1,4 +1,4 @@
-// The page's own lines for what only a page meets (docs/plans/portal.md R6, R14): a refused credential, a daemon gone,
+// The page's own lines for what only a page meets (docs/plans/archive/portal.md R6, R14): a refused credential, a daemon gone,
 // a daemon stopping. Constants only, with no access to the page, so the tests compare the page's text with them.
 
 /** The line the page shows when the daemon refuses its credential. */

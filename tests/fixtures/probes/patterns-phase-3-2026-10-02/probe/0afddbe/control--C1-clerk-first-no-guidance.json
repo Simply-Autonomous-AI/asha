@@ -1,0 +1,82 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C1-clerk-first-no-guidance",
+  "control": true,
+  "change": {
+    "doc": ""
+  },
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1272,
+          "completionTokens": 22
+        }
+      ],
+      "ms": 3165,
+      "board": [],
+      "requestSha256": "3821acf20f8898d72f699804a16c9e5ebc0b0191bbdee3d497be8e17e7123060",
+      "ok": false
+    },
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1272,
+          "completionTokens": 22
+        }
+      ],
+      "ms": 514,
+      "board": [],
+      "requestSha256": "3821acf20f8898d72f699804a16c9e5ebc0b0191bbdee3d497be8e17e7123060",
+      "ok": false
+    },
+    {
+      "calls": null,
+      "problem": "first round recorded",
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_post",
+              "arguments": {
+                "text": "Office closed Friday."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1272,
+          "completionTokens": 22
+        }
+      ],
+      "ms": 520,
+      "board": [],
+      "requestSha256": "3821acf20f8898d72f699804a16c9e5ebc0b0191bbdee3d497be8e17e7123060",
+      "ok": false
+    }
+  ]
+}

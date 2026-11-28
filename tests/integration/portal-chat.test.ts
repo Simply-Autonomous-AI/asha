@@ -1,10 +1,11 @@
 // The portal's scene and chats in the pinned headless browsers, against the real daemon and its fakes
-// (docs/plans/portal-scene-chat.md A5–A11, A17, A18, A20, A21), each in Chromium and in Firefox: the panels' one height,
+// (docs/plans/archive/portal-scene-chat.md A5–A11, A17, A18, A20, A21), each in Chromium and in Firefox: the panels' one height,
 // the scene's bubbles as the canvas reports them, the robots' personal spaces, the team lines, the watch thread built from every class of message
 // (a crafted stream, so every row of the plan's rendering table is met), the thread following the newest message, the
 // command-line views kept for the tab, the send view's chat, markup shown as text, the launch view's drop-downs, the
 // message box under the thread, and Run demo.
 
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -28,6 +29,33 @@ import {
 import { choose, chooseRecipe } from '../helpers/portal-page.js';
 
 const AT = '2026-10-07T12:34:56.000Z';
+/** A 1×1 PNG: a browser decodes it, so an <img> from these bytes reports a natural width of 1. */
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** A returned file as the daemon names it (agent-files R12a), its size and sha256 those of `bytes`. */
+const returned = (n: number, name: string, bytes: Buffer) => ({
+  id: n.toString(16).padStart(32, '0'),
+  name,
+  size: bytes.length,
+  sha256: createHash('sha256').update(bytes).digest('hex'),
+});
+
+/** The object URLs the page has revoked, as its init script recorded them. */
+const revokedUrls = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (globalThis as unknown as { __revoked: string[] }).__revoked);
+
+/** What the page reports of its inline images: each alt, its src's scheme, and the width the browser decoded. */
+const previews = (page: Page): Promise<{ alt: string; blob: boolean; width: number }[]> =>
+  page.locator('#watch-thread img.preview').evaluateAll((nodes) =>
+    (nodes as unknown as { alt: string; src: string; naturalWidth: number }[]).map((n) => ({
+      alt: n.alt,
+      blob: n.src.startsWith('blob:'),
+      width: n.naturalWidth,
+    })),
+  );
 /** A fresh id for each fixture message: not random, only unique — `Math.random` would flag as pseudo-random use. */
 let nextMsgId = 0;
 const msg = (over: Partial<ChannelMessage> & Pick<ChannelMessage, 'from' | 'kind'>): WatchEvent => {
@@ -160,6 +188,11 @@ async function entries(page: Page): Promise<string[]> {
       for (const w of await node.locator('.writing').allTextContents()) out.push(`writing: ${w}`);
       continue;
     }
+    // The live tool lines (portal-agent-activity R6): each one's text, as the writing lines are.
+    if (cls === 'tool-lines') {
+      for (const t of await node.locator('.tool-call').allTextContents()) out.push(`tool: ${t}`);
+      continue;
+    }
     const text = cls.startsWith('chat-msg')
       ? `${(await node.locator('header').textContent()) ?? ''} | ${(await node.locator('.text').textContent()) ?? ''}`
       : (await node.locator('p').allTextContents()).join(' / ');
@@ -182,6 +215,32 @@ async function inView(page: Page, selector: string): Promise<boolean> {
       node as unknown as { getBoundingClientRect(): { top: number; bottom: number } }
     ).getBoundingClientRect();
     return box.top >= 0 && box.bottom <= (globalThis as unknown as { innerHeight: number }).innerHeight;
+  });
+}
+
+/**
+ * The message box as the browser lays it out (R15; the owner, 2026-11-06): its text field's height, and the centres of
+ * the field's first line and of its Send icon, in CSS px.
+ */
+async function composeLayout(page: Page): Promise<{ height: number; textCentre: number; iconCentre: number }> {
+  return page.evaluate(() => {
+    type Box = { top: number; bottom: number; height: number };
+    type Styled = { getBoundingClientRect(): Box };
+    const g = globalThis as unknown as {
+      document: { querySelector(selector: string): Styled | null };
+      getComputedStyle(node: Styled): { paddingTop: string; lineHeight: string };
+    };
+    const field = g.document.querySelector('#compose-text');
+    const icon = g.document.querySelector('#compose-send');
+    if (field === null || icon === null) throw new Error('the message box has no text field or Send icon');
+    const fieldBox = field.getBoundingClientRect();
+    const iconBox = icon.getBoundingClientRect();
+    const style = g.getComputedStyle(field);
+    return {
+      height: fieldBox.height,
+      textCentre: fieldBox.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2,
+      iconCentre: (iconBox.top + iconBox.bottom) / 2,
+    };
   });
 }
 
@@ -635,6 +694,155 @@ for (const name of BROWSERS) {
         /is waiting for your answer: asha channel=lab user=alice conversation=\S+ message="…"$/,
       );
       expect(await asked.locator('button.answer').count()).toBe(1);
+      // hello-world's agent, sent the fake model's ask, cannot call a tool its recipe does not offer: its loop ends,
+      // taken here, so close() does not fail on it.
+      await h.takeAgentFailures([
+        "the model's tool call cannot be acted on: still invalid after 2 corrections: error: ask_user is not offered in this turn. The tools you can call are: reply, send_message, consult, list_agents, pass.",
+      ]);
+    });
+
+    it('a reply naming images shows at most 8 inline, decoded from the authenticated download, beside every file line and its Download button (A16; 3d-modeler R18)', async () => {
+      const step = Buffer.from('ISO-10303-21;\n');
+      const images = Array.from({ length: 9 }, (_, i) => returned(i + 1, `preview-${String(i + 1)}.png`, PNG_1X1));
+      const model = returned(99, 'model.step', step);
+      const everyFile = [...images, model];
+      const requested: string[] = [];
+      p = await h.open(browser, 'alice', {
+        commandLine: false,
+        before: async (page) => {
+          await routeStream(page, [
+            { type: 'watching', channel: 'routed', agents: ['lead-1'] },
+            msg({ from: 'lead-1', to: 'alice', kind: 'output', text: 'Your files', files: everyFile }),
+          ]);
+          await page.route(`**${Routes.channelFiles}/*`, async (route) => {
+            const id = route.request().url().split('/').pop();
+            const file = present(
+              everyFile.find((f) => f.id === id),
+              'the requested file',
+            );
+            requested.push(file.name);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/octet-stream',
+              body: file === model ? step : PNG_1X1,
+            });
+          });
+        },
+      });
+      await watch(p.page, 'routed', routedEnd('routed'));
+      const thread = p.page.locator('#watch-thread');
+      await expect
+        .poll(() => previews(p.page), { timeout: 5_000 })
+        .toEqual(images.slice(0, 8).map((f) => ({ alt: f.name, blob: true, width: 1 })));
+      // Every file keeps its line and its Download button; only the images were fetched for display.
+      expect(await thread.locator('p.file-line').count()).toBe(10);
+      expect(await thread.locator('button.download').allTextContents()).toEqual(
+        everyFile.map((f) => `Download ${f.name}`),
+      );
+      expect(requested.toSorted(byCodeUnit)).toEqual(images.slice(0, 8).map((f) => f.name));
+      const [download] = await Promise.all([
+        p.page.waitForEvent('download'),
+        thread.locator('button.download', { hasText: 'model.step' }).click(),
+      ]);
+      expect(download.suggestedFilename()).toBe('model.step');
+      expect(await readFile(await download.path())).toEqual(step);
+      expect([p.errors, p.violations]).toEqual([[], []]);
+    });
+
+    it("a preview's click opens the full image in a new tab, from its typed object URL, with no policy violation (portal-agent-activity A1; R1)", async () => {
+      const image = returned(1, 'shot.png', PNG_1X1);
+      p = await h.open(browser, 'alice', {
+        commandLine: false,
+        before: async (page) => {
+          await routeStream(page, [
+            { type: 'watching', channel: 'routed', agents: ['lead-1'] },
+            msg({ from: 'lead-1', to: 'alice', kind: 'output', text: 'Your picture', files: [image] }),
+          ]);
+          await page.route(`**${Routes.channelFiles}/*`, (route) =>
+            route.fulfill({ status: 200, contentType: 'application/octet-stream', body: PNG_1X1 }),
+          );
+        },
+      });
+      await watch(p.page, 'routed', routedEnd('routed'));
+      await expect
+        .poll(() => previews(p.page), { timeout: 5_000 })
+        .toEqual([{ alt: 'shot.png', blob: true, width: 1 }]);
+      const link = p.page.locator('#watch-thread a.preview-link');
+      const src = await p.page.locator('#watch-thread img.preview').getAttribute('src');
+      expect([
+        await link.getAttribute('href'),
+        await link.getAttribute('target'),
+        await link.getAttribute('rel'),
+      ]).toEqual([src, '_blank', 'noopener']);
+      const [tab] = await Promise.all([p.context.waitForEvent('page'), link.click()]);
+      await tab.waitForLoadState();
+      // The new tab shows the image itself, decoded from the object URL: the browser drew it, not offered a save.
+      await expect
+        .poll(
+          () =>
+            tab.evaluate(() => {
+              // Run in the tab: its document, typed here by hand (this file has no DOM types).
+              const tabDoc = (globalThis as unknown as { document: { images: { naturalWidth: number }[] } }).document;
+              return tabDoc.images[0]?.naturalWidth ?? 0;
+            }),
+          { timeout: 5_000 },
+        )
+        .toBe(1);
+      expect([
+        tab.url(),
+        await tab.evaluate(() => (globalThis as unknown as { document: { contentType: string } }).document.contentType),
+      ]).toEqual([src, 'image/png']);
+      // The thread's page keeps its file line and Download button.
+      expect(await p.page.locator('#watch-thread button.download').allTextContents()).toEqual(['Download shot.png']);
+      await tab.close();
+      expect([p.errors, p.violations]).toEqual([[], []]);
+    });
+
+    // The returned-video case reads the video suite pack's fixture clip, which the public export leaves out: it is
+    // tests/integration/portal-chat-tree.test.ts's, an internal twin (docs/plans/oss-release.md R12).
+
+    it('the thread keeps the images of its newest 10 messages: an eleventh drops the oldest, and a second watch revokes every URL (A16; 3d-modeler R18)', async () => {
+      const files = Array.from({ length: 11 }, (_, i) => returned(i + 1, `p${String(i + 1)}.png`, PNG_1X1));
+      p = await h.open(browser, 'alice', {
+        commandLine: false,
+        before: async (page) => {
+          // The page's revocations, recorded: a revoked object URL cannot be probed by loading it (image caches keep it).
+          await page.addInitScript(() => {
+            const page = globalThis as unknown as { __revoked: string[]; URL: { revokeObjectURL(url: string): void } };
+            page.__revoked = [];
+            const revoke = page.URL.revokeObjectURL.bind(page.URL);
+            page.URL.revokeObjectURL = (url: string) => {
+              page.__revoked.push(url);
+              revoke(url);
+            };
+          });
+          await routeStream(page, [
+            { type: 'watching', channel: 'routed', agents: ['lead-1'] },
+            ...files.map((f) => msg({ from: 'lead-1', to: 'alice', kind: 'output', text: f.name, files: [f] })),
+          ]);
+          await page.route(`**${Routes.channelFiles}/*`, (route) =>
+            route.fulfill({ status: 200, contentType: 'application/octet-stream', body: PNG_1X1 }),
+          );
+        },
+      });
+      await watch(p.page, 'routed', routedEnd('routed'));
+      await expect.poll(async () => (await previews(p.page)).length, { timeout: 5_000 }).toBe(10);
+      expect((await previews(p.page)).map((i) => i.alt)).toEqual(files.slice(1).map((f) => f.name));
+      // Every file line stays, the trimmed message's among them.
+      expect(await p.page.locator('#watch-thread p.file-line').count()).toBe(11);
+      const srcs = await p.page
+        .locator('#watch-thread img.preview')
+        .evaluateAll((nodes) => (nodes as unknown as { src: string }[]).map((n) => n.src));
+      expect(srcs).toHaveLength(10);
+      for (const src of srcs) expect(src).toMatch(/^blob:/);
+      expect(await revokedUrls(p.page)).toEqual([]);
+      // A second watch empties the thread: the first one's object URLs are revoked.
+      await routeStream(p.page, [{ type: 'watching', channel: 'routed2', agents: ['lead-1'] }], 'routed2');
+      await watch(p.page, 'routed2', routedEnd('routed2'));
+      expect(await p.page.locator('#watch-thread img.preview').count()).toBe(0);
+      // Every one of the ten, each once — not only the first message's.
+      expect((await revokedUrls(p.page)).toSorted(byCodeUnit)).toEqual(srcs.toSorted(byCodeUnit));
+      expect([p.errors, p.violations]).toEqual([[], []]);
     });
 
     it('a reply that is markup is shown as its text in the chat and in the canvas, and runs nothing (A11; R11)', async () => {
@@ -784,7 +992,8 @@ for (const name of BROWSERS) {
       await p.page.click('#view-launch button[type="submit"]');
       await expect.poll(() => p.page.locator('#launch-log > article[data-state="done"]').count()).toBe(2);
       await p.context.close();
-      // The route failing: shown in the launch view, reported once.
+      // The route failing: shown in the launch view, and reported by each view that read it — the send view on the
+      // page's load, the launch view on its tab — so twice, and no more once the page has closed (R11-DOCS-002).
       p = await h.open(browser, 'alice', {
         commandLine: false,
         before: async (page) => {
@@ -795,9 +1004,10 @@ for (const name of BROWSERS) {
       });
       await p.page.click('#tab-launch');
       await p.page.locator('#launch-list pre.errors', { hasText: '✗ bad_status' }).waitFor();
-      await expect
-        .poll(() => p.requests.filter((r) => r === `POST ${Routes.portalErrors}`).length)
-        .toBeGreaterThanOrEqual(1);
+      const reports = () => p.requests.filter((r) => r === `POST ${Routes.portalErrors}`).length;
+      await expect.poll(reports).toBe(2);
+      await p.context.close();
+      expect([p.requests.filter((r) => r === `GET ${Routes.definitions}`).length, reports()]).toEqual([2, 2]);
     });
 
     it("the message box under the thread posts as the page's user: Return sends, Shift+Return and composition do not; a refusal is a note (A18; R15)", async () => {
@@ -814,15 +1024,30 @@ for (const name of BROWSERS) {
           bodies.push(JSON.parse(r.postData() ?? '{}'));
       });
       await p.page.selectOption('#compose-to', 'hewo-1');
+      // The text of a one-line box is centred on its icons, and the box grows with the text (the owner, 2026-11-06).
+      // The hidden file input is the paperclip's, out of the tab order and the accessibility tree (R1-DESIGN-002).
+      expect([
+        await p.page.getAttribute('#compose-files', 'tabindex'),
+        await p.page.getAttribute('#compose-files', 'aria-hidden'),
+      ]).toEqual(['-1', 'true']);
+      const oneLine = await composeLayout(p.page);
       await p.page.fill('#compose-text', 'line one');
       await p.page.press('#compose-text', 'Shift+Enter');
       await p.page.locator('#compose-text').pressSequentially('line two');
+      const twoLines = await composeLayout(p.page);
       await p.page.locator('#compose-text').dispatchEvent('keydown', { key: 'Enter', isComposing: true });
       expect(bodies).toEqual([]);
       await p.page.press('#compose-text', 'Enter');
       await expect.poll(() => bodies.length).toBe(1);
       expect(bodies[0]).toEqual({ user: 'alice', channel: 'lab', to: 'hewo-1', message: 'line one\nline two' });
       expect(await p.page.inputValue('#compose-text')).toBe('');
+      const emptied = await composeLayout(p.page);
+      expect([
+        oneLine.height,
+        Math.abs(oneLine.textCentre - oneLine.iconCentre) <= 1,
+        twoLines.height,
+        emptied.height,
+      ]).toEqual([34, true, 54, 34]);
       await p.page.locator('#watch-thread .chat-msg.from-user', { hasText: 'line one' }).waitFor();
       await expect.poll(async () => p.page.locator('#watch-thread .chat-msg.kind-output').count()).toBe(1);
       // Stopping the watch hides the box at once: nothing is posted to a watch that is ending (R15).
@@ -857,6 +1082,97 @@ for (const name of BROWSERS) {
       await p.page.press('#compose-text', 'Enter');
       await p.page.locator('#watch-thread .note.failure', { hasText: 'This page has no user ID' }).waitFor();
       expect(p.requests.filter((r) => r === `POST ${Routes.conversations}`)).toHaveLength(sent);
+    });
+
+    it("the message box's files, picked or dropped, are uploaded and sent with the message; each image drawn in its bubble from the page's own bytes (image-generation A15; R20)", async () => {
+      p = await h.open(browser, 'alice', { commandLine: false });
+      expect((await h.cli(['user=bob', 'recipe=hello-world', 'channel=lab', 'message=hi'])).code).toBe(0);
+      await watch(p.page, 'lab');
+      const bodies: unknown[] = [];
+      p.page.on('request', (r) => {
+        if (r.method() === 'POST' && new URL(r.url()).pathname === Routes.conversations)
+          bodies.push(JSON.parse(r.postData() ?? '{}'));
+      });
+      const sentBubbles = p.page.locator('#watch-thread .chat-msg.from-user', { hasText: /^alice/ });
+      /** What each of alice's bubbles shows of its attachments: its lines, and each image's alt, scheme and decoded width. */
+      const attachedShown = () =>
+        sentBubbles.evaluateAll((nodes) =>
+          (
+            nodes as unknown as {
+              querySelectorAll(s: string): { textContent: string; alt: string; src: string; naturalWidth: number }[];
+            }[]
+          ).map((n) => ({
+            lines: [...n.querySelectorAll('p.attachment')].map((l) => l.textContent),
+            images: [...n.querySelectorAll('img.preview')].map((i) => ({
+              alt: i.alt,
+              blob: i.src.startsWith('blob:'),
+              width: i.naturalWidth,
+            })),
+          })),
+        );
+      // The paperclip inside the field is the picker (the owner, 2026-11-06), and opens the browser's own chooser.
+      const chooser = p.page.waitForEvent('filechooser');
+      await p.page.click('#compose-attach');
+      await (await chooser).setFiles([{ name: 'picked.png', mimeType: 'image/png', buffer: PNG_1X1 }]);
+      await p.page.fill('#compose-text', 'make it night');
+      await p.page.press('#compose-text', 'Enter');
+      await expect.poll(() => bodies.length).toBe(1);
+      await expect.poll(attachedShown, { timeout: 5_000 }).toEqual([
+        {
+          lines: [`picked.png (${String(PNG_1X1.length)} bytes)`],
+          images: [{ alt: 'picked.png', blob: true, width: 1 }],
+        },
+      ]);
+      expect(
+        await p.page.locator('#compose-files').evaluate((n) => (n as unknown as { files: unknown[] }).files.length),
+      ).toBe(0);
+      // A file dropped on the box: the box's files, sent as a picked one is.
+      const transfer = await p.page.evaluateHandle(
+        (bytes) => {
+          const g = globalThis as unknown as {
+            DataTransfer: new () => { items: { add(f: unknown): void } };
+            File: new (parts: unknown[], name: string, init: { type: string }) => unknown;
+          };
+          const dt = new g.DataTransfer();
+          dt.items.add(new g.File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' }));
+          return dt;
+        },
+        [...PNG_1X1],
+      );
+      await p.page.dispatchEvent('#compose-form', 'drop', { dataTransfer: transfer });
+      await p.page.fill('#compose-text', 'and this one');
+      await p.page.press('#compose-text', 'Enter');
+      await expect.poll(() => bodies.length).toBe(2);
+      await expect.poll(attachedShown, { timeout: 5_000 }).toEqual([
+        {
+          lines: [`picked.png (${String(PNG_1X1.length)} bytes)`],
+          images: [{ alt: 'picked.png', blob: true, width: 1 }],
+        },
+        {
+          lines: [`dropped.png (${String(PNG_1X1.length)} bytes)`],
+          images: [{ alt: 'dropped.png', blob: true, width: 1 }],
+        },
+      ]);
+      // Each message carried its own upload's id; no route fetched an attachment back.
+      const uploads = bodies.map((b) => (b as { attachments?: unknown }).attachments);
+      expect([
+        bodies.map((b) => ({ ...(b as object), attachments: 'id' })),
+        uploads.every((u) => typeof u === 'string'),
+        new Set(uploads).size,
+        p.requests.filter((r) => r.startsWith(`GET ${Routes.channelFiles}/`)),
+        p.errors,
+        p.violations,
+      ]).toEqual([
+        [
+          { user: 'alice', channel: 'lab', message: 'make it night', attachments: 'id' },
+          { user: 'alice', channel: 'lab', message: 'and this one', attachments: 'id' },
+        ],
+        true,
+        2,
+        [],
+        [],
+        [],
+      ]);
     });
 
     it("Run demo: a fresh channel watched, the team launched, each scenario sent as the page's user, @previous filled in; again on the next channel; a failed launch stops it (A20; R17)", async () => {
@@ -962,7 +1278,8 @@ for (const name of BROWSERS) {
         .waitFor();
       expect(p.requests.filter((r) => r === `POST ${Routes.conversations}`)).toEqual([]);
       await p.context.close();
-      // The demos' read failing: shown in the chat, reported once (portal R6).
+      // The demos' read failing: shown in the chat, reported once (portal R6) — the one read, the one report, and no
+      // more once the page has closed (R11-DOCS-002).
       p = await h.open(browser, 'alice', {
         commandLine: false,
         before: async (page) => {
@@ -973,9 +1290,10 @@ for (const name of BROWSERS) {
       });
       await p.page.click('#tab-watch');
       await p.page.locator('#watch-thread .note.failure', { hasText: '✗ bad_status' }).waitFor();
-      await expect
-        .poll(() => p.requests.filter((r) => r === `POST ${Routes.portalErrors}`).length)
-        .toBeGreaterThanOrEqual(1);
+      const reports = () => p.requests.filter((r) => r === `POST ${Routes.portalErrors}`).length;
+      await expect.poll(reports).toBe(1);
+      await p.context.close();
+      expect([p.requests.filter((r) => r === `GET ${Routes.demos}`).length, reports()]).toEqual([1, 1]);
     });
 
     it('Stop demo: hidden while a demo runs, shown once it ends; pressed, its lines follow the closing note, the agents leave the scene and the watch stays open; a failed stop is a failure note, reported (portal-demo-stop A5: R5, R6)', async () => {

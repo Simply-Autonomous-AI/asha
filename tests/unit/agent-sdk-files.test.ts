@@ -1,9 +1,9 @@
-// The agent SDK's side of files for agents (docs/plans/agent-files.md R9, R10, R12; A3, A6, A13): the attachment line
+// The agent SDK's side of files for agents (docs/plans/archive/agent-files.md R9, R10, R12; A3, A6, A13): the attachment line
 // in the user turn, reply_with_files offered right after reply in a normal turn only, posted inside the turn with a
 // refusal returned to the model as a correction, its 30 s bound, the /channel start check — and every request the
 // gate's model-facing checks send byte-identical to the plan's base commit for every recipe that does not select it.
 
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentTelemetry,
   AgentTools,
+  channelFileProblem,
   COMMON_TOOL_DEFINITIONS,
   ChannelSpaceUnavailable,
   FILE_REFUSED_RESULT,
@@ -48,10 +49,14 @@ import {
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
-import { NAME, handleHelloWorld, helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld, helloWorldTurn } from '../../images/default-image/src/agent.js';
 import { FakeFetch, RecordingAgentLog } from '../helpers/fakes.js';
 import { HELLO_WORLD_PERSONA } from '../helpers/recipes.js';
 import { corpusPrints, type RequestPrint } from '../helpers/request-corpus.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
+
+/** look_at's file check with no channel space mounted: these tests show no picture. */
+const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 const HANDLE = 'hewo-1';
@@ -97,6 +102,8 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
   }
   readonly posts: unknown[] = [];
   readonly sent: ChatMessage[][] = [];
+  /** Each chat request's images (docs/plans/nonneural-3d-modeler.md R10), undefined when it carries none. */
+  readonly images: (readonly string[] | undefined)[] = [];
   readonly opened: string[] = [];
   readonly acks: string[] = [];
   filesResults: ({ ok: true } | { ok: false; reason: 'file_refused' })[] = [{ ok: true }];
@@ -115,10 +122,12 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
     return Promise.resolve({
       handle: HANDLE,
       channel: 'main',
+      run: '0123abcd',
       tools: this.selected,
       prompt: HELLO_WORLD_PERSONA.role,
       guidance: [],
       modules: this.modules,
+      bounds: () => DEFAULT_SPACE_BOUNDS,
       deliveries: deliveries(),
     });
   }
@@ -146,6 +155,15 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
   answerCall(): Promise<never> {
     return Promise.reject(new Error('unused'));
   }
+  size(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+  space(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+  resume(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
   roster(): Promise<AgentInfo[]> {
     return Promise.resolve([]);
   }
@@ -157,6 +175,7 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
   }
   chat(request: ChatRequest): Promise<ChatResponse> {
     this.sent.push(request.messages.map((m) => ({ ...m })));
+    this.images.push(request.images);
     return Promise.resolve(
       this.replies.length > 1 ? present(this.replies.shift(), 'the next reply') : present(this.replies[0], 'the reply'),
     );
@@ -193,25 +212,16 @@ function serve(c: Client, channelSpace: string | null = null) {
 
 describe('every request the gate puts to a model is byte-identical to the base commit for a recipe without reply_with_files (A13)', () => {
   it('every routing, held-out and rainbow case and every eval message: messages, each tool, the rest', async () => {
-    const fixture = JSON.parse(readFileSync(join(ROOT, 'tests/unit/fixtures/request-prints-3d310b5.json'), 'utf8')) as {
+    const fixture = JSON.parse(readFileSync(join(ROOT, 'tests/unit/fixtures/request-prints-69d78cf.json'), 'utf8')) as {
       base: string;
       prints: Record<string, RequestPrint>;
     };
-    expect(fixture.base).toBe('3d310b5');
+    expect(fixture.base).toBe('69d78cf');
     const now = await corpusPrints(ROOT);
     // Requests added since the base, each by the plan that added it; every other request is the base's, byte for byte.
-    // debt-paydown R8: the approved-result cases (evals/routing/approved.ts), new requests that change no other one.
-    const added = [
-      'routing/approved-budget-exceeded',
-      'routing/approved-injection',
-      'routing/approved-injection-false-failure',
-      'routing/approved-injection-fence',
-      'routing/approved-injection-link',
-      'routing/approved-ok',
-      'routing/approved-ok-other-agent',
-      'routing/approved-plugin-exit-255',
-      'routing/approved-unknown-outcome',
-    ];
+    // The approved-result cases (debt-paydown R8) entered the corpus before the 337a4f3 re-record, so none are
+    // additions now — the list stays, empty, as the place a later plan names its new requests.
+    const added: string[] = [];
     expect(Object.keys(now).sort(byCodeUnit)).toEqual([...Object.keys(fixture.prints), ...added].sort(byCodeUnit));
     expect(Object.keys(now).length).toBeGreaterThanOrEqual(60);
     const differences: string[] = [];
@@ -288,9 +298,16 @@ describe('reply_with_files offered (R12, A13)', () => {
     const log = new RecordingAgentLog();
     const tools = new AgentTools({
       selected: ['read_file', 'reply_with_files'],
-      available: fileTools({ workspace: WORKSPACE, channelSpace: null, handle: HANDLE, log }),
+      available: fileTools({
+        workspace: WORKSPACE,
+        channelSpace: null,
+        channelBounds: () => DEFAULT_SPACE_BOUNDS,
+        handle: HANDLE,
+        log,
+      }),
       channel: new Map([['reply_with_files', REPLY_WITH_FILES_TOOL]]),
       log,
+      channelFileProblem: NO_CHANNEL_SPACE,
     });
     expect(tools.definitions).toEqual([COMMON_TOOL_DEFINITIONS.read_file, REPLY_WITH_FILES_TOOL]);
     await expect(
@@ -303,9 +320,16 @@ describe('reply_with_files offered (R12, A13)', () => {
     expect(
       new AgentTools({
         selected: ['read_file'],
-        available: fileTools({ workspace: WORKSPACE, channelSpace: null, handle: HANDLE, log }),
+        available: fileTools({
+          workspace: WORKSPACE,
+          channelSpace: null,
+          channelBounds: () => DEFAULT_SPACE_BOUNDS,
+          handle: HANDLE,
+          log,
+        }),
         channel: new Map([['reply_with_files', REPLY_WITH_FILES_TOOL]]),
         log,
+        channelFileProblem: NO_CHANNEL_SPACE,
       }).definitions,
     ).toEqual([COMMON_TOOL_DEFINITIONS.read_file]);
   });
@@ -422,7 +446,7 @@ describe('the bound on an output with files (R12, A6)', () => {
 
   it('every image passes REPLY_WITH_FILES_TIMEOUT_MS (30 s) as its bound, and 10 s for every other post', () => {
     expect(REPLY_WITH_FILES_TIMEOUT_MS).toBe(30_000);
-    for (const image of ['hello-world', 'memory', 'suite-erase-fails']) {
+    for (const image of ['default-image', 'memory', 'suite-erase-fails']) {
       const main = readFileSync(join(ROOT, 'images', image, 'src', 'main.ts'), 'utf8');
       expect(main, image).toContain('requestTimeoutMs: 10_000,');
       expect(main, image).toContain('filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,');
@@ -470,9 +494,83 @@ describe('the /channel start check (R10, A3)', () => {
     }
   });
 
+  it("look_at checks its paths in the agent's own channel space: a missing one is not_found, the file there attached (film-crew decision 92)", async () => {
+    const channel = mkdtempSync(join(tmpdir(), 'asha-channel-'));
+    writeFileSync(join(channel, 'sheet.png'), 'x');
+    const look = (id: string, path: string): Reply => ({
+      ok: true,
+      text: '',
+      toolCalls: [{ id, name: 'look_at', arguments: { paths: [path] } }],
+    });
+    const c = new Client(
+      ['look_at'],
+      [look('l1', '/channel/asha.film-bible/1'), look('l2', '/channel/sheet.png'), replyCall('ACCEPT')],
+    );
+    await serve(c, channel);
+    // The tool's answers, as the model was sent them, and the images each request carried.
+    expect(c.sent.slice(1).map((messages) => messages.at(-1))).toEqual([
+      { role: 'tool', toolCallId: 'l1', content: '{"error":"not_found"}' },
+      { role: 'tool', toolCallId: 'l2', content: '{"attached":1}' },
+    ]);
+    expect(c.images).toEqual([undefined, undefined, ['/channel/sheet.png']]);
+  });
+
   it('a writable /channel directory: the agent starts and opens its stream', async () => {
     const c = new Client([], [replyCall('x')]);
     await serve(c, mkdtempSync(join(tmpdir(), 'asha-channel-')));
     expect(c.opened).toEqual([NAME]);
+  });
+});
+
+// docs/plans/model-training-team.md R29: the welcome's spaces reach the file tools, each at /spaces/<name>, the folder
+// its container mounts it at; a welcome naming none leaves every /spaces path outside the roots.
+describe("the welcome's spaces reach the file tools at /spaces/<name> (model-training-team R29)", () => {
+  class SpacesClient extends Client {
+    constructor(
+      replies: Reply[],
+      private readonly spaces: readonly { name: string; bytes: number; entries: number }[] | undefined,
+    ) {
+      super(['write_file'], replies);
+    }
+    override async open(name: string) {
+      return { ...(await super.open(name)), ...(this.spaces === undefined ? {} : { spaces: this.spaces }) };
+    }
+  }
+  const writeCall: Reply = {
+    ok: true,
+    text: '',
+    toolCalls: [{ id: 'w1', name: 'write_file', arguments: { path: '/spaces/train/rows.jsonl', content: 'row' } }],
+  };
+  const run = async (spaces: readonly { name: string; bytes: number; entries: number }[] | undefined) => {
+    const root = mkdtempSync(join(tmpdir(), 'asha-spaces-'));
+    mkdirSync(join(root, 'train'));
+    const c = new SpacesClient([writeCall, replyCall('done')], spaces);
+    await serveAgent({
+      client: c,
+      telemetry: telemetry(),
+      name: NAME,
+      handler: handleHelloWorld,
+      process: NO_SIGNALS,
+      imageTools: NO_IMAGE_TOOLS,
+      workspace: WORKSPACE,
+      channelSpace: null,
+      spacesRoot: root,
+      log: new RecordingAgentLog(),
+      drainMs: 1_000,
+    });
+    const toolResult = c.sent.at(-1)?.find((m) => m.role === 'tool')?.content;
+    return { root, toolResult: JSON.parse(present(toolResult, 'the write_file result')) as Record<string, unknown> };
+  };
+
+  it('writes the file into the folder its space names', async () => {
+    const { root, toolResult } = await run([{ name: 'train', bytes: 1_000, entries: 10 }]);
+    expect(toolResult).toMatchObject({ path: '/spaces/train/rows.jsonl' });
+    expect(readFileSync(join(root, 'train', 'rows.jsonl'), 'utf8')).toBe('row');
+  });
+
+  it('refuses the write as outside the roots for a welcome naming no space', async () => {
+    const { root, toolResult } = await run(undefined);
+    expect(toolResult).toEqual({ error: 'path_outside_workspace' });
+    expect(readdirSync(join(root, 'train'))).toEqual([]);
   });
 });

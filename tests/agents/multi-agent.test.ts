@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 
 describe('multiple agents: hewo-1 and hewo-2 on channel "duo"', () => {
-  it('launches two hello-world-image agents, the router and a responder, numbered by the channel', async (ctx) => {
+  it('launches two default-image agents, the router and a responder, numbered by the channel', async (ctx) => {
     suite.begin(ctx, {
       id: 'launch',
       title: 'Launch hello-router, then suite-multi-agent-responder, on one channel',

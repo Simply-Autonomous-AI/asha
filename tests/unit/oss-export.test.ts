@@ -117,6 +117,21 @@ describe("the export's refusals, each writing nothing (oss-release R1, A1)", () 
     expect(refusal(() => exportRelease(props(both, out)))).toBe('the manifest lists "private/" in both');
     expect(existsSync(out)).toBe(false);
   });
+
+  // R1-DESIGN-009 (the code review of text-to-image step 4): a pack with a notice is not exported before the licence
+  // agreement that shows it is built (tools/oss/notices.mts).
+  it('a shipped pack whose module.json carries a notice', () => {
+    const repo = internalRepo({ ship: [...MANIFEST.ship, 'modules/'], exclude: MANIFEST.exclude });
+    mkdirSync(join(repo, 'modules', 'pack_x'), { recursive: true });
+    writeFileSync(join(repo, 'modules', 'pack_x', 'module.json'), '{ "id": "pack_x", "notice": "unscreened" }\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'a pack with a notice');
+    const out = join(temp(), 'out');
+    expect(refusal(() => exportRelease(props(repo, out)))).toBe(
+      'the pack(s) pack_x carry a notice the first-run licence agreement must show, which is not built (docs/plans/licence-agreement.md R8): leave each out of the tree shipped, or build the agreement first',
+    );
+    expect(existsSync(out)).toBe(false);
+  });
 });
 
 describe('release 1, then release 2 (oss-release R1–R3, R35; A1, A3, A26)', () => {

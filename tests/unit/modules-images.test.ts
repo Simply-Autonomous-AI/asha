@@ -2,13 +2,14 @@
 // a fake runtime whose ensureImage records its calls, a fake VM architecture, and a reader that counts what it reads.
 
 import { createHash } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { contextDigest, streamFile, type FileReader } from '../../src/daemon/images/index.js';
+import { ImageSourceMissing } from '../../src/daemon/images/index.js';
 import {
   ModuleImages,
   PluginArchiveChanged,
@@ -58,6 +59,29 @@ async function plugin() {
     read,
   });
   return { installed, dir, runtime, logger, reads, images };
+}
+
+/** A ToolModule's installed dir and images, over a runtime (helper of the staging-tree refusals). */
+async function moduleWorld() {
+  const files = { 'index.mjs': 'export async function call() {}\n' };
+  const raw = toolModuleManifest({}, files);
+  const dir = await writeModuleDir(raw, files);
+  const root = await mkdtemp(join(tmpdir(), 'asha-root-'));
+  await mkdir(join(root, 'harness-images', 'module-base'), { recursive: true });
+  await writeFile(join(root, 'harness-images', 'module-base', 'Dockerfile'), 'FROM scratch\n');
+  await mkdir(join(root, 'dist', 'src', 'module-runtime'), { recursive: true });
+  await writeFile(join(root, 'dist', 'src', 'module-runtime', 'main.js'), '// runtime\n');
+  const runtime = new FakeRuntime('127.0.0.1');
+  const images = new ModuleImages({
+    runtime,
+    root,
+    stagingDir: await mkdtemp(join(tmpdir(), 'asha-staging-')),
+    logger: new RecordingLogger(),
+    read: streamFile,
+  });
+  const manifest = parseModuleManifest(raw, 'module.json', 'fixture_tool');
+  const installed: InstalledModule = { manifest, dir };
+  return { images, installed, manifest, dir, runtime };
 }
 
 describe("a module's image (R5): readable by the module base's user", () => {
@@ -153,6 +177,114 @@ describe("a command plugin's image (R28, A35)", () => {
     );
     expect(p.reads).toEqual([]);
     expect(p.runtime.images).toEqual([]);
+  });
+
+  it('refuses a module image built from a command plugin, and a plugin image from a ToolModule (the s2 review R1-COVERAGE-009)', async () => {
+    const p = await plugin();
+    const error = await p.images.module(p.installed).catch((e: unknown) => e);
+    expect((error as Error).message).toBe('module(fixture_cli): a command plugin is built by plugin()');
+    const files = { 'index.mjs': 'export async function call() {}\n' };
+    const raw = toolModuleManifest({}, files);
+    const dir = await writeModuleDir(raw, files);
+    const installed: InstalledModule = { manifest: parseModuleManifest(raw, 'module.json', 'fixture_tool'), dir };
+    const error2 = await p.images.plugin(installed).catch((e: unknown) => e);
+    expect((error2 as Error).message).toBe('plugin(fixture_tool): not a command plugin');
+  });
+
+  it("refuses a module image of a team pack, building nothing: its commands run in its environments' images (3d-modeler R4)", async () => {
+    const w = await moduleWorld();
+    const lock = `manifold3d==3.5.4 \\\n  --hash=sha256:${'a'.repeat(64)}\n`;
+    const files = {
+      'team.json': '{}',
+      'python/csg/requirements.lock': lock,
+      'python/csg/licences.json': '[]',
+    };
+    const raw = {
+      id: 'pack_test',
+      kind: 'TeamPack',
+      version: '0.1.0',
+      licence: { id: 'Apache-2.0', url: 'https://example.com/license', read: '2026-10-26' },
+      hosts: [],
+      secrets: [],
+      cost: { model: 'local' },
+      python: [
+        {
+          id: 'csg',
+          mode: 'container',
+          python: '3.14',
+          lock: 'python/csg/requirements.lock',
+          licences: 'python/csg/licences.json',
+        },
+      ],
+      commands: [],
+    };
+    const dir = await writeModuleDir(raw, files);
+    const pack: InstalledModule = {
+      manifest: parseModuleManifest(
+        {
+          ...raw,
+          files: Object.fromEntries(
+            Object.entries(files).map(([p, c]) => [p, createHash('sha256').update(c).digest('hex')]),
+          ),
+        },
+        'module.json',
+        'pack_test',
+      ),
+      dir,
+    };
+    const error = await w.images.module(pack).catch((e: unknown) => e);
+    expect((error as Error).message).toBe(
+      "module(pack_test): a team pack has no module image: its commands run in its environments' images (docs/plans/nonneural-3d-modeler.md R4)",
+    );
+    expect(w.runtime.images).toEqual([]);
+  });
+
+  it('refuses an install record that is not JSON, not exactly {architecture, archive}, of an unknown architecture, or naming an archive the manifest does not (the s2 review R1-COVERAGE-009)', async () => {
+    const p = await plugin();
+    const bad = async (text: string, detail: string): Promise<void> => {
+      await writeFile(join(p.dir, '.asha-install.json'), text);
+      const error = await p.images.plugin(p.installed).catch((e: unknown) => e);
+      expect((error as Error).message).toBe(`command plugin fixture_cli: .asha-install.json ${detail}; reinstall it`);
+    };
+    await bad('{not json', 'is not JSON');
+    await bad('{"architecture":"aarch64"}', 'is not {architecture, archive}');
+    await bad(
+      '{"architecture":"riscv","archive":{"file":"cli-aarch64.tar","sha256":"' + 'a'.repeat(64) + '"}}',
+      'names no architecture this plugin format knows',
+    );
+    await bad('{"architecture":"aarch64","archive":{"file":"cli-aarch64.tar","sha256":"nothex"}}', 'names no archive');
+    // A record of an archive file the manifest does not name is refused by plugin(), not the record parser.
+    await writeFile(
+      join(p.dir, '.asha-install.json'),
+      '{"architecture":"aarch64","archive":{"file":"other.tar","sha256":"' + 'a'.repeat(64) + '"}}',
+    );
+    const mismatch = await p.images.plugin(p.installed).catch((e: unknown) => e);
+    expect((mismatch as Error).message).toBe(
+      'command plugin fixture_cli: its install record names an archive its manifest does not',
+    );
+  });
+
+  it('refuses a module image whose installed source file is gone since install (the s2 review R1-COVERAGE-009)', async () => {
+    const w = await moduleWorld();
+    await rm(join(w.dir, 'index.mjs'));
+    const error = await w.images.module(w.installed).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ImageSourceMissing);
+    expect((error as Error).message).toBe(
+      `${join(w.dir, 'index.mjs')} does not exist: this asha installation is incomplete; reinstall it (brew reinstall asha) or, in a checkout, run \`npm run build\`; if this daemon was started by an earlier asha (after brew upgrade asha), run asha --stop and retry`,
+    );
+  });
+
+  it('refuses a staging tree entry that is neither a file nor a folder (the s2 review R1-COVERAGE-009)', async () => {
+    const w = await moduleWorld();
+    await symlink('/etc/hosts', join(w.dir, 'link.mjs'));
+    const raw2 = { ...w.manifest };
+    (raw2 as { files: Record<string, unknown> }).files = {
+      ...(raw2 as { files: Record<string, unknown> }).files,
+      'link.mjs': 'x'.repeat(64),
+    };
+    await expect(w.images.module({ ...w.installed, manifest: raw2 })).rejects.toThrow(
+      "neither a file nor a folder, in an image's context",
+    );
   });
 
   it('gives two ASHA_ARCHIVE values of one context two source digests', () => {

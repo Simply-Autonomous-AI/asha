@@ -1,4 +1,4 @@
-// The phase-3 scenarios' checkers (docs/plans/patterns-phase-3.md R3): each scenario's assertions, as
+// The phase-3 scenarios' checkers (docs/plans/archive/patterns-phase-3.md R3): each scenario's assertions, as
 // orchestration-patterns' #demos-phase-3 lists them (amended by patterns-phase-3, R38), and its bound, read only from
 // the run's exit codes, stdout and transcript, the daemon log's records of its conversation and of its members' own
 // (`agent.*`, `channel.rejoined`, `channel.left`, which carry no conversation), its deliveries, and the team folder.

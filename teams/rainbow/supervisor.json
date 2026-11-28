@@ -1,6 +1,6 @@
 {
   "id": "supervisor",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Finds the rainbow order of the numbers its team's members know.",
   "prompt": "you find which sequence of your team's numbers lists their colours in rainbow order. You know no number yourself: each other member knows one.",
   "model": "qwen3-8b-q4_k_m",

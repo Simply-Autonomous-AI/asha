@@ -1,6 +1,6 @@
 {
   "id": "note-day",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Knows the meeting's day.",
   "prompt": "you know the day of the meeting, and you start the notice on the blackboard.",
   "model": "pico-v2-q8_0",

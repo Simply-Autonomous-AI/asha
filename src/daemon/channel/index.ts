@@ -17,12 +17,12 @@
 // from HARNESS_HANDLE, saying what each agent that received it did: passed
 // (with its reason), worked on it without replying, left, or timed out.
 //
-// Every conversation is one trace (docs/plans/otel-traces.md): its
+// Every conversation is one trace (docs/plans/archive/otel-traces.md): its
 // asha.conversation span runs from the input until its working set first
 // empties, and each delivery's asha.delivery span from its creation to its
 // ack, expiry, or its agent leaving.
 //
-// Calls (docs/plans/agent-calls.md): an agent holding a delivery consults one
+// Calls (docs/plans/archive/agent-calls.md): an agent holding a delivery consults one
 // to ten named agents. The channel records the call, posts each addressee an
 // `internal` question marked with it, records one outcome per addressee
 // (answered, passed, timed out, left, unanswered), and once every addressee
@@ -30,7 +30,7 @@
 // the caller, from HARNESS_HANDLE. While a call is open its caller counts as
 // working; if the caller leaves, the call closes with no gather.
 //
-// A member whose agent its supervisor is restarting (docs/plans/patterns-phase-3.md
+// A member whose agent its supervisor is restarting (docs/plans/archive/patterns-phase-3.md
 // R12) is suspended, not removed: it keeps its handle and every delivery it
 // held, their bounds cleared; a delivery posted to it meanwhile is held, not
 // sent; both count as working. When the restarted agent rejoins under the same
@@ -52,8 +52,10 @@ import {
   type ApprovedCall,
   CALL_MAX_ADDRESSEES,
   CALL_MAX_ANSWER_CHARS,
+  GATHER_EARLIER_ASKED_CHARS,
+  GATHER_EARLIER_MAX,
   HARNESS_HANDLE,
-  ISSUED_USER_ID,
+  issuedUserNumber,
   NAME_PATTERN,
   USER_BASE,
   userIdProblem,
@@ -72,6 +74,9 @@ import {
   type MessageKind,
   type ModelDeltaEvent,
   type ModelDoneEvent,
+  type ToolDoneEvent,
+  type ToolProgressEvent,
+  type ToolStartEvent,
   type WatchEvent,
 } from '../../shared/protocol.js';
 import { traceIdFor } from '../../shared/trace-id.js';
@@ -79,6 +84,7 @@ import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
 import type { Logger } from '../log.js';
 import type { OpenSpan, Tracer } from '../traces/index.js';
+import type { TranscriptSink } from '../transcripts/index.js';
 import type { UserLedger } from './user-ledger.js';
 
 export { FileUserLedger, UserLedgerCorrupt } from './user-ledger.js';
@@ -93,7 +99,7 @@ export class ChannelRequestInvalid extends Error {
 
 /**
  * A consult or a call's answer the channel refuses, posting and recording
- * nothing, with the reason the agent can act on (docs/plans/agent-calls.md R2,
+ * nothing, with the reason the agent can act on (docs/plans/archive/agent-calls.md R2,
  * R5, R6): the server answers it 409 {error, reason}.
  */
 export class CallRefused extends ChannelRequestInvalid {
@@ -133,7 +139,7 @@ export class UnknownTopic extends Error {
 }
 
 /**
- * A user's answer to a conversation that is not waiting for it (docs/plans/patterns-phase-3.md R25): its detail says
+ * A user's answer to a conversation that is not waiting for it (docs/plans/archive/patterns-phase-3.md R25): its detail says
  * which condition failed. Nothing was posted.
  */
 export class NotAwaiting extends Error {
@@ -168,7 +174,7 @@ export interface ChannelProps {
   /** An agent held a delivery past its bound. The delivery is already cleared. */
   readonly onDeliveryTimeout: (channel: string, handle: string, delivery: Delivery) => void;
   /**
-   * Bound on agent messages in one conversation, its posts budget when its message names none (docs/plans/patterns-phase-3.md
+   * Bound on agent messages in one conversation, its posts budget when its message names none (docs/plans/archive/patterns-phase-3.md
    * R15). Agents may delegate to each other at any point, so without it two agents could talk forever; the post past
    * the budget ends the conversation `budget_exceeded` and is refused (R16).
    */
@@ -177,18 +183,33 @@ export interface ChannelProps {
   readonly users: UserLedger;
   /** Starts the conversation and delivery spans. */
   readonly tracer: Tracer;
+  /**
+   * The channel's transcript (docs/plans/archive/inspectable-logs.md R1): every event its watchers are told, with its full text.
+   * Absent: nothing is recorded (a channel made without a daemon, in a unit test of the channel alone).
+   */
+  readonly transcript?: TranscriptSink;
 }
 
 /** A handle's membership of a channel: how its deliveries reach its agent, their bound, and what it subscribes to. */
 export interface Member {
   readonly deliver: (delivery: Delivery) => void;
   readonly deliveryTimeoutMs: number;
-  /** The topics it subscribes to (docs/plans/patterns-phase-3.md R20): a user's message to one of them reaches it. None when absent. */
+  /** The topics it subscribes to (docs/plans/archive/patterns-phase-3.md R20): a user's message to one of them reaches it. None when absent. */
   readonly topics?: readonly string[];
   /** Its recipe names `nestedCalls: true` (R33, R34): holding a call's question, it may consult others. Not when absent. */
   readonly nestedCalls?: boolean;
   /**
-   * A persisted agent's journal (docs/plans/agent-persistence.md R9, R10): the channel records each delivery in it
+   * Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): each gather to it carries its earlier calls
+   * in the conversation (`earlier`). Not when absent: every other member's gathers are as before.
+   */
+  readonly singleConsult?: boolean;
+  /**
+   * Its recipe names `selfDelivery: true` (docs/plans/film-crew.md R3a): its internal message addressed to itself is
+   * posted, and delivered to it once it acks the delivery it posted it from. Not when absent: refused, as ever.
+   */
+  readonly selfDelivery?: boolean;
+  /**
+   * A persisted agent's journal (docs/plans/archive/agent-persistence.md R9, R10): the channel records each delivery in it
    * before making it, hands the agent one delivery at a time, and releases the next only once the checkpoint that
    * follows an ack is promoted or has failed. Absent for an agent that does not persist.
    */
@@ -211,7 +232,7 @@ export interface MemberJournal {
   acknowledged(delivery: Delivery): Promise<void>;
   /** It ended without an ack — the agent left, or it expired (R9 (c), (f)). */
   unacknowledged(delivery: Delivery, reason: 'agent_exited' | 'expired'): void;
-  /** The agent left the channel, after its unacknowledged deliveries were reported (docs/plans/patterns-phase-5.md R3). */
+  /** The agent left the channel, after its unacknowledged deliveries were reported (docs/plans/archive/patterns-phase-5.md R3). */
   left(): void;
 }
 
@@ -236,6 +257,17 @@ interface Pending {
   readonly span: OpenSpan;
   /** How many times a restart has sent it again (patterns-phase-3 R12). */
   resends: number;
+  /**
+   * A message its member addressed to itself (docs/plans/film-crew.md R3a), not yet given to it: the id of the delivery
+   * it was posted from. It has no bound while held, and is delivered, its bound starting then, when that delivery is acked.
+   */
+  heldFor?: string;
+  /**
+   * When it was last given to its member's agent, as a count of the channel's deliveries so far; undefined while it
+   * has not been — held, queued, or its member suspended. An agent handles what it is given one at a time and in
+   * that order, so of the deliveries a member holds the one it is working on is the one given first (R3a).
+   */
+  given?: number;
 }
 
 /**
@@ -243,7 +275,12 @@ interface Pending {
  * checkpoint is running; and whether releasing is held (a team launch not yet whole) or frozen (a stop begun).
  */
 interface MemberQueue {
-  readonly waiting: { readonly pending: Pending; state: 'recording' | 'recorded' | 'resend' }[];
+  readonly waiting: {
+    readonly pending: Pending;
+    state: 'recording' | 'recorded' | 'resend';
+    /** A team's resume input (film-crew R29a): at the head, and every re-send falls in behind it. */
+    first?: true;
+  }[];
   inHand: Pending | undefined;
   saving: Pending | undefined;
   held: boolean;
@@ -280,7 +317,7 @@ interface CallState {
   /** Answer posts still reserved from the conversation's budget (R11). */
   reserved: number;
   /**
-   * A nested call's parent (docs/plans/patterns-phase-3.md R34): the call whose question its caller held when it
+   * A nested call's parent (docs/plans/archive/patterns-phase-3.md R34): the call whose question its caller held when it
    * consulted, that question's asker, and the question's delivery, whose outcome the nested call's gather decides.
    */
   readonly parent?: { readonly id: string; readonly asker: string; readonly question: Delivery };
@@ -315,7 +352,11 @@ export function gatherText(caller: string, answers: readonly GatherAnswer[]): st
 /** What one addressee answered: its text, or its pass reason. */
 export type CallAnswer = { readonly text: string } | { readonly pass: string };
 
-/** A conversation's budget, fixed when its input is posted (patterns-phase-3 R15): its agent posts, and its model tokens or none. */
+/**
+ * A conversation's budget, set when its input is posted (patterns-phase-3 R15): its agent posts, and its model tokens or
+ * none. Fixed from then on, but for the posts of a production whose team declares an allowance, which its `size` calls
+ * raise (docs/plans/film-crew.md R32; {@link Channel.raisePosts}).
+ */
 export interface ConversationBudget {
   readonly posts: number;
   readonly tokens: number | null;
@@ -323,8 +364,8 @@ export interface ConversationBudget {
 
 interface ConversationState {
   readonly asker: string;
-  /** Its budget (R15). */
-  readonly budget: ConversationBudget;
+  /** Its budget (R15); replaced, its posts raised, by an allowance's `size` call (film-crew R32). */
+  budget: ConversationBudget;
   /** Model tokens its calls have used so far, counted only under a tokens budget (R17). */
   tokens: number;
   posts: number;
@@ -343,6 +384,17 @@ interface ConversationState {
   ended: { readonly reason: ConversationErrorReason; readonly detail: string } | undefined;
   /** The ask it waits on for its user's answer (R24): at most one; cleared by the answer, the asker leaving, the window or the end. */
   waiting: AskWait | undefined;
+  /**
+   * Its singleConsult callers' gathered calls, in order, each by its caller, requests (each text cut to
+   * GATHER_EARLIER_ASKED_CHARS) and answers, at most the last
+   * GATHER_EARLIER_MAX (docs/plans/nonneural-3d-modeler.md R15a): a gather to such a caller carries its earlier ones, each turn
+   * being context-free. Emptied when the conversation settles or the harness ends it.
+   */
+  readonly callsSoFar: {
+    readonly caller: string;
+    readonly requests: readonly CallRequest[];
+    readonly answers: readonly GatherAnswer[];
+  }[];
 }
 
 /** An ask waiting for its user's answer (patterns-phase-3 R24). */
@@ -358,12 +410,16 @@ interface AskWait {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
-/** What the harness tells the user when no agent replied: what each agent did. */
+/**
+ * What the harness tells the user when no agent replied: what each agent did. A pass is exactly `pass` or
+ * `pass: <reason>` (the SDK's passStatus, passStatusText below); any other last status, even one that begins with
+ * those letters ("passing it to b-1"), is shown as the agent posted it.
+ */
 export function noReplyText(channel: string, involved: ReadonlyMap<string, string>): string {
   if (involved.size === 0) return `No agent on channel "${channel}" received this, so nobody could answer it.`;
   const lines = [...involved].map(([handle, last]) => {
     if (last.startsWith('pass: ')) return `- ${handle} passed: ${last.slice('pass: '.length)}`;
-    if (last.startsWith('pass')) return `- ${handle} passed`;
+    if (last === 'pass') return `- ${handle} passed`;
     return `- ${handle} ${last}`;
   });
   return ['No agent could answer this:', ...lines].join('\n');
@@ -384,7 +440,7 @@ export interface PostProps {
    * message; the server has checked it names the conversation's trace.
    */
   readonly parentSpanId?: string;
-  /** A user's input only: the files attached to it (docs/plans/agent-files.md R9), checked by the file spaces. */
+  /** A user's input only: the files attached to it (docs/plans/archive/agent-files.md R9), checked by the file spaces. */
   readonly attachments?: readonly Attachment[];
   /** An agent's output only: the files it returned (R12), copied out and checked by the file spaces. */
   readonly files?: readonly ReturnedFile[];
@@ -404,6 +460,8 @@ export class Channel {
   private readonly members = new Map<string, Member>();
   private readonly lastNumber = new Map<string, number>();
   private readonly pending = new Map<string, Pending>();
+  /** How many deliveries the channel has given its members: each one's place in the order its agent handles them (R3a). */
+  private givenCount = 0;
   /**
    * Per conversation: the user who started it, agent posts so far, whether
    * the user has had a reply, and — for the harness's reply — each agent that
@@ -492,6 +550,8 @@ export class Channel {
       if (p.handle !== handle) continue;
       clearTimeout(p.timer);
       p.timer = undefined;
+      // Its agent is gone: nothing is in hand until the restarted one is given it again.
+      p.given = undefined;
       held += 1;
     }
     this.props.logger.info('channel.suspended', { channel: this.name, handle, held });
@@ -525,14 +585,16 @@ export class Channel {
     const member = this.members.get(handle);
     if (member === undefined) throw new Error(`resume: ${handle} is not on channel "${this.name}"`);
     this.suspended.delete(handle);
-    const held = [...this.pending.entries()].filter(([, p]) => p.handle === handle);
+    // A message it addressed to itself and was not yet given (docs/plans/film-crew.md R3a) is not sent again: it stays
+    // held for the delivery it was posted from, which is.
+    const held = [...this.pending.entries()].filter(([, p]) => p.handle === handle && p.heldFor === undefined);
     for (const [id, p] of held) {
       p.resends += 1;
       p.delivery = { ...p.delivery, message: { ...p.delivery.message, restarted: { attempt } } };
       p.timer = setTimeout(() => {
         this.expire(id);
       }, member.deliveryTimeoutMs);
-      member.deliver(p.delivery);
+      this.give(member, p);
     }
     this.props.logger.info('channel.resumed', { channel: this.name, handle, attempt, redelivered: held.length });
     return held.length;
@@ -553,6 +615,16 @@ export class Channel {
   }
 
   /**
+   * The deliveries `handle` holds now, each by its id and traceparent, in the order they were made: what a repository
+   * route's request is matched against (docs/plans/coding-agent.md known gap 15).
+   */
+  heldDeliveries(handle: string): { readonly deliveryId: string; readonly traceparent: string }[] {
+    return [...this.pending.values()]
+      .filter((p) => p.handle === handle)
+      .map((p) => ({ deliveryId: p.delivery.deliveryId, traceparent: p.delivery.traceparent }));
+  }
+
+  /**
    * The harness ends a conversation (patterns-phase-3 R18), once: `channel.conversation_ended` at error — the channel,
    * the conversation, the reason and the detail, never a message's text or its user — and one `error` event to every
    * watcher of it. From then every agent post (statuses included), consult and answer in it is refused
@@ -564,6 +636,8 @@ export class Channel {
     if (state === undefined) throw new Error(`end: unknown conversation ${conversation}`);
     if (state.ended !== undefined) return;
     state.ended = { reason, detail };
+    // No later consult opens in it, so its singleConsult callers' earlier calls are released (3d-modeler R15a).
+    state.callsSoFar.splice(0);
     this.endWait(state);
     // The facade's `error` says the same, so the 3am query reads it as any error's: no message text, no user (R18).
     this.props.logger.error('channel.conversation_ended', {
@@ -573,6 +647,7 @@ export class Channel {
       detail,
       error: new Error(`${reason}: ${detail}`),
     });
+    this.props.transcript?.conversationEnded({ channel: this.name, conversation, user: state.asker, reason, detail });
     this.notify(conversation, { type: 'error', reason, detail });
     this.conclude(conversation);
     this.settleIfDone(conversation);
@@ -591,6 +666,23 @@ export class Channel {
   /** A conversation's budget, or undefined for a conversation this channel does not hold. */
   budgetOfConversation(conversation: string): ConversationBudget | undefined {
     return this.conversations.get(conversation)?.budget;
+  }
+
+  /** The agent posts made so far in a conversation (film-crew R32), or undefined for one this channel does not hold. */
+  postsUsed(conversation: string): number | undefined {
+    return this.conversations.get(conversation)?.posts;
+  }
+
+  /**
+   * Raises a conversation's posts budget to `posts` when that is more than it has (docs/plans/film-crew.md R32): an
+   * allowance's `size` call, the one thing that lifts a budget past the 32 its input may name. Never lowers it, and
+   * leaves its tokens budget as it is. The posts budget as it then is.
+   */
+  raisePosts(conversation: string, posts: number): number {
+    const state = this.conversations.get(conversation);
+    if (state === undefined) throw new Error(`raisePosts: unknown conversation ${conversation}`);
+    if (posts > state.budget.posts) state.budget = { ...state.budget, posts };
+    return state.budget.posts;
   }
 
   /**
@@ -645,12 +737,13 @@ export class Channel {
     if (requested !== undefined) {
       // user-<n>, or a name like "alice" with no -<number> ending — agent
       // handles are always <base>-<n>, so the two can never collide.
-      // The shared rule (cli-interactive R16): a typed user-<n> is allowed, being the harness's own issued form.
+      // The shared rule (cli-interactive R16): a typed user-<n> is allowed, being the harness's own issued form, its
+      // number a safe integer (rule 5) — so the ledger is never handed one its file could not load back.
       const problem = userIdProblem(requested, { isDefault: false });
       if (problem !== undefined) throw new UserIdInvalid(requested, problem);
-      const isUserN = ISSUED_USER_ID.test(requested);
+      const n = issuedUserNumber(requested);
       id = requested;
-      if (isUserN) this.props.users.observe(this.name, Number(requested.slice(USER_BASE.length + 1)));
+      if (n !== undefined) this.props.users.observe(this.name, n);
     } else {
       id = `${USER_BASE}-${String(this.props.users.issue(this.name))}`;
     }
@@ -662,7 +755,7 @@ export class Channel {
       release: () => {
         if (released) return;
         released = true;
-        const open = (this.onlineUsers.get(id) ?? 1) - 1;
+        const open = present(this.onlineUsers.get(id), 'an online count for a claimed user') - 1;
         if (open === 0) this.onlineUsers.delete(id);
         else this.onlineUsers.set(id, open);
       },
@@ -709,6 +802,9 @@ export class Channel {
     if (!this.members.delete(handle)) return;
     this.suspended.delete(handle);
     const { affected, questions, unacknowledged, parentQuestions } = this.clearPendingOf(handle);
+    // The conversations of its open calls join `affected` before anything reads it, so a caller that consulted,
+    // acked its turn and then crashed is named as left there too (R19; the s1 review's R1-DESIGN-021).
+    this.closeCallsOf(handle, parentQuestions, affected);
     // A persisted member's deliveries that ended without an ack: its journal decides what becomes of their entries (R9 (c)).
     this.queues.delete(handle);
     // Its asks wait no longer (R24): an answer to one is refused not_awaiting.
@@ -719,7 +815,6 @@ export class Channel {
       this.conversations.get(conversation)?.involved.set(handle, `left the channel before replying (${detail})`);
     this.props.logger.info('channel.left', { channel: this.name, handle, detail, abandoned: [...affected] });
     this.notifyChannel({ type: 'agent_left', agent: handle, detail });
-    this.closeCallsOf(handle, parentQuestions, affected);
     for (const delivery of [...questions, ...parentQuestions])
       this.recordOutcome(delivery, handle, { outcome: 'left', detail });
     // The harness's reply, if one is due, comes first: it already says the agent left and why, and a
@@ -793,7 +888,14 @@ export class Channel {
     const recipient =
       kind === 'input' ? this.inputRecipient(props, from, to) : this.agentRecipient(props, kind, from, to);
     this.validatePostShape(props, kind, to);
-    this.assertValidTo(kind, from, to);
+    const heldFor = this.assertValidTo(kind, from, to, props.conversation);
+    // docs/plans/nonneural-3d-modeler.md R15c: a singleConsult member's send_message takes exactly one named addressee — its
+    // tool's enum names members only, and the daemon refuses the broadcast at its own layer too, so the rule holds
+    // whatever called it (the same rule the consult path enforces on a singleConsult caller's requests).
+    if (kind === 'internal' && to === undefined && this.members.get(from)?.singleConsult === true)
+      throw new ChannelRequestInvalid(
+        `${from}'s recipe names singleConsult: its send_message names one addressee, and this one names none`,
+      );
     const id = this.props.newId();
     const conversation = props.conversation ?? id;
     const message = this.buildMessage(id, conversation, from, kind, recipient, text, props);
@@ -821,7 +923,14 @@ export class Channel {
         ? present(state.span, "the conversation's span, set when it was begun").spanId
         : present(props.parentSpanId, "the agent message's post span, checked present by agentRecipient");
     recipients.forEach((handle, i) =>
-      this.deliverTo(handle, message, parentSpanId, present(deliveryIds[i], 'a delivery id at this recipient index')),
+      this.deliverTo(
+        handle,
+        message,
+        parentSpanId,
+        present(deliveryIds[i], 'a delivery id at this recipient index'),
+        false,
+        heldFor,
+      ),
     );
     if (kind !== 'input') {
       this.notify(message.conversation, { type: 'message', message, working: this.working(message.conversation) });
@@ -912,12 +1021,38 @@ export class Channel {
     if (props.asks !== undefined && kind !== 'output') throw new Error("only an agent's output asks the user");
   }
 
-  /** An explicit "to" on anything but an output must name an online member other than the sender. */
-  private assertValidTo(kind: MessageKind, from: string, to: string | undefined): void {
-    if (kind !== 'output' && to !== undefined) {
-      if (!this.members.has(to)) throw new UnknownHandle(this.name, to);
-      if (to === from) throw new ChannelRequestInvalid(`${from} cannot address a message to itself`);
-    }
+  /**
+   * An explicit "to" on anything but an output must name an online member other than the sender — but for the one
+   * self-address there is (docs/plans/film-crew.md R3a): an internal message from a member whose recipe names
+   * `selfDelivery: true`, in a conversation it holds a delivery in. Returns, for that one, the id of the delivery it is
+   * held for: the one the sender is working on, which is the one it was given first of those it holds in the
+   * conversation, since an agent handles its deliveries one at a time and in the order given — not the one posted
+   * first: a message it sent itself earlier may have been given to it after a later one from another member. Every
+   * other self-address is refused, naming the rule.
+   */
+  private assertValidTo(
+    kind: MessageKind,
+    from: string,
+    to: string | undefined,
+    conversation: string | undefined,
+  ): string | undefined {
+    if (kind === 'output' || to === undefined) return undefined;
+    if (!this.members.has(to)) throw new UnknownHandle(this.name, to);
+    if (to !== from) return undefined;
+    const inHand =
+      kind === 'internal' && this.members.get(from)?.selfDelivery === true
+        ? [...this.pending.values()]
+            .filter((p) => p.handle === from && p.delivery.message.conversation === conversation)
+            .reduce<Pending | undefined>(
+              (first, p) => (p.given !== undefined && (first?.given ?? Infinity) > p.given ? p : first),
+              undefined,
+            )
+        : undefined;
+    if (inHand === undefined)
+      throw new ChannelRequestInvalid(
+        `${from} cannot address a message to itself: only an internal message from an agent whose recipe names selfDelivery: true, in a conversation it holds a delivery in, hands its next unit to itself`,
+      );
+    return inHand.delivery.deliveryId;
   }
 
   /** The message record itself: its kind-dependent `user`, optional attachments/files/topic/asks, and its timestamp. */
@@ -990,6 +1125,7 @@ export class Channel {
       settled: false,
       ended: undefined,
       waiting: undefined,
+      callsSoFar: [],
     });
   }
 
@@ -1072,6 +1208,7 @@ export class Channel {
     parentSpanId: string,
     deliveryId: string,
     resend = false,
+    heldFor?: string,
   ): Delivery {
     const state = present(this.conversations.get(message.conversation), 'conversation');
     if (!state.involved.has(handle)) state.involved.set(handle, 'received it but said nothing');
@@ -1086,19 +1223,34 @@ export class Channel {
     const delivery: Delivery = { deliveryId, message, traceparent: span.traceparent };
     const pending: Pending = { handle, delivery, timer: undefined, span, resends: 0 };
     this.pending.set(delivery.deliveryId, pending);
+    // A message a member addressed to itself is held, with no bound, until it acks the delivery it posted it from
+    // (docs/plans/film-crew.md R3a). A persisted member's waits in its queue, which releases one delivery at a time, and
+    // only after the ack's checkpoint: the same hold, by the queue's own rule.
+    if (heldFor !== undefined && member.journal === undefined) {
+      pending.heldFor = heldFor;
+      this.props.logger.info('channel.self_delivery_held', {
+        channel: this.name,
+        handle,
+        conversation: message.conversation,
+        deliveryId,
+        until: heldFor,
+      });
+      return delivery;
+    }
     // A suspended member's delivery is held, with no bound, until its restarted agent resumes (patterns-phase-3 R12).
     if (this.suspended.has(handle)) return delivery;
-    const queue = this.queues.get(handle);
-    if (member.journal === undefined || queue === undefined) {
+    if (member.journal === undefined) {
       pending.timer = setTimeout(() => {
         this.expire(delivery.deliveryId);
       }, member.deliveryTimeoutMs);
-      member.deliver(delivery);
+      this.give(member, pending);
       return delivery;
     }
+    const queue = present(this.queues.get(handle), 'the queue of a persisted member');
     if (resend) {
-      // Ahead of every delivery that is not itself a re-send, behind the re-sends queued before it (R9 (e)).
-      const at = queue.waiting.findIndex((w) => w.state !== 'resend');
+      // Ahead of every delivery that is not itself a re-send, behind the re-sends queued before it (R9 (e)) — and
+      // behind a team's resume input, which is first (film-crew R29a).
+      const at = queue.waiting.findIndex((w) => w.state !== 'resend' && w.first !== true);
       queue.waiting.splice(at < 0 ? queue.waiting.length : at, 0, { pending, state: 'resend' });
       this.pump(handle);
       return delivery;
@@ -1106,18 +1258,25 @@ export class Channel {
     const waiting = { pending, state: 'recording' as 'recording' | 'recorded' | 'resend' };
     queue.waiting.push(waiting);
     // The record's write is asynchronous (it fsyncs); the delivery is released only once it has resolved.
-    void member.journal.record(delivery).then(
-      () => {
-        waiting.state = 'recorded';
-        this.pump(handle);
-      },
-      (error: unknown) => {
-        // The journal reports its own write failures and resolves; a rejection is a defect, said, and the delivery still made.
-        this.props.logger.error('channel.journal_failed', { channel: this.name, handle, deliveryId, error });
-        waiting.state = 'recorded';
-        this.pump(handle);
-      },
-    );
+    void member.journal
+      .record(delivery)
+      .then(
+        () => {
+          waiting.state = 'recorded';
+          this.pump(handle);
+        },
+        (error: unknown) => {
+          // The journal reports its own write failures and resolves; a rejection is a defect, said, and the delivery still made.
+          this.props.logger.error('channel.journal_failed', { channel: this.name, handle, deliveryId, error });
+          waiting.state = 'recorded';
+          this.pump(handle);
+        },
+      )
+      // A throw inside a handler above rejects the derived promise, which `void` alone would discard (§11: every
+      // daemon failure reaches the log).
+      .catch((error: unknown) => {
+        this.props.logger.error('channel.continuation_failed', { channel: this.name, handle, deliveryId, error });
+      });
     return delivery;
   }
 
@@ -1141,21 +1300,32 @@ export class Channel {
       next.pending.timer = setTimeout(() => {
         this.expire(next.pending.delivery.deliveryId);
       }, member.deliveryTimeoutMs);
-      member.deliver(next.pending.delivery);
+      this.give(member, next.pending);
     };
     if (next.state !== 'resend') {
       go();
       return;
     }
-    void member.journal.resending(next.pending.delivery).then(go, (error: unknown) => {
-      this.props.logger.error('channel.journal_failed', {
-        channel: this.name,
-        handle,
-        deliveryId: next.pending.delivery.deliveryId,
-        error,
+    void member.journal
+      .resending(next.pending.delivery)
+      .then(go, (error: unknown) => {
+        this.props.logger.error('channel.journal_failed', {
+          channel: this.name,
+          handle,
+          deliveryId: next.pending.delivery.deliveryId,
+          error,
+        });
+        go();
+      })
+      // A throw inside `go` rejects the derived promise, which `void` alone would discard (§11).
+      .catch((error: unknown) => {
+        this.props.logger.error('channel.continuation_failed', {
+          channel: this.name,
+          handle,
+          deliveryId: next.pending.delivery.deliveryId,
+          error,
+        });
       });
-      go();
-    });
   }
 
   /** A new message in a conversation, logged (never its text) and shown to channel watchers. */
@@ -1217,6 +1387,13 @@ export class Channel {
       throw new CallRefused(
         'too_many_addressees',
         `${String(requests.length)} addressees; a call has at most ${String(CALL_MAX_ADDRESSEES)}`,
+      );
+    // docs/plans/nonneural-3d-modeler.md R15a: a singleConsult caller's consult names one addressee, whatever its image offered —
+    // the SDK's one-request consult enforced here too, so an image that ignores the flag is refused loudly.
+    if (this.members.get(caller)?.singleConsult === true && requests.length > 1)
+      throw new CallRefused(
+        'too_many_addressees',
+        `${caller}'s recipe names singleConsult: a consult names one addressee, and this one names ${String(requests.length)}`,
       );
     this.validateCallRequests(caller, requests);
     const conversation = held.conversation;
@@ -1484,6 +1661,7 @@ export class Channel {
     };
     if (failing === undefined) this.props.logger.info('channel.call_gathered', fields);
     else this.props.logger.warn('channel.call_gathered', fields);
+    const earlier = this.earlierCalls(call, answers);
     const message = this.message({
       conversation: call.conversation,
       from: HARNESS_HANDLE,
@@ -1496,6 +1674,7 @@ export class Channel {
         context: call.context,
         requests: call.requests,
         answers,
+        ...(earlier.length === 0 ? {} : { earlier }),
         ...(call.parent === undefined ? {} : { parent: { id: call.parent.id, asker: call.parent.asker } }),
       },
     });
@@ -1512,6 +1691,26 @@ export class Channel {
         : { status: 'error', reason: OUTCOME_REASON[failing.outcome as keyof typeof OUTCOME_REASON] },
     );
     this.notify(call.conversation, { type: 'message', message, working: this.working(call.conversation) });
+  }
+
+  /**
+   * A singleConsult caller's earlier calls in the conversation, for its gather's `earlier` (docs/plans/nonneural-3d-modeler.md
+   * R15a), and this call recorded after them, keeping the conversation's last GATHER_EARLIER_MAX: the gather holds
+   * the calls before it, never itself. None for any other caller, whose gathers are as before and nothing is kept.
+   */
+  private earlierCalls(
+    call: CallState,
+    answers: readonly GatherAnswer[],
+  ): { requests: readonly CallRequest[]; answers: readonly GatherAnswer[] }[] {
+    if (this.members.get(call.caller)?.singleConsult !== true) return [];
+    const soFar = present(this.conversations.get(call.conversation), 'the conversation').callsSoFar;
+    const earlier = soFar
+      .filter((c) => c.caller === call.caller)
+      .map((c) => ({ requests: c.requests, answers: c.answers }));
+    const requests = call.requests.map((r) => ({ to: r.to, text: r.text.slice(0, GATHER_EARLIER_ASKED_CHARS) }));
+    soFar.push({ caller: call.caller, requests, answers });
+    if (soFar.length > GATHER_EARLIER_MAX) soFar.splice(0, soFar.length - GATHER_EARLIER_MAX);
+    return earlier;
   }
 
   /** Closes a call whose caller left (R19): no gather, reservations released, asha.call error/agent_left. */
@@ -1593,6 +1792,7 @@ export class Channel {
     clearTimeout(p.timer);
     this.pending.delete(deliveryId);
     p.span.end({ status: 'ok' });
+    this.releaseHeldFor(deliveryId);
     // A call question acked with no answer or pass recorded: unanswered (R7).
     // A question whose holder opened a nested call has its outcome from that call's gather, not its ack (R34).
     if (p.delivery.message.call?.role === 'question' && !this.questionsWithChild.has(deliveryId))
@@ -1604,14 +1804,15 @@ export class Channel {
     }
     const conversation = p.delivery.message.conversation;
     const journal = this.members.get(handle)?.journal;
-    if (queue === undefined || journal === undefined) {
+    if (journal === undefined) {
       this.idled(conversation);
       return;
     }
+    const held = present(queue, 'the queue of a persisted member');
     // A persisted member works on it until its checkpoint is promoted or has failed; only then is the conversation
     // idle and the member's next delivery released (R10).
-    queue.inHand = undefined;
-    queue.saving = p;
+    held.inHand = undefined;
+    held.saving = p;
     this.saving.set(deliveryId, p);
     const saved = (): void => {
       this.saving.delete(deliveryId);
@@ -1620,11 +1821,69 @@ export class Channel {
       this.idled(conversation);
       this.pump(handle);
     };
-    void journal.acknowledged(p.delivery).then(saved, (error: unknown) => {
-      // The journal reports a failed checkpoint itself and resolves; a rejection is a defect, said, and the member goes on.
-      this.props.logger.error('channel.journal_failed', { channel: this.name, handle, deliveryId, error });
-      saved();
-    });
+    void journal
+      .acknowledged(p.delivery)
+      .then(saved, (error: unknown) => {
+        // The journal reports a failed checkpoint itself and resolves; a rejection is a defect, said, and the member goes on.
+        this.props.logger.error('channel.journal_failed', { channel: this.name, handle, deliveryId, error });
+        saved();
+      })
+      // A throw inside `saved` rejects the derived promise, which `void` alone would discard (§11).
+      .catch((error: unknown) => {
+        this.props.logger.error('channel.continuation_failed', { channel: this.name, handle, deliveryId, error });
+      });
+  }
+
+  /**
+   * Gives a member each message it addressed to itself from the delivery `acked` (docs/plans/film-crew.md R3a), in
+   * posting order, each one's bound starting now. A member suspended meanwhile keeps them held, by its suspension,
+   * for its restarted agent (patterns-phase-3 R12).
+   */
+  private releaseHeldFor(acked: string): void {
+    for (const [id, held] of this.pending) {
+      if (held.heldFor !== acked) continue;
+      held.heldFor = undefined;
+      const member = this.members.get(held.handle);
+      if (member === undefined || this.suspended.has(held.handle)) continue;
+      held.timer = setTimeout(() => {
+        this.expire(id);
+      }, member.deliveryTimeoutMs);
+      this.props.logger.info('channel.self_delivery_released', {
+        channel: this.name,
+        handle: held.handle,
+        conversation: held.delivery.message.conversation,
+        deliveryId: id,
+        after: acked,
+      });
+      this.give(member, held);
+    }
+  }
+
+  /** Gives a member's agent one of its deliveries, and notes its place in the order the agent was given them (R3a). */
+  private give(member: Member, pending: Pending): void {
+    this.givenCount += 1;
+    pending.given = this.givenCount;
+    member.deliver(pending.delivery);
+  }
+
+  /**
+   * Drops each message a member addressed to itself from the delivery `expired` (docs/plans/film-crew.md R3a): that
+   * delivery passed its bound, so its holder is killed and leaves, and the next unit it asked for is never started.
+   * Dropped here, not left for the leave, so nothing waits without a bound on the kill.
+   */
+  private dropHeldFor(expired: string): void {
+    for (const [id, held] of this.pending) {
+      if (held.heldFor !== expired) continue;
+      this.pending.delete(id);
+      held.span.end({ status: 'error', reason: 'agent_left' });
+      this.props.logger.warn('channel.self_delivery_dropped', {
+        channel: this.name,
+        handle: held.handle,
+        conversation: held.delivery.message.conversation,
+        deliveryId: id,
+        after: expired,
+      });
+    }
   }
 
   /**
@@ -1664,7 +1923,7 @@ export class Channel {
   }
 
   /**
-   * Whether the conversation is unfinished but for the delivery `deliveryId` (docs/plans/patterns-phase-5.md R1): its
+   * Whether the conversation is unfinished but for the delivery `deliveryId` (docs/plans/archive/patterns-phase-5.md R1): its
    * asker has had no reply and it has not ended, and some other work in it remains: a delivery to any agent not yet
    * acknowledged or still checkpointing. An open call always holds one — a question whose outcome is not yet recorded
    * is still pending, and its gather is pending once the last is — so calls need no test of their own (patterns-phase-5's
@@ -1700,6 +1959,9 @@ export class Channel {
     )
       return;
     state.settled = true;
+    // Nobody holds a delivery in it, so no consult opens until an ask's answer starts a new round (R25): its
+    // singleConsult callers' earlier calls are released, and that round's gathers start with none (3d-modeler R15a).
+    state.callsSoFar.splice(0);
     const callbacks = this.settledCallbacks.get(conversation) ?? [];
     this.settledCallbacks.delete(conversation);
     for (const callback of callbacks) callback();
@@ -1723,63 +1985,127 @@ export class Channel {
       if (joined !== undefined && !present(this.conversations.get(joined.conversation), 'conversation').settled) {
         message = joined;
       } else {
-        const id = this.props.newId();
-        const span = this.props.tracer.start({
-          name: 'asha.conversation',
-          traceId: traceIdFor(id),
-          parentSpanId: null,
-          channel: this.name,
-          handle: HARNESS_HANDLE,
-        });
-        this.conversations.set(id, {
-          asker: resend.user,
-          budget: this.budgetOf(undefined),
-          tokens: 0,
-          posts: 0,
-          reserved: 0,
-          replied: false,
-          agentReplied: false,
-          span,
-          involved: new Map(),
-          settled: false,
-          ended: undefined,
-          waiting: undefined,
-        });
-        message = {
-          id,
-          channel: this.name,
-          conversation: id,
+        // Framed as the original was: to this agent, or to everyone; delivered to this agent alone either way.
+        message = this.openRedelivered({
           user: resend.user,
-          from: resend.user,
-          // Framed as the original was: to this agent, or to everyone; delivered to this agent alone either way.
           to: resend.addressed ? handle : null,
-          kind: 'input',
           text: resend.text,
-          at: this.props.clock().toISOString(),
           redelivered: {
             savedAt: resend.savedAt,
             originalConversation: resend.originalConversation,
             originalMessage: resend.originalMessage,
           },
-        };
-        this.props.logger.info('channel.posted', {
-          channel: this.name,
-          id,
-          conversation: id,
-          from: resend.user,
-          to: message.to,
-          kind: 'input',
-          length: resend.text.length,
-          redelivered: true,
         });
-        this.notifyChannel({ type: 'message', message });
-        this.resent.set(resend.originalMessage, id);
-        this.resentInputs.set(id, message);
+        this.resent.set(resend.originalMessage, message.id);
+        this.resentInputs.set(message.id, message);
       }
       const state = present(this.conversations.get(message.conversation), 'conversation');
       this.deliverTo(handle, message, present(state.span, "the conversation's span").spanId, this.props.newId(), true);
       return { conversation: message.conversation, savedAt: resend.savedAt };
     });
+  }
+
+  /**
+   * A relaunched team's entry member resumed (docs/plans/film-crew.md R29a): one `input` from `user` — online or not,
+   * never claimed — to `to` alone, the first message of a new conversation with the default budget, carrying
+   * `redelivered`, which only the channel sets: when the member's resume record was written, and the conversation and
+   * message it was working for then. The daemon posts it from its own record; nothing an agent wrote reaches it. A
+   * persisted member is given it first: ahead of its re-sends and of every delivery held while its team launched.
+   * Throws UnknownHandle when `to` is not on the channel.
+   */
+  postResume(props: {
+    readonly to: string;
+    readonly user: string;
+    readonly text: string;
+    readonly savedAt: string;
+    readonly originalConversation: string;
+    readonly originalMessage: string;
+  }): ConversationMessage {
+    if (!this.members.has(props.to)) throw new UnknownHandle(this.name, props.to);
+    const message = this.openRedelivered({
+      user: props.user,
+      to: props.to,
+      text: props.text,
+      redelivered: {
+        savedAt: props.savedAt,
+        originalConversation: props.originalConversation,
+        originalMessage: props.originalMessage,
+      },
+    });
+    const state = present(this.conversations.get(message.conversation), 'conversation');
+    const deliveryId = this.props.newId();
+    this.deliverTo(props.to, message, present(state.span, "the conversation's span").spanId, deliveryId);
+    // A persisted member's queue: the resume input goes to its head, recorded as any delivery is, so the member is
+    // given it before every re-send and every delivery held while its team launched.
+    const waiting = this.queues.get(props.to)?.waiting;
+    const at = waiting?.findIndex((w) => w.pending.delivery.deliveryId === deliveryId) ?? -1;
+    if (waiting !== undefined && at >= 0) {
+      // The entry itself, never a copy: its record's write marks this object recorded.
+      const mine = present(waiting.splice(at, 1)[0], 'the resume input in its queue');
+      mine.first = true;
+      waiting.unshift(mine);
+    }
+    return message;
+  }
+
+  /**
+   * A user's input the daemon posts again, the first message of a new conversation with the default budget (helper of
+   * {@link redeliver} and {@link postResume}): its span opened, its state made, the message — carrying `redelivered`
+   * — logged `channel.posted` and told to the channel's watchers. Its delivery is the caller's.
+   */
+  private openRedelivered(props: {
+    readonly user: string;
+    readonly to: string | null;
+    readonly text: string;
+    readonly redelivered: NonNullable<ConversationMessage['redelivered']>;
+  }): ConversationMessage {
+    const id = this.props.newId();
+    const span = this.props.tracer.start({
+      name: 'asha.conversation',
+      traceId: traceIdFor(id),
+      parentSpanId: null,
+      channel: this.name,
+      handle: HARNESS_HANDLE,
+    });
+    this.conversations.set(id, {
+      asker: props.user,
+      budget: this.budgetOf(undefined),
+      tokens: 0,
+      posts: 0,
+      reserved: 0,
+      replied: false,
+      agentReplied: false,
+      span,
+      involved: new Map(),
+      settled: false,
+      ended: undefined,
+      waiting: undefined,
+      callsSoFar: [],
+    });
+    const message: ConversationMessage = {
+      id,
+      channel: this.name,
+      conversation: id,
+      user: props.user,
+      from: props.user,
+      to: props.to,
+      kind: 'input',
+      text: props.text,
+      at: this.props.clock().toISOString(),
+      redelivered: props.redelivered,
+    };
+    this.props.logger.info('channel.posted', {
+      channel: this.name,
+      id,
+      conversation: id,
+      from: props.user,
+      to: message.to,
+      kind: 'input',
+      length: props.text.length,
+      redelivered: true,
+    });
+    this.notifyChannel({ type: 'message', message });
+    return message;
   }
 
   /**
@@ -1829,6 +2155,7 @@ export class Channel {
       settled: false,
       ended: undefined,
       waiting: undefined,
+      callsSoFar: [],
     });
     // Its length, never its text: the text holds neither the arguments nor the result, and the field is not logged.
     this.props.logger.info('channel.posted', {
@@ -1852,7 +2179,7 @@ export class Channel {
   }
 
   /**
-   * A user's answer to the ask a conversation waits on (docs/plans/patterns-phase-3.md R25): accepted only when the
+   * A user's answer to the ask a conversation waits on (docs/plans/archive/patterns-phase-3.md R25): accepted only when the
    * conversation is this channel's, not ended, waiting, its asker is `from` (an online user) and the asking agent is
    * online; otherwise NotAwaiting, naming which failed, and nothing is posted. Posted as an `input` in that conversation
    * to the asking agent alone, carrying `answers` (the ask's id and text, set here alone), its delivery a child of the
@@ -1870,6 +2197,10 @@ export class Channel {
     if (wait === undefined) throw new NotAwaiting(`conversation ${conversation} is not waiting for an answer`);
     if (state.asker !== from)
       throw new NotAwaiting(`conversation ${conversation} waits for ${state.asker}'s answer, not ${from}'s`);
+    // R25: an answer is accepted only when the asking agent is online to receive it. A suspended agent (R12) is
+    // down; accepting its answer would hold it until the restart resumes — and drop it if the restart then failed.
+    if (!this.members.has(wait.agent) || this.suspended.has(wait.agent))
+      throw new NotAwaiting(`${wait.agent}, which asked, is not online (restarting)`);
     const id = this.props.newId();
     const message: ConversationMessage = {
       id,
@@ -2039,7 +2370,7 @@ export class Channel {
   }
 
   /**
-   * A model call's output or its end (docs/plans/model-streaming.md R4), to the conversation's watchers and every
+   * A model call's output or its end (docs/plans/archive/model-streaming.md R4), to the conversation's watchers and every
    * watcher of the channel. Never logged (R8: no record carries delta text) and never delivered to an agent.
    */
   publishModel(event: ModelDeltaEvent | ModelDoneEvent): void {
@@ -2047,7 +2378,19 @@ export class Channel {
     this.notifyChannel(event);
   }
 
+  /**
+   * A module tool call's start, progress or end (docs/plans/portal-agent-activity.md R3; image-generation R25), as
+   * publishModel's: to the conversation's watchers and every watcher of the channel; never logged here and never
+   * delivered to an agent.
+   */
+  publishTool(event: ToolStartEvent | ToolProgressEvent | ToolDoneEvent): void {
+    this.notify(event.conversation, event);
+    this.notifyChannel(event);
+  }
+
   private notifyChannel(event: WatchEvent): void {
+    // The transcript first (R1): a watcher that throws must not keep an event out of the record.
+    this.props.transcript?.channelEvent(this.name, event);
     for (const watcher of this.channelWatchers) watcher(event);
   }
 
@@ -2063,6 +2406,7 @@ export class Channel {
       conversation: p.delivery.message.conversation,
       error: new Error(`${p.handle} did not ack delivery ${deliveryId} within its bound`),
     });
+    this.dropHeldFor(deliveryId);
     const queue = this.queues.get(p.handle);
     if (queue?.inHand === p) queue.inHand = undefined;
     this.members.get(p.handle)?.journal?.unacknowledged(p.delivery, 'expired');

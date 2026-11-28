@@ -22,7 +22,10 @@
     "verified": "2026-09-26"
   },
   "serve": {
-    "contextSize": 8192
+    "contextSize": 8192,
+    "trainedContext": 40960,
+    "contextReason": "Served at 8,192 tokens a slot, as every chat entry is, by the owner's record model-server-memory.",
+    "residentPeakGiB": 13.1
   },
   "chat": {
     "temperature": 0.7,

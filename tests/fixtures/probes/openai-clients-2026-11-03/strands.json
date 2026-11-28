@@ -1,0 +1,114 @@
+[
+ {
+  "path": "/agent/v1/chat/completions",
+  "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+  "body": {
+   "model": "qwen3-8b-q4_k_m",
+   "stream": true,
+   "messages": [
+    {
+     "role": "system",
+     "content": "be brief"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "text": "weather in Paris",
+       "type": "text"
+      }
+     ]
+    }
+   ],
+   "stream_options": {
+    "include_usage": true
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Weather for a city.",
+      "parameters": {
+       "properties": {
+        "city": {
+         "description": "Parameter city",
+         "type": "string"
+        }
+       },
+       "required": [
+        "city"
+       ],
+       "type": "object"
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
+  "path": "/agent/v1/chat/completions",
+  "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+  "body": {
+   "model": "qwen3-8b-q4_k_m",
+   "stream": true,
+   "messages": [
+    {
+     "role": "system",
+     "content": "be brief"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "text": "weather in Paris",
+       "type": "text"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{\"city\": \"Paris\"}",
+        "name": "get_weather"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "{\"temp\": 20}"
+    }
+   ],
+   "stream_options": {
+    "include_usage": true
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Weather for a city.",
+      "parameters": {
+       "properties": {
+        "city": {
+         "description": "Parameter city",
+         "type": "string"
+        }
+       },
+       "required": [
+        "city"
+       ],
+       "type": "object"
+      }
+     }
+    }
+   ]
+  }
+ }
+]

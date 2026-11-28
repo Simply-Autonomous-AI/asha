@@ -1,0 +1,32 @@
+{
+  "kind": "chat",
+  "id": "small-model",
+  "repo": "fixture/small-model",
+  "revision": "0000000000000000000000000000000000000001",
+  "weights": "small-model.gguf",
+  "files": [
+    {
+      "path": "small-model.gguf",
+      "size": 1000,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "path": "LICENSE",
+      "size": 10,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/fixture/small-model/blob/0000000000000000000000000000000000000001/LICENSE",
+    "verified": "2026-11-26"
+  },
+  "serve": {
+    "contextSize": 8192,
+    "residentPeakGiB": 20
+  },
+  "chat": {
+    "temperature": 0
+  },
+  "toolCallStart": "<tool_call>\n"
+}

@@ -1,5 +1,5 @@
 // A stand-in for llama-server's streamed chat completion (`stream: true`), in the shape the plan reviewer captured
-// from llama-server 0.5.0 on 2026-09-27 (docs/plans/model-streaming.md#context, captures 1–4): an opening chunk,
+// from llama-server 0.5.0 on 2026-09-27 (docs/plans/archive/model-streaming.md#context, captures 1–4): an opening chunk,
 // one chunk per fragment of `reasoning_content`, `content` or a tool call's arguments (the first fragment of a call
 // carrying its id and name), a chunk with `finish_reason` and `timings`, a usage chunk with `choices: []`, then
 // `data: [DONE]`. SYNTHETIC: step 4 of the plan replaces the unit fixtures with paired captures of the pinned server.

@@ -1,0 +1,25 @@
+{
+  "id": "data-reviewer",
+  "image": "suite-model-training-members",
+  "description": "The twin's data-reviewer (docs/plans/model-training-team.md, Tests and the twin; Answered 32 and 53): accepts or refuses each new row, in the space train — answered from answers.md's row of its case, iteration and try by the scripted members image, no model call.",
+  "prompt": "you answer as the data-reviewer exactly as your image's script does, from answers.md — no model call.",
+  "model": "qwen3-8b-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 300000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [],
+  "documents": [
+    {
+      "path": "answers.md",
+      "fullText": true
+    }
+  ]
+}

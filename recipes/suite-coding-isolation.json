@@ -1,0 +1,17 @@
+{
+  "id": "suite-coding-isolation",
+  "image": "suite-coding",
+  "description": "Test-only (coding-agent R18): the coding image's isolation, run by tests/agents/coding-isolation.test.ts; its opencode is a script that selects a case by the message's first word.",
+  "prompt": "you are the coding agent's isolation test.",
+  "model": "pico-v2-q8_0",
+  "startupTimeoutMs": 900000,
+  "messageTimeoutMs": 1950000,
+  "folderTask": {
+    "callLimit": 2,
+    "opencodeBoundMs": 60000,
+    "memoryGiB": 2,
+    "cpus": 1
+  },
+  "chat": {},
+  "tools": []
+}

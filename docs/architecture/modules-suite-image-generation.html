@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Generated from docs/architecture/modules-suite-image-generation.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module · suite_image_generation</title>
+<meta name="description" content="The Image Generation demo suite's team pack — the same four recipes and director image as image_generation, its generate and edit a container fixture's copy of committed images, so the gate runs the whole team without loading the image model.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Module · suite_image_generation</nav>
+<h1>suite_image_generation</h1>
+<p class="lede">The gate's variant of the <a href="modules-image-generation.html">image_generation</a> team pack (<code>docs/plans/archive/text-to-image.md</code> R9): the same director image (<code>images/image-generation-director/</code>) and the same analyst, writer and critic recipes, with every grant naming <code>suite_image_generation/…</code>, and <code>generate</code> and <code>edit</code> run by a fixture in a container instead of the image model on the host.</p>
+<div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>The director, the analyst, the writer and the critic, all on <code>qwen3-vl-8b-instruct-q4_k_m</code> (<code>docs/plans/image-generation.md</code> R33), are the reference pack's — the analyst's prompt the same, the writer's the same, its <code>QUALITY</code> line and <code>instruct</code> step included, without the style sentence; only the image model is replaced. Every judgment in a gate run is still a real model's.</li>
+<li><code>generate</code> and <code>edit</code> run <a href="../../modules/suite_image_generation/checks/fixture.py"><code>checks/fixture.py</code></a> (the Python standard library alone) in the <code>imagesfx</code> container environment: Python 3.14, <code>limits</code> 1 GiB / 1 CPU, 60 s each. It copies the committed <code>fixture.png</code> (1024×1024) and <code>fixture-preview.png</code> (512×512) to <code>&lt;name&gt;.png</code> and <code>&lt;name&gt;-preview.png</code>, writes <code>&lt;name&gt;.json</code> with exactly the fields of the real engine's record, in its order — <code>pipeline</code> the rung it was given, <code>models</code> <code>[]</code>, its rung's <code>steps</code>, <code>guidance</code> <code>{}</code>, an edit's <code>source</code> the image it was given and its <code>aspect</code> when given (<em>since 2026-11-19, film-crew decision 119</em>: an edit given <code>--aspect</code> copies that shape's committed image on any rung, as the engine pads its input to it), then the director's <code>request</code>, <code>case</code> and <code>base</code> when given — and prints the engine's last line, <code>GENERATED 1024x1024 0s</code> or <code>EDITED 1024x1024 0s</code>. Like the engine, it refuses a name whose file is already in its call's write folder — within the one call only, so never overwriting an earlier build is the director's — a pipeline not of its command's ladder, and an edit of an image it cannot recognise as a PNG or a JPEG (a JPEG by its first bytes, <code>FF D8 FF</code>); and an option after the positional arguments that is not <code>--request</code>, <code>--case</code> or <code>--base</code> in the schema's order, once each with its value (<em>since image-generation step 14</em>).</li>
+<li>Each command has a ladder of three fixture rungs (<code>docs/plans/image-generation.md</code> R16): <code>fixture-small</code> (0.5 GiB, 2 steps), <code>fixture-default</code> (0.5 GiB, 4 steps, the default) and <code>fixture-big</code> (2 GiB, 8 steps). The container's 1 GiB is the offer's budget, so <code>fixture-big</code> is offered <code>fits: false</code> and the daemon would refuse a call naming it <code>insufficient_resources</code> before the script runs; the director never calls it. <code>checks/fixture.jpg</code>, made from <code>fixture.png</code> by Pillow, is the JPEG the agent suite uploads to edit.</li>
+<li>No <code>host</code> environment and no catalogue entry: no gate run starts the Python server or downloads the model (R12). Never shipped in a release tarball (<code>modules/suite_</code> is on the release guard's test-only list).</li>
+<li>Costs nothing: local models, a local container — <code>cost: {model: &quot;local&quot;}</code>; no approval is recorded, and none is needed.</li>
+</ul>
+</div>
+<p>The suites that run it are the agent suite's <a href="../../tests/agents/image-generation-fixture.test.ts"><code>image-generation-fixture.test.ts</code></a>, ten builds on a team launched directly — two plain subjects, one asking for the highest quality (drawn on <code>fixture-default</code>, the reply saying <code>fixture-big</code> was asked for and does not fit), an edit of <code>b1.png</code> named in the message, an edit of an uploaded JPEG, and one per case of the analyst's (<code>docs/plans/image-generation.md</code> A27), each reply asserted line for line, its <code>Read as:</code> line first — and <a href="../../tests/agents/image-generation-workflow.test.ts"><code>image-generation-workflow.test.ts</code></a>, the <a href="workflows.html">agent workflow</a> <code>image-generation-fx</code> (not <code>image-generation-fixture</code>, one character over a workflow name's 23: the rename, <code>docs/plans/image-generation.md</code> step 11) run with <code>./asha --run-workflow</code> (<a href="../testing/index.html#image-generation">testing</a>). Like every module the repository ships, the daemon's start installs it from the tree, building its <code>imagesfx</code> environment image (<a href="modules.html#install">modules</a>); nothing is installed by hand.</p>
+<p>Its cost is <code>local</code> — every model is served on the host, every command runs in the local container — so it states no approval, because none is needed.</p>
+</header>
+
+<footer class="page"><span>Source: <code>docs/architecture/modules-suite-image-generation.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

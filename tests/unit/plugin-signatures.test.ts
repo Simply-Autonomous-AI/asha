@@ -65,10 +65,11 @@ const readRepo = (path: string): string | undefined => {
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 
-/** Every module manifest under modules/: one folder each, holding module.json. */
+/** Every module manifest under modules/: one folder each, holding module.json — a directory is a module
+ * iff it claims to be one; the 3d-modeler pack under construction ships none until its step 7. */
 function manifests(): [string, Manifest][] {
   return readdirSync(join(ROOT, 'modules'), { withFileTypes: true })
-    .filter((e) => e.isDirectory())
+    .filter((e) => e.isDirectory() && existsSync(join(ROOT, 'modules', e.name, 'module.json')))
     .map((e) => `modules/${e.name}/module.json`)
     .map((file) => [file, JSON.parse(readFileSync(join(ROOT, file), 'utf8')) as Manifest]);
 }

@@ -1,4 +1,4 @@
-// The daemon refuses an upload holding asha's own secrets (docs/plans/portal.md R8b; A21): the file spaces with the
+// The daemon refuses an upload holding asha's own secrets (docs/plans/archive/portal.md R8b; A21): the file spaces with the
 // fake Docker and `ownSecrets` injected — two values of 64 lowercase hex, as the control credential and the
 // model-server key are — every offset and chunk size, the held-back length, the order of failures, near misses, the
 // scan's time, and the model server's key known before its file is written.

@@ -1,6 +1,6 @@
 {
   "id": "backup",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Holds the password's second half.",
   "prompt": "you hold the password's second half.",
   "model": "pico-v2-q8_0",

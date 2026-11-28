@@ -1,5 +1,5 @@
 // A pattern page's run-command block, read from its file (docs/plans/orchestration-patterns.md R3, A1). The parser and
-// everything it defines live in src/shared/run-block.ts (moved there by docs/plans/portal-scene-chat.md R16, so the
+// everything it defines live in src/shared/run-block.ts (moved there by docs/plans/archive/portal-scene-chat.md R16, so the
 // daemon's demo route reads a page with the same code); this module adds the file read and re-exports the rest, so
 // the agent suite's and the unit tests' imports are unchanged.
 

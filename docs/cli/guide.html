@@ -71,6 +71,7 @@
 <li><a href="#one-agent">One agent: hello world</a></li>
 <li><a href="#two-agents">Two agents: one asks the other</a></li>
 <li><a href="#team">A team: launched together</a></li>
+<li><a href="#workflow">A workflow: one named run</a></li>
 <li><a href="#quiet">Just the answer</a></li>
 <li><a href="#interactive">Interactive: a session</a></li>
 <li><a href="#stop">Stopping and restarting</a></li>
@@ -119,6 +120,13 @@
 <pre><span class="l cmd" data-s="">$ ln -s "$PWD/asha" /usr/local/bin/asha    # optional; the script follows the link back to the repo</span></pre>
 </div><h3 id="brew">Or: run a release</h3>
 <p>A release is the tarball <code>npm run release</code> makes of one tagged commit and its build (<a href="../deployments/index.html#release">Deployments</a>); unpacked, its <code>./asha</code> runs as a checkout's does, with no build. No tap for Homebrew is published, so this guide gives no <code>brew</code> command (<code>docs/plans/oss-release.md</code> R31).</p>
+<h3 id="vm">asha's own VM</h3>
+<p>asha runs every container in its own colima profile, <code>asha</code>, and never in colima's <code>default</code>, which mounts your home folder; a process that escaped a container would find no file of yours (<a href="../architecture/index.html#asha-vm">how</a>). You run nothing to get it: the first message makes it (<a href="#one-agent">the note on a missing colima</a>), at <strong>4 CPUs, 9 GiB of memory and a 100 GiB disk</strong> on every machine today. It leaves your current Docker context alone; its own context is <code>colima-asha</code>, so <code>docker --context colima-asha ps</code> shows asha's containers. asha never stops, resizes or deletes it.</p>
+<ul>
+<li><strong>Other sizes: <code>asha --create-vm cpus=&lt;n&gt; memory=&lt;GiB&gt; disk=&lt;GiB&gt;</code></strong>, run before the first message (<a href="index.html#create-vm">the CLI</a>): <code>cpus</code> from 1 to the machine's, <code>memory</code> from 9 to the machine's less 4, <code>disk</code> from 100 to 2,000. It is refused when the VM exists, printing that VM's sizes. A VM at other sizes than the rule's logs <code>vm.size_differs</code> at each start and works as it is. To get the rule's sizes, delete it yourself, <code>colima delete --profile asha</code>; the next message makes it again, at the cost of building its images again.</li>
+<li><strong>Warm a new VM, once</strong>, from a checkout, with the network: <code>node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/vm/warm.mts</code>. A new VM holds no image, and the first build there would pull the four pinned bases itself; the tool pulls them first (14 s on the studio, 16 s on the dev Mac, 2026-11-26) and exits non-zero naming the first that fails.</li>
+<li><strong>Old images in the shared VM.</strong> asha's images from before 2026-11-26 stay in <code>default</code> until you remove them (<a href="../deployments/index.html#asha-vm">the command</a>).</li>
+</ul>
 </section>
 <section id="one-agent">
 <h2>One agent: hello world</h2>
@@ -132,7 +140,7 @@
 <span class="l err" data-s="harness">› container_runtime: ready</span>
 <span class="l err" data-s="harness">› model: qwen3-8b-q4_k_m downloaded</span>
 <span class="l err" data-s="harness">› model_server: qwen3-8b-q4_k_m serving</span>
-<span class="l err" data-s="harness">› image: asha-image-hello-world built</span>
+<span class="l err" data-s="harness">› image: asha-image-default-image built</span>
 <span class="l err" data-s="status">› hewo-1: Hi</span>
 <span class="l err" data-s="input">› user-1 → main: Please say: Hello World.</span>
 <span class="l err" data-s="status">› hewo-1: ok</span>
@@ -145,7 +153,7 @@
 <thead><tr><th>Line</th><th>What happened</th></tr></thead>
 <tbody>
 <tr><td><code>started the asha daemon</code></td><td>Started in the background.</td></tr>
-<tr><td><code>container_runtime</code></td><td>colima is running (<code>ready</code>: it already was).</td></tr>
+<tr><td><code>container_runtime</code></td><td>colima is running, and so is asha's own VM, the profile <code>asha</code> (<code>ready</code>: it already was).</td></tr>
 <tr><td><code>model</code></td><td>Qwen3-8B, Q4_K_M GGUF, 5 GB: downloaded, checked against its pinned sha256, cached.</td></tr>
 <tr><td><code>model_server</code></td><td>llama-server serves it on the GPU through Metal.</td></tr>
 <tr><td><code>image</code></td><td>The agent's Docker image was built.</td></tr>
@@ -164,13 +172,16 @@
 <table>
 <thead><tr><th>Your machine</th><th>The harness runs</th><th>The line reads</th></tr></thead>
 <tbody>
-<tr><td>No colima</td><td><code>brew install colima docker</code>, then <code>colima start</code></td><td><code>› container_runtime: installed</code></td></tr>
-<tr><td>colima installed but stopped</td><td>only <code>colima start</code></td><td><code>started</code></td></tr>
+<tr><td>No colima</td><td><code>brew install colima docker</code>, then makes asha's VM (the next row)</td><td><code>› container_runtime: installed</code></td></tr>
+<tr><td>colima installed, asha's VM not made yet</td><td><code>colima start --profile asha</code> with the sizes the rule gives this machine (4 CPUs, 9 GiB of memory, a 100 GiB disk today) and <code>--mount none --activate=false --ssh-config=false</code>, so nothing of your Mac is mounted and your Docker context and <code>~/.ssh/config</code> stay as they are (<a href="#vm">asha's VM</a>)</td><td><code>started</code></td></tr>
+<tr><td>asha's VM stopped</td><td>only <code>colima start --profile asha --mount none --activate=false --ssh-config=false</code></td><td><code>started</code></td></tr>
 <tr><td>No Homebrew</td><td>nothing: it stops and tells you to install it from brew.sh</td><td>—</td></tr>
+<tr><td>colima's status fails for another reason</td><td>nothing: it stops with <code>colima status</code> failing and its output, and never starts a VM that may be running (<em>since 2026-11-05: it used to run <code>colima start</code>, which failed the same way</em>)</td><td><code>✗ … colima status --profile asha failed, so colima was not started</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>A new colima VM took about 2 minutes 11 seconds (tested the same day), mostly the VM image download.</p>
+<p>The first colima VM on a machine took about 2 minutes 11 seconds (tested 2026-09-29), mostly the VM image download. Making asha's own took 21.3 s on the studio and 28.4 s on the dev Mac (2026-11-26, <code>colima.starting</code> to <code>colima.ready</code>), machines where colima had made VMs before.</p>
+<p>A daemon started from a login session that has since ended — you logged out, or the Mac's console session was restarted — can lose the ability to look up its user, and then colima's tool lima panics (<code>panic: user: unknown userid 501</code>, seen on the studio 2026-11-05). Stop it (<code>./asha --stop</code>) and start it again from the session you are in.</p>
 </div>
 </li>
 <li><h3 id="see-what-is-running">See what is running</h3>
@@ -178,7 +189,7 @@
 <div class="term-bar"><span>daemon running · captured 2026-09-29</span><span class="timing">0.1 s</span></div>
 <pre><span class="l cmd" data-s="">$ ./asha --status</span>
 <span class="l out" data-s="asha">running: pid 80580, port 56320, version 0.1.1, build 9d2f31a11eca, started 2026-09-29T02:37:06.945Z</span>
-<span class="l out" data-s="asha">  hewo-1  channel=main recipe=hello-world image=hello-world</span>
+<span class="l out" data-s="asha">  hewo-1  channel=main recipe=hello-world image=default-image</span>
 <span class="l meta" data-s="">[exit 0, 0.1 s]</span></pre>
 </div><p>Both keep running in the background; <code>--status</code> never starts anything (<a href="index.html#status">its output</a>).</p>
 </li>
@@ -329,9 +340,9 @@
 <div class="term-bar"><span>captured 2026-09-29</span><span class="timing">0.1 s</span></div>
 <pre><span class="l cmd" data-s="">$ ./asha --status</span>
 <span class="l out" data-s="asha">running: pid 80580, port 56320, version 0.1.1, build 9d2f31a11eca, started 2026-09-29T02:37:06.945Z</span>
-<span class="l out" data-s="asha">  hewo-1  channel=duo recipe=hello-world image=hello-world</span>
-<span class="l out" data-s="asha">  hewo-2  channel=duo recipe=hello-world image=hello-world</span>
-<span class="l out" data-s="asha">  hewo-1  channel=main recipe=hello-world image=hello-world</span>
+<span class="l out" data-s="asha">  hewo-1  channel=duo recipe=hello-world image=default-image</span>
+<span class="l out" data-s="asha">  hewo-2  channel=duo recipe=hello-world image=default-image</span>
+<span class="l out" data-s="asha">  hewo-1  channel=main recipe=hello-world image=default-image</span>
 <span class="l meta" data-s="">[exit 0, 0.1 s]</span></pre>
 </div><p>Handles are numbered per channel, so <code>main</code> and <code>duo</code> each have a <code>hewo-1</code>.</p>
 </li>
@@ -360,13 +371,13 @@
 <span class="l err" data-s="asha">› container_runtime: ready</span>
 <span class="l err" data-s="asha">› model: qwen3-8b-q4_k_m cached</span>
 <span class="l err" data-s="asha">› model_server: qwen3-8b-q4_k_m serving</span>
-<span class="l err" data-s="asha">› image: asha-image-hello-world current</span>
+<span class="l err" data-s="asha">› image: asha-image-default-image current</span>
 <span class="l err" data-s="status">› lead-1: Hi</span>
 <span class="l err" data-s="asha">› member greeter (recipe greeter)</span>
 <span class="l err" data-s="asha">› container_runtime: ready</span>
 <span class="l err" data-s="asha">› model: qwen3-8b-q4_k_m cached</span>
 <span class="l err" data-s="asha">› model_server: qwen3-8b-q4_k_m serving</span>
-<span class="l err" data-s="asha">› image: asha-image-hello-world current</span>
+<span class="l err" data-s="asha">› image: asha-image-default-image current</span>
 <span class="l err" data-s="status">› greeter-1: Hi</span>
 <span class="l out" data-s="asha">lead-1</span>
 <span class="l out" data-s="asha">greeter-1</span>
@@ -385,7 +396,7 @@
 <span class="l out" data-s="output">Hello World</span>
 <span class="l meta" data-s="">[exit 0, 9.3 s]</span></pre>
 </div><p>A broken team starts nothing: every member is checked first, and the error names the member and the reason (<a href="index.html#launch"><code>--launch</code></a>). Every built pattern demo is a team you can launch the same way (the <a href="../patterns/index.html#catalogue">catalogue</a> lists them).</p>
-<p><strong>Ten agents: the rainbow.</strong> <code>teams/rainbow/</code> is a supervisor and nine members, each knowing one number and the colour it stands for (<code>docs/plans/collaborating-agents.md</code>). After <code>./asha --launch team=rainbow</code>, one question to the supervisor fans out as one call to the nine, whose answers come back to it together in one gather; it then answers the user itself, leaving out pink and brown:</p>
+<p><strong>Ten agents: the rainbow.</strong> <code>teams/rainbow/</code> is a supervisor and nine members, each knowing one number and the colour it stands for (<code>docs/plans/archive/collaborating-agents.md</code>). After <code>./asha --launch team=rainbow</code>, one question to the supervisor fans out as one call to the nine, whose answers come back to it together in one gather; it then answers the user itself, leaving out pink and brown:</p>
 <div class="term" role="region" aria-label="A question to the rainbow team's supervisor">
 <div class="term-bar"><span>captured 2026-09-29 by the agent suite at <code>95dd8af</code>, shortened where marked …</span><span class="timing">37.9 s</span></div>
 <pre><span class="l cmd" data-s="">$ ./asha --verbose to=supervisor-1 user=alice message="Which sequence of the numbers lists their colours in rainbow order?"</span>
@@ -408,6 +419,10 @@
 <span class="l out" data-s="output">The sequence of numbers that lists their colours in rainbow order is: red (4), orange (7), yellow (1), green (9), blue (3), indigo (6), violet (2).</span>
 <span class="l meta" data-s="">[exit 0, 37.9 s]</span></pre>
 </div><p>Each <code>…</code> stands for text elided here — whole lines, and inside the <code>consult</code> line the other eight requests; the full transcript of every recorded run is in the <a href="../testing/agent-tests.html">agent test report</a>.</p>
+</section>
+<section id="workflow">
+<h2>A workflow: one named run</h2>
+<p>A workflow is a named, repeatable run of a team: <code>workflows/&lt;name&gt;/workflow.json</code> names the team, the member to address and the prompt (<a href="../architecture/workflows.html">agent workflows</a>). <code>./asha --run-workflow name=&lt;name&gt;</code> launches the team on a channel of its own, <code>&lt;name&gt;-</code> and eight hex digits, sends the prompt as you, prints the reply and saves its files as any reply's are, then stops the team — unless the workflow stays online or the team asked you a question. <code>user=&lt;id&gt;</code> sends it as someone else; a user ID that is not one is refused before anything launches. The checkout ships two: <code>image-generation-fx</code>, the gate's, whose image is a fixture's and which no listing offers (name it and it runs), and <code>image-generation</code>, the real team, whose pack the daemon's start installs — its first start builds the pack's Python environment and downloads its model, 35 GB — and which needs a Mac with the memory for it (<a href="../architecture/modules.html">modules</a>). While that install runs, <code>--run-workflow</code> says so — <code>› workflow image-generation: team image_generation: its pack image_generation is being installed: …; its launch waits for the install</code> — and waits for it, the install's progress shown with <code>--verbose</code>, then sends the prompt; only a pack whose install failed, or that is not installed, refuses the run (<code>✗ workflow image-generation cannot run: …</code>, exit <code>1</code>). Exit codes and every line: <a href="index.html#run-workflow">CLI reference</a>. The portal runs the same from its <strong>Run workflow</strong> control (<a href="../portal/index.html#workflow">portal</a>).</p>
 </section>
 <section id="quiet">
 <h2>Just the answer</h2>
@@ -457,7 +472,7 @@
 <span class="l cmd" data-s="">$ ./asha --status</span>
 <span class="l out" data-s="asha">not running</span>
 <span class="l meta" data-s="">[exit 1, 0.1 s]</span></pre>
-</div><p><code>--stop</code> returns once the daemon has removed every agent container and stopped llama-server; colima keeps running. The model and image stay cached, so the next message restarts in seconds.</p>
+</div><p><code>--stop</code> returns once the daemon has removed every agent container and stopped llama-server; colima keeps running, asha's VM too (asha never stops it). The model and image stay cached, so the next message restarts in seconds.</p>
 <p>You need not stop it yourself (since 2026-10-15, <a href="../architecture/index.html#lifetime">its lifetime</a>): a daemon a command started for you stops itself after 30 minutes with no agent and nothing open — an open <code>--watch</code> or portal tab keeps it — and a model nobody has used for 15 minutes is unloaded, freeing its memory, and loaded again by the next message that needs it. To keep a daemon however idle, start it yourself with <code>./asha --server</code>; <code>ASHA_IDLE_EXIT_MS</code> and <code>ASHA_MODEL_IDLE_MS</code> change the two bounds (<a href="index.html#env">environment</a>). A daemon that dies takes its llama-servers with it. Your login name is the same after a restart, so agents that remember users by ID know you again; issued <code>user-&lt;n&gt;</code> IDs (control-API clients only) are never reused, even after a restart.</p>
 <div class="term" role="region" aria-label="Message after a stop">
 <div class="term-bar"><span>daemon restarted · model and image cached · recaptured 2026-09-29 at <code>aa03619</code></span><span class="timing">6.3 s</span></div>
@@ -466,7 +481,7 @@
 <span class="l err" data-s="harness">› container_runtime: ready</span>
 <span class="l err" data-s="harness">› model: qwen3-8b-q4_k_m cached</span>
 <span class="l err" data-s="harness">› model_server: qwen3-8b-q4_k_m serving</span>
-<span class="l err" data-s="harness">› image: asha-image-hello-world current</span>
+<span class="l err" data-s="harness">› image: asha-image-default-image current</span>
 <span class="l err" data-s="status">› hewo-1: Hi</span>
 <span class="l err" data-s="input">› you → main: Please say: Hello World.</span>
 <span class="l err" data-s="model">› hewo-1 reply: {"text": "Hello World."}</span>

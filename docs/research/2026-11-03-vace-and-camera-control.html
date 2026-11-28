@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Generated from docs/research/2026-11-03-vace-and-camera-control.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VACE Extension and Camera Control</title>
+<meta name="description" content="Desk research on Wan2.2-VACE-Fun-A14B — what diffusers 0.40.0 exposes, its masks, its two modes, and which files are unpinned — nothing downloaded or run.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="research">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Research Notes</a> / VACE Extension and Camera Control</nav>
+<h1>VACE extension and camera control for Wan 2.2 — candidates (2026-11-03)</h1>
+<div class="facts"><span>status: as imported, 2026-11-03</span><span>source: a sibling generation project’s docs/research/</span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Desk research only: read from the Hugging Face API, model configs, the VideoX-Fun repository and diffusers 0.40.0; nothing was downloaded or run.</li>
+<li>[V] marks what was checked directly; everything else is a community claim.</li>
+<li>The author’s two expert transformers are safetensors and Apache-2.0, and its VAE and T5 are <code>.pth</code> files that asha will not take.</li>
+<li>Its two useful modes are extension (masks and kept frames) and reference images; asha’s <code>extend</code> command uses both.</li>
+</ul>
+</div>
+<p><strong>Status: desk research only</strong>, read 2026-11-03 from the Hugging Face API, model
+configs, the VideoX-Fun repository and the installed diffusers 0.40.0 source.
+Nothing was downloaded or run. [V] = checked directly; everything else is a
+claim from community pages.</p>
+</header>
+<section id="seams-and-drift-wan2-2-vace-fun-a14b-through-diffusers-wanvacepipeline">
+<h2>Seams and drift: Wan2.2-VACE-Fun-A14B through diffusers' WanVACEPipeline</h2>
+<ul>
+<li><code>alibaba-pai/Wan2.2-VACE-Fun-A14B</code>, apache-2.0: two expert transformers as
+safetensors (34.7 GB each); VAE and T5 as .pth (we hold safetensors of both
+already) [V]. Config <code>in_dim 16</code>: built on the T2V base [V, inferred from config].
+No official <code>Wan-AI/Wan2.2-VACE-A14B</code> exists [V].</li>
+<li>diffusers 0.40.0 <code>pipeline_wan_vace.py</code> [V]: <code>WanVACETransformer3DModel</code>;
+<code>video</code> + <code>mask</code> (0 = keep, 1 = generate) — extension is the last 17 frames
+kept, the rest generated; <code>reference_images</code>; two experts
+(<code>transformer_2</code>, <code>boundary_ratio</code>, <code>guidance_scale_2</code>). No <code>image=</code> input;
+batch 1.</li>
+<li>Third-party diffusers conversions: <code>linoyts/Wan2.2-VACE-Fun-14B-diffusers</code>
+(no licence tag), <code>Pyros13/Wan2.2-VACE-Fun-A14B-Diffusers</code> (apache-2.0) [V].
+Preferred under rules/04.2: convert the author's safetensors ourselves.</li>
+<li>Unverified: whether the T2V Lightning LoRAs work on Fun VACE; community
+reports of colour shift (we colour-match already); 16–24 overlap frames
+recommended.</li>
+<li>Estimated 85–100 GiB resident (not measured).</li>
+</ul>
+</section>
+<section id="camera-motion-wan2-2-fun-a14b-control-camera">
+<h2>Camera motion: Wan2.2-Fun-A14B-Control-Camera</h2>
+<ul>
+<li><code>alibaba-pai/Wan2.2-Fun-A14B-Control-Camera</code>, apache-2.0, I2V A14B
+(<code>in_dim 36</code>, control adapter with 24 input channels), expert safetensors,
+71.1 GB [V]. Input: start image + a camera-pose file turned into a control
+video by VideoX-Fun's <code>process_pose_file</code> [V].</li>
+<li>diffusers has no camera / Plücker conditioning at all [V]: VideoX-Fun's
+transformer and pose processing would be vendored (Apache-2.0).</li>
+<li>Lower priority: Uni3C (Wan 2.1, author weights only as .pth), ReCamMaster
+(Wan 2.1 1.3B, .ckpt, re-renders an existing video).</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/research/2026-11-03-vace-and-camera-control.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

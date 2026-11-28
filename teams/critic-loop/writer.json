@@ -1,6 +1,6 @@
 {
   "id": "writer",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Writes one sentence, revising it until its critic accepts.",
   "prompt": "you write one sentence and revise it until its critic accepts it.",
   "model": "qwen3-8b-q4_k_m",

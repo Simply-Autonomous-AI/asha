@@ -7,11 +7,11 @@ description: P8 · Generator–critic loop — a writer drafts, a critic that kn
 
 A writer drafts, a critic that knows a rule the writer does not critiques, and the writer revises until the critic accepts or three rounds have passed.
 
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/critic-loop/team.json"><code>teams/critic-loop/</code></a></span><span>test: <a href="../../tests/agents/p08-critic-loop.test.ts"><code>tests/agents/p08-critic-loop.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-2.md</code></span></div>
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/critic-loop/team.json"><code>teams/critic-loop/</code></a></span><span>test: <a href="../../tests/agents/p08-critic-loop.test.ts"><code>tests/agents/p08-critic-loop.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
 > - Scenarios: `p08-a`, `p08-b`, as `docs/plans/orchestration-patterns.md` specifies them.
-> - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed after R6's remedies, then one under the bound they set, at `c929f30` (runs (`docs/plans/patterns-phase-2.md`)); moved 2026-10-10 by `docs/plans/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
+> - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed after R6's remedies, then one under the bound they set, at `c929f30` (runs (`docs/plans/archive/patterns-phase-2.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `writer` on `qwen3-8b-q4_k_m`; `critic`, `strict-critic` on `pico-v2-q8_0`.
 > - p08-a stops early, on ACCEPT; p08-b, with a critic that never accepts, shows the bound: exactly three rounds — the strict critic ends them with `Round 3: STOP`, since the writer did not stop by itself on `qwen3-8b-q4_k_m` (D41).
 
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` and `qwen3-8b-q4
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 21,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/demo-model-pico.md` R3) — the largest request, p08-a's 13,546 ms in run 2 at `6eed097` with the move, times 1.5 (20,319), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 20,000 ms, set from its first three recorded runs (`docs/plans/patterns-phase-2.md` R4) — the largest request, p08-a's 12,892 ms at `2a2f629`, times 1.5 (19,338), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 21,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p08-a's 13,546 ms in run 2 at `6eed097` with the move, times 1.5 (20,319), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 20,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p08-a's 12,892 ms at `2a2f629`, times 1.5 (19,338), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=critic-loop
@@ -46,7 +46,7 @@ Launch the team, then send a scenario's message: exactly the commands below, whi
 
 ## A real transcript {#transcript}
 
-Recorded at `8dd3a26` (clean tree), `docs/plans/demo-model-pico.md`'s fourth run (R3 (d)), with its sub-agents on `pico-v2-q8_0`, from its results file `evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p08-critic-loop.json`: each scenario's command as the suite ran it (it adds `--verbose`, which prints the `›` progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as `› <handle> <tool>: …`, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on `qwen3-8b-q4_k_m`, is in this page's history (`git show 8dd3a26:docs/patterns/p08-critic-loop.md`).
+Recorded at `8dd3a26` (clean tree), `docs/plans/archive/demo-model-pico.md`'s fourth run (R3 (d)), with its sub-agents on `pico-v2-q8_0`, from its results file `evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p08-critic-loop.json`: each scenario's command as the suite ran it (it adds `--verbose`, which prints the `›` progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as `› <handle> <tool>: …`, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on `qwen3-8b-q4_k_m`, is in this page's history (`git show 8dd3a26:docs/patterns/p08-critic-loop.md`).
 
 **p08-a** — exit 0, 12,920 ms:
 
@@ -100,9 +100,9 @@ The harbour at night is a serene setting, illuminated by the soft glow of far-of
 ## Limits on a local model {#limits}
 
 - With its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0` (demo-model-pico, 2026-10-10): its largest request took 13,546 ms in the three recorded runs and 12,920 ms in the fourth, under its bound of 21,000 ms. The limits after it were measured with every member on `qwen3-8b-q4_k_m`, before the move; one about a sub-agent was not measured again on `pico-v2-q8_0`.
-- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 13.5 s (p08-a) and 16.6 s (p08-b) with cold prompts (`docs/plans/patterns-phase-2.md`).
+- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 13.5 s (p08-a) and 16.6 s (p08-b) with cold prompts (`docs/plans/archive/patterns-phase-2.md`).
 - The round travels in the question and the answer ("Round 2."), since the writer's next turn sees only the latest call.
-- Stopping at the bound was the model's weak point: after "Round 3: REVISE" the writer asked a fourth time in the probes and sixteen times in the first recorded run. The strict critic now answers round 3 with `Round 3: STOP: no more rounds.`, and its REVISE and the harbour critic's are instructions the writer can follow (`write it again in other words.`, `say that the lighthouse is green.`); the writer never replies on a draft the critic has not accepted (`docs/plans/patterns-phase-2.md`, R6).
+- Stopping at the bound was the model's weak point: after "Round 3: REVISE" the writer asked a fourth time in the probes and sixteen times in the first recorded run. The strict critic now answers round 3 with `Round 3: STOP: no more rounds.`, and its REVISE and the harbour critic's are instructions the writer can follow (`write it again in other words.`, `say that the lighthouse is green.`); the writer never replies on a draft the critic has not accepted (`docs/plans/archive/patterns-phase-2.md`, R6).
 
 ## Its report {#report}
 

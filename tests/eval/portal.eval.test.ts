@@ -1,4 +1,4 @@
-// The portal end to end on the real model (docs/plans/portal.md A19, A2's listening socket, A15's process): `./asha
+// The portal end to end on the real model (docs/plans/archive/portal.md A19, A2's listening socket, A15's process): `./asha
 // --server` run as a process under a fresh home; `./asha --portal` with a stub `open` first on PATH that records the
 // file it is given; each pinned headless browser — Chromium, and Firefox, the owner's default — opening that file as
 // the owner's browser would, landing on the page with no fragment, and sending the hello-world message; the watch view
@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loginNameToUserId } from '../../src/shared/protocol.js';
 import { BROWSERS, launchBrowser } from '../helpers/browser.js';
+import { agreeToLicences } from '../helpers/licences.js';
 import { chooseRecipe } from '../helpers/portal-page.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
 
@@ -60,6 +61,10 @@ beforeAll(async () => {
     ASHA_HOME: home,
     ASHA_MODELS_DIR: process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models'),
   };
+  // The page launches, so no command line can agree for it: the home, made as the start makes it, agrees first to every
+  // licence and notice the tree makes known, through the production writer, `how: "flag"` (licence-agreement R7).
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await agreeToLicences(home, REPO);
   server = spawn(process.execPath, [join(REPO, 'dist', 'src', 'cli', 'main.js'), '--server'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

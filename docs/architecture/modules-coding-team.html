@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Generated from docs/architecture/modules-coding-team.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module · coding_team</title>
+<meta name="description" content="The coding team's pack — a scripted director and six model members on the coding ladder, one shared workspace, R33's allowance, the three package registries for its install, and its members' briefs and review workflows; installed at every daemon start, launchable once a rung of its ladder has passed its eval.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Module · coding_team</nav>
+<h1>coding_team</h1>
+<p class="lede">The coding team's pack (<code>docs/plans/coding-team.md</code>, step 10). Its six model members' <code>memberTask</code> and <code>messageTimeoutMs</code> are coding-agent's M1 <code>folderTask</code> figures (the plan's R27), which <code>tests/unit/coding-team-pack.test.ts</code> &quot;recipes&quot; reads against coding-agent's figures table. Its manifest is <code>module.json</code>, so the daemon installs it at every start like any tree pack; it was held as <code>module.pending.json</code> until its ladder, <code>ladders/coding.json</code>, was in the tree (the plan's Answered 45), and <code>tests/unit/tree-packs-load.test.ts</code> refuses any tree pack whose team does not load. A launch chooses a rung of the <code>coding</code> ladder, so the team runs once a rung has passed the eval <code>evals/coding-team/</code> (the plan's R30).</p>
+<div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li><strong><code>team.json</code></strong>: entry <code>director</code>; one workspace at <code>/repo</code>, read-write for the director, tester and coder and read-only for the analyst and the three reviewers; the allowance <code>{&quot;base&quot;: {&quot;posts&quot;: 108, …}, &quot;units&quot;: {&quot;run&quot;: {&quot;posts&quot;: 0, …}}}</code> (R33), no <code>posts</code> key.</li>
+<li><strong>Seven recipes</strong>, each naming the <code>coding</code> ladder and no model, none <code>chatTimeoutMs</code> (R27): <code>director.json</code>, the scripted image <code>coding-team-director</code> with <code>messageTimeoutMs</code> 28,800,000; and six on the member image <code>coding-team-member</code>, each with the four file tools and its document with <code>fullText</code> false, and no <code>maxTokens</code>, so a launch gives each its rung's output figure (the plan's Answered 57, model-ladder R28).</li>
+<li><strong>Documents</strong>: the analyst's, tester's and coder's briefs (<code>briefs/</code>, the plan's Answered 44) and the code review, unit-tests review and skeptic workflows (<code>workflows/</code>, R18).</li>
+<li><strong><code>checks/demo-repo/</code></strong>: the fake project (R28), its ignore file kept as <code>gitignore</code>, since a pack's file list refuses a dot name; the fixture's helper writes it as <code>.gitignore</code> (Answered 43).</li>
+<li><strong>Hosts</strong> (in <code>module.json</code>): the three package registries, <code>registry.npmjs.org</code>, <code>pypi.org</code> and <code>files.pythonhosted.org</code> (R35), which only the install's fetch container reaches, through the egress proxy (R36, R37).</li>
+</ul>
+</div>
+<p>Its cost is <code>local</code> — every model is served on the host, every command runs in asha's VM — so it states no approval, because none is needed.</p>
+</header>
+
+<footer class="page"><span>Source: <code>docs/architecture/modules-coding-team.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

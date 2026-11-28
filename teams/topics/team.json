@@ -1,6 +1,7 @@
 {
   "id": "topics",
   "description": "P21, publish / subscribe: news desks that each take only the topics they subscribe to.",
+  "entry": "front-page",
   "members": [
     {
       "name": "weather-desk",

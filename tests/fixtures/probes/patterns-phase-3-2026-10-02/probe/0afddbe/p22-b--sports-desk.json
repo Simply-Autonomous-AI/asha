@@ -1,0 +1,101 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p22-b/sports-desk",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "sports-desk-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "sports-desk-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1789,
+          "completionTokens": 28
+        }
+      ],
+      "ms": 4976,
+      "board": [],
+      "requestSha256": "e4cd718b01c8dedcf93fd82284d8aeeb20bf0ae09057f17a0ab7e0e62dbeb5ca",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "sports-desk-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "sports-desk-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1789,
+          "completionTokens": 28
+        }
+      ],
+      "ms": 701,
+      "board": [],
+      "requestSha256": "e4cd718b01c8dedcf93fd82284d8aeeb20bf0ae09057f17a0ab7e0e62dbeb5ca",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "sports-desk-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "sports-desk-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1789,
+          "completionTokens": 28
+        }
+      ],
+      "ms": 659,
+      "board": [],
+      "requestSha256": "e4cd718b01c8dedcf93fd82284d8aeeb20bf0ae09057f17a0ab7e0e62dbeb5ca",
+      "ok": true
+    }
+  ]
+}

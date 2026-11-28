@@ -1,0 +1,11 @@
+{
+  "id": "director",
+  "image": "coding-team-director",
+  "description": "The coding team twin's director (docs/plans/coding-team.md R29): the pack's scripted director image unchanged, which makes no chat call; pico-v2-q8_0 is named so the launch serves one model, and nothing calls it. messageTimeoutMs 28,800,000 (8 h, R27), as the pack's.",
+  "model": "pico-v2-q8_0",
+  "prompt": "you run the coding team's protocol exactly as your image's script does \u2014 no model call.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 28800000,
+  "chat": {},
+  "tools": []
+}

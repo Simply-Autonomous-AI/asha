@@ -29,7 +29,7 @@ export interface ScenarioRecord {
   readonly run: RunRecord;
   /**
    * Every command's run, in order: the one command's, or each of a scenario of several commands, a later one answering
-   * in the first one's conversation (docs/plans/patterns-phase-3.md R9). `runs[0]` is `run`.
+   * in the first one's conversation (docs/plans/archive/patterns-phase-3.md R9). `runs[0]` is `run`.
    */
   readonly runs: readonly RunRecord[];
   /** The conversation the scenario's message started. */
@@ -54,7 +54,7 @@ export interface ScenarioRecord {
   /** Files read from a member's /workspace after the command exited, by handle and path; null: it did not exist. */
   readonly workspace: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
   /**
-   * The scenario's board entries, for a scenario that reads them (docs/plans/patterns-phase-4.md R6, R7): every entry
+   * The scenario's board entries, for a scenario that reads them (docs/plans/archive/patterns-phase-4.md R6, R7): every entry
    * posted after the last one before its first command, read through `GET /v1/blackboard` after its commands exited.
    * Absent for every other scenario.
    */

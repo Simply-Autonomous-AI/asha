@@ -4,7 +4,7 @@
   "version": "2.37.8",
   "entry": "Dockerfile",
   "files": {
-    "Dockerfile": "62146c1bbe8a41656c97e6e9dab2bfa747e61f90e16c7ac4f9a44e1c0b18caad"
+    "Dockerfile": "eacd1ecb2f838b844c9b5943300d4d30d0bc36eb4e20638ffba06add243d0800"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -34,7 +34,7 @@
     "signature": {
       "method": "gpg --verify of each archive against its detached <url>.sig with the AWS CLI team's key block from the AWS CLI install guide (https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), in a throwaway node:22-alpine container with GnuPG 2.4.9; each archive's sha256 its pin; status: aarch64 VALIDSIG FB5DB77FD5C118B80511ADA8A6310ACC4672475C, x86_64 VALIDSIG FB5DB77FD5C118B80511ADA8A6310ACC4672475C; a copy with one byte appended BADSIG; the key expires 2027-07-01",
       "fingerprint": "FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C",
-      "verifiedBy": "docs/plans/debt-paydown.md R6: evals/probes/debt-paydown-2026-10-03/r6-aws-cli-verify.out.txt",
+      "verifiedBy": "docs/plans/archive/debt-paydown.md R6: evals/probes/debt-paydown-2026-10-03/r6-aws-cli-verify.out.txt",
       "date": "2026-10-03"
     },
     "archives": {

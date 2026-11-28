@@ -1,4 +1,4 @@
-// How long a daemon and its model servers live (docs/plans/idle-shutdown.md): a model server idle past its bound is
+// How long a daemon and its model servers live (docs/plans/archive/idle-shutdown.md): a model server idle past its bound is
 // unloaded (R1); a daemon started to leave when it has nothing to do stops itself (R3, R4); one started for a test run
 // stops when that run's process has ended (R6). Each check is a Schedule's timer, which never keeps the process alive,
 // and every one is cleared when the daemon begins to stop, whoever began it.
@@ -75,6 +75,11 @@ export class DaemonLifetime {
       this.open -= 1;
       this.lastActive = this.props.now();
     };
+  }
+
+  /** When the daemon last had work, ms: read by Cloud Connect's check-in (docs/plans/cloud-connect-binding.md R22). */
+  lastActivity(): number {
+    return this.lastActive;
   }
 
   /** Arms the checks: called once the daemon has started (after `daemon.started`), never twice. */

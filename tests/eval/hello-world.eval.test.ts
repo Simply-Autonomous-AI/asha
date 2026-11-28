@@ -28,10 +28,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { present } from '../../src/shared/assert-present.js';
 import { loginNameToUserId } from '../../src/shared/protocol.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const { version: VERSION } = JSON.parse(await readFile(join(REPO, 'package.json'), 'utf8')) as { version: string };
 const ASHA = join(REPO, 'asha');
+/**
+ * Every run agrees as a user's command line can (licence-agreement R7): the home is the CLI's own to create (the 0700
+ * test below), so it agrees at its first launch — refused, the agreement printed on stderr, `POST /v1/licences` with
+ * `how: "flag"`, the launch repeated — and on a command that launches nothing the flag changes nothing (R6).
+ */
+const ACCEPT_ALL_LICENSES = '--accept-all-licenses';
 
 // A message without user= carries this machine's login name, converted (cli-interactive R16), computed here in the
 // test's own process; a changed name is announced on stderr once per command or session. Nothing written is committed.
@@ -53,27 +61,32 @@ interface Run {
 
 function asha(args: string[], timeoutMs: number): Promise<Run> {
   return new Promise((resolveRun, reject) => {
-    execFile(ASHA, args, { env, timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
-      if (error && error.killed) {
-        reject(
-          new Error(`asha ${args.join(' ')} exceeded ${String(timeoutMs)} ms\nstdout: ${stdout}\nstderr: ${stderr}`),
-        );
-        return;
-      }
-      if (error && typeof error.code !== 'number') {
-        const rejection: Error = error;
-        reject(rejection);
-        return;
-      }
-      resolveRun({ code: typeof error?.code === 'number' ? error.code : 0, stdout, stderr });
-    });
+    execFile(
+      ASHA,
+      [ACCEPT_ALL_LICENSES, ...args],
+      { env, timeout: timeoutMs, killSignal: 'SIGKILL' },
+      (error, stdout, stderr) => {
+        if (error && error.killed) {
+          reject(
+            new Error(`asha ${args.join(' ')} exceeded ${String(timeoutMs)} ms\nstdout: ${stdout}\nstderr: ${stderr}`),
+          );
+          return;
+        }
+        if (error && typeof error.code !== 'number') {
+          const rejection: Error = error;
+          reject(rejection);
+          return;
+        }
+        resolveRun({ code: typeof error?.code === 'number' ? error.code : 0, stdout, stderr });
+      },
+    );
   });
 }
 
 /** Runs ./asha with `input` piped to its stdin; a hung run is killed and fails (PRINCIPLES §14.5). */
 function ashaWithInput(args: string[], input: string, timeoutMs: number): Promise<Run> {
   return new Promise((resolveRun, reject) => {
-    const child = spawn(ASHA, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(ASHA, [ACCEPT_ALL_LICENSES, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
@@ -97,12 +110,13 @@ function ashaWithInput(args: string[], input: string, timeoutMs: number): Promis
   });
 }
 
-function docker(args: string[]): Promise<string> {
+async function docker(args: string[]): Promise<string> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolveOut, reject) => {
     execFile(
       'docker',
       args,
-      { env: { ...process.env, DOCKER_HOST: `unix://${homedir()}/.colima/default/docker.sock` }, timeout: 30_000 },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 30_000 },
       (error, stdout, stderr) => {
         if (error) reject(new Error(`docker ${args.join(' ')}: ${stderr}`));
         else resolveOut(stdout);
@@ -390,7 +404,7 @@ describe('asha, end to end', () => {
           ]
             .map((a) => {
               const [channel, handle, recipe] = a.split(' ');
-              return `  ${present(handle, 'status line handle')}  channel=${present(channel, 'status line channel')} recipe=${present(recipe, 'status line recipe')} image=hello-world\\n`;
+              return `  ${present(handle, 'status line handle')}  channel=${present(channel, 'status line channel')} recipe=${present(recipe, 'status line recipe')} image=default-image\\n`;
             })
             .join('') +
           '$',

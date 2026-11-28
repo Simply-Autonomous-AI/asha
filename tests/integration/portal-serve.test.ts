@@ -1,4 +1,4 @@
-// The portal's daemon side over the real wire (docs/plans/portal.md A2, A6, A11, A15, A22): the page's files and
+// The portal's daemon side over the real wire (docs/plans/archive/portal.md A2, A6, A11, A15, A22): the page's files and
 // their headers, the failure-report route and its bounds, telemetry against the trace file, the stop route and the
 // one stop trigger, and an upload refused for holding asha's credential — through the CLI — with every way a refused
 // body's drain can end. The daemon is the real one, with the integration tier's fakes (tests/helpers/portal-harness.ts).
@@ -11,14 +11,24 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { startDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from '../helpers/agreed-daemon.js';
 import { DRAIN_MAX_BYTES, UPLOAD_STALL_MS } from '../../src/daemon/files/index.js';
+import { LIFETIME_CHECK_MS } from '../../src/daemon/lifetime.js';
 import { PORTAL_CSP, PORTAL_MODULES, PORTAL_STATIC_FILES, PortalFileMissing } from '../../src/daemon/portal/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { Routes, type TelemetryResponse } from '../../src/shared/protocol.js';
-import { FakeModelServer, FakeRuntime, FakeStore, REAL_STATE, TEST_LIFETIME } from '../helpers/daemon-fakes.js';
+import {
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  REAL_STATE,
+  FAKE_VM,
+  TEST_LIFETIME,
+  REAL_PROCESSES,
+} from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
 import { builtPortal, portalStub } from '../helpers/portal-folders.js';
 import { portalHarness, type PortalHarness } from '../helpers/portal-harness.js';
@@ -55,10 +65,14 @@ function raw(
   });
 }
 
-const control = (path: string, init: RequestInit = {}) =>
-  fetch(`${h.base}${path}`, {
+/** A control request to `harness`'s daemon — the current test's unless a poll passes the harness it captured. */
+const control = (path: string, init: RequestInit = {}, harness: PortalHarness = h) =>
+  fetch(`${harness.base}${path}`, {
     ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${h.credential}` },
+    headers: {
+      ...(init.headers as Record<string, string> | undefined),
+      authorization: `Bearer ${harness.credential}`,
+    },
   });
 const report = (body: unknown) =>
   control(Routes.portalErrors, {
@@ -109,7 +123,7 @@ describe("the portal's files (A2; R2, R13)", () => {
     expect(wrong).toEqual([]);
     expect(served).toHaveLength(1 + PORTAL_STATIC_FILES.length + PORTAL_MODULES.length);
     expect(PORTAL_CSP).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     );
   });
 
@@ -166,10 +180,12 @@ describe("the portal's files (A2; R2, R13)", () => {
       pid: process.pid,
       logger,
       dependencies: {
+        ...REAL_PROCESSES,
         runtime: new FakeRuntime('127.0.0.1'),
         modelServer: new FakeModelServer('http://127.0.0.1:1'),
         store: new FakeStore(),
         ...REAL_STATE,
+        ...FAKE_VM,
         fetch: globalThis.fetch,
       },
       heartbeatMs: 1_000,
@@ -188,6 +204,11 @@ describe("the portal's files (A2; R2, R13)", () => {
 });
 
 describe('the failure-report route (A6; R6)', () => {
+  /** R6's window: at most 10 reports logged a 60 s window. Seen pending once the reports begin it, so it is the window's. */
+  const PORTAL_ERROR_WINDOW_MS = 60_000;
+  /** The delays pending on the harness's shared clock that are the window's length (the lifetime's check is too). */
+  const windowLong = () => h.clock.pending().filter((ms) => ms === PORTAL_ERROR_WINDOW_MS);
+
   it("204 for a report, logged portal.client_error at error with its two fields, and the facade's error naming them", async () => {
     const answer = await report({ reason: 'bad_status', detail: '/v1/state 500' });
     expect(answer.status).toBe(204);
@@ -229,7 +250,10 @@ describe('the failure-report route (A6; R6)', () => {
   });
 
   it('logs the dropped count at closeServer when the daemon stops before the window ends', async () => {
+    // Before any report, only the lifetime's model check has this delay; the reports begin the window, one timer more.
+    expect(windowLong()).toEqual([LIFETIME_CHECK_MS]);
     for (let i = 0; i < 12; i += 1) await report({ reason: 'timeout', detail: `x ${String(i)}` });
+    expect(windowLong()).toEqual([LIFETIME_CHECK_MS, PORTAL_ERROR_WINDOW_MS]);
     await h.close();
     const events = h.logger.events();
     expect(
@@ -239,7 +263,10 @@ describe('the failure-report route (A6; R6)', () => {
     ).toEqual([['portal.client_error_dropped', { count: 2 }]]);
     // Before the daemon's last steps: the server was closed then.
     expect(events.indexOf('portal.client_error_dropped')).toBeLessThan(events.indexOf('daemon.stopped'));
-    // Its window's timer was cleared: firing it now logs nothing more.
+    // Its window's timer was cleared, as the stop clears the lifetime's check (R12-RELIABILITY-003: firing an uncleared
+    // timer would log nothing either, its window already closed, so the pending delays are what show it); firing what
+    // is left logs nothing more.
+    expect(windowLong()).toEqual([]);
     h.clock.fire();
     expect(clientErrors()).toHaveLength(11);
   });
@@ -250,17 +277,27 @@ describe('telemetry against the trace file (A11; R10)', () => {
     expect(
       (await h.cli(['user=alice', 'recipe=hello-world', 'channel=lab', 'message=Please say: Hello World.'])).code,
     ).toBe(0);
-    // A forced model failure: the model server answers 500. The agent then holds its delivery until it expires, so the
-    // telemetry is read as soon as the failed call's span is recorded, while the agent is still online.
+    // A forced model failure: the model server answers 500. A failed model call fails the turn, not the agent
+    // (agent-calls R20, amended 2026-11-01 by ecba59c6): the handler catches ModelCallFailed and stays answerable, so no
+    // agent failure is left to take. Its delivery ends with no reply, and the message exits 1 on the harness's no-reply
+    // before the daemon stops.
     h.answer = () => 'fail';
-    const failing = h.cli(['user=alice', 'channel=lab', 'message=again']);
+    expect(await h.cli(['user=alice', 'channel=lab', 'message=again'])).toEqual({
+      code: 1,
+      out: 'No agent could answer this:\n- hewo-1 received it but said nothing\n',
+      err: '',
+    });
     let answer: TelemetryResponse | undefined;
+    // Read once the failed call's span and the second delivery are both recorded: the state asserted below.
+    // Bounded at 3 s, under the test's own 5 s, on this test's own daemon (R12-RELIABILITY-002).
+    const harness = h;
     await vi.waitFor(
       async () => {
-        answer = (await (await control(`${Routes.telemetry}?channel=lab`)).json()) as TelemetryResponse;
+        answer = (await (await control(`${Routes.telemetry}?channel=lab`, {}, harness)).json()) as TelemetryResponse;
         expect(answer.agents[0]?.lastError?.span).toBe('asha.chat');
+        expect(answer.agents[0]?.deliveries).toBe(2);
       },
-      { timeout: 5_000, interval: 50 },
+      { timeout: 3_000, interval: 50 },
     );
     const logs = h.paths.logsDir;
     const lines = (
@@ -295,8 +332,10 @@ describe('telemetry against the trace file (A11; R10)', () => {
         {
           handle: 'hewo-1',
           recipe: 'hello-world',
-          // A recipe launched alone: no team (portal-scene-chat R7).
+          // A recipe launched alone: no team (portal-scene-chat R7), so no team's entry (team-default-recipient R2).
           team: null,
+          teamEntry: null,
+          entry: false,
           model: 'tiny-model',
           deliveries: records.filter((r) => r.name === 'asha.delivery').length,
           modelCalls: calls.length,
@@ -307,16 +346,13 @@ describe('telemetry against the trace file (A11; R10)', () => {
       ],
     });
     expect(present(answer, 'answer').agents[0]).toMatchObject({
-      deliveries: 1,
+      deliveries: 2,
       modelCalls: 2,
       lastError: { span: 'asha.chat', reason: lastError.reason },
     });
     expect((await control(`${Routes.telemetry}?channel=Bad`)).status).toBe(400);
     // A channel nothing has used: no agents, and the poll creates none (Channels.existing).
     expect(await (await control(`${Routes.telemetry}?channel=ghost`)).json()).toEqual({ channel: 'ghost', agents: [] });
-    // The failing message ends when the daemon stops (sooner than its delivery's 20 s bound), its stream cut.
-    await h.close();
-    expect((await failing).code).toBe(1);
   });
 });
 
@@ -412,16 +448,17 @@ describe("an upload holding asha's credential, and the drain of a refused body (
       "✗ upload to channel lab: 400 holds_asha_secret: daemon-copy.json holds asha's control credential\n",
     );
     // Measured 2026-10-02: undici sends no more of a request body once its answer is complete, and closes it; a browser
-    // sends it whole (the page's case, portal-browser.test.ts, ends 'ended').
+    // sends it whole (the page's case, portal-browser.test.ts, ends 'ended'). Bounded at 3 s on this test's own logger.
+    const logger = h.logger;
     await vi.waitFor(
       () => {
         expect(
-          h.logger.entries
+          logger.entries
             .filter((e) => e.event === 'files.body_drained')
             .map((e) => [e.level, e.fields['status'], e.fields['outcome']]),
         ).toEqual([['warn', 400, 'hung_up']]);
       },
-      { timeout: 4_000 },
+      { timeout: 3_000 },
     );
   });
 
@@ -473,15 +510,25 @@ describe("an upload holding asha's credential, and the drain of a refused body (
       });
     return { socket, answer, closed, write };
   }
-  /** Waits, without moving the faked clock (vi.waitFor would advance it), until the refusal is logged. */
+  /**
+   * Waits, without moving the faked clock (vi.waitFor would advance it), until the refusal is logged: bounded at 3 s —
+   * under the test's own 5 s — on performance.now(), which these tests leave real, and on this test's own logger, so a
+   * wait that never ends fails naming it and cannot run on against the next test's harness (R11-RELIABILITY-002).
+   */
   async function refused(): Promise<void> {
-    while (!h.logger.events().includes('files.refused')) await new Promise((resolve) => setImmediate(resolve));
+    const logger = h.logger;
+    const deadline = performance.now() + 3_000;
+    while (!logger.events().includes('files.refused')) {
+      if (performance.now() > deadline) throw new Error('not within 3 s: files.refused logged');
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     // The drain begins once the refusal is answered: a few turns of the loop.
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
   }
   const MANIFEST = JSON.stringify([{ name: 'a.bin', size: 25_000_000, sha256: 'a'.repeat(64) }]);
-  const drains = () =>
-    h.logger.entries.filter((e) => e.event === 'files.body_drained').map((e) => [e.level, e.fields['outcome']]);
+  /** The drains `harness`'s daemon logged — the current test's unless a poll passes the harness it captured. */
+  const drains = (harness: PortalHarness = h) =>
+    harness.logger.entries.filter((e) => e.event === 'files.body_drained').map((e) => [e.level, e.fields['outcome']]);
 
   it('a client that stops sending after the refusal: stalled at UPLOAD_STALL_MS (manual clock), the connection closed', async () => {
     // The clock the drain's bounds are read on, faked before the upload begins.
@@ -519,11 +566,13 @@ describe("an upload holding asha's credential, and the drain of a refused body (
     const { socket, answer } = upload('nospace', MANIFEST);
     expect(await answer).toBe(409);
     socket.destroy();
+    // Bounded at 3 s, under the test's own 5 s, on this test's own daemon.
+    const harness = h;
     await vi.waitFor(
       () => {
-        expect(drains()).toEqual([['warn', 'hung_up']]);
+        expect(drains(harness)).toEqual([['warn', 'hung_up']]);
       },
-      { timeout: 5_000 },
+      { timeout: 3_000 },
     );
   });
 
@@ -630,9 +679,10 @@ describe('what can be launched, and the pattern demos (portal-scene-chat R13, R1
     const answer = await control(Routes.definitions);
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({
+      // A fixed recipe keeps its model and gains modelLadder: null (docs/plans/model-ladder.md R12).
       recipes: [
-        { id: 'hello-world', description: 'Greets whoever asks.', model: 'tiny-model' },
-        { id: 'rememberer', description: 'Remembers things.', model: 'tiny-model' },
+        { id: 'hello-world', description: 'Greets whoever asks.', model: 'tiny-model', modelLadder: null },
+        { id: 'rememberer', description: 'Remembers things.', model: 'tiny-model', modelLadder: null },
       ],
       teams: [
         {
@@ -670,5 +720,28 @@ describe('what can be launched, and the pattern demos (portal-scene-chat R13, R1
     const second = (await (await control(Routes.demos)).json()) as { demos: { channel: string }[] };
     expect(second.demos.map((d) => d.channel)).toEqual(['p90-2']);
     expect((await fetch(`${h.base}${Routes.demos}`)).status).toBe(401);
+  });
+
+  it('GET /v1/workflows: the root’s workflows, each team read from its definitions; 401 without the credential; none, not shipped (workflows R2; A2)', async () => {
+    expect(await (await control(Routes.workflows)).json()).toEqual({ shipped: false, workflows: [] });
+    await h.crew();
+    const workflow = (name: string, body: object) =>
+      mkdir(join(h.root, 'workflows', name), { recursive: true }).then(() =>
+        writeFile(join(h.root, 'workflows', name, 'workflow.json'), JSON.stringify(body)),
+      );
+    await workflow('greet', { title: 'Greet', team: 'crew', to: 'lead-1', prompt: 'hello', end: 'stay' });
+    await workflow('lost', { title: 'Lost', team: 'gone', to: 'lead-1', prompt: 'hello' });
+    const answer = await control(Routes.workflows);
+    expect([answer.status, await answer.json()]).toEqual([
+      200,
+      {
+        shipped: true,
+        workflows: [
+          { name: 'greet', title: 'Greet', team: 'crew', to: 'lead-1', prompt: 'hello', end: 'stay' },
+          { name: 'lost', problem: 'team gone: no team named "gone" (no teams/gone/team.json)' },
+        ],
+      },
+    ]);
+    expect((await fetch(`${h.base}${Routes.workflows}`)).status).toBe(401);
   });
 });

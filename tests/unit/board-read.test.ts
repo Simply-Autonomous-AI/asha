@@ -1,4 +1,4 @@
-// The agent suite's reader of a channel's board (docs/plans/patterns-phase-4.md R6, A3): readBoard pages through
+// The agent suite's reader of a channel's board (docs/plans/archive/patterns-phase-4.md R6, A3): readBoard pages through
 // GET /v1/blackboard while `more`, sends the control credential only as a bearer header, fails on any status but 200
 // naming it and never the credential, and fails at its bound against a daemon that never answers.
 

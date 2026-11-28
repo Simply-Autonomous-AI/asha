@@ -1,6 +1,6 @@
 {
   "id": "worker",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Holds a word.",
   "prompt": "you hold a word, and say it when asked.",
   "model": "pico-v2-q8_0",

@@ -1,11 +1,11 @@
-// The state store (docs/plans/agent-persistence.md R2, R4, R5, R6, R11; A3, A4, A9): generations promoted
+// The state store (docs/plans/archive/agent-persistence.md R2, R4, R5, R6, R11; A3, A4, A9): generations promoted
 // atomically — every file and the generation's directory fsynced before the pointer's rename, the identity's
 // directory fsynced after it — a crash at any point leaving the previous pointer and generation byte-identical, what
 // a crash left removed at the next start, links and special files refused, and listing and reset exactly.
 
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,7 +35,7 @@ import {
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RecordingLogger } from '../helpers/fakes.js';
-import { InjectedFault, SpyFs } from '../helpers/state-fakes.js';
+import { InjectedFault, MemoryStateFs, SpyFs } from '../helpers/state-fakes.js';
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const AGENT: AgentIdentity = { channel: 'lab', team: 'duo', name: 'keeper' };
@@ -215,6 +215,43 @@ describe('a checkpoint (R4, A3)', () => {
     ]);
   });
 
+  it("a pointer replace that renames and then fails its directory's sync is PromotionUnsynced: discard removes nothing, and the next start keeps the generation the pointer names (R4; R2-DESIGN-040)", async () => {
+    await save({ 'a/facts.json': 'one' });
+    const dir = store.agentDir(AGENT);
+    const gen = await store.begin(dir);
+    const written = await gen.writeTar('memory', ASSET_BOUNDS.memory, feed(snapshot({ 'a/facts.json': 'two' })));
+    expect(written.ok).toBe(true);
+    // writePrivateFile's own sync after the rename fails: current.json already names gen-2.
+    spy.faults.push({ op: 'replaceUnsynced', path: 'current.json' });
+    const from = spy.calls.length;
+    const promoting = gen.promote<AgentPointer>({ ...META, lastDelivery: 'd2' }, 'lab/duo/keeper');
+    await expect(promoting).rejects.toMatchObject({
+      name: 'PromotionUnsynced',
+      message: `${dir}/current.json now names generation 2, but syncing ${dir} failed: injected fault: replaceUnsynced current.json; both generations are kept, and the next start removes the one it does not name`,
+      cause: expect.any(InjectedFault) as unknown,
+    });
+    spy.faults.length = 0;
+    // The generation's sync, then the replace, whose failure ended the promotion: the store's own identity sync never ran.
+    expect(spy.calls.slice(from)).toEqual([
+      'fsyncDir state/agents/lab/duo/keeper/gen-2',
+      'replace state/agents/lab/duo/keeper/current.json',
+    ]);
+    // The caller's discard, as both callers make it on any promote failure: the pointer's generation stays.
+    await gen.discard();
+    expect((await readdir(dir)).sort(byCodeUnit)).toEqual(['current.json', 'gen-1', 'gen-2']);
+    expect(logger.entries.filter((e) => e.event === 'state.promoted').map((e) => e.fields['generation'])).toEqual([1]);
+    await store.cleanupAtStart();
+    expect((await readdir(dir)).sort(byCodeUnit)).toEqual(['current.json', 'gen-2']);
+    const pointer = present(await store.readAgentPointer(AGENT), 'store.readAgentPointer(AGENT)');
+    expect([pointer.generation, pointer.lastDelivery]).toEqual([2, 'd2']);
+    await store.verify(dir, pointer);
+    // Every line the store logged: the first save's promotion, then the start's removal of gen-1 (nothing failed).
+    expect(logger.entries.map((e) => [e.level, e.event, e.fields])).toEqual([
+      ['info', 'state.promoted', { identity: 'lab/duo/keeper', generation: 1, files: 1, bytes: 2560 }],
+      ['warn', 'state.orphan_removed', { kind: 'agent', identity: 'lab/duo/keeper', generation: 1 }],
+    ]);
+  });
+
   it('refuses the start, deleting nothing, when a pointer names a generation that is missing (R4, R11; R1-DESIGN-001)', async () => {
     await save({ 'a/facts.json': 'one' });
     await save({ 'a/facts.json': 'two' }, 'd2');
@@ -364,6 +401,9 @@ describe('listing and reset (R5, A4)', () => {
     to: null,
   });
 
+  /** The pending record's bytes once populate() added its two entries. */
+  const MEMORY_PENDING_BYTES = 472;
+
   async function populate() {
     await save({ 'a/facts.json': 'one' });
     const solo = { channel: 'lab', team: null, name: 'memory' };
@@ -385,49 +425,66 @@ describe('listing and reset (R5, A4)', () => {
     return pending;
   }
 
-  it('lists every asset and every record with entries, marked full and tainted, with the total', async () => {
-    const pending = await populate();
-    await store.setFull(store.agentDir(AGENT), 'memory', true);
-    const listed = await store.list();
-    expect(listed.assets.map((a) => [a.kind, a.identity, a.asset, a.full, a.tainted, a.savedAt])).toEqual([
-      ['agent', 'lab/-/memory', 'workspace', false, false, '2026-09-29T10:00:00.000Z'],
-      ['agent', 'lab/duo/keeper', 'memory', true, false, '2026-09-29T10:00:00.000Z'],
-      ['agent', 'other/-/memory', 'workspace', false, false, '2026-09-29T10:00:00.000Z'],
-      ['channel', 'lab', 'board', false, true, '2026-09-29T10:00:00.000Z'],
-    ]);
-    expect(listed.pending).toEqual([
-      { identity: 'lab/duo/keeper', bytes: pending.bytes, savedAt: '2026-09-29T09:01:00.000Z' },
-    ]);
-    expect(listed.totalBytes).toBe(listed.assets.reduce((n, a) => n + a.bytes, 0) + pending.bytes);
-    await store.setFull(store.agentDir(AGENT), 'memory', false);
-    expect(
-      present(
+  describe('over a filesystem in memory: what they list and remove, not how durably (the unit-test review R1-LAT-001)', () => {
+    beforeEach(() => {
+      store = new StateStore({
+        dir: join(home, 'state'),
+        fs: new SpyFs(home, new MemoryStateFs()),
+        logger,
+        clock: () => new Date('2026-09-29T10:00:00.000Z'),
+        insideGitTree: () => Promise.resolve(false),
+      });
+    });
+
+    it('lists every asset and every record with entries, marked full and tainted, with the total', async () => {
+      const pending = await populate();
+      await store.setFull(store.agentDir(AGENT), 'memory', true);
+      const listed = await store.list();
+      expect(listed.assets.map((a) => [a.kind, a.identity, a.asset, a.full, a.tainted, a.savedAt])).toEqual([
+        ['agent', 'lab/-/memory', 'workspace', false, false, '2026-09-29T10:00:00.000Z'],
+        ['agent', 'lab/duo/keeper', 'memory', true, false, '2026-09-29T10:00:00.000Z'],
+        ['agent', 'other/-/memory', 'workspace', false, false, '2026-09-29T10:00:00.000Z'],
+        ['channel', 'lab', 'board', false, true, '2026-09-29T10:00:00.000Z'],
+      ]);
+      expect(listed.pending).toEqual([
+        { identity: 'lab/duo/keeper', bytes: pending.bytes, savedAt: '2026-09-29T09:01:00.000Z' },
+      ]);
+      expect(listed.totalBytes).toBe(listed.assets.reduce((n, a) => n + a.bytes, 0) + pending.bytes);
+      await store.setFull(store.agentDir(AGENT), 'memory', false);
+      expect(
+        present(
+          (await store.list()).assets.find((a) => a.identity === 'lab/duo/keeper'),
+          "assets.find(... === 'lab/duo/keeper')",
+        ).full,
+      ).toBe(false);
+    });
+
+    it('removes exactly one agent — its assets and its record — and nothing else', async () => {
+      const pending = await populate();
+      const memory = present(
         (await store.list()).assets.find((a) => a.identity === 'lab/duo/keeper'),
         "assets.find(... === 'lab/duo/keeper')",
-      ).full,
-    ).toBe(false);
-  });
+      );
+      const removed = await store.reset({ channel: 'lab', name: 'keeper', team: 'duo' });
+      expect([memory.bytes, pending.bytes]).toEqual([2560, MEMORY_PENDING_BYTES]);
+      expect(removed).toEqual([
+        { kind: 'agent', identity: 'lab/duo/keeper', asset: 'memory', bytes: 2560 },
+        { kind: 'agent', identity: 'lab/duo/keeper', asset: 'pending', bytes: MEMORY_PENDING_BYTES },
+      ]);
+      expect((await store.list()).assets.map((a) => a.identity)).toEqual(['lab/-/memory', 'other/-/memory', 'lab']);
+    });
 
-  it('removes exactly one agent — its assets and its record — and nothing else', async () => {
-    await populate();
-    const removed = await store.reset({ channel: 'lab', name: 'keeper', team: 'duo' });
-    expect(removed).toEqual([
-      { kind: 'agent', identity: 'lab/duo/keeper', asset: 'memory', bytes: expect.any(Number) as number },
-      { kind: 'agent', identity: 'lab/duo/keeper', asset: 'pending', bytes: expect.any(Number) as number },
-    ]);
-    expect((await store.list()).assets.map((a) => a.identity)).toEqual(['lab/-/memory', 'other/-/memory', 'lab']);
-  });
-
-  it("removes a channel's agents and its board, leaving other channels; and everything with all", async () => {
-    await populate();
-    expect(
-      ((await store.reset({ channel: 'lab' })) as { identity: string; asset: string }[]).map(
-        (r) => `${r.identity} ${r.asset}`,
-      ),
-    ).toEqual(['lab/-/memory workspace', 'lab/duo/keeper memory', 'lab/duo/keeper pending', 'lab board']);
-    expect((await store.list()).assets.map((a) => a.identity)).toEqual(['other/-/memory']);
-    expect((await store.reset({ all: true })) as unknown[]).toHaveLength(1);
-    expect(await store.list()).toEqual({ assets: [], pending: [], totalBytes: 0 });
+    it("removes a channel's agents and its board, leaving other channels; and everything with all", async () => {
+      await populate();
+      expect(
+        ((await store.reset({ channel: 'lab' })) as { identity: string; asset: string }[]).map(
+          (r) => `${r.identity} ${r.asset}`,
+        ),
+      ).toEqual(['lab/-/memory workspace', 'lab/duo/keeper memory', 'lab/duo/keeper pending', 'lab board']);
+      expect((await store.list()).assets.map((a) => a.identity)).toEqual(['other/-/memory']);
+      expect((await store.reset({ all: true })) as unknown[]).toHaveLength(1);
+      expect(await store.list()).toEqual({ assets: [], pending: [], totalBytes: 0 });
+    });
   });
 
   it("a parent directory's fsync that fails after the removal fails the reset loudly, ENOENT included: never resolved unrecorded (PRINCIPLES §11; R1-DESIGN-020)", async () => {
@@ -731,5 +788,107 @@ describe('the record of unsaved deliveries, parsed strictly (R9 (a))', () => {
       entries: { deliveryId: string }[];
     };
     expect(saved.entries.map((e) => e.deliveryId)).toEqual(['d1', 'd2']);
+  });
+});
+
+// docs/plans/film-crew.md R29a: the record a relaunch resumes a team's entry member from, kept by the daemon in the
+// channel's state directory — never in its file space — and removed with the channel's reset.
+describe("a channel's resume record (film-crew R29a)", () => {
+  const RECORD = {
+    resume: true,
+    user: 'alice',
+    conversation: 'c1',
+    message: 'c1',
+    at: '2026-11-16T12:00:00.000Z',
+  };
+  const file = () => join(store.channelDir('lab'), 'resume.json');
+
+  it('is written beside current.json with exactly its five fields, mode 0600, by a temporary file renamed over it, and read back as written; a second replaces the first', async () => {
+    expect(await store.readResume('lab')).toBeUndefined();
+    /** What the store did to files since `from`: every call but the making and syncing of the directories above. */
+    const fileCalls = (from: number) =>
+      spy.calls.slice(from).filter((call) => !call.startsWith('mkdirp ') && !call.startsWith('fsyncDir '));
+    let from = spy.calls.length;
+    await store.writeResume('lab', { ...RECORD, extra: 'dropped' } as typeof RECORD);
+    // Replaced whole — a temporary file beside it, fsynced, renamed over it (StateFs.replaceFile) — never written in
+    // place: a crash mid-write leaves the record it had.
+    expect(fileCalls(from)).toEqual(['replace state/channels/lab/resume.json']);
+    expect(await readFile(file(), 'utf8')).toBe(`${JSON.stringify(RECORD)}\n`);
+    expect((await lstat(file())).mode & 0o777).toBe(0o600);
+    expect(await readdir(store.channelDir('lab'))).toEqual(['resume.json']);
+    expect(await store.readResume('lab')).toEqual(RECORD);
+    from = spy.calls.length;
+    await store.writeResume('lab', { ...RECORD, resume: false, conversation: 'c2', message: 'c2' });
+    expect(fileCalls(from)).toEqual(['replace state/channels/lab/resume.json']);
+    expect(await store.readResume('lab')).toEqual({ ...RECORD, resume: false, conversation: 'c2', message: 'c2' });
+    expect(await readdir(store.channelDir('lab'))).toEqual(['resume.json']);
+    // Another channel has none.
+    expect(await store.readResume('other')).toBeUndefined();
+  });
+
+  it.each([
+    ['not JSON', '{', 'not JSON (SyntaxError)'],
+    ['a list', '[]', 'not a resume record: expected {resume, user, conversation, message, at}'],
+    [
+      'a field missing',
+      JSON.stringify({ resume: true, user: 'alice', conversation: 'c1', at: 'now' }),
+      'not a resume record: expected {resume, user, conversation, message, at}',
+    ],
+    [
+      'a sixth field',
+      JSON.stringify({ ...RECORD, team: 'crew' }),
+      'not a resume record: expected {resume, user, conversation, message, at}',
+    ],
+    [
+      'a resume that is no boolean',
+      JSON.stringify({ ...RECORD, resume: 'true' }),
+      'not a resume record: expected {resume, user, conversation, message, at}',
+    ],
+    [
+      'an empty user',
+      JSON.stringify({ ...RECORD, user: '' }),
+      'not a resume record: expected {resume, user, conversation, message, at}',
+    ],
+  ])('a record that is %s is StateStoreCorrupt, never a guess', async (_what, content, problem) => {
+    await mkdir(store.channelDir('lab'), { recursive: true });
+    await writeFile(file(), content);
+    await expect(store.readResume('lab')).rejects.toThrow(new StateStoreCorrupt(file(), problem));
+  });
+
+  it("a reset of the channel removes it — alone, with nothing else of the channel saved, and beside a generation — and an agent's reset leaves it", async () => {
+    await store.writeResume('lab', RECORD);
+    const bytes = Buffer.byteLength(`${JSON.stringify(RECORD)}\n`);
+    await save({ 'a.md': 'A' });
+    expect(await store.reset({ channel: 'lab', name: 'keeper', team: 'duo' })).toEqual([
+      // A directory's header, a file's header and its one block of data, and the two blocks that end a tar.
+      { kind: 'agent', identity: 'lab/duo/keeper', asset: 'memory', bytes: 2_560 },
+    ]);
+    expect(await store.readResume('lab')).toEqual(RECORD);
+    expect(await store.reset({ channel: 'lab' })).toEqual([
+      { kind: 'channel', identity: 'lab', asset: 'resume', bytes },
+    ]);
+    expect(await store.readResume('lab')).toBeUndefined();
+    expect(await store.reset({ channel: 'lab' })).toBe('nothing_matches');
+    // Beside a channel's generation: both go.
+    const gen = await store.begin(store.channelDir('lab'));
+    await gen.writeJson('board', { session: 1, entries: [] }, 0);
+    await gen.promote<ChannelPointer>(
+      { kind: 'channel', team: 'crew', lastDelivery: null, memoryTainted: false },
+      'lab',
+    );
+    await store.writeResume('lab', RECORD);
+    expect(await store.reset({ channel: 'lab' })).toEqual([
+      { kind: 'channel', identity: 'lab', asset: 'board', bytes: 27 },
+      { kind: 'channel', identity: 'lab', asset: 'resume', bytes },
+    ]);
+    expect(await store.readResume('lab')).toBeUndefined();
+  });
+
+  it("the start's clean-up keeps it, and removes a temporary file a crash left beside it", async () => {
+    await store.writeResume('lab', RECORD);
+    await writeFile(join(store.channelDir('lab'), '.resume.json.1234.tmp'), 'half');
+    await store.cleanupAtStart();
+    expect(await readdir(store.channelDir('lab'))).toEqual(['resume.json']);
+    expect(await store.readResume('lab')).toEqual(RECORD);
   });
 });

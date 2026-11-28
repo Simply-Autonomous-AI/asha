@@ -1,6 +1,6 @@
 {
   "id": "ping",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Answers every message with ping.",
   "prompt": "you answer every message by sending ping to pong-1; you never reply to the user.",
   "model": "pico-v2-q8_0",

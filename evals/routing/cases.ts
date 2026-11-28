@@ -4,7 +4,7 @@
 // send_message (to "all-agents" or an agent), or consult (one action per
 // request, in order); pass means the agent should decide not to act.
 //
-// Re-expressed 2026-09-27 (docs/plans/agent-calls.md R15): no reply-to field. Every
+// Re-expressed 2026-09-27 (docs/plans/archive/agent-calls.md R15): no reply-to field. Every
 // expectation names one tool and its destinations, and grade() checks the
 // tool, so a consult cannot pass a hand-off case nor a send_message an
 // ask-for-yourself case. An agent's question arrives as a call (its message
@@ -299,7 +299,7 @@ const ROUTING_CASES: readonly RoutingCase[] = [
     text: 'What is your role?',
     expect: { tool: 'reply', to: ['hewo-2'] },
   },
-  // Added 2026-09-27 (docs/plans/channel-instructions.md R14, re-expressed by agent-calls R15): the sender's
+  // Added 2026-09-27 (docs/plans/archive/channel-instructions.md R14, re-expressed by agent-calls R15): the sender's
   // choice between a hand-off and a call, and a task written as a question — the shape that broke variant 6.
   {
     id: 'ask-for-self',
@@ -334,7 +334,7 @@ const ROUTING_CASES: readonly RoutingCase[] = [
     text: 'Can you say Hello World?',
     expect: { tool: 'reply', to: ['user'], text: HELLO },
   },
-  // Added 2026-09-27 (docs/plans/agent-calls.md R14): the caller's choice, the callee's call turn, and the gather.
+  // Added 2026-09-27 (docs/plans/archive/agent-calls.md R14): the caller's choice, the callee's call turn, and the gather.
   {
     id: 'ask-memo-for-user',
     checks:

@@ -9,7 +9,11 @@ export default defineConfig({
   test: {
     include: ['tests/eval/**/*.test.ts'],
     // One agent suite or eval at a time on this machine, and no unit or integration run beside it (tests/helpers/suite-lock.ts).
-    globalSetup: ['tests/helpers/run-temp.global.ts', 'tests/helpers/take-agent-suite-lock.global.ts'],
+    globalSetup: [
+      'tests/helpers/run-temp.global.ts',
+      'tests/helpers/take-agent-suite-lock.global.ts',
+      'tests/helpers/warm-host-cache.global.ts',
+    ],
     // One file at a time: each starts its own daemons, and two at once would load the 5 GB model more times over.
     fileParallelism: false,
     testTimeout: 1_200_000,

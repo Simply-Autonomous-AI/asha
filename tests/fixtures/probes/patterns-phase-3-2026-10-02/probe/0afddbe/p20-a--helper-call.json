@@ -1,0 +1,101 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p20-a/helper-call",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1065,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 3057,
+      "board": [],
+      "requestSha256": "9820b28a4274b3ec4c6a97dbca6335a09cae4a9ffde88cb9faa66d185ebfb78d",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1065,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 440,
+      "board": [],
+      "requestSha256": "9820b28a4274b3ec4c6a97dbca6335a09cae4a9ffde88cb9faa66d185ebfb78d",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1065,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 449,
+      "board": [],
+      "requestSha256": "9820b28a4274b3ec4c6a97dbca6335a09cae4a9ffde88cb9faa66d185ebfb78d",
+      "ok": true
+    }
+  ]
+}

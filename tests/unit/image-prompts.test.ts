@@ -1,4 +1,4 @@
-// No image carries a system prompt (docs/plans/collaborating-agents.md R1, A8):
+// No image carries a system prompt (docs/plans/archive/collaborating-agents.md R1, A8):
 // an agent's role is its recipe's `prompt`, handed over in the welcome event, so
 // one image serves every recipe that names it. Checked by importing every module
 // of every image and looking at what it exports — not by a text search, which
@@ -57,8 +57,8 @@ describe('no image carries a system prompt (collaborating-agents R1, A8)', () =>
     const names = files.map((f) => relative(ROOT, f));
     expect(names).toEqual(
       expect.arrayContaining([
-        'images/hello-world/src/agent.ts',
-        'images/hello-world/src/main.ts',
+        'images/default-image/src/agent.ts',
+        'images/default-image/src/main.ts',
         'images/memory/src/agent.ts',
         'images/memory/src/memory/index.ts',
       ]),

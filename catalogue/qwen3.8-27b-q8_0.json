@@ -1,0 +1,44 @@
+{
+  "kind": "chat",
+  "id": "qwen3.8-27b-q8_0",
+  "repo": "ggml-org/Qwen3.8-27B-GGUF",
+  "revision": "c1869413dece09109e55b7dcc2c77ef382b0d0bd",
+  "weights": "Qwen3.8-27B-Q8_0.gguf",
+  "files": [
+    {
+      "path": "Qwen3.8-27B-Q8_0.gguf",
+      "size": 28595763840,
+      "sha256": "6bc9e7220d8400574fd62df25f04a961cb5cbb0d766cf0118c21c36c0059c35a"
+    },
+    {
+      "path": "mmproj-Qwen3.8-27B-BF16.gguf",
+      "size": 931145888,
+      "sha256": "de2a49866988ea272c43dc2a43ee2662c25725a717ca5b9059ea420a97f53fe8"
+    },
+    {
+      "path": "README.md",
+      "size": 465,
+      "sha256": "d11ae527bd45403fd8e05762abb0a37aa6a9d29033ebe6526c51cfcc1c607796"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF/blob/c1869413dece09109e55b7dcc2c77ef382b0d0bd/README.md",
+    "verified": "2026-11-15"
+  },
+  "serve": {
+    "contextSize": 8192,
+    "trainedContext": 262144,
+    "contextReason": "Served at 8,192 tokens a slot, as every chat entry is, by the owner's record model-server-memory.",
+    "residentPeakGiB": 41
+  },
+  "mmproj": "mmproj-Qwen3.8-27B-BF16.gguf",
+  "chat": {
+    "temperature": 0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    }
+  },
+  "toolCallStart": "<tool_call>\n",
+  "toolParameters": "flat"
+}

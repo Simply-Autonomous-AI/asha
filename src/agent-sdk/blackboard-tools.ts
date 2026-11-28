@@ -1,8 +1,8 @@
-// blackboard_read and blackboard_post (docs/plans/agent-tools.md R10): the
+// blackboard_read and blackboard_post (docs/plans/archive/agent-tools.md R10): the
 // channel's shared blackboard through the harness's agent API. The routes'
 // three refusals come back as tool-result errors; any other refusal throws
 // HarnessRequestError and fails the turn. Each call is bounded by the SDK's
-// request timeout (R5), and gets no span (docs/plans/otel-traces.md R1).
+// request timeout (R5), and gets no span (docs/plans/archive/otel-traces.md R1).
 
 import type { BlackboardEntry, BlackboardReadResponse, BlackboardRefusal } from '../shared/protocol.js';
 import { parseToolParameters } from '../shared/tools.js';

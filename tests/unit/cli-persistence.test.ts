@@ -1,4 +1,4 @@
-// The CLI's side of agent persistence (docs/plans/agent-persistence.md R5, R8, R9 (h), (i), R16; A4, A7, A8 test 11,
+// The CLI's side of agent persistence (docs/plans/archive/agent-persistence.md R5, R8, R9 (h), (i), R16; A4, A7, A8 test 11,
 // A16): the resuming `--launch` — `followResent` to a daemon of its own build, one `› resuming your message from
 // <savedAt>` per re-sent message, always, the replies on stdout, reading to the stream's end, bounded by its
 // inactivity bound — `--list-state` and `--reset-state`, through the daemon or, with none, on the files under the
@@ -19,6 +19,7 @@ import type { ConversationMessage, PresenceMessage, StateListResponse } from '..
 import { SSE_HEARTBEAT, sseEvent } from '../../src/shared/sse.js';
 import { FakeFetch, NOT_INTERACTIVE, NO_PORTAL, RecordingLogger, json } from '../helpers/fakes.js';
 import { assetTar } from '../helpers/persistence.js';
+import { STDIN_RELEASED, terminalStdin } from '../helpers/terminal-stdin.js';
 
 const CREDENTIAL = 'c'.repeat(64);
 const SSE_OK = { status: 200, headers: { 'content-type': 'text/event-stream' } } as const;
@@ -93,6 +94,12 @@ async function context(over: ContextOverride = {}) {
     spawnServer: () => Promise.reject(new Error('spawnServer not expected')),
     kill: () => undefined,
     isAlive: () => false,
+    // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+    processRunning: () => {
+      throw new Error('processRunning not expected');
+    },
+    // The real clock, which these bounds have always read.
+    now: () => Date.now(),
     sleep: () => Promise.resolve(),
     // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
     processCommand: () => Promise.resolve(null),
@@ -431,7 +438,7 @@ describe('the resuming --launch (R9 (h), (i); A8 test 11, A7)', () => {
     );
     const { ctx, home, out, err } = await context({ fetch: f.fetch });
     await daemonFile(home);
-    expect(await runCli(['user=ivy', 'message=hi'], ctx)).toBe(EXIT.ok);
+    expect(await runCli(['user=ivy', 'to=everyone', 'message=hi'], ctx)).toBe(EXIT.ok);
     expect(out).toEqual(['hello\n']);
     expect(err).toEqual([
       "⚠ keep-1's state is not being saved (over_bound); what it does from now on is lost when it stops\n",
@@ -587,6 +594,27 @@ describe('--list-state and --reset-state (R5; A4)', () => {
     expect(out.filter((l) => l.startsWith('removed'))).toHaveLength(2);
   });
 
+  // R1-RELIABILITY-002 (the round-1 code review of 2026-11-05): the typed word's read was left open, and a terminal's
+  // stdin, still listened to, kept asha from exiting after the reset, or after its cancel.
+  it.each([
+    ['reset', 'reset', EXIT.ok, ['type reset to remove them: '], 2],
+    ['no', 'no', EXIT.failed, ['type reset to remove them: ', '✗ reset cancelled\n'], 0],
+    ['the end of input', undefined, EXIT.failed, ['type reset to remove them: ', '✗ reset cancelled\n'], 0],
+  ])(
+    'on a terminal, after %s, releases standard input, so asha can exit',
+    async (_, typed, code, errLines, removed) => {
+      const stdin = terminalStdin(typed);
+      const { ctx, home, out, err } = await context({ input: stdin.input });
+      await savedHome(home);
+      expect(await runCli(['--reset-state', 'all'], ctx)).toBe(code);
+      expect({
+        err,
+        removed: out.filter((l) => l.startsWith('removed')).length,
+        stdin: stdin.left(),
+      }).toEqual({ err: errLines, removed, stdin: STDIN_RELEASED });
+    },
+  );
+
   it('through a daemon: one agent with no confirmation, its removals printed; online and nothing_matches refused, exit 1', async () => {
     const answers = [
       json(200, {
@@ -722,6 +750,33 @@ describe('--reset-state … user=<id> (R16; A16)', () => {
     expect(err).toEqual([`✗ ${reason}\n`]);
   });
 
+  // R1-RELIABILITY-002: the same question, asked before an erase without name=, released its input as the reset's.
+  it.each([
+    ['reset', 'reset', EXIT.ok, ['type reset to remove them: '], true],
+    ['no', 'no', EXIT.failed, ['type reset to remove them: ', '✗ reset cancelled\n'], false],
+    ['the end of input', undefined, EXIT.failed, ['type reset to remove them: ', '✗ reset cancelled\n'], false],
+  ])(
+    'an erase on a terminal, after %s, releases standard input, so asha can exit',
+    async (_, typed, code, errLines, posted) => {
+      const f = erase([{ type: 'erase_done' }]);
+      const stdin = terminalStdin(typed);
+      const { ctx, home, err } = await context({ fetch: f.fetch, input: stdin.input });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'user=ivy'], ctx)).toBe(code);
+      expect({ err, requests: f.requests.map((r) => r.url), stdin: stdin.left() }).toEqual({
+        err: errLines,
+        // The daemon found, then the listing the question shows.
+        requests: [
+          'http://127.0.0.1:5555/v1/health',
+          'http://127.0.0.1:5555/v1/health',
+          'http://127.0.0.1:5555/v1/state',
+          ...(posted ? ['http://127.0.0.1:5555/v1/state/reset'] : []),
+        ],
+        stdin: STDIN_RELEASED,
+      });
+    },
+  );
+
   it('an online identity is refused, exit 1, nothing erased', async () => {
     const f = new FakeFetch((url) =>
       url.endsWith('/v1/health')
@@ -792,3 +847,329 @@ describe('--reset-state … user=<id> (R16; A16)', () => {
     await readFile(join(b.home, 'daemon.json'));
   });
 });
+
+// The round-1 code review of 2026-11-05, R1-COVERAGE-003: src/cli/state.ts's refusals and failures, the arms a user
+// reaches exactly when something is wrong, each driven to its exact line.
+describe('--list-state and --reset-state: the refusals and failures the cases above do not reach', () => {
+  const TAKES = '--reset-state takes all, or channel=<channel> [name=<name> [team=<team>]]';
+  it.each([
+    [['all', 'all'], 'all given twice'],
+    [['keeper'], 'unrecognized argument: keeper'],
+    [['=main'], 'unrecognized argument: =main'],
+    [['channel=main', 'channel=other'], 'channel= given twice'],
+    [[], TAKES],
+    [['all', 'channel=main'], TAKES],
+    [['all', 'name=keeper'], 'all names nothing else'],
+    [['channel=main', 'team=solo'], 'team= needs name='],
+  ])('refuses %j with exit 2, asking no daemon and touching no file', async (args, problem) => {
+    const f = new FakeFetch(() => {
+      throw new Error('no request expected');
+    });
+    const { ctx, home, out, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', ...args], ctx)).toBe(EXIT.usage);
+    expect({ out, err, requests: f.requests }).toEqual({ out: [], err: [`✗ ${problem}\n`], requests: [] });
+    expect(await readdir(home)).toEqual(['daemon.json']);
+  });
+
+  describe('with no daemon, on the files themselves', () => {
+    it('a reset with no home matches nothing, exit 1, creating nothing', async () => {
+      const { ctx, home, out, err } = await context();
+      const absent = { ...ctx, env: { ASHA_HOME: join(home, 'absent') } };
+      expect(await runCli(['--reset-state', 'all', '--yes'], absent)).toBe(EXIT.failed);
+      expect({ out, err, home: await readdir(home) }).toEqual({
+        out: [],
+        err: ['✗ nothing saved matches all\n'],
+        home: [],
+      });
+    });
+
+    it('one agent named: no question, its removals printed, the other assets kept', async () => {
+      const { ctx, home, out, err } = await context();
+      await savedHome(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper'], ctx)).toBe(EXIT.ok);
+      expect({ err, removed: out.map((l) => l.replace(/\(\d+ bytes\)/, '(n bytes)')) }).toEqual({
+        err: [],
+        removed: ['removed agent main/-/keeper memory (n bytes)\n'],
+      });
+      expect(await readdir(join(home, 'state', 'channels'))).toEqual(['main']);
+    });
+
+    it('an agent nothing is saved for, named, is refused, exit 1, removing nothing', async () => {
+      const { ctx, home, out, err } = await context();
+      await savedHome(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=nobody'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ nothing saved matches channel=main name=nobody\n'] });
+      expect(await readdir(join(home, 'state', 'agents', 'main', '-'))).toEqual(['keeper']);
+    });
+
+    it('a channel nothing is saved for is refused before any question, exit 1', async () => {
+      const { ctx, home, out, err } = await context({ inputTerminal: true, lines: ['reset'] });
+      await savedHome(home);
+      expect(await runCli(['--reset-state', 'channel=other'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ nothing saved matches channel=other\n'] });
+    });
+
+    it('a home inside a git tree is refused, listing and resetting nothing, and daemon.lock released', async () => {
+      const { ctx, home, out, err } = await context();
+      await savedHome(home);
+      await mkdir(join(home, '.git'));
+      expect(await runCli(['--list-state'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({
+        out: [],
+        err: [
+          `✗ ${join(home, 'state')} is inside a git tree (a .git at or above it): saved state is never kept in one (docs/plans/archive/agent-persistence.md R2); set ASHA_HOME outside it\n`,
+        ],
+      });
+      await expect(access(join(home, 'daemon.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('a home it cannot reach, and a daemon.lock it cannot take for another reason than a holder, fail loudly, never as nothing saved', async () => {
+      const { ctx, home } = await context();
+      await writeFile(join(home, 'file'), 'not a folder');
+      await expect(
+        runCli(['--list-state'], { ...ctx, env: { ASHA_HOME: join(home, 'file', 'home') } }),
+      ).rejects.toMatchObject({ code: 'ENOTDIR' });
+      const locked = await context();
+      await mkdir(join(locked.home, 'daemon.lock'));
+      await expect(runCli(['--list-state'], locked.ctx)).rejects.toMatchObject({ code: 'EISDIR' });
+    });
+
+    it('a state folder the store cannot read is thrown, not said, and daemon.lock released', async () => {
+      const { ctx, home, out, err } = await context();
+      await writeFile(join(home, 'state'), 'not a folder');
+      await expect(runCli(['--list-state'], ctx)).rejects.toMatchObject({ code: 'ENOTDIR' });
+      expect({ out, err }).toEqual({ out: [], err: [] });
+      await expect(access(join(home, 'daemon.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('a team named with its agent: nothing saved for it is refused, exit 1, removing nothing', async () => {
+      const { ctx, home, out, err } = await context();
+      await savedHome(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper', 'team=solo'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ nothing saved matches channel=main name=keeper team=solo\n'] });
+      expect(await readdir(join(home, 'state', 'agents', 'main', '-'))).toEqual(['keeper']);
+    });
+  });
+
+  it.each([[['--list-state']], [['--reset-state', 'channel=main', 'name=keeper']]])(
+    '%j: a daemon file it cannot read ends it, exit 1, touching nothing',
+    async (argv) => {
+      const { ctx, home, out, err } = await context();
+      await savedHome(home);
+      await writeFile(join(home, 'daemon.json'), 'not json');
+      const before = JSON.stringify(await readdir(home, { recursive: true }));
+      expect(await runCli([...argv], ctx)).toBe(EXIT.failed);
+      expect({ out, err: err.map((l) => l.split(':')[0]) }).toEqual({
+        out: [],
+        err: [`✗ ${join(home, 'daemon.json')} cannot be read as a daemon file`],
+      });
+      expect(JSON.stringify(await readdir(home, { recursive: true }))).toBe(before);
+    },
+  );
+
+  describe('through a running daemon', () => {
+    const listing: StateListResponse = {
+      assets: [
+        {
+          kind: 'agent',
+          identity: 'main/-/keeper',
+          asset: 'memory',
+          bytes: 10,
+          savedAt: 't',
+          full: false,
+          tainted: false,
+        },
+      ],
+      pending: [],
+      totalBytes: 10,
+    };
+    /** A daemon answering health, then `state` for the listing and `reset` for the reset's POST. */
+    function online(state: () => Response, reset: () => Response): FakeFetch {
+      return new FakeFetch((url) => {
+        if (url.endsWith('/v1/health')) return json(200, health());
+        if (url.endsWith('/v1/state')) return state();
+        return reset();
+      });
+    }
+    const removedKeeper = () =>
+      json(200, { removed: [{ kind: 'agent', identity: 'main/-/keeper', asset: 'memory', bytes: 10 }] });
+
+    it('--list-state: a listing refused is said with its status and body, exit 1', async () => {
+      const f = online(
+        () => new Response('busy', { status: 500 }),
+        () => {
+          throw new Error('no reset expected');
+        },
+      );
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--list-state'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ the daemon refused the listing: HTTP 500: busy\n'] });
+    });
+
+    it('all, with --yes off a terminal: the matching lines, then the reset and its removals', async () => {
+      const f = online(() => json(200, listing), removedKeeper);
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'all', '--yes'], ctx)).toBe(EXIT.ok);
+      expect({ out, err, posted: f.requests.at(-1)?.init?.body }).toEqual({
+        out: [
+          'agent main/-/keeper memory 10 t\n',
+          'total 10 in 1 assets\n',
+          'removed agent main/-/keeper memory (10 bytes)\n',
+        ],
+        err: [],
+        posted: JSON.stringify({ all: true }),
+      });
+    });
+
+    it('all: a listing refused ends it before any question or reset, exit 1', async () => {
+      const f = online(
+        () => new Response('busy', { status: 500 }),
+        () => {
+          throw new Error('no reset expected');
+        },
+      );
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'all', '--yes'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ the daemon refused the listing: HTTP 500: busy\n'] });
+    });
+
+    it('a channel nothing is saved for is refused before the reset, exit 1', async () => {
+      const f = online(
+        () => json(200, listing),
+        () => {
+          throw new Error('no reset expected');
+        },
+      );
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'channel=other', '--yes'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ nothing saved matches channel=other\n'] });
+    });
+
+    it('a reset refused for another reason than a 409 is said with its status and body, exit 1', async () => {
+      const f = online(
+        () => json(200, listing),
+        () => new Response('broken', { status: 500 }),
+      );
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: ['✗ the daemon refused the reset: HTTP 500: broken\n'] });
+    });
+  });
+
+  describe('an erase (user=)', () => {
+    /** A daemon answering health, `state` with `listed`, and the erase's POST with `erased`. */
+    function erasing(listed: () => Response, erased: () => Response | Promise<Response>): FakeFetch {
+      return new FakeFetch((url) => {
+        if (url.endsWith('/v1/health')) return json(200, health());
+        if (url.endsWith('/v1/state')) return listed();
+        return erased();
+      });
+    }
+    const keeperListed = () =>
+      json(200, {
+        assets: [
+          {
+            kind: 'agent',
+            identity: 'main/-/keeper',
+            asset: 'memory',
+            bytes: 10,
+            savedAt: 't',
+            full: false,
+            tainted: false,
+          },
+        ],
+        pending: [],
+        totalBytes: 10,
+      });
+    const notExpected = (): Response => {
+      throw new Error('no erase expected');
+    };
+
+    it('a daemon file it cannot read ends it before any erase, exit 1', async () => {
+      const f = erasing(keeperListed, notExpected);
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await writeFile(join(home, 'daemon.json'), 'not json');
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper', 'user=ivy'], ctx)).toBe(EXIT.failed);
+      expect({ out, requests: f.requests, err: err.map((l) => l.split(':')[0]) }).toEqual({
+        out: [],
+        requests: [],
+        err: [`✗ ${join(home, 'daemon.json')} cannot be read as a daemon file`],
+      });
+    });
+
+    it('without name=: a listing refused, or nothing of the channel saved, ends it before any question, exit 1', async () => {
+      const refused = erasing(() => new Response('busy', { status: 500 }), notExpected);
+      const a = await context({ fetch: refused.fetch });
+      await daemonFile(a.home);
+      expect(await runCli(['--reset-state', 'channel=main', 'user=ivy', '--yes'], a.ctx)).toBe(EXIT.failed);
+      const empty = erasing(() => json(200, { assets: [], pending: [], totalBytes: 0 }), notExpected);
+      const b = await context({ fetch: empty.fetch });
+      await daemonFile(b.home);
+      expect(await runCli(['--reset-state', 'channel=main', 'user=ivy', '--yes'], b.ctx)).toBe(EXIT.failed);
+      expect([a.out, a.err, b.out, b.err]).toEqual([
+        [],
+        ['✗ the daemon refused the listing: HTTP 500: busy\n'],
+        [],
+        ['✗ nothing saved matches channel=main\n'],
+      ]);
+    });
+
+    it.each([
+      [
+        'refused for another reason than a 409',
+        () => new Response('broken', { status: 500 }),
+        '✗ the daemon refused the erase: HTTP 500: broken\n',
+      ],
+      [
+        'answered with something other than an event stream',
+        () => json(200, {}),
+        '✗ the daemon answered the erase with application/json, not text/event-stream: it runs a different build than this asha. Run asha --stop to use this build.\n',
+      ],
+      ['ended before erase_done', () => stream([]), ERASE_CLOSED_LINE],
+    ])('an erase %s is said, exit 1', async (_, erased, line) => {
+      const f = erasing(keeperListed, erased);
+      const { ctx, home, out, err } = await context({ fetch: f.fetch });
+      await daemonFile(home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper', 'user=ivy'], ctx)).toBe(EXIT.failed);
+      expect({ out, err }).toEqual({ out: [], err: [line] });
+    });
+
+    it('a stream cut mid-erase is said with its cause; any other failure is thrown, not said', async () => {
+      const socketError = Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' });
+      const cut = erasing(
+        keeperListed,
+        () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.error(new TypeError('terminated', { cause: socketError }));
+              },
+            }),
+            SSE_OK,
+          ),
+      );
+      const a = await context({ fetch: cut.fetch });
+      await daemonFile(a.home);
+      expect(await runCli(['--reset-state', 'channel=main', 'name=keeper', 'user=ivy'], a.ctx)).toBe(EXIT.failed);
+      expect({ out: a.out, err: a.err }).toEqual({
+        out: [],
+        err: ['✗ the daemon closed the erase before it finished; see its log (other side closed)\n'],
+      });
+      const failure = new RangeError('a fault of the fetch itself');
+      const broken = erasing(keeperListed, () => Promise.reject(failure));
+      const b = await context({ fetch: broken.fetch });
+      await daemonFile(b.home);
+      await expect(runCli(['--reset-state', 'channel=main', 'name=keeper', 'user=ivy'], b.ctx)).rejects.toBe(failure);
+      expect({ out: b.out, err: b.err }).toEqual({ out: [], err: [] });
+    });
+  });
+});
+
+/** ERASE_CLOSED (src/shared/state-lines.ts), written out: what a user reads when an erase's stream ends early. */
+const ERASE_CLOSED_LINE = '✗ the daemon closed the erase before it finished; see its log\n';

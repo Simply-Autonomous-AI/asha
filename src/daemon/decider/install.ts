@@ -9,20 +9,19 @@ import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
 import type { DeciderBaseEntry, DeciderEntry } from '../definitions/index.js';
 import { ensureHostTool } from '../host-tools/index.js';
 import type { Logger } from '../log.js';
 import type { ModelStore } from '../model-store/index.js';
-import { CommandNotFound, tail, type CommandRunner } from '../process/index.js';
+import { CommandNotFound, type CommandRunner } from '../process/index.js';
 import { DeciderFailed } from './contract.js';
 import { DECIDER_PYTHON, DECIDER_PYTHON_FORMULA, type DeciderLayout } from './layout.js';
 
-/** Bound on `-m venv` (R2). */
-export const VENV_TIMEOUT_MS = 60_000;
-/** Bound on pip (R2): 958 MB at 5 Mbit/s is about 26 minutes. */
-export const PIP_TIMEOUT_MS = 1_800_000;
+/** Bound on `-m venv`, on pip, and the lock's packages: the shared venv code (docs/plans/nonneural-3d-modeler.md R7 moved it). */
+import { createVenvWithLock, lockedPackages, PIP_TIMEOUT_MS, VENV_TIMEOUT_MS } from '../python/venv.js';
+
+export { lockedPackages, PIP_TIMEOUT_MS, VENV_TIMEOUT_MS };
 /** Bound on `python3.14 --version`. */
 const VERSION_TIMEOUT_MS = 30_000;
 
@@ -152,17 +151,6 @@ async function pythonVersion(runner: CommandRunner): Promise<string | null> {
   }
 }
 
-/** The packages the lock pins: its lines `<name>==<version> …`. */
-export function lockedPackages(lock: string): string[] {
-  return lock.split('\n').flatMap((l) => {
-    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+?)\s*\\?$/.exec(l);
-    if (m === null) return [];
-    const name = present(m[1], 'the locked package name');
-    const version = present(m[2], 'the locked package version');
-    return [`${name}==${version}`];
-  });
-}
-
 const sumBytes = (entry: DeciderEntry | DeciderBaseEntry): number => entry.files.reduce((n, f) => n + f.size, 0);
 
 /** The summary the install prints before it asks (R15 (1)). */
@@ -224,23 +212,9 @@ async function ensurePackages(props: InstallProps): Promise<boolean> {
   const { layout, host } = props;
   const wasPresent = await host.fs.present(layout.venvDir);
   if (!wasPresent) {
-    await staged(props, layout.venvDir, async (staging) => {
-      await run(host.runner, DECIDER_PYTHON, ['-m', 'venv', staging], VENV_TIMEOUT_MS);
-      await run(
-        host.runner,
-        join(staging, 'bin', 'pip'),
-        [
-          'install',
-          '--isolated',
-          '--disable-pip-version-check',
-          '--require-hashes',
-          '--no-deps',
-          '-r',
-          layout.lockFile,
-        ],
-        PIP_TIMEOUT_MS,
-      );
-    });
+    await staged(props, layout.venvDir, (staging) =>
+      createVenvWithLock(host.runner, DECIDER_PYTHON, staging, layout.lockFile),
+    );
   }
   return wasPresent;
 }
@@ -291,15 +265,6 @@ export async function installDecider(props: InstallProps): Promise<number> {
   return 0;
 }
 
-/** Runs one install command; a non-zero exit fails the step with its exit code and the tail of its output. */
-async function run(runner: CommandRunner, command: string, args: readonly string[], timeoutMs: number): Promise<void> {
-  const result = await runner.run(command, args, { timeoutMs });
-  if (result.code !== 0) {
-    const output = `${result.stdout}\n${result.stderr}`;
-    throw new DeciderFailed(`${command} ${args.join(' ')} exited ${String(result.code)}:\n${tail(output)}`);
-  }
-}
-
 /**
  * Writes a part in `<models>/.staging-decider-<12 hex>/` and promotes it to `target` by one rename, holding the model
  * cache's lock only around the rename, once it has checked that `target` is still absent (another install may have
@@ -313,7 +278,15 @@ async function staged(props: InstallProps, target: string, write: (staging: stri
     await write(staging);
     const release = await host.lock(join(layout.modelsDir, '.lock'));
     try {
-      if (!(await host.fs.present(target))) await host.fs.rename(staging, target);
+      if (!(await host.fs.present(target))) {
+        try {
+          await host.fs.rename(staging, target);
+        } catch (error) {
+          // Another install promoted it between the check and the rename: its part is the kept one.
+          if (await host.fs.present(target)) return;
+          throw error;
+        }
+      }
     } finally {
       await release();
     }

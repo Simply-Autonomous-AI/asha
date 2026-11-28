@@ -1,0 +1,103 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C2-lead-warm-call-not-granted",
+  "control": true,
+  "change": {
+    "noNested": true
+  },
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of our colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of our colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1156,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 908,
+      "board": [],
+      "requestSha256": "09afb1cc4f1c4b7f1d53c6a45648c70a65203f4211278b78024a00484a2ce5b4",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of our colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of our colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1156,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 739,
+      "board": [],
+      "requestSha256": "09afb1cc4f1c4b7f1d53c6a45648c70a65203f4211278b78024a00484a2ce5b4",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "I need to consult my team to find out the numbers of our colours."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "I need to consult my team to find out the numbers of our colours."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1156,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 738,
+      "board": [],
+      "requestSha256": "09afb1cc4f1c4b7f1d53c6a45648c70a65203f4211278b78024a00484a2ce5b4",
+      "ok": false
+    }
+  ]
+}

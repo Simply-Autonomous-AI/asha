@@ -1,14 +1,18 @@
 # asha Privacy Policy
 
-Effective 2026-10-18.
+Effective [EFFECTIVE DATE].
 
 This policy explains what happens to data when you use asha, the Autonomous Simple Harness for Agents, and what
-SimplyAutonomous.AI, LLC ("the Company", "we", "us") receives. It covers asha and this repository, not any website.
+SimplyAutonomous.AI, LLC ("the Company", "we", "us") receives. It covers asha and this repository, not any website. If
+you turn on Cloud Connect, what the Company does with what asha sends it is covered by the SimplyAutonomous.AI Privacy
+Policy at https://simplyautonomous.ai/privacy.
 
 ## In short
 
-All the data asha uses stays on your machine, unless a tool call sends it somewhere. asha has no telemetry, analytics,
-crash reporting or usage tracking, and it sends nothing to the Company.
+All the data asha uses stays on your machine, unless a tool call sends it somewhere. asha has no analytics or crash
+reporting. Unless you turn on Cloud Connect, it has no telemetry or usage tracking and sends nothing to the Company.
+Cloud Connect is off until you run `asha --login`; when it is on, asha sends the Company a short status report about
+once an hour, and never your messages, prompts, files or conversations.
 
 ## What stays on your machine
 
@@ -19,7 +23,8 @@ unless you set another folder. You can remove saved state with `asha --reset-sta
 
 ## When data leaves your machine
 
-Data leaves your machine only in these cases, and never goes to the Company:
+Data leaves your machine only in these cases. Only the last, Cloud Connect, sends anything to the Company, and only
+if you turn it on:
 
 - **Tool calls.** When an agent calls a tool, or uses a module, that connects to an outside service — for example a
   model hosted by a cloud provider or a web search — the data in that call goes to that service, using the account
@@ -34,11 +39,21 @@ Data leaves your machine only in these cases, and never goes to the Company:
   from colima's sources and from Docker Hub — and each of those sees the request.
 - **Using GitHub.** Cloning this repository, or opening issues or pull requests on it, is governed by GitHub's own
   privacy statement. Issues, pull requests and comments are public.
+- **Cloud Connect, if you turn it on.** asha makes no request to the Company until you run `asha --login` and approve
+  the binding from the email sent to your SimplyAutonomous.AI account's address. Binding sends the machine's public key
+  (its private key stays on your machine), the machine's network name (which may include a person's name, and which you
+  can change on the website), its platform and its asha version. From then on, when asha starts and about once an hour
+  (every four hours when it is not in use), it sends its asha version and build, how long it has been running, its
+  platform, its connection state and whether it was used in the last 24 hours. It never sends a prompt, a message,
+  conversation content, a file or a file name, a model name, a channel name, a path or a user name. `asha --logout`, or
+  unbinding the machine on the website, turns it off. What the Company keeps, why and for how long is in the
+  SimplyAutonomous.AI Privacy Policy.
 
 ## What the Company receives
 
 Only what you choose to send us:
 
+- **Cloud Connect reports**, if you turn Cloud Connect on, as described above.
 - **Email** to admin@simplyautonomous.ai — for example a security report or a licence request. We use it to answer
   you and to act on what you sent.
 - **Contributor licence agreements.** When you agree to the [Contributor Licence Agreement](./CLA.md), we keep a record
@@ -65,4 +80,4 @@ comes with a later release.
 
 ## Contact
 
-SimplyAutonomous.AI, LLC — admin@simplyautonomous.ai.
+SimplyAutonomous.AI, LLC, 5900 Balcones Dr Suite 21007, Austin, TX 78731 — admin@simplyautonomous.ai.

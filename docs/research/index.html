@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Generated from docs/research/index.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asha Research Notes</title>
+<meta name="description" content="The measurements and desk research behind asha's model choices and quality measures, imported with their provenance — what was measured, on which machine, and what is still a claim.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="research">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / asha Research Notes</nav>
+<h1>Research notes</h1>
+<p class="lede">The measurements and desk research behind a model choice or a quality measure, kept so a decision can be checked against what was actually observed. Each note states its status, its date and its source; a claim that was not checked is marked as a claim.</p>
+<div class="facts"><span>first import 2026-11-08</span><span>notes: 2, both 2026-11-03, from a sibling generation project</span><span>used by: <code>docs/plans/video-generation.md</code></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>A note records what was measured, where, and what remains unverified; it is evidence, not a specification.</li>
+<li>The two notes here are the video generation plan's sources for its long-chain limit and for VACE.</li>
+<li>They were produced in a sibling generation project: its run ids, artefact paths and recipe names are that project's, and are kept as written.</li>
+<li>A conclusion that moves into asha's code or plan is restated there with its figures; the note remains the measurement record.</li>
+</ul>
+</div>
+</header>
+<section id="notes">
+<h2>The notes</h2>
+<ol>
+<li><a href="2026-11-03-long-video-context-ab.html">Long-video context, measured</a> — five ways of chaining Wan 2.2 segments compared on one seed and prompt; the structural loss is the model continuing its own output, SVI 2.0 Pro holds the picture, and the trust limit is about five segments.</li>
+<li><a href="2026-11-03-vace-and-camera-control.html">VACE extension and camera control</a> — desk research only: what Wan2.2-VACE-Fun-A14B offers through diffusers 0.40.0, its masks and two modes, and its unpinned files.</li>
+</ol>
+</section>
+<section id="use">
+<h2>How a note is used</h2>
+<p>A note is cited by the plan or page that relies on it, and the plan restates the figure it needs. When a note is superseded by newer measurements, it stays and gains a note saying so — it is replaced, never rewritten, so the earlier observation can still be read.</p>
+</section>
+<footer class="page"><span>Source: <code>docs/research/index.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

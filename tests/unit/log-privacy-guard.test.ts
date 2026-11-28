@@ -1,4 +1,4 @@
-// The guards that a user's ID and text stay out of failure records (docs/plans/agent-persistence.md R9 (h), R15;
+// The guards that a user's ID and text stay out of failure records (docs/plans/archive/agent-persistence.md R9 (h), R15;
 // A15), and that the daemon does not reach into an image's code (R16; A16). Every `.ts` under src/ and images/ is
 // parsed with the TypeScript compiler, and each log call — the daemon's facade and the SDK's `AgentLog`
 // (`<x>.info|warn|error('<event>', { … })`), and the memory image's `logError('<event>', { … }, error)` — is read
@@ -40,6 +40,30 @@ const UNRESOLVED: Readonly<Record<string, string>> = {
     "`where` is the egress proxy's own record less its event and detail — exactly {module, host} (src/egress-proxy/proxy.ts ProxyRecord), the harness's image, never a module's; the error's message is the proxy's detail, the message of an error raised in its own connection handling (its resolver, its dial, the sockets), never a request's bytes",
   'src/daemon/modules/plugins.ts: plugin.failed':
     "`fields()` is {agent, plugin, command, argumentsSha256, pathsIn, pathsBack, durationMs}: the agent's handle, never a user ID; the arguments only as their sha256; path arguments as the paths they are, which R12 (f) and R33 name as logged",
+  // Checked by hand 2026-11-26 (coding-agent R16, the repository modules of b2b2919a): each spreads only a RepoWhere;
+  // its run added 2026-11-27 (coding-team R32).
+  'src/daemon/repo/copy-in.ts: repo.abandoned':
+    "`RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  'src/daemon/repo/copy-in.ts: repo.copy_in_refused':
+    "`RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  'src/daemon/repo/deliver.ts: repo.copy_out_refused':
+    "`RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  'src/daemon/repo/deliver.ts: repo.abandoned':
+    "`RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  'src/daemon/repo/routes.ts: repo.abandon_failed':
+    "`whereOf`'s `RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}, and the error: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  'src/daemon/repo/preflight.ts: repo.preflight_refused':
+    "`RepoWhere` (src/daemon/repo/git.ts), exactly {recipe or team, a workspace team's run, delivery}: the recipe's or team's id, the run id the daemon made and the delivery's id, never a user ID or text",
+  // Checked by hand 2026-11-26 (model-training-team R29, 8de8dc83):
+  'src/daemon/files/index.ts: files.space_create_failed':
+    "spreads only `{ space }` when present: a private space's name as its team.json declares it (parsed and validated at install), never a user ID or text",
+  // Checked by hand 2026-11-26 (model-training-team R29's save of a team space, 54a7097e):
+  'src/daemon/agents/increments.ts: state.save_skipped':
+    "spreads only `{ space }` when present: the name of a team space saved with the channel's files (model-training-team R29), as its team.json declares it (parsed and validated at install), never a user ID or text",
+  'src/daemon/agents/increments.ts: state.save_partial':
+    "spreads only `{ space }` when present: the name of a team space saved with the channel's files (model-training-team R29), as its team.json declares it (parsed and validated at install), never a user ID or text",
+  'src/daemon/agents/increments.ts: state.copy_failed':
+    "spreads only `{ space }` when present: the name of a team space saved with the channel's files (model-training-team R29), as its team.json declares it (parsed and validated at install), never a user ID or text",
 };
 
 /**
@@ -49,7 +73,9 @@ const UNRESOLVED: Readonly<Record<string, string>> = {
  */
 const DOCKER_ERRORS: Readonly<Record<string, string>> = {
   'src/daemon/files/index.ts: files.copy_failed':
-    "docker cp's own error for a copy into a holder that is never started (docs/plans/agent-files.md R14 requires it): no container runs, so no container output; it can name an entry of the space, as every files.* record names files",
+    "docker cp's own error for a copy into a holder that is never started (docs/plans/archive/agent-files.md R14 requires it): no container runs, so no container output; it can name an entry of the space, as every files.* record names files",
+  'src/daemon/python/server.ts: python_server.memory_sample_failed':
+    "`ps -o rss= -p <pid>`'s own stdout and stderr, run on the host against a host environment's server pid (checked 2026-11-03): its stdout is the resident size in KiB or empty, its stderr ps's own usage or error line; ps prints nothing of the server's, so no model-written or user's text",
 };
 
 interface LogCall {

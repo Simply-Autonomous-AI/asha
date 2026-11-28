@@ -1,4 +1,4 @@
-// Hierarchical teams (docs/plans/patterns-phase-3.md R33–R36, A14): a granted callee consults from the question it
+// Hierarchical teams (docs/plans/archive/patterns-phase-3.md R33–R36, A14): a granted callee consults from the question it
 // holds — a call of depth 2, and no deeper; `channel.call_opened` names the parent; the question's ack records nothing;
 // the nested call's gather carries its parent and is a call turn answering the parent's asker, whose answer, pass,
 // silence, expiry or departure is the parent outcome, exactly once; a nested gather held allows only the answer route;
@@ -432,7 +432,7 @@ describe("a granted callee's call turn (R33)", () => {
 describe('nestedCalls in a recipe (R33)', () => {
   const recipe = {
     id: 'lead',
-    image: 'hello-world',
+    image: 'default-image',
     description: 'x',
     prompt: 'x',
     model: 'm',
@@ -449,6 +449,30 @@ describe('nestedCalls in a recipe (R33)', () => {
     expect(() => parseRecipe({ ...recipe, nestedCalls: value }, 'r.json')).toThrow(DefinitionError);
     expect(() => parseRecipe({ ...recipe, nestedCalls: value }, 'r.json')).toThrow(
       `r.json: nestedCalls must be true when given, not ${JSON.stringify(value)}`,
+    );
+  });
+});
+
+describe("the recipe's singleConsult (docs/plans/nonneural-3d-modeler.md R15a)", () => {
+  const recipe = {
+    id: 'designer',
+    image: 'default-image',
+    description: 'd',
+    prompt: 'p',
+    model: 'm',
+    startupTimeoutMs: 1,
+    messageTimeoutMs: 1,
+    chat: {},
+    tools: [],
+  };
+  it('is true or absent', () => {
+    expect(parseRecipe({ ...recipe, singleConsult: true }, 'r.json').singleConsult).toBe(true);
+    expect(parseRecipe(recipe, 'r.json')).not.toHaveProperty('singleConsult');
+  });
+  it.each(['yes', false, 1])('refuses %j at load', (value) => {
+    expect(() => parseRecipe({ ...recipe, singleConsult: value }, 'r.json')).toThrow(DefinitionError);
+    expect(() => parseRecipe({ ...recipe, singleConsult: value }, 'r.json')).toThrow(
+      `r.json: singleConsult must be true when given, not ${JSON.stringify(value)}`,
     );
   });
 });

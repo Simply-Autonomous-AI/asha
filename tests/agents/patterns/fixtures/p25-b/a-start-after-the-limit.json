@@ -38,7 +38,7 @@
         "event": "agent.starting",
         "channel": "main",
         "recipe": "worker",
-        "image": "hello-world",
+        "image": "default-image",
         "member": "worker",
         "container": "asha-main-worker-cccccc"
       }
@@ -69,7 +69,7 @@
         "event": "agent.starting",
         "channel": "main",
         "recipe": "worker",
-        "image": "hello-world",
+        "image": "default-image",
         "member": "worker",
         "container": "asha-main-worker-dddddd"
       }
@@ -114,7 +114,7 @@
         "event": "agent.starting",
         "channel": "main",
         "recipe": "worker",
-        "image": "hello-world",
+        "image": "default-image",
         "member": "worker",
         "container": "asha-main-worker-eeeeee"
       }

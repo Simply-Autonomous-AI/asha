@@ -1,4 +1,4 @@
-// Driving the portal's send view from a test (docs/plans/portal.md A4, A6, A9, A20, A22): through locators only, never
+// Driving the portal's send view from a test (docs/plans/archive/portal.md A4, A6, A9, A20, A22): through locators only, never
 // a page-side function, since the page's policy refuses a string evaluated as script.
 
 import type { Page } from 'playwright-core';
@@ -65,7 +65,7 @@ export async function send(
   // The conversation an answer is for (patterns-phase-3 R27), as an Answer button fills it.
   if (fields.conversation !== undefined) await page.fill('#send-conversation', fields.conversation);
   if (fields.user !== undefined) await page.fill('#send-user', fields.user);
-  // A message's budget (docs/plans/patterns-phase-3.md R15): '' clears a field.
+  // A message's budget (docs/plans/archive/patterns-phase-3.md R15): '' clears a field.
   if (fields.posts !== undefined) await page.fill('#send-posts', fields.posts);
   if (fields.tokens !== undefined) await page.fill('#send-tokens', fields.tokens);
   await page.fill('#send-text', fields.text);

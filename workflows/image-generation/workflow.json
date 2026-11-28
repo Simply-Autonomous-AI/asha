@@ -1,0 +1,7 @@
+{
+  "title": "Image Generation: a glass teapot",
+  "team": "image_generation",
+  "to": "director-1",
+  "prompt": "a glass teapot of green tea on a linen cloth, soft morning light",
+  "end": "stop"
+}

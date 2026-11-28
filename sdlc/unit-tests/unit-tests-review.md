@@ -14,6 +14,7 @@ every issue found.
 You may have been started by the `unit-tests-update` workflow, as a fresh agent
 with no knowledge of earlier rounds beyond the inputs below. Keep it that way:
 judge the code as it is now. Do not look for, read or rely on earlier reports.
+A `since` commit (below) is code to diff against, not a report.
 
 ## Inputs
 
@@ -28,6 +29,8 @@ judge the code as it is now. Do not look for, read or rely on earlier reports.
 | `slowTestMs` | `200` | A test at or above this duration is examined for latency. |
 | `rulings` | none | Settled rulings: claims an independent arbiter refuted in an earlier round. Do not raise them again unless you have new evidence, and then say what is new. |
 | `ownerQuestions` | none | Questions awaiting an owner decision. Do not report a finding whose only resolution is the answer to one of these. |
+| `since` | none | A commit: when given, this is a **delta review** of what changed since it (Step 4, *Delta review*). The updater gives the commit the previous round's review read. |
+| `nonce` | none | A one-time value from the updater that started you, so it can tell your `findings.json` from any other. Write it into `findings.json` unchanged; never make one up — without it, write `""`. |
 | `openBrowser` | yes | Open the report when it is written. |
 
 ## Ground rules
@@ -193,11 +196,15 @@ Every unit-test file is taken through these gates **in this order**.
   state shared between tests; mocks, environment variables or globals not
   restored; dependence on test order; files outside a per-test temporary
   directory; fixed ports; unsynchronised concurrency; floating-point equality;
-  map iteration order; retries configured for unit tests.
-- **High:** a test that failed in any run or changed outcome; any of the
-  nondeterminism sources above.
+  map iteration order; retries configured for unit tests. Then read every setup
+  and cleanup hook for one that swallows its own failure (an empty `catch`,
+  `.catch(() => undefined)`): a setup that failed is then seen only as a later
+  assertion's failure, and a cleanup that failed leaves its state to the next test.
+- **High:** a test that failed in any run or changed outcome; any of the latent
+  nondeterminism sources above (the hooks' check is rated Medium).
 - **Medium:** skipped, disabled, todo or quarantined tests; retries or tolerances
-  wider than determinism requires; leaked global state that does not fail today.
+  wider than determinism requires; leaked global state that does not fail today;
+  a hook that swallows its own failure.
 - **Low:** test hygiene.
 
 **A cell fails on any open high or medium finding.** Low findings are reported
@@ -211,8 +218,11 @@ Work through these steps in order.
 
 1. Resolve `target` to an absolute path. Find the repository root
    (`git -C <target> rev-parse --show-toplevel`); record the HEAD commit, the
-   branch, and `git status --porcelain` (ignoring `.qa/`). A dirty tree is
-   reported prominently: the results then describe uncommitted code.
+   branch, and the tree's tracked changes outside `.qa/`:
+   `git status --porcelain --untracked-files=no -- ':!.qa'`, run from the
+   repository root. `dirty` is true when it lists any path, and `dirtyPaths`
+   lists them; untracked files are not counted. A dirty tree is reported
+   prominently: the results then describe uncommitted code.
 2. Record the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Create `runDir` (`mkdir -p` its parent, then plain `mkdir` for the leaf, so an
    existing run is never reused). Make sure the file printed by
@@ -233,7 +243,13 @@ Work through these steps in order.
    with a reason — files with no executable logic: type-only declarations,
    generated code, re-export-only index files, fixtures, test helpers. Never
    leave a file out for being hard to test or untested.
-6. Find the documents that state the package's intended behaviour, and the
+6. With `since` given, save `git diff --stat <since> HEAD -- <the scope's test
+   files and their subjects>` and the full `git diff` of the same paths (run
+   from the repository root) to `evidence/since.diff.txt`: the changed lines
+   Step 4's delta review judges. A `since` that is not an ancestor of HEAD
+   (`git merge-base --is-ancestor <since> HEAD` exits non-zero) is reported as a
+   limitation, and the review is then a whole one.
+7. Find the documents that state the package's intended behaviour, and the
    repository's test conventions (AGENTS.md, CONTRIBUTING, README, test helpers).
 
 ### Step 2 · Measure
@@ -244,17 +260,32 @@ result. Wait for it the way the repository documents, then run again; never
 remove another process's lock. Record the wait in Limitations if it delayed the
 review.
 
-1. **Coverage (run 1).** Run the unit tests once with line and branch coverage
-   over exactly the listed source files, with a machine-readable per-test reporter
-   in the same run (JUnit XML or the runner's JSON). In a scoped review, pass the
-   runner exactly the in-scope test files. Record package totals and, per source
-   file, line %, branch %, uncovered lines and uncovered branches. A listed file
-   no test loads is 0 %. If coverage cannot be measured, record exactly why.
+1. **Coverage (run 1).** Run the package's whole unit suite once with line and
+   branch coverage over exactly the listed source files, with a machine-readable
+   per-test reporter in the same run (JUnit XML or the runner's JSON), and with
+   the coverage report written even when a test fails (*vitest
+   `--coverage.reportOnFailure`*). A source file's coverage is what this run
+   reports for it, whichever test file runs its lines — in a scoped review too,
+   every unit test counts. Only the in-scope tests' outcomes are judged (steps
+   2.2–2.4, P5–P7, gate 6): a test outside the scope that fails, is skipped or
+   is slow is recorded in Limitations, never as a finding. A failure caused by a
+   file the reviewed commit does not track is not the package's: measure in a
+   clean checkout of that commit instead, and say so in Limitations. If the
+   whole suite still cannot run, coverage cannot be measured (P1). In a scoped
+   review, also run exactly the in-scope test files with coverage, and record
+   each source file's figure from that run beside the first (step 7's
+   `inScope`, step 8's Measurements): it is context, deciding no gate and no
+   package check, and it is not one of `reliabilityRuns`. Record package totals
+   and, per source file, line %, branch %, uncovered lines and uncovered
+   branches. A listed file no test loads is 0 %. If coverage cannot be measured,
+   record exactly why.
    *Examples: vitest or jest coverage; c8 or nyc; `node --experimental-test-coverage`;
    coverage.py with branch measurement; JaCoCo or Kover; coverlet; `go test
    -coverprofile` (statements only); cargo llvm-cov or tarpaulin; SimpleCov with
    branch coverage; PHPUnit with Xdebug or PCOV; llvm-cov or gcovr.*
-2. **Repeated runs.** Run the suite until `reliabilityRuns` runs in all,
+2. **Repeated runs.** Run the suite — in a scoped review, exactly the in-scope
+   test files — until `reliabilityRuns` runs in all, run 1 counting as the
+   first by its in-scope tests' outcomes,
    randomising test order when the runner supports it and recording each seed
    (*vitest `--sequence.shuffle --sequence.seed`, jest `--randomize --seed`,
    pytest-randomly, JUnit 5 random method order, `go test -shuffle=on`, RSpec
@@ -283,6 +314,8 @@ with the numbers that decide it:
 | **P5** | Every test passed in every run | high, one per failing test |
 | **P6** | No test changed outcome between runs | high, one per flaky test |
 | **P7** | No test is skipped or disabled | medium, one per skipped test |
+
+In a scoped review, P5–P7 judge the in-scope tests only, in every run (step 2.1).
 
 ### Step 4 · The test-file checklist
 
@@ -313,6 +346,19 @@ gates **1 to 6 in order**:
   affected test and line.
 
 A cell that nobody answers is **UNCHECKED**. Unchecked is never a pass.
+
+**Delta review** (`since` given). Coverage, latency and the runs are measured
+over the whole scope, as always, and keep the rubric's severities. A finding you
+judge from the code — assertion depth, mock interactions, semantic correctness —
+fails its cell only when it lies in a line `evidence/since.diff.txt` shows
+changed, or in a test whose subject's behaviour such a line alters; say which in
+its `description`. One in a test and subject unchanged since `since` keeps the
+severity the rubric gives but is marked `"outsideDelta": true`, and its cell
+lists it under `notes`, like a low: it fails no cell. A finding at the hard
+floor — a test that hides an exploitable security hole, data loss or a
+swallowed error — is never marked so, wherever it lies (the owner, 2026-11-03; [`../code-review/code-review-update.md`](../code-review/code-review-update.md)
+quotes the direction). Every test file in scope still gets every cell; for one
+the diff does not touch, the judged cells' *examined* statement says so.
 
 **A package with no unit-test files fails every gate.** It has no checklist rows,
 so record six high findings, one per gate (`row` `""`, `check` `P0`), each titled
@@ -366,13 +412,16 @@ is fixed:
   "workflow": "unit-tests-review",
   "round": 1,
   "target": "/abs/target", "scope": [], "repoRoot": "/abs/repo",
-  "commit": "full sha", "branch": "main", "dirty": false, "dirtyPaths": [],
+  "commit": "full sha", "branch": "main", "dirty": false, "dirtyPaths": [], "since": null,
+  "nonce": "the nonce input, unchanged",
   "timestamp": "YYYY-MM-DDTHH:MM:SSZ",
   "thresholds": { "line": 95, "branch": 75 },
   "verdict": "fail",
   "counts": { "open": { "high": 0, "medium": 0, "low": 0 }, "refuted": 0, "duplicate": 0 },
   "packages": [{ "name": "", "path": "", "language": "", "testFramework": "", "testCommand": "", "coverageTool": "",
-                 "coverage": { "measured": true, "branchMeasured": true, "line": 0, "branch": 0 },
+                 "coverage": { "measured": true, "branchMeasured": true, "line": 0, "branch": 0,
+                               "inScope": null,
+                               "sourceFiles": [{ "file": "", "line": 0, "branch": 0, "inScope": null }] },
                  "runs": [{ "index": 1, "order": "default", "passed": 0, "failed": 0, "skipped": 0, "total": 0 }] }],
   "packageChecks": [{ "package": "", "code": "P1", "status": "pass", "detail": "", "findings": [] }],
   "gates": [{ "n": 1, "gate": "COVERAGE", "status": "fail", "filesPass": 0, "filesTotal": 0, "reason": "" }],
@@ -381,17 +430,24 @@ is fixed:
   "findings": [{ "id": "R1-ASR-001", "gate": "ASSERTIONS", "severity": "medium", "status": "open",
                  "row": "test file it fails, or \"\" for a package check", "check": "P-code or \"\"",
                  "location": "repo-relative path", "line": 0, "test": "", "title": "", "description": "",
-                 "evidence": "", "recommendation": "", "verification": { "status": "confirmed", "reason": "" } }],
+                 "evidence": "", "recommendation": "", "outsideDelta": false,
+                 "verification": { "status": "confirmed", "reason": "" } }],
   "limitations": [],
   "inputs": { "rulings": [], "ownerQuestions": [] },
   "reportPath": "/abs/runDir/report.html"
 }
 ```
 
-`gate` is one of `COVERAGE ASSERTIONS MOCKS LATENCY SEMANTICS RELIABILITY`;
+`since` is the input commit, or `null` for a whole review. `gate` is one of
+`COVERAGE ASSERTIONS MOCKS LATENCY SEMANTICS RELIABILITY`;
 `status` of a cell is `pass`, `fail` or `unchecked`; a finding's `status` is
 `open`, `refuted` or `duplicate`; `findings` in a cell lists its open high/medium
-ids and `notes` its open low ids. Check the file parses
+ids and `notes` its open low and `outsideDelta` ids; `outsideDelta` is `true`
+only in a delta review, on a finding outside the changed lines (Step 4). `coverage.sourceFiles` has one entry per
+listed source file, from run 1; each `inScope`, and the package's, is `null`
+outside a scoped review and otherwise `{ "line": 0, "branch": 0 }` from step
+2.1's in-scope run — context, which no gate or check reads. Each run's counts
+are of the tests it judges: in a scoped review, the in-scope tests. Check the file parses
 (`python3 -m json.tool findings.json` or `node -e 'JSON.parse(...)'`).
 
 ### Step 8 · Write and open the report
@@ -428,7 +484,9 @@ code or text you quote.
 6. **The gating criteria** — for each gate: pass condition, why it matters, how
    it is checked, and its severity rubric.
 7. **Measurements** — per package: the line and branch gauges (below); a table
-   of every source file with line %, branch % and uncovered lines; the runs table
+   of every source file with line %, branch % and uncovered lines, and in a
+   scoped review its in-scope-only line % and branch % beside them, marked as
+   context; the runs table
    (run, order and seed, passed, failed, skipped, total, time); slow tests; the
    commands run with exit codes.
 8. **Refuted and merged findings** — in a `<details>`, each with the verifier's reason.

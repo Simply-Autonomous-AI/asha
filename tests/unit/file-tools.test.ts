@@ -1,5 +1,5 @@
 // The four file tools against temporary directories standing in for
-// /workspace and /channel (docs/plans/agent-tools.md R9; A7, A13): the roots,
+// /workspace and /channel (docs/plans/archive/agent-tools.md R9; A7, A13): the roots,
 // links and special files, the size and space bounds, reads in parts, the
 // atomic write, the audit record, and the race between the path check and the
 // open. Every call goes through AgentTools, as the model's calls do, so each
@@ -7,6 +7,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { closeSync, constants, openSync, readSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AgentTools,
+  channelFileProblem,
   EXPECTED_ERRNO,
   TurnBudget,
   asToolFailure,
@@ -25,12 +27,18 @@ import {
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RecordingAgentLog } from '../helpers/fakes.js';
+import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
+
+/** look_at's file check with no channel space mounted: these tests show no picture. */
+const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
 
 const HANDLE = 'hewo-1';
 
 interface Setup {
   readonly workspace: string;
   readonly channel: string | null;
+  /** Each mounted space's folder, by name. */
+  readonly spaces: Readonly<Record<string, string>>;
   readonly outside: string;
   readonly log: RecordingAgentLog;
   /** Runs one call as the model would and returns the parsed tool result. */
@@ -40,6 +48,10 @@ interface Setup {
 async function setup(
   options: {
     channel?: boolean;
+    /** The channel space's bounds as the agent's stream last gave them: the defaults unless a test gives its own. */
+    channelBounds?: () => { bytes: number; entries: number };
+    /** The team's spaces mounted in this agent's container (model-training-team R29), each a folder of its own here. */
+    spaces?: readonly { readonly name: string; readonly bytes: number; readonly entries: number }[];
     beforeOpen?: (path: string) => Promise<void>;
     afterOpen?: (path: string) => Promise<void>;
     beforeRename?: (path: string) => Promise<void>;
@@ -57,12 +69,21 @@ async function setup(
     channel = join(base, 'channel');
     await mkdir(channel);
   }
+  const spaces = await Promise.all(
+    (options.spaces ?? []).map(async (space) => {
+      const dir = join(base, 'spaces', space.name);
+      await mkdir(dir, { recursive: true });
+      return { ...space, dir };
+    }),
+  );
   const log = new RecordingAgentLog();
   const tools = new AgentTools({
     selected: ['list_files', 'read_file', 'write_file', 'append_file'],
     available: fileTools({
       workspace,
       channelSpace: channel,
+      channelBounds: options.channelBounds ?? (() => DEFAULT_SPACE_BOUNDS),
+      ...(spaces.length === 0 ? {} : { spaces }),
       handle: HANDLE,
       log,
       ...(options.beforeOpen === undefined ? {} : { beforeOpen: options.beforeOpen }),
@@ -71,10 +92,12 @@ async function setup(
       ...(options.beforeMkdir === undefined ? {} : { beforeMkdir: options.beforeMkdir }),
     }),
     log,
+    channelFileProblem: NO_CHANNEL_SPACE,
   });
   return {
     workspace,
     channel,
+    spaces: Object.fromEntries(spaces.map((space) => [space.name, space.dir])),
     outside,
     log,
     call: async (name, args) =>
@@ -404,6 +427,42 @@ describe('/channel (A13)', () => {
     expect(await readdir(t.outside)).toEqual(['secret.txt']);
   });
 
+  // docs/plans/film-crew.md R32: the bounds are the latest the agent's stream gave, read at each write.
+  it("enforces the channel space's latest bounds: a write past the entries or the bytes it was last told is space_full, and the same write is made once a raise has been heard", async () => {
+    let now = { bytes: 10, entries: 2 };
+    const t = await setup({ channel: true, channelBounds: () => now });
+    expect(await t.call('write_file', { path: '/channel/a.txt', content: '12345' })).toEqual({
+      path: '/channel/a.txt',
+      size: 5,
+    });
+    expect(await t.call('write_file', { path: '/channel/b.txt', content: '12345' })).toEqual({
+      path: '/channel/b.txt',
+      size: 5,
+    });
+    // A third entry passes the 2 it was told; an append past the 10 bytes passes those.
+    expect(await t.call('write_file', { path: '/channel/c.txt', content: '' })).toEqual({ error: 'space_full' });
+    expect(await t.call('append_file', { path: '/channel/a.txt', content: 'x' })).toEqual({ error: 'space_full' });
+    expect((await readdir(present(t.channel, 'the channel space'))).sort(byCodeUnit)).toEqual(['a.txt', 'b.txt']);
+    // A `bounds` event raised them: the next write is checked against the new figures, with nothing restarted.
+    now = { bytes: 11, entries: 3 };
+    expect(await t.call('append_file', { path: '/channel/a.txt', content: 'x' })).toEqual({
+      path: '/channel/a.txt',
+      size: 6,
+    });
+    expect(await t.call('write_file', { path: '/channel/c.txt', content: '' })).toEqual({
+      path: '/channel/c.txt',
+      size: 0,
+    });
+    expect(await t.call('append_file', { path: '/channel/a.txt', content: 'y' })).toEqual({ error: 'space_full' });
+    expect(await t.call('write_file', { path: '/channel/d.txt', content: '' })).toEqual({ error: 'space_full' });
+    expect((await readdir(present(t.channel, 'the channel space'))).sort(byCodeUnit)).toEqual([
+      'a.txt',
+      'b.txt',
+      'c.txt',
+    ]);
+    expect(await readFile(join(present(t.channel, 'the channel space'), 'a.txt'), 'utf8')).toBe('12345x');
+  });
+
   it("refuses a write past the channel space's 1,000 entries as space_full, changing nothing", async () => {
     const t = await setup({ channel: true });
     for (let i = 0; i < 1_000; i++) await writeFile(join(present(t.channel, 'the channel space'), `f${String(i)}`), '');
@@ -592,6 +651,7 @@ describe('a file tool past its bound stops before its next change (completion re
     const files = fileTools({
       workspace: base,
       channelSpace: null,
+      channelBounds: () => DEFAULT_SPACE_BOUNDS,
       handle: HANDLE,
       log,
       beforeOpen: async () => {
@@ -767,5 +827,397 @@ describe('/channel counts every entry toward its 1,000 (agent-files R11, A7)', (
       path: '/workspace/last.txt',
       size: 1,
     });
+  });
+});
+
+// Each arm no other test reached (the round-1 code review of 2026-11-05, R1-COVERAGE-001), on a real file system; the
+// races no seam can stage are in file-tools-races.test.ts.
+describe('the refusals of a path', () => {
+  it('list_files: a missing folder is not_found, and a file is not_a_file', async () => {
+    const t = await setup();
+    await writeFile(join(t.workspace, 'a.txt'), 'x');
+    expect(await t.call('list_files', { path: 'missing' })).toEqual({ error: 'not_found' });
+    expect(await t.call('list_files', { path: 'a.txt' })).toEqual({ error: 'not_a_file' });
+  });
+
+  it.each(['write_file', 'append_file'] as const)(
+    '%s of a root itself is not_a_file, changing nothing',
+    async (tool) => {
+      const t = await setup();
+      expect(await t.call(tool, { path: '/workspace', content: 'x' })).toEqual({ error: 'not_a_file' });
+      expect(await readdir(t.workspace)).toEqual([]);
+    },
+  );
+
+  it.each(['write_file', 'append_file'] as const)(
+    '%s of a path outside both roots, or leaving one, is refused before anything',
+    async (tool) => {
+      const t = await setup();
+      for (const path of ['/etc/x', '../x'])
+        expect(await t.call(tool, { path, content: 'x' })).toEqual({ error: 'path_outside_workspace' });
+      expect(await readdir(t.workspace)).toEqual([]);
+    },
+  );
+
+  it('read_file of a root itself is not_a_file', async () => {
+    const t = await setup();
+    expect(await t.call('read_file', { path: '/workspace' })).toEqual({ error: 'not_a_file' });
+  });
+
+  it.each(['list_files', 'read_file', 'write_file', 'append_file'] as const)(
+    '%s of a path holding a NUL is invalid_arguments',
+    async (tool) => {
+      const t = await setup();
+      // Only what the tool takes, so the path is what is refused and not an argument it does not know.
+      const content = tool === 'write_file' || tool === 'append_file' ? { content: 'x' } : {};
+      expect(await t.call(tool, { path: 'a\0b', ...content })).toEqual({ error: 'invalid_arguments' });
+      expect(await readdir(t.workspace)).toEqual([]);
+    },
+  );
+
+  it('a file on the way is not_found for a read and a listing', async () => {
+    const t = await setup();
+    await writeFile(join(t.workspace, 'a.txt'), 'x');
+    expect(await t.call('read_file', { path: 'a.txt/b.txt' })).toEqual({ error: 'not_found' });
+    expect(await t.call('list_files', { path: 'a.txt/b' })).toEqual({ error: 'not_found' });
+  });
+
+  it.each(['write_file', 'append_file'] as const)(
+    '%s under a file is not_found, in /workspace and in /channel, the file left as it was',
+    async (tool) => {
+      const t = await setup({ channel: true });
+      const channel = present(t.channel, 'the channel space');
+      await writeFile(join(t.workspace, 'a.txt'), 'x');
+      await writeFile(join(channel, 'a.txt'), 'x');
+      expect(await t.call(tool, { path: 'a.txt/b/c.txt', content: 'y' })).toEqual({ error: 'not_found' });
+      expect(await t.call(tool, { path: '/channel/a.txt/b/c.txt', content: 'y' })).toEqual({ error: 'not_found' });
+      expect(await readFile(join(t.workspace, 'a.txt'), 'utf8')).toBe('x');
+      expect(await readFile(join(channel, 'a.txt'), 'utf8')).toBe('x');
+    },
+  );
+
+  it.each(['write_file', 'append_file'] as const)(
+    '%s when the root itself is a file is not_found: every step of its walk and count stops there',
+    async (tool) => {
+      const t = await setup();
+      await rm(t.workspace, { recursive: true });
+      await writeFile(t.workspace, 'not a folder');
+      expect(await t.call(tool, { path: 'a.txt', content: 'y' })).toEqual({ error: 'not_found' });
+      expect(await readFile(t.workspace, 'utf8')).toBe('not a folder');
+    },
+  );
+
+  it('a folder the agent may not read fails a write as not_permitted: it cannot be counted', async () => {
+    const t = await setup();
+    await mkdir(join(t.workspace, 'locked'));
+    await chmod(join(t.workspace, 'locked'), 0o000);
+    try {
+      expect(await t.call('write_file', { path: 'a.txt', content: 'y' })).toEqual({ error: 'not_permitted' });
+      expect(await readdir(t.workspace)).toEqual(['locked']);
+    } finally {
+      await chmod(join(t.workspace, 'locked'), 0o755);
+    }
+  });
+});
+
+describe('a file tool aborted before anything changes', () => {
+  const files = async (extra: Partial<Parameters<typeof fileTools>[0]> = {}) => {
+    const workspace = await mkdtemp(join(tmpdir(), 'asha-files-abort-'));
+    const log = new RecordingAgentLog();
+    return {
+      workspace,
+      log,
+      tools: fileTools({
+        workspace,
+        channelSpace: null,
+        channelBounds: () => DEFAULT_SPACE_BOUNDS,
+        handle: HANDLE,
+        log,
+        ...extra,
+      }),
+    };
+  };
+
+  it.each(['write_file', 'append_file'] as const)('%s aborted on entry makes no folder and no file', async (tool) => {
+    const { workspace, log, tools } = await files();
+    const outcome = await present(tools.get(tool), 'the file tool').run(
+      { path: 'a/late.txt', content: 'x' },
+      AbortSignal.abort(),
+    );
+    expect(outcome).toEqual({ ok: false, reason: 'timeout' });
+    expect(await readdir(workspace)).toEqual([]);
+    expect(log.entries).toEqual([]);
+  });
+
+  it('write_file aborted before its rename removes its temp file and leaves the target as it was', async () => {
+    const controller = new AbortController();
+    const { workspace, log, tools } = await files({
+      beforeRename: () => {
+        controller.abort();
+        return Promise.resolve();
+      },
+    });
+    await writeFile(join(workspace, 'kept.txt'), 'before');
+    const outcome = await present(tools.get('write_file'), 'write_file').run(
+      { path: 'kept.txt', content: 'after' },
+      controller.signal,
+    );
+    expect(outcome).toEqual({ ok: false, reason: 'timeout' });
+    expect(await readdir(workspace)).toEqual(['kept.txt']);
+    expect(await readFile(join(workspace, 'kept.txt'), 'utf8')).toBe('before');
+    expect(log.entries).toEqual([]);
+  });
+
+  it('write_file aborted before its rename, its temp file already gone, is still timeout', async () => {
+    const controller = new AbortController();
+    let temp = '';
+    const { workspace, tools } = await files({
+      afterOpen: (path) => {
+        temp = path;
+        return Promise.resolve();
+      },
+      beforeRename: async () => {
+        controller.abort();
+        await rm(temp);
+      },
+    });
+    const outcome = await present(tools.get('write_file'), 'write_file').run(
+      { path: 'a.txt', content: 'x' },
+      controller.signal,
+    );
+    expect(outcome).toEqual({ ok: false, reason: 'timeout' });
+    expect(await readdir(workspace)).toEqual([]);
+  });
+
+  it('write_file aborted in a folder that will not let its temp file go fails as not_permitted, the temp file kept', async () => {
+    const controller = new AbortController();
+    const { workspace, tools } = await files({
+      beforeRename: async (path) => {
+        controller.abort();
+        await chmod(join(path, '..'), 0o555);
+      },
+    });
+    await mkdir(join(workspace, 'a'));
+    const outcome = await present(tools.get('write_file'), 'write_file').run(
+      { path: 'a/b.txt', content: 'x' },
+      controller.signal,
+    );
+    await chmod(join(workspace, 'a'), 0o755);
+    expect(outcome).toEqual({ ok: false, reason: 'not_permitted' });
+    expect((await readdir(join(workspace, 'a'))).map((n) => /^\.asha-[0-9a-f]{12}\.tmp$/.test(n))).toEqual([true]);
+  });
+});
+
+describe('a path changed between its check and the change', () => {
+  it.each([
+    ['removed', (path: string) => rm(path, { recursive: true })],
+    [
+      'replaced by a file',
+      async (path: string) => {
+        await rm(path, { recursive: true });
+        await writeFile(path, 'x');
+      },
+    ],
+    [
+      'replaced by a link to itself',
+      async (path: string) => {
+        await rm(path, { recursive: true });
+        await symlink(path, path);
+      },
+    ],
+  ])('a folder %s before a write or an append: path_outside_workspace, nothing made', async (_, change) => {
+    for (const tool of ['write_file', 'append_file']) {
+      const t: Setup = await setup({
+        beforeOpen: async (path) => {
+          await change(join(path, '..'));
+        },
+      });
+      await mkdir(join(t.workspace, 'a'));
+      expect(await t.call(tool, { path: 'a/b.txt', content: 'x' })).toEqual({ error: 'path_outside_workspace' });
+      expect(t.log.entries.filter((e) => e.event === 'tool.file_written')).toEqual([]);
+    }
+  });
+
+  it.each(['write_file', 'append_file'] as const)(
+    '%s into a folder it may no longer enter fails as not_permitted, nothing made',
+    async (tool) => {
+      const t: Setup = await setup({
+        beforeOpen: async (path) => {
+          await chmod(join(path, '..'), 0o000);
+        },
+      });
+      await mkdir(join(t.workspace, 'a'));
+      expect(await t.call(tool, { path: 'a/b.txt', content: 'x' })).toEqual({ error: 'not_permitted' });
+      await chmod(join(t.workspace, 'a'), 0o755);
+      expect(await readdir(join(t.workspace, 'a'))).toEqual([]);
+    },
+  );
+
+  it('append_file: a file swapped for a FIFO with a reader before the open is not_a_file, and nothing is written', async () => {
+    const readers: number[] = [];
+    const t: Setup = await setup({
+      beforeOpen: async (path) => {
+        await rm(path);
+        execFileSync('mkfifo', [path]);
+        readers.push(openSync(path, constants.O_RDONLY | constants.O_NONBLOCK));
+      },
+    });
+    await writeFile(join(t.workspace, 'a.txt'), 'x');
+    expect(await t.call('append_file', { path: 'a.txt', content: 'y' })).toEqual({ error: 'not_a_file' });
+    const bytes = readSync(present(readers[0], 'the reader'), Buffer.alloc(8));
+    closeSync(present(readers[0], 'the reader'));
+    expect(bytes).toBe(0);
+  });
+
+  it('append_file: a file grown past 256 KiB before the open is file_too_large, and left as it was', async () => {
+    const t: Setup = await setup({
+      beforeOpen: async (path) => {
+        await writeFile(path, Buffer.alloc(256 * KiB));
+      },
+    });
+    await writeFile(join(t.workspace, 'a.txt'), 'x');
+    expect(await t.call('append_file', { path: 'a.txt', content: 'y' })).toEqual({ error: 'file_too_large' });
+    expect((await readFile(join(t.workspace, 'a.txt'))).byteLength).toBe(256 * KiB);
+  });
+
+  it('read_file: a file swapped for a FIFO before the open is not_a_file', async () => {
+    const t: Setup = await setup({
+      beforeOpen: async (path) => {
+        await rm(path);
+        execFileSync('mkfifo', [path]);
+      },
+    });
+    await writeFile(join(t.workspace, 'a.txt'), 'x');
+    expect(await t.call('read_file', { path: 'a.txt' })).toEqual({ error: 'not_a_file' });
+  });
+
+  it('write_file: the file replaced before its read-back is refused, and no audit record is written', async () => {
+    let opens = 0;
+    const t: Setup = await setup({
+      afterOpen: async (path) => {
+        opens += 1;
+        // The first is the temp file's; the second, the read-back's open of the target.
+        if (opens === 2) {
+          await rm(path);
+          await writeFile(path, 'another writer');
+        }
+      },
+    });
+    expect(await t.call('write_file', { path: 'a.txt', content: 'x' })).toEqual({ error: 'path_outside_workspace' });
+    expect(t.log.entries.filter((e) => e.event === 'tool.file_written')).toEqual([]);
+  });
+
+  it('a failure after the open closes the file and fails the turn with that error', async () => {
+    const boom = new Error('after the open');
+    const workspace = await mkdtemp(join(tmpdir(), 'asha-files-open-'));
+    await writeFile(join(workspace, 'a.txt'), 'x');
+    const fds = () => readdirSync('/dev/fd').length;
+    const tools = fileTools({
+      workspace,
+      channelSpace: null,
+      channelBounds: () => DEFAULT_SPACE_BOUNDS,
+      handle: HANDLE,
+      log: new RecordingAgentLog(),
+      afterOpen: () => Promise.reject(boom),
+    });
+    const before = fds();
+    await expect(
+      present(tools.get('read_file'), 'read_file').run({ path: 'a.txt' }, new AbortController().signal),
+    ).rejects.toBe(boom);
+    expect(fds()).toBe(before);
+  });
+});
+
+describe('a missing folder made while another agent makes it (agent-files R5)', () => {
+  it('a folder another agent made first is used', async () => {
+    const t: Setup = await setup({
+      beforeMkdir: async (path) => {
+        await mkdir(path);
+      },
+    });
+    expect(await t.call('write_file', { path: 'a/b.txt', content: 'x' })).toEqual({
+      path: '/workspace/a/b.txt',
+      size: 1,
+    });
+    expect(await readFile(join(t.workspace, 'a', 'b.txt'), 'utf8')).toBe('x');
+  });
+
+  it('a file made there first is not_found, and left as it was', async () => {
+    const t: Setup = await setup({
+      beforeMkdir: async (path) => {
+        await writeFile(path, 'theirs');
+      },
+    });
+    expect(await t.call('write_file', { path: 'a/b.txt', content: 'x' })).toEqual({ error: 'not_found' });
+    expect(await readFile(join(t.workspace, 'a'), 'utf8')).toBe('theirs');
+  });
+
+  it('a link made there first is path_outside_workspace, and nothing lands through it', async () => {
+    const t: Setup = await setup({
+      beforeMkdir: async (path) => {
+        await symlink(t.outside, path);
+      },
+    });
+    expect(await t.call('write_file', { path: 'a/b.txt', content: 'x' })).toEqual({ error: 'path_outside_workspace' });
+    expect(await readdir(t.outside)).toEqual(['secret.txt']);
+  });
+
+  it('a parent that no longer lets it in fails as not_permitted', async () => {
+    const t: Setup = await setup({
+      beforeMkdir: async (path) => {
+        await chmod(join(path, '..'), 0o555);
+      },
+    });
+    await mkdir(join(t.workspace, 'p'));
+    expect(await t.call('write_file', { path: 'p/a/b.txt', content: 'x' })).toEqual({ error: 'not_permitted' });
+    await chmod(join(t.workspace, 'p'), 0o755);
+    expect(await readdir(join(t.workspace, 'p'))).toEqual([]);
+  });
+});
+
+describe('utf8Boundary at a two-byte character', () => {
+  it('keeps a whole one, and cuts a lead byte with its continuation missing', () => {
+    expect(utf8Boundary(Buffer.from('aé'))).toBe(3);
+    expect(utf8Boundary(Buffer.from([0x61, 0xc3]))).toBe(1);
+  });
+});
+
+describe("a team's private spaces under /spaces/<name> (model-training-team R29)", () => {
+  const TRAIN = { name: 'train', bytes: 10, entries: 2 };
+
+  it('writes, appends, reads and lists a file of a mounted space as of /channel', async () => {
+    const t = await setup({ spaces: [TRAIN] });
+    expect(await t.call('write_file', { path: '/spaces/train/rows.jsonl', content: 'ab' })).toMatchObject({
+      path: '/spaces/train/rows.jsonl',
+    });
+    await t.call('append_file', { path: '/spaces/train/rows.jsonl', content: 'c' });
+    expect(await readFile(join(present(t.spaces['train'], 'train'), 'rows.jsonl'), 'utf8')).toBe('abc');
+    expect(await t.call('read_file', { path: '/spaces/train/rows.jsonl' })).toMatchObject({ content: 'abc' });
+    expect(await t.call('list_files', { path: '/spaces/train' })).toMatchObject({
+      entries: [{ name: 'rows.jsonl', type: 'file', size: 3 }],
+    });
+  });
+
+  it("refuses a write past the space's own bytes or entries as space_full, nothing written", async () => {
+    const t = await setup({ spaces: [TRAIN] });
+    expect(await t.call('write_file', { path: '/spaces/train/big.txt', content: 'x'.repeat(11) })).toEqual({
+      error: 'space_full',
+    });
+    await t.call('write_file', { path: '/spaces/train/a.txt', content: 'a' });
+    await t.call('write_file', { path: '/spaces/train/b.txt', content: 'b' });
+    expect(await t.call('write_file', { path: '/spaces/train/c.txt', content: 'c' })).toEqual({ error: 'space_full' });
+    expect((await readdir(present(t.spaces['train'], 'train'))).sort((a, b) => a.localeCompare(b))).toEqual([
+      'a.txt',
+      'b.txt',
+    ]);
+  });
+
+  it('refuses a space not mounted in its container, and a climb out of one, as outside its roots', async () => {
+    const t = await setup({ spaces: [TRAIN] });
+    expect(await t.call('read_file', { path: '/spaces/eval/draft.jsonl' })).toEqual({
+      error: 'path_outside_workspace',
+    });
+    expect(await t.call('read_file', { path: '/spaces/train/../eval/x' })).toEqual({ error: 'path_outside_workspace' });
+    expect(await t.call('list_files', { path: '/spaces' })).toEqual({ error: 'path_outside_workspace' });
   });
 });

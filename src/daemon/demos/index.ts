@@ -1,7 +1,8 @@
-// The pattern demos the portal's watch view can run (docs/plans/portal-scene-chat.md R16): each docs/patterns/pNN-*.md
-// page under the daemon's root, read with the agent suite's own parser (src/shared/run-block.ts) at each request, its
-// team, bound and scenarios given as requests the page sends, on the first channel `pNN-<k>` the daemon has not used —
-// a channel new to it, so the team's members join as `<name>-1`, as the page's commands address them. A page holding
+// The pattern demos the portal's watch view can run (docs/plans/archive/portal-scene-chat.md R16): each docs/patterns/pNN-*.md
+// page under the daemon's root, and each product-team demo's docs/patterns/dNN-*.md (docs/plans/nonneural-3d-modeler.md R21),
+// read with the agent suite's own parser (src/shared/run-block.ts) at each request, its team, bound and scenarios given
+// as requests the page sends, on the first channel `pNN-<k>` (`dNN-<k>`) the daemon has not used — a channel new to
+// it, so the team's members join as `<name>-1`, as the page's commands address them. A page holding
 // a command the page cannot send (a stop, a relaunch) or a word the mapping does not cover is listed as not runnable,
 // saying which; a page whose block does not parse is listed with its problem. An installed release ships no pages.
 
@@ -21,7 +22,8 @@ export interface DemoSourceProps {
   readonly channelExists: (name: string) => boolean;
 }
 
-const PAGE = /^p(\d{2})-[a-z0-9-]+\.md$/;
+/** A pattern page, `pNN-<slug>.md` (id `P<n>`), or a product-team demo's, `dNN-<slug>.md` (id `D<n>`; 3d-modeler R21). */
+const PAGE = /^([pd])(\d{2})-[a-z0-9-]+\.md$/;
 
 /**
  * The demos whose scenarios need a fault the agent suite injects beside the page's commands (portal-scene-chat R16): the
@@ -62,8 +64,9 @@ function buildScenarios(
 /** One demo page (part of `listDemos`): its page number, title, scenarios, and why it cannot run when it cannot. */
 async function demoForPage(props: DemoSourceProps, dir: string, name: string): Promise<Demo | DemoProblem> {
   const match = present(PAGE.exec(name), `${name}: PAGE did not match`);
-  const nn = present(match[1], `${name}: the page number group`);
-  const pattern = `P${String(Number(nn))}`;
+  const letter = present(match[1], `${name}: the page letter group`);
+  const nn = present(match[2], `${name}: the page number group`);
+  const pattern = `${letter.toUpperCase()}${String(Number(nn))}`;
   const page = `docs/patterns/${name}`;
   const markdown = await readFile(join(dir, name), 'utf8');
   let block: RunBlock;
@@ -73,9 +76,10 @@ async function demoForPage(props: DemoSourceProps, dir: string, name: string): P
     if (!(error instanceof RunBlockInvalid)) throw error;
     return { pattern, page, problem: error.problem };
   }
-  const channel = freshChannel(`p${nn}`, props.channelExists);
-  // The page's `# ` heading, its `P<n> · ` dropped: the drop-down shows `<pattern> · <title>`. A page without one is malformed.
-  // Outside fenced blocks: the run block's own `# bound:` and `# pNN-x` lines are not headings.
+  // Named from the page's own letter and number: a product-team demo's channel is `d01-<k>`, never `p01-<k>` (R21).
+  const channel = freshChannel(`${letter}${nn}`, props.channelExists);
+  // The page's `# ` heading, its `P<n> · ` (`D<n> · `) dropped: the drop-down shows `<pattern> · <title>`. A page without
+  // one is malformed. Outside fenced blocks: the run block's own `# bound:` and `# pNN-x` lines are not headings.
   const heading = /^# (.+)$/m.exec(markdown.replace(/^```[\s\S]*?^```$/gm, ''))?.[1];
   if (heading === undefined) return { pattern, page, problem: 'it has no "# " heading' };
   const title = heading.startsWith(`${pattern} · `) ? heading.slice(`${pattern} · `.length) : heading;
@@ -110,12 +114,16 @@ async function demoForPage(props: DemoSourceProps, dir: string, name: string): P
       };
 }
 
-/** Every demo page, in page order; `{shipped: false, demos: []}` with no docs/patterns/ folder. */
+/** The catalogue's pattern pages first, then the product-team demos' (R21), each in page order. */
+const byPage = (a: string, b: string): number =>
+  Number(a.startsWith('d')) - Number(b.startsWith('d')) || byCodeUnit(a, b);
+
+/** Every demo page, the patterns' then the product-team demos', in page order; `{shipped: false, demos: []}` with no docs/patterns/ folder. */
 export async function listDemos(props: DemoSourceProps): Promise<DemosResponse> {
   const dir = join(props.root, 'docs', 'patterns');
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((n) => PAGE.test(n)).sort(byCodeUnit);
+    names = (await readdir(dir)).filter((n) => PAGE.test(n)).sort(byPage);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { shipped: false, demos: [] };
     throw error;

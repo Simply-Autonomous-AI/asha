@@ -4,6 +4,7 @@
 // over HTTP, and the "model server" is a real HTTP server speaking the
 // OpenAI chat-completions shape, so every hop an agent's reply takes is real.
 
+import { createHash } from 'node:crypto';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -24,19 +25,20 @@ import {
   sendMessageTool,
   consultTool,
   serveAgent,
-  type AgentProcess,
   type DeliveryHandler,
 } from '../../src/agent-sdk/index.js';
 import { EXIT, runCli, type CliContext } from '../../src/cli/commands.js';
-import { readLines } from '../../src/cli/interactive.js';
-import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
+import { pathExists, readLines } from '../../src/cli/interactive.js';
+import { type RunningDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from '../helpers/agreed-daemon.js';
 import type { LifetimeOptions } from '../../src/daemon/lifetime.js';
 import { LockHeld } from '../../src/daemon/process/pid-lock.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
-import { NAME, handleHelloWorld } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
 import {
   FIXTURE_CHAT_DEFAULTS,
   FIXTURE_RECIPE,
@@ -45,14 +47,19 @@ import {
   FakeRuntime,
   FakeStore,
   REAL_STATE,
+  FAKE_VM,
   TEST_LIFETIME,
+  asContainer,
+  assertNoAgentFailed,
   fixtureRoot,
+  REAL_PROCESSES,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { llamaChunks, scriptOf, sseText } from '../helpers/llama-stream.js';
 import { SseDecoder } from '../../src/shared/sse.js';
 import { Routes, type ChannelStopEvent, type ConversationEvent, type Delivery } from '../../src/shared/protocol.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
+import { agreeToLicences } from '../helpers/licences.js';
 import { builtPortal } from '../helpers/portal-folders.js';
 
 interface Harness {
@@ -71,6 +78,8 @@ interface Harness {
   /** The prompt-store requests (D44), `/tokenize` and `/completion`, kept apart from the chats and embeddings. */
   storeRequests: { readonly url: string; readonly body: unknown }[];
   agentsDone: Promise<unknown>[];
+  /** Each in-process agent's failure (asContainer): asserted empty after every test, unless the test takes it. */
+  agentFailures: unknown[];
   /** Every line the in-process agents' telemetry wrote: an export failure each. */
   traceLines: string[];
   cli: (argv: string[], lines?: readonly string[]) => Promise<{ code: number; out: string; err: string }>;
@@ -188,14 +197,32 @@ const NO_IMAGE_TOOLS = {
 const WORKSPACE = await mkdtemp(join(tmpdir(), 'asha-int-workspace-'));
 const agentLog = new RecordingAgentLog();
 
-/** An in-process agent is never sent SIGTERM. */
-const NO_SIGNALS: AgentProcess = { onTerminate: () => () => undefined, exit: () => undefined };
+/**
+ * Every in-process agent of the test, across its daemon restarts: each agent's end, and each failure its loop ended in
+ * (asContainer) — never swallowed: afterEach asserts none, and a test that fails an agent on purpose takes it.
+ */
+const agentsDone: Promise<unknown>[] = [];
+const agentFailures: unknown[] = [];
 
-/** Runs the real agent SDK in-process against the daemon, as a container would: spans to its traces route. */
+/** Takes the failures a test caused on purpose, by message, exactly and in order; afterEach asserts the rest. */
+async function takeAgentFailures(messages: readonly string[]): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(agentFailures.map((e) => (e instanceof Error ? e.message : String(e)))).toEqual(messages);
+    },
+    { timeout: 5_000, interval: 20 },
+  );
+  agentFailures.length = 0;
+}
+
+/**
+ * Runs the real agent SDK in-process against the daemon, as a container would: spans to its traces route. Its loop is
+ * the container's process (asContainer): its end exits the container 0, a failure exits it 1 and is kept.
+ */
 function runAgent(
   spec: ContainerSpec,
   handler: DeliveryHandler,
-  done: Promise<unknown>[],
+  runtime: FakeRuntime,
   traceLines: string[],
   name = NAME,
 ): void {
@@ -214,26 +241,31 @@ function runAgent(
     telemetry,
   });
   // The in-process "container": ends when the daemon closes its stream.
-  done.push(
-    serveAgent({
-      client,
-      telemetry,
-      name,
-      handler,
-      process: NO_SIGNALS,
-      imageTools: NO_IMAGE_TOOLS,
-      workspace: WORKSPACE,
-      channelSpace: null,
-      log: agentLog,
-      drainMs: 5_000,
-    }).catch((error: unknown) => error),
+  agentsDone.push(
+    asContainer(
+      serveAgent({
+        client,
+        telemetry,
+        name,
+        handler,
+        process: runtime.processOf(spec.name),
+        imageTools: NO_IMAGE_TOOLS,
+        workspace: WORKSPACE,
+        channelSpace: null,
+        log: agentLog,
+        drainMs: 5_000,
+      }),
+      runtime,
+      spec.name,
+      agentFailures,
+    ),
   );
 }
 
 /** What each started "container" does. Default: run the real hello-world agent. */
-function agentRunner(handler: DeliveryHandler, done: Promise<unknown>[], traceLines: string[], name = NAME) {
+function agentRunner(handler: DeliveryHandler, runtime: FakeRuntime, traceLines: string[], name = NAME) {
   return (spec: ContainerSpec) => {
-    runAgent(spec, handler, done, traceLines, name);
+    runAgent(spec, handler, runtime, traceLines, name);
   };
 }
 
@@ -244,9 +276,8 @@ async function start(existingHome?: string): Promise<Harness> {
   const logger = new RecordingLogger();
   const runtime = new FakeRuntime('127.0.0.1');
   const modelServer = new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`);
-  const agentsDone: Promise<unknown>[] = [];
   const traceLines: string[] = [];
-  runtime.onStart = agentRunner(handleHelloWorld, agentsDone, traceLines);
+  runtime.onStart = agentRunner(handleHelloWorld, runtime, traceLines);
   const clock = new ManualSchedule();
   const daemon = await startDaemon({
     paths,
@@ -255,7 +286,15 @@ async function start(existingHome?: string): Promise<Harness> {
     build: 'test-build-1',
     pid: process.pid,
     logger,
-    dependencies: { runtime, modelServer, store: new FakeStore(), ...REAL_STATE, fetch: globalThis.fetch },
+    dependencies: {
+      ...REAL_PROCESSES,
+      runtime,
+      modelServer,
+      store: new FakeStore(),
+      ...REAL_STATE,
+      ...FAKE_VM,
+      fetch: globalThis.fetch,
+    },
     heartbeatMs: 1_000,
     chatTimeoutMs: 5_000,
     schedule: clock.schedule,
@@ -285,6 +324,12 @@ async function start(existingHome?: string): Promise<Harness> {
       spawnServer: () => Promise.reject(new Error('the daemon is already running; the CLI must not spawn another')),
       kill: () => undefined,
       isAlive: () => true,
+      // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+      processRunning: () => {
+        throw new Error('processRunning not expected');
+      },
+      // The real clock, which these bounds have always read.
+      now: () => Date.now(),
       sleep: () => Promise.resolve(),
       // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
       processCommand: () => Promise.resolve(null),
@@ -307,6 +352,8 @@ async function start(existingHome?: string): Promise<Harness> {
         ? {}
         : {
             input: { lines: readLines(PassThrough.from(lines.map((line) => `${line}\n`).join(''))), isTerminal: false },
+            // The session's command-or-path rule on this machine's file system, as `asha` runs it.
+            pathExists,
           }),
     };
     // These tests read what happened on the channel from the progress lines, which only --verbose prints.
@@ -326,6 +373,7 @@ async function start(existingHome?: string): Promise<Harness> {
     modelRequests,
     storeRequests,
     agentsDone,
+    agentFailures,
     traceLines,
     cli,
   };
@@ -377,15 +425,18 @@ beforeEach(async () => {
     });
   });
   modelStream = undefined;
+  agentsDone.length = 0;
+  agentFailures.length = 0;
   await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve));
   h = await start();
 });
 
 afterEach(async () => {
   await h.daemon.stop();
-  await Promise.all(h.agentsDone);
+  await Promise.all(agentsDone);
   model.closeAllConnections();
   await new Promise((resolve) => model.close(resolve));
+  assertNoAgentFailed(agentFailures);
 });
 
 const post = (path: string, body: unknown, token?: string, headers: Record<string, string> = {}) =>
@@ -394,6 +445,15 @@ const post = (path: string, body: unknown, token?: string, headers: Record<strin
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
     body: JSON.stringify(body),
   });
+
+/** The daemon's run id, from its own `daemon.started` line: what every welcome carries (docs/plans/film-crew.md R4a). */
+const daemonRun = (): string =>
+  String(
+    present(
+      h.logger.entries.find((e) => e.event === 'daemon.started'),
+      'the daemon.started line',
+    ).fields['runId'],
+  );
 
 /** The conversations the daemon started, in order (from its log). */
 const conversations = (): string[] =>
@@ -541,8 +601,9 @@ describe('the daemon over HTTP', () => {
             // A required tool call: the assistant turn is opened with the catalogue's tool-call marker.
             { role: 'assistant', content: FIXTURE_TOOL_CALL_START },
           ],
-          // hello-world's MAX_TOKENS: 1,024 since agent-calls R20.
-          max_tokens: 1_024,
+          // the default image's MAX_TOKENS: 1,024 since agent-calls R20; 4,096 since 2026-10-31 (R20 as amended —
+          // the 3D-modeler team's whole-source answers truncated at 1,024).
+          max_tokens: 4_096,
           tools: [REPLY_TOOL, LIST_AGENTS_TOOL, PASS_TOOL],
           tool_choice: 'required',
           stream: true,
@@ -561,6 +622,94 @@ describe('the daemon over HTTP', () => {
     ]);
     expect(h.logger.events()).toEqual(expect.arrayContaining(['agent.online', 'conversation.started', 'model.chat']));
     expect(h.logger.events('error')).toEqual([]);
+  });
+
+  it("records the turn in main's transcript, in full and redacted, 0600 in 0700, and asha --transcript prints it (inspectable-logs A9)", async () => {
+    expect((await converse()).code).toBe(EXIT.ok);
+    await vi.waitFor(() => {
+      expect(h.logger.events()).toContain('model.prompt_stored');
+    });
+    const dir = join(h.paths.logsDir, 'transcripts');
+    const [day] = await readdir(join(dir, 'main'));
+    const file = join(dir, 'main', present(day, "main's day file"));
+    expect(day).toBe(`${new Date().toISOString().slice(0, 10)}.jsonl`);
+    expect([
+      (await stat(dir)).mode & 0o777,
+      (await stat(join(dir, 'main'))).mode & 0o777,
+      (await stat(file)).mode & 0o777,
+    ]).toEqual([0o700, 0o700, 0o600]);
+    const text = await readFile(file, 'utf8');
+    const lines = text
+      .split('\n')
+      .filter((l) => l !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const system = channelInstructions('hewo-1', [], FIXTURE_RECIPE.prompt);
+    const sha = createHash('sha256').update(system, 'utf8').digest('hex');
+    // The turn, in order: the join, the agent's hello, the user's input, the prompt once, the exchange, the "ok" status and the reply.
+    expect(lines.map((l) => (l['type'] === 'message' ? `message:${String(l['kind'])}` : l['type']))).toEqual([
+      'agent_joined',
+      'message:status',
+      'message:input',
+      'system_prompt',
+      'model_exchange',
+      'message:status',
+      'message:output',
+    ]);
+    const conversationId = lines[2]?.['conversation'];
+    expect(lines[2]).toMatchObject({ from: 'olga', user: 'olga', to: null, text: 'Please say: Hello World.' });
+    expect(lines[3]).toMatchObject({ type: 'system_prompt', channel: 'main', user: 'olga', sha256: sha, text: system });
+    expect(lines[4]).toMatchObject({
+      type: 'model_exchange',
+      channel: 'main',
+      conversation: conversationId,
+      user: 'olga',
+      handle: 'hewo-1',
+      recipe: 'greeter',
+      model: 'tiny-model',
+      request: {
+        messages: [
+          { role: 'system', prompt: sha },
+          { role: 'user', content: 'The user wrote:\nPlease say: Hello World.' },
+        ],
+        tools: ['reply', 'list_agents', 'pass'],
+        maxTokens: 4_096,
+        requireToolCall: true,
+      },
+      response: {
+        ok: true,
+        text: '',
+        thinking: '',
+        toolCalls: [{ id: expect.any(String) as unknown, name: 'reply', arguments: { text: 'Hello World!' } }],
+        finishReason: 'tool_calls',
+      },
+    });
+    expect(lines[6]).toMatchObject({
+      from: 'hewo-1',
+      to: 'olga',
+      kind: 'output',
+      text: 'Hello World!',
+      conversation: conversationId,
+    });
+    // No secret the harness holds, though a message carries them: the control credential and the agent's run token,
+    // in the input, the model's request and its answer's echo alike.
+    const token = present(present(h.runtime.starts[0], 'the agent container').env['ASHA_AGENT_TOKEN'], 'its token');
+    expect(
+      (await h.cli(['recipe=greeter', `message=Please say: Hello World. ${h.credential} Bearer ${token}`])).code,
+    ).toBe(EXIT.ok);
+    const after = await readFile(file, 'utf8');
+    expect(after).toContain('Hello World. [redacted] Bearer [redacted]');
+    expect([after.includes(h.credential), after.includes(token)]).toEqual([false, false]);
+    // And the CLI prints it from the files.
+    const printed = await h.cli(['--transcript', 'channel=main', `conversation=${String(conversationId)}`]);
+    expect(printed.code).toBe(EXIT.ok);
+    expect(printed.out.split('\n').filter((l) => !l.startsWith(' '))).toEqual([
+      expect.stringMatching(/ olga → everyone input: Please say: Hello World\.$/) as unknown,
+      expect.stringMatching(/ model hewo-1 greeter tiny-model \d+\+\d+ tokens tool_calls$/) as unknown,
+      expect.stringMatching(/ hewo-1 → everyone status: ok$/) as unknown,
+      expect.stringMatching(/ hewo-1 → olga output: Hello World!$/) as unknown,
+      '',
+    ]);
+    expect(printed.out).toContain('  tool reply {"text":"Hello World!"}\n');
   });
 
   it('a second conversation reuses the online agent', async () => {
@@ -885,16 +1034,8 @@ describe('the daemon over HTTP', () => {
   });
 
   it('an agent that crashes on a message is reported as leaving, and the CLI fails', async () => {
-    h.runtime.onStart = agentRunner(() => Promise.reject(new Error('boom')), h.agentsDone, h.traceLines);
-    // Simulate the container exiting when its agent loop dies.
-    const started = h.runtime.onStart;
-    h.runtime.onStart = (spec) => {
-      started(spec);
-      const done = present(h.agentsDone.at(-1), 'h.agentsDone.at(-1)');
-      void done.then(() => {
-        h.runtime.exit(spec.name, 1);
-      });
-    };
+    // The container exits 1 when its agent loop dies (asContainer).
+    h.runtime.onStart = agentRunner(() => Promise.reject(new Error('boom')), h.runtime, h.traceLines);
 
     const result = await converse();
 
@@ -904,6 +1045,8 @@ describe('the daemon over HTTP', () => {
       /^No agent could answer this:\n- hewo-1 left the channel before replying \((container exited with code 1|channel stream closed)\)\n$/,
     );
     expect(result.err).not.toContain('✗');
+    // The crash itself, the one failure this test causes.
+    await takeAgentFailures(['boom']);
   });
 
   it('an invalid destination goes back to the model with the valid ones; its corrected reply reaches the user', async () => {
@@ -998,16 +1141,44 @@ describe('the daemon over HTTP', () => {
   });
 
   describe('the agent API', () => {
-    it.each(['/agent/v1/channel/messages', '/agent/v1/channel/ack', '/agent/v1/model/chat', '/agent/v1/model/embed'])(
-      'POST %s refuses a missing or unknown token with 401',
-      async (route) => {
-        expect((await post(route, {})).status).toBe(401);
-        expect((await post(route, {}, 'not-a-token')).status).toBe(401);
-      },
-    );
+    it.each([
+      '/agent/v1/channel/messages',
+      '/agent/v1/channel/ack',
+      '/agent/v1/model/chat',
+      '/agent/v1/model/embed',
+      '/agent/v1/chat/completions',
+      '/agent/v1/run-models',
+      '/agent/v1/datasets/stage',
+      '/agent/v1/datasets/search',
+    ])('POST %s refuses a missing or unknown token with 401', async (route) => {
+      expect((await post(route, {})).status).toBe(401);
+      expect((await post(route, {}, 'not-a-token')).status).toBe(401);
+    });
+
+    it('DELETE /agent/v1/run-models refuses a missing or unknown token with 401 (model-training-team R33)', async () => {
+      const remove = (headers: Record<string, string>) =>
+        fetch(`${h.base}/agent/v1/run-models`, { method: 'DELETE', headers, body: '{}' });
+      expect((await remove({})).status).toBe(401);
+      expect((await remove({ authorization: 'Bearer not-a-token' })).status).toBe(401);
+    });
 
     it('GET /agent/v1/channel refuses a missing token with 401', async () => {
       expect((await fetch(`${h.base}/agent/v1/channel`)).status).toBe(401);
+    });
+
+    it("GET /agent/v1/models refuses a missing token with 401, in OpenAI's error shape (openai-compatible-endpoint R14)", async () => {
+      const response = await fetch(`${h.base}/agent/v1/models`);
+      expect([response.status, await response.json()]).toEqual([
+        401,
+        {
+          error: {
+            message: 'missing or unknown agent token',
+            type: 'authentication_error',
+            param: null,
+            code: 'token_missing',
+          },
+        },
+      ]);
     });
 
     describe('with a live agent token', () => {
@@ -1032,6 +1203,212 @@ describe('the daemon over HTTP', () => {
           ok: true,
           text: '',
           toolCalls: [{ id: 'c1', name: 'reply', arguments: { text: 'Hello World!' } }],
+        });
+      });
+
+      describe('the OpenAI-compatible routes (openai-compatible-endpoint A1, A3, A5)', () => {
+        const ask = (body: Record<string, unknown>) =>
+          post(
+            '/agent/v1/chat/completions',
+            { messages: [{ role: 'user', content: 'Please say: Hello World.' }], max_tokens: 4, ...body },
+            token,
+            inTrace(present(conversations()[0], 'conversations()[0]')),
+          );
+        /** The agent's model, as GET /agent/v1/models names it. */
+        async function modelOf(): Promise<string> {
+          const response = await fetch(`${h.base}/agent/v1/models`, { headers: { authorization: `Bearer ${token}` } });
+          expect(response.status).toBe(200);
+          const list = (await response.json()) as { data: { id: string }[] };
+          return present(list.data[0], 'the one model').id;
+        }
+
+        it("GET /agent/v1/models names the recipe's model alone", async () => {
+          const response = await fetch(`${h.base}/agent/v1/models`, { headers: { authorization: `Bearer ${token}` } });
+          expect(await response.json()).toEqual({
+            object: 'list',
+            data: [{ id: await modelOf(), object: 'model', created: 0, owned_by: 'asha' }],
+          });
+        });
+
+        it('POST /agent/v1/chat/completions answers through the model server, as /model/chat does', async () => {
+          const model = await modelOf();
+          const response = await ask({ model });
+          expect(response.status).toBe(200);
+          const { id, created, ...body } = (await response.json()) as Record<string, unknown>;
+          // The call's asha.chat span id, and the daemon's wall clock in seconds.
+          expect([/^chatcmpl-[0-9a-f]{16}$/.test(String(id)), Number.isInteger(created)]).toEqual([true, true]);
+          expect(body).toEqual({
+            object: 'chat.completion',
+            model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    { id: 'c1', type: 'function', function: { name: 'reply', arguments: '{"text":"Hello World!"}' } },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+                logprobs: null,
+              },
+            ],
+            usage: {
+              prompt_tokens: 20,
+              completion_tokens: 5,
+              total_tokens: 25,
+              prompt_tokens_details: { cached_tokens: 0 },
+            },
+          });
+        });
+
+        it('POST /agent/v1/chat/completions streams chunks, its usage when asked, then [DONE]', async () => {
+          const model = await modelOf();
+          const response = await ask({ model, stream: true, stream_options: { include_usage: true } });
+          expect([response.status, response.headers.get('content-type')]).toEqual([200, 'text/event-stream']);
+          const events = (await response.text()).split('\n\n').filter((e) => e !== '');
+          expect(events.at(-1)).toBe('data: [DONE]');
+          const chunks = events
+            .slice(0, -1)
+            .map((e) => JSON.parse(e.replace(/^data: /, '')) as Record<string, unknown>);
+          // The tool call whole, then the finish, then the usage chunk with no choices.
+          expect(chunks.map((c) => c['choices'])).toEqual([
+            [
+              {
+                index: 0,
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'c1',
+                      type: 'function',
+                      function: { name: 'reply', arguments: '{"text":"Hello World!"}' },
+                    },
+                  ],
+                },
+                finish_reason: null,
+                logprobs: null,
+              },
+            ],
+            [{ index: 0, delta: {}, finish_reason: 'tool_calls', logprobs: null }],
+            [],
+          ]);
+          expect(chunks.map((c) => [c['object'], c['model']])).toEqual([
+            ['chat.completion.chunk', model],
+            ['chat.completion.chunk', model],
+            ['chat.completion.chunk', model],
+          ]);
+        });
+
+        it('the model server receives what /model/chat sends for the same call (R2)', async () => {
+          const model = await modelOf();
+          const before = h.modelRequests.length;
+          const tools = [
+            {
+              type: 'function',
+              function: {
+                name: 'reply',
+                description: 'Reply',
+                parameters: { type: 'object', properties: { text: { type: 'string' } } },
+              },
+            },
+          ];
+          const messages = [
+            { role: 'system', content: 'Be brief.' },
+            { role: 'user', content: 'Please say: Hello World.' },
+          ];
+          expect((await ask({ model, messages, tools, tool_choice: 'required' })).status).toBe(200);
+          const asha = await post(
+            '/agent/v1/model/chat',
+            { messages, maxTokens: 4, tools, requireToolCall: true },
+            token,
+            inTrace(present(conversations()[0], 'conversations()[0]')),
+          );
+          expect(asha.status).toBe(200);
+          const [openAi, own] = h.modelRequests.slice(before) as { url: string; body: unknown }[];
+          expect(openAi).toEqual(own);
+          expect(h.modelRequests.length - before).toBe(2);
+        });
+
+        it("refuses a tool outside the allowlist and a trace delivered to no conversation, 400 with /model/chat's own message", async () => {
+          const model = await modelOf();
+          const tools = [{ type: 'function', function: { name: 'rm_rf' } }];
+          const outside = await ask({ model, tools });
+          const own = await post(
+            '/agent/v1/model/chat',
+            {
+              messages: [{ role: 'user', content: 'hi' }],
+              maxTokens: 4,
+              tools: [
+                {
+                  type: 'function',
+                  function: { name: 'rm_rf', description: '', parameters: { type: 'object', properties: {} } },
+                },
+              ],
+            },
+            token,
+            inTrace(present(conversations()[0], 'conversations()[0]')),
+          );
+          const ownError = ((await own.json()) as { error: string }).error;
+          // The allowlist's own refusal (R1 of the gateway), and nothing else.
+          expect(/^tools "rm_rf" are not among \S+'s channel, selected, granted and answer tools$/.test(ownError)).toBe(
+            true,
+          );
+          expect([own.status, outside.status, await outside.json()]).toEqual([
+            400,
+            400,
+            { error: { message: ownError, type: 'invalid_request_error', param: null, code: 'invalid_request' } },
+          ]);
+          const foreign = await post(
+            '/agent/v1/chat/completions',
+            { model, messages: [{ role: 'user', content: 'hi' }] },
+            token,
+            inTrace('a-conversation-never-delivered'),
+          );
+          const { error } = (await foreign.json()) as { error: { message: string; code: string } };
+          expect([
+            foreign.status,
+            error.code,
+            error.message.startsWith(
+              `traceparent names trace ${traceIdFor('a-conversation-never-delivered')}, which is no conversation delivered to `,
+            ),
+          ]).toEqual([400, 'invalid_request', true]);
+        });
+
+        it("refuses another model 404, and a parameter outside the subset 400, in OpenAI's error shape", async () => {
+          const model = await modelOf();
+          const other = await ask({ model: 'gpt-4o' });
+          expect([other.status, await other.json()]).toEqual([
+            404,
+            {
+              error: {
+                message: `model must be "${model}", this agent's recipe's model (GET /agent/v1/models); got "gpt-4o"`,
+                type: 'invalid_request_error',
+                param: null,
+                code: 'model_not_found',
+              },
+            },
+          ]);
+          const sampled = await ask({ model, temperature: 0.2 });
+          expect([sampled.status, ((await sampled.json()) as { error: { code: string } }).error.code]).toEqual([
+            400,
+            'unsupported_parameter',
+          ]);
+          // The bound is /model/chat's: one over the recipe's is refused, never clamped.
+          const over = await ask({ model, max_tokens: 4097 });
+          expect([over.status, await over.json()]).toEqual([
+            400,
+            {
+              error: {
+                message: 'maxTokens must be an integer in 1..4096',
+                type: 'invalid_request_error',
+                param: null,
+                code: 'invalid_request',
+              },
+            },
+          ]);
         });
       });
 
@@ -1151,10 +1528,12 @@ describe('the daemon over HTTP', () => {
         pid: process.pid,
         logger: new RecordingLogger(),
         dependencies: {
+          ...REAL_PROCESSES,
           runtime: new FakeRuntime(),
           modelServer: new FakeModelServer('x'),
           store: new FakeStore(),
           ...REAL_STATE,
+          ...FAKE_VM,
           fetch,
         },
         heartbeatMs: 1_000,
@@ -1180,17 +1559,19 @@ describe('the daemon over HTTP', () => {
 
     expect(h.runtime.stops).toEqual([container]);
     // This home's isolation is reclaimed at start, and again at stop once every agent is gone; the channel's file
-    // space is created between the runtime's readiness and the first agent's start (agent-files R10).
+    // space is created between the runtime's readiness and the first agent's start (agent-files R10). The launch's
+    // memory rule ensures colima running before it reads the VM (host-pack-auto-install R15).
     const space = (c: string) => /^(createVolume|volumeLabel|createHolder|copyIn|copyOut) asha-/.test(c);
     expect(h.runtime.calls.filter((c) => !space(c))).toEqual([
       'reclaim',
       'pruneImages',
+      'ensureRunning',
       `ensureReady ${String(h.daemon.port)}`,
       `start ${container}`,
-      `stop ${container} drain 70`,
+      `stop ${container} drain 2230`,
       'reclaim',
     ]);
-    expect(h.runtime.calls.findIndex(space)).toBe(3);
+    expect(h.runtime.calls.findIndex(space)).toBe(4);
     expect(h.runtime.calls.findLastIndex(space)).toBeLessThan(h.runtime.calls.indexOf(`start ${container}`));
     expect(h.modelServer.stopped).toBe(1);
     await expect(stat(h.paths.daemonFile)).rejects.toThrow('ENOENT');
@@ -1205,7 +1586,14 @@ describe('the daemon over HTTP', () => {
 
   describe('the guard: Host, Origin, the control credential and agent tokens (control-api-auth)', () => {
     /** Every control route, from the contract, plus one no route serves: a new route is covered without editing this test. */
-    const CONTROL = [...Object.values(Routes).filter((p) => p.startsWith('/v1/')), '/v1/x'];
+    // A prefix route is sent as the path it answers: the control cancel of a job (resource-scheduler R25).
+    const JOB_CANCEL = `${Routes.jobs}/9f3c2a7b1d4e5f60/cancel`;
+    const CONTROL = [
+      ...Object.values(Routes)
+        .filter((p) => p.startsWith('/v1/'))
+        .map((p) => (p === Routes.jobs ? JOB_CANCEL : p)),
+      '/v1/x',
+    ];
     const methodOf = (path: string) =>
       path === Routes.conversations ||
       path === Routes.agents ||
@@ -1215,7 +1603,8 @@ describe('the daemon over HTTP', () => {
       path === Routes.modulesEnable ||
       path === Routes.stop ||
       path === Routes.channelStop ||
-      path === Routes.portalErrors
+      path === Routes.portalErrors ||
+      path === JOB_CANCEL
         ? 'POST'
         : 'GET';
     const BODY = JSON.stringify({ channel: 'main', recipe: 'greeter', message: 'Please say: Hello World.' });
@@ -1263,16 +1652,20 @@ describe('the daemon over HTTP', () => {
     }
 
     it('refuses every /v1/ route without the right credential, sent only as Authorization: Bearer, and takes no action (A1)', async () => {
-      // The portal's three control routes (docs/plans/portal.md R6, R10, R14; its A7) are entries of Routes, so this covers
-      // them, portal-scene-chat's two read routes (R13, R16), and portal-demo-stop's channel stop (R1).
+      // The portal's three control routes (docs/plans/archive/portal.md R6, R10, R14; its A7) are entries of Routes, so this covers
+      // them, portal-scene-chat's two read routes (R13, R16), portal-demo-stop's channel stop (R1), and the workflows
+      // listing (docs/plans/archive/workflows.md R2).
       expect(CONTROL).toEqual([
         '/v1/health',
         '/v1/conversations',
         '/v1/channel',
         '/v1/channel/space',
         '/v1/channel/files',
+        '/v1/jobs/9f3c2a7b1d4e5f60/cancel',
+        '/v1/resources',
         '/v1/approvals',
         '/v1/modules/enable',
+        '/v1/licences',
         '/v1/agents',
         '/v1/state',
         '/v1/state/reset',
@@ -1283,6 +1676,7 @@ describe('the daemon over HTTP', () => {
         '/v1/blackboard',
         '/v1/definitions',
         '/v1/demos',
+        '/v1/workflows',
         '/v1/x',
       ]);
       const wrongSameLength = h.credential.replace(/./, (c) => (c === 'a' ? 'b' : 'a'));
@@ -1459,7 +1853,15 @@ describe('the daemon over HTTP', () => {
         build: 't',
         pid: process.pid,
         logger,
-        dependencies: { runtime, modelServer: h.modelServer, store: new FakeStore(), ...REAL_STATE, fetch },
+        dependencies: {
+          ...REAL_PROCESSES,
+          runtime,
+          modelServer: h.modelServer,
+          store: new FakeStore(),
+          ...REAL_STATE,
+          ...FAKE_VM,
+          fetch,
+        },
         heartbeatMs: 1_000,
         chatTimeoutMs: 1_000,
         schedule: new ManualSchedule().schedule,
@@ -1474,7 +1876,7 @@ describe('the daemon over HTTP', () => {
         runAgent(
           { ...spec, env: { ...spec.env, ASHA_URL: `http://127.0.0.1:${port}` } },
           handleHelloWorld,
-          h.agentsDone,
+          runtime,
           h.traceLines,
         );
       };
@@ -1589,7 +1991,7 @@ describe('the daemon over HTTP', () => {
     });
   });
 
-  describe('traces (docs/plans/otel-traces.md A2: R2a, R3, R4, R9, R12)', () => {
+  describe('traces (docs/plans/archive/otel-traces.md A2: R2a, R3, R4, R9, R12)', () => {
     const R4_KEYS = [
       'traceId',
       'spanId',
@@ -1873,7 +2275,7 @@ describe('the daemon over HTTP', () => {
   });
 });
 
-describe('agent tools and models (docs/plans/agent-tools.md)', () => {
+describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
   const tool = (name: string) => ({
     type: 'function',
     function: { name, description: 'x', parameters: { type: 'object', properties: {} } },
@@ -1936,20 +2338,115 @@ describe('agent tools and models (docs/plans/agent-tools.md)', () => {
     };
     try {
       expect((await h.cli(['--launch', 'recipe=tooled'])).code).toBe(EXIT.ok);
+      // The daemon's run id, as its own daemon.started line gives it (docs/plans/film-crew.md R4a): 8 hex characters.
+      const started = h.logger.entries.filter((e) => e.event === 'daemon.started').map((e) => e.fields['runId']);
+      expect(started).toEqual([expect.stringMatching(/^[0-9a-f]{8}$/)]);
       // No module granted: the welcome's modules is [] (extension-modules R10, R38).
       expect(welcome).toEqual({
         type: 'welcome',
         handle: 'probe-1',
         channel: 'main',
+        run: started[0],
         tools: ['read_file', 'blackboard_post'],
         prompt: FIXTURE_RECIPE.prompt,
         guidance: [],
         modules: [],
+        // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
+        bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        contextSize: 8_192,
       });
       expect(Object.keys(present(h.runtime.starts[0], 'h.runtime.starts[0]').env).sort(byCodeUnit)).toEqual([
         'ASHA_AGENT_TOKEN',
         'ASHA_URL',
       ]);
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it('sends noPass in the welcome event when the recipe names it, so its call turns offer no pass (agent-calls R4 as amended 2026-10-31)', async () => {
+    await writeFile(
+      join(h.root, 'recipes', 'stepped.json'),
+      JSON.stringify({ ...FIXTURE_RECIPE, id: 'stepped', noPass: true, singleConsult: true }),
+    );
+    const controller = new AbortController();
+    let welcome: unknown;
+    h.runtime.onStart = (spec) => {
+      void (async () => {
+        const agentToken = present(spec.env['ASHA_AGENT_TOKEN'], "spec.env['ASHA_AGENT_TOKEN']");
+        const stream = await fetch(`${h.base}${Routes.agentChannel}?name=probe`, {
+          headers: { authorization: `Bearer ${agentToken}` },
+          signal: controller.signal,
+        });
+        const { value } = await present<ReadableStream<Uint8Array>>(stream.body, 'stream.body').getReader().read();
+        welcome = JSON.parse(present(new TextDecoder().decode(value).split('\n')[0], 'the welcome line'));
+        await post(Routes.agentMessages, { kind: 'status', text: 'Hi' }, agentToken);
+      })();
+    };
+    try {
+      expect((await h.cli(['--launch', 'recipe=stepped'])).code).toBe(EXIT.ok);
+      expect(welcome).toEqual({
+        type: 'welcome',
+        handle: 'probe-1',
+        channel: 'main',
+        run: daemonRun(),
+        tools: FIXTURE_RECIPE.tools,
+        prompt: FIXTURE_RECIPE.prompt,
+        guidance: [],
+        modules: [],
+        // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
+        bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        contextSize: 8_192,
+        singleConsult: true,
+        noPass: true,
+      });
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it('sends answerSchema in the welcome event when the recipe names it, so its reply takes named fields (image-generation R34)', async () => {
+    const answerSchema = {
+      type: 'object',
+      anyOf: [{ type: 'object', properties: { case: { type: 'string' } }, required: ['case'] }],
+    };
+    await writeFile(
+      join(h.root, 'recipes', 'shaped.json'),
+      JSON.stringify({ ...FIXTURE_RECIPE, id: 'shaped', answerSchema }),
+    );
+    const controller = new AbortController();
+    let welcome: unknown;
+    h.runtime.onStart = (spec) => {
+      void (async () => {
+        const agentToken = present(spec.env['ASHA_AGENT_TOKEN'], "spec.env['ASHA_AGENT_TOKEN']");
+        const stream = await fetch(`${h.base}${Routes.agentChannel}?name=probe`, {
+          headers: { authorization: `Bearer ${agentToken}` },
+          signal: controller.signal,
+        });
+        const { value } = await present<ReadableStream<Uint8Array>>(stream.body, 'stream.body').getReader().read();
+        welcome = JSON.parse(present(new TextDecoder().decode(value).split('\n')[0], 'the welcome line'));
+        await post(Routes.agentMessages, { kind: 'status', text: 'Hi' }, agentToken);
+      })();
+    };
+    try {
+      expect((await h.cli(['--launch', 'recipe=shaped'])).code).toBe(EXIT.ok);
+      expect(welcome).toEqual({
+        type: 'welcome',
+        handle: 'probe-1',
+        channel: 'main',
+        run: daemonRun(),
+        tools: FIXTURE_RECIPE.tools,
+        prompt: FIXTURE_RECIPE.prompt,
+        guidance: [],
+        modules: [],
+        // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
+        bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        contextSize: 8_192,
+        answerSchema,
+      });
     } finally {
       controller.abort();
     }
@@ -2054,7 +2551,7 @@ describe('agent tools and models (docs/plans/agent-tools.md)', () => {
     expect(posted()).toHaveLength(256);
   });
 
-  describe("the control API's read of a channel's board (docs/plans/patterns-phase-4.md R1, R2, A2)", () => {
+  describe("the control API's read of a channel's board (docs/plans/archive/patterns-phase-4.md R1, R2, A2)", () => {
     type Read = { entries: { id: number; author: string; ts: string; text: string; session: number }[]; more: boolean };
     const view = (query: string) => control(`${Routes.blackboard}${query}`);
     const viewed = async (query: string) => {
@@ -2180,10 +2677,24 @@ describe('agent tools and models (docs/plans/agent-tools.md)', () => {
       const entry = JSON.parse(
         await readFile(join(h.root, 'catalogue', `${FIXTURE_RECIPE.model}.json`), 'utf8'),
       ) as Record<string, unknown>;
+      // Its licence's card at its own revision: the revision is a card-only model's fingerprint (licence-agreement R1).
+      const revision = 'c'.repeat(40);
       await writeFile(
         join(h.root, 'catalogue', 'other-model.json'),
-        JSON.stringify({ ...entry, id: 'other-model', revision: 'c'.repeat(40) }),
+        JSON.stringify({
+          ...entry,
+          id: 'other-model',
+          repo: 'Org/Other-GGUF',
+          revision,
+          license: {
+            id: 'apache-2.0',
+            source: `https://huggingface.co/Org/Other-GGUF/blob/${revision}/README.md`,
+            verified: '2026-09-26',
+          },
+        }),
       );
+      // The model added since the home agreed is agreed to, as the next launch would ask (licence-agreement R7).
+      await agreeToLicences(h.paths.home, h.root);
       await writeFile(
         join(h.root, 'recipes', 'other.json'),
         JSON.stringify({ ...FIXTURE_RECIPE, id: 'other', model: 'other-model' }),
@@ -2218,7 +2729,7 @@ describe('agent tools and models (docs/plans/agent-tools.md)', () => {
   });
 });
 
-describe('agent calls over the agent API (docs/plans/agent-calls.md A3: R2, R5, R6, R7)', () => {
+describe('agent calls over the agent API (docs/plans/archive/agent-calls.md A3: R2, R5, R6, R7)', () => {
   /** An agent that only reads its stream and records its deliveries; the test posts for it with its token. */
   interface RawAgent {
     readonly token: string;
@@ -2480,13 +2991,15 @@ describe('agent calls over the agent API (docs/plans/agent-calls.md A3: R2, R5, 
   });
 });
 
-describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13: R29, R30, R32)', () => {
+describe('an agent launching from its grant (docs/plans/archive/patterns-phase-3.md A13: R29, R30, R32)', () => {
   /** An agent that only reads its stream and records its deliveries; the test posts for it with its token. */
   interface RawAgent {
     readonly token: string;
     readonly container: string;
     /** Its welcome event, once read. */
     welcome: Record<string, unknown> | undefined;
+    /** Every delivery read from its stream, in order. */
+    readonly deliveries: readonly Delivery[];
     delivery(match: (d: Delivery) => boolean): Promise<Delivery>;
   }
   const raws: RawAgent[] = [];
@@ -2533,6 +3046,7 @@ describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13:
         token,
         container: spec.name,
         welcome: undefined,
+        deliveries,
         delivery: (match) => {
           const found = deliveries.find(match);
           return found !== undefined
@@ -2570,7 +3084,12 @@ describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13:
     await mkdir(dir, { recursive: true });
     await writeFile(
       join(dir, 'team.json'),
-      JSON.stringify({ id: 'spawn', description: 'Spawns.', members: [{ name: 'lead', recipe: 'lead.json' }] }),
+      JSON.stringify({
+        id: 'spawn',
+        description: 'Spawns.',
+        entry: 'lead',
+        members: [{ name: 'lead', recipe: 'lead.json' }],
+      }),
     );
     await writeFile(
       join(dir, 'lead.json'),
@@ -2667,6 +3186,9 @@ describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13:
     ]);
     expect(h.logger.entries.filter((e) => e.event === 'agent.launched')).toHaveLength(1);
     // The helper's own deliveries never include the launcher's: it was launched, not told.
+    const helper = present(raws[1], 'raws[1]');
+    expect(helper.deliveries).toEqual([]);
+    // Nothing is stopped while the conversation it was launched for is open.
     expect(stopping()).toEqual([]);
 
     // The lead replies and acks: the conversation settles, and the helper is stopped with its reason.
@@ -2681,6 +3203,8 @@ describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13:
       expect(stopping()).toEqual([['helper-1', `the conversation ${conversation} it was launched for settled`]]);
     });
     expect(h.runtime.stopRecords.filter((r) => r.name.includes('-helper-')).map((r) => r.mode)).toEqual(['drain']);
+    // Nor did any come later, up to its stop.
+    expect(helper.deliveries).toEqual([]);
   });
 
   it('stops the launched agent (drain) when its launcher leaves first', async () => {
@@ -2774,7 +3298,7 @@ describe('an agent launching from its grant (docs/plans/patterns-phase-3.md A13:
   });
 });
 
-describe('teams and recipe documents through the CLI and the daemon (docs/plans/collaborating-agents.md A1, A9: R1, R2, R5, R11)', () => {
+describe('teams and recipe documents through the CLI and the daemon (docs/plans/archive/collaborating-agents.md A1, A9: R1, R2, R5, R11)', () => {
   const FILE_TOOLS = ['list_files', 'read_file', 'write_file', 'append_file'];
   /** teams/crew/ in the fixture root: a supervisor with a full-text workflow, and a helper. */
   async function crew(
@@ -2785,7 +3309,10 @@ describe('teams and recipe documents through the CLI and the daemon (docs/plans/
   ) {
     const dir = join(h.root, 'teams', 'crew');
     await mkdir(join(dir, 'flows'), { recursive: true });
-    await writeFile(join(dir, 'team.json'), JSON.stringify({ id: 'crew', description: 'A crew.', members }));
+    await writeFile(
+      join(dir, 'team.json'),
+      JSON.stringify({ id: 'crew', description: 'A crew.', entry: members[0]?.name, members }),
+    );
     await writeFile(
       join(dir, 'boss.json'),
       JSON.stringify({
@@ -2888,7 +3415,12 @@ describe('teams and recipe documents through the CLI and the daemon (docs/plans/
     await mkdir(dir, { recursive: true });
     await writeFile(
       join(dir, 'team.json'),
-      JSON.stringify({ id: 'desk', description: 'A desk.', members: [{ name: 'clerk', recipe: 'clerk.json' }] }),
+      JSON.stringify({
+        id: 'desk',
+        description: 'A desk.',
+        entry: 'clerk',
+        members: [{ name: 'clerk', recipe: 'clerk.json' }],
+      }),
     );
     await writeFile(
       join(dir, 'clerk.json'),
@@ -3055,30 +3587,50 @@ describe('teams and recipe documents through the CLI and the daemon (docs/plans/
   });
 });
 
-describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, R4, R5; A4: R6)', () => {
+describe('streamed model output over SSE (docs/plans/archive/model-streaming.md A3: R3, R4, R5; A4: R6)', () => {
   const USAGE = { prompt_tokens: 20, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 0 } };
 
-  /** A control route's raw response text, read for `ms`, then hung up; and its headers. */
+  /**
+   * A control route's raw response text and its headers: read to the stream's end, or — with `until` — until its text
+   * holds what `until` waits for, then hung up. `ms` bounds the read: past it the stream is hung up, and the read fails
+   * — naming what `until` waited for, or, with no `until`, that the stream did not end — rather than asserting on a
+   * window of fixed length (R11-RELIABILITY-003, R12-RELIABILITY-001).
+   */
   async function rawFor(
     path: string,
     init: RequestInit,
     ms: number,
+    until?: { readonly what: string; readonly holds: (text: string) => boolean },
   ): Promise<{ status: number; type: string | null; cache: string | null; text: string }> {
     const controller = new AbortController();
     const response = await control(path, { ...init, signal: controller.signal });
     const decoder = new TextDecoder();
     let text = '';
+    // The timer's abort carries this reason, apart from the abort once `until` holds.
+    const cut = new Error(`rawFor: ${String(ms)} ms passed`);
     const timer = setTimeout(() => {
-      controller.abort();
+      controller.abort(cut);
     }, ms);
     try {
-      for await (const chunk of present<ReadableStream<Uint8Array>>(response.body, 'response.body'))
+      for await (const chunk of present<ReadableStream<Uint8Array>>(response.body, 'response.body')) {
         text += decoder.decode(chunk, { stream: true });
+        if (until?.holds(text) === true) {
+          controller.abort();
+          break;
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {
       clearTimeout(timer);
     }
+    if (until === undefined) {
+      if (controller.signal.reason === cut)
+        throw new Error(`the stream did not end within ${String(ms)} ms; read ${JSON.stringify(text)}`);
+    } else if (!until.holds(text))
+      throw new Error(
+        `not within ${String(ms)} ms, or the stream ended first: ${until.what}; read ${JSON.stringify(text)}`,
+      );
     return {
       status: response.status,
       type: response.headers.get('content-type'),
@@ -3099,18 +3651,23 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
     expect(text).not.toContain('"type":"heartbeat"');
   }
 
-  it("a conversation answers text/event-stream: the call's deltas with seq 0, 1 and its span id, model_done ok, then the reply; a heartbeat comment when idle", async () => {
+  it("a conversation answers text/event-stream: the call's deltas with seq 0, 1 and its span id, model_done ok, then the reply; a heartbeat comment every heartbeatMs", async () => {
+    // Read until the reply and a heartbeat are in, bounded under the test's own 5 s.
     const posted = await rawFor(
       Routes.conversations,
       {
         method: 'POST',
         body: JSON.stringify({ channel: 'main', recipe: 'greeter', message: 'Please say: Hello World.' }),
       },
-      1_500,
+      4_000,
+      {
+        what: 'the reply and a heartbeat',
+        holds: (text) => text.includes('"kind":"output"') && text.includes('\n: heartbeat\n\n'),
+      },
     );
     expect([posted.status, posted.type, posted.cache]).toEqual([200, 'text/event-stream', 'no-store']);
     expectSseShape(posted.text);
-    // Idle past heartbeatMs (1,000 ms here) once the reply is in: the heartbeat is a comment.
+    // The heartbeat is a comment, sent every heartbeatMs (1,000 ms here) from the stream's start, busy or idle.
     expect(posted.text).toContain('\n: heartbeat\n\n');
     const events = new SseDecoder().push(posted.text) as { type: string; [key: string]: unknown }[];
     const call = events.find((e) => e.type === 'model_done')?.['call'] as string;
@@ -3156,10 +3713,12 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
   });
 
   it("a recipe's launch, a team's launch and a channel watch answer text/event-stream in the same shape", async () => {
+    // Each launch's stream ends once it is launched, and the watch's first heartbeat comes within its 1 s: the three
+    // reads are bounded at 1 s, 1 s and 2.5 s, together under the test's own 5 s.
     const launch = await rawFor(
       Routes.agents,
       { method: 'POST', body: JSON.stringify({ channel: 'lab', recipe: 'greeter' }) },
-      5_000,
+      1_000,
     );
     expect([launch.status, launch.type, launch.cache]).toEqual([200, 'text/event-stream', 'no-store']);
     expectSseShape(launch.text);
@@ -3169,19 +3728,22 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
     await mkdir(dir, { recursive: true });
     await writeFile(
       join(dir, 'team.json'),
-      JSON.stringify({ id: 'duo', description: 'Two.', members: [{ name: 'one', recipe: 'one.json' }] }),
+      JSON.stringify({ id: 'duo', description: 'Two.', entry: 'one', members: [{ name: 'one', recipe: 'one.json' }] }),
     );
     await writeFile(join(dir, 'one.json'), JSON.stringify({ ...FIXTURE_RECIPE, id: 'one', description: 'One.' }));
     const team = await rawFor(
       Routes.agents,
       { method: 'POST', body: JSON.stringify({ channel: 'lab', team: 'duo' }) },
-      5_000,
+      1_000,
     );
     expect([team.status, team.type, team.cache]).toEqual([200, 'text/event-stream', 'no-store']);
     expectSseShape(team.text);
     expect((new SseDecoder().push(team.text) as { type: string }[]).map((e) => e.type).at(-1)).toBe('team_launched');
 
-    const watch = await rawFor(`${Routes.channel}?name=lab`, {}, 1_500);
+    const watch = await rawFor(`${Routes.channel}?name=lab`, {}, 2_500, {
+      what: 'a heartbeat',
+      holds: (text) => text.includes('\n: heartbeat\n\n'),
+    });
     expect([watch.status, watch.type, watch.cache]).toEqual([200, 'text/event-stream', 'no-store']);
     expectSseShape(watch.text);
     expect(watch.text).toContain('\n: heartbeat\n\n');
@@ -3205,7 +3767,13 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
         method: 'POST',
         body: JSON.stringify({ channel: 'main', recipe: 'greeter', message: 'Please say: Hello World.' }),
       },
+      // The conversation's stream runs until the client hangs up: read until the call's model_done, bounded under the
+      // test's own 5 s.
       3_000,
+      {
+        what: 'a model_done event',
+        holds: (text) => (new SseDecoder().push(text) as { type: string }[]).some((e) => e.type === 'model_done'),
+      },
     );
     const events = new SseDecoder().push(bad.text) as { type: string; [key: string]: unknown }[];
     const done = events.filter((e) => e.type === 'model_done');
@@ -3214,6 +3782,15 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
       events.findIndex((e) => e.type === 'model_delta'),
     );
     expect(h.logger.events('error')).toContain('model.chat_failed');
+    // A failed model call fails the turn, not the agent (agent-calls R20, amended 2026-11-01 by ecba59c6): the handler catches
+    // ModelCallFailed and stays answerable, so no agent failure is left to take. The conversation closes with no reply.
+    await vi.waitFor(
+      () => {
+        expect(h.logger.events('info')).toContain('channel.no_reply');
+      },
+      { timeout: 3_000, interval: 20 },
+    );
+    expect(agentFailures).toEqual([]);
   });
 
   it("a call after its delivery is acked is served and streamed; when its agent hangs up first it ends timeout, and the model server's request is aborted", async () => {
@@ -3378,7 +3955,7 @@ describe('streamed model output over SSE (docs/plans/model-streaming.md A3: R3, 
   }, 60_000);
 });
 
-describe("one channel's stop over HTTP (docs/plans/portal-demo-stop.md A1: R1; A2: R2; A3: R3)", () => {
+describe("one channel's stop over HTTP (docs/plans/archive/portal-demo-stop.md A1: R1; A2: R2; A3: R3)", () => {
   /** POST /v1/channel/stop as the CLI sends it, with the credential. */
   const stopChannel = (channel: string, init: RequestInit = {}) =>
     control(Routes.channelStop, {
@@ -3548,7 +4125,7 @@ describe("one channel's stop over HTTP (docs/plans/portal-demo-stop.md A1: R1; A
   });
 });
 
-describe("the daemon's lifetime, wired (docs/plans/idle-shutdown.md R1, R3, R6; A3, A6)", () => {
+describe("the daemon's lifetime, wired (docs/plans/archive/idle-shutdown.md R1, R3, R6; A3, A6)", () => {
   /** A daemon of its own home with `lifetime`, its schedule the test's to fire. */
   async function lone(lifetime: LifetimeOptions) {
     const home = await mkdtemp(join(tmpdir(), 'asha-int-life-'));
@@ -3563,7 +4140,15 @@ describe("the daemon's lifetime, wired (docs/plans/idle-shutdown.md R1, R3, R6; 
       build: 'test-build-1',
       pid: process.pid,
       logger,
-      dependencies: { runtime: new FakeRuntime(), modelServer, store: new FakeStore(), ...REAL_STATE, fetch },
+      dependencies: {
+        ...REAL_PROCESSES,
+        runtime: new FakeRuntime(),
+        modelServer,
+        store: new FakeStore(),
+        ...REAL_STATE,
+        ...FAKE_VM,
+        fetch,
+      },
       heartbeatMs: 1_000,
       chatTimeoutMs: 1_000,
       schedule: schedule.schedule,

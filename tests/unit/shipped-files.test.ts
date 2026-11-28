@@ -29,6 +29,8 @@ const PLACEHOLDER_NAMES: Readonly<Record<string, string>> = {
   u: 'a fabricated home in the container, module, plugin and CLI tests',
   x: 'a fabricated home in the server-files tests',
   zora: 'a fabricated home in the demo-recorder and user-id tests',
+  opencode:
+    "the coding images' home for opencode inside the container, `/home/opencode` (docs/plans/coding-agent.md R8)",
 };
 
 /** Paths into a `.claude/` folder that are fabricated test values. */
@@ -83,6 +85,7 @@ const ALLOWED_ADDRESSES: Readonly<Record<string, { readonly in: readonly string[
   '172.31.0.2': { in: ['tests/unit/module-runtime.test.ts'], why: "a module container's address, a test value" },
   '10.99.0.2': { in: ['tests/unit/modules-host.test.ts'], why: "a module container's address, a test value" },
   '10.99.1.2': { in: ['tests/unit/modules-host.test.ts'], why: "a module container's address, a test value" },
+  '10.99.2.2': { in: ['tests/unit/modules-host.test.ts'], why: "a module container's address, a test value" },
   '10.1.2.3': { in: ['docs/quality/'], why: "the quality page's account of the agent-address guard's planted address" },
   '192.168.1.10': {
     in: ['docs/quality/'],

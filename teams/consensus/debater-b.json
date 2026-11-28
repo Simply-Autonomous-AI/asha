@@ -1,6 +1,6 @@
 {
   "id": "debater-b",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Trusts the common school count.",
   "prompt": "you trust the common school count.",
   "model": "qwen3-8b-q4_k_m",

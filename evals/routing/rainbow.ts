@@ -1,5 +1,5 @@
 // The rainbow supervisor's gather turn, measured without containers
-// (docs/plans/collaborating-agents.md R7, A11): the supervisor of teams/rainbow/,
+// (docs/plans/archive/collaborating-agents.md R7, A11): the supervisor of teams/rainbow/,
 // with its recipe's prompt and full-text guidance, given the gather of its one
 // call to the nine fact members — every answer `answered`, in request order —
 // in nine fixed orders, each fact member first once. Expected in every order:

@@ -1,6 +1,7 @@
 {
   "id": "rainbow",
   "description": "P4, fan-out / fan-in: the supervisor consults nine members at once, each knowing one number and its colour, and orders the rainbow's numbers from their answers.",
+  "entry": "supervisor",
   "members": [
     {
       "name": "supervisor",

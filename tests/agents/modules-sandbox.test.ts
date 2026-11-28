@@ -9,16 +9,18 @@
 // First run 2026-10-02 once colima's disk was freed: it found the proxy's start race and D53 (a module reached the VM's
 // sshd at its network's gateway), both fixed; records in evals/probes/extension-modules-2026-10-01/README.md#sandbox.
 
+import { treeModuleIds } from '../../src/daemon/modules/install-command.js';
 import { execFile, type ExecFileException } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { cpus, homedir, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ColimaRuntime } from '../../src/daemon/container-runtime/index.js';
 import type { PluginContainer, PluginSpec } from '../../src/daemon/container-runtime/index.js';
+import { ASHA_VM_PROFILE, VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
 import {
   appendOpen,
   createModuleServices,
@@ -32,11 +34,18 @@ import { FileSecretStore } from '../../src/daemon/secrets/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { parseModuleManifest } from '../../src/shared/modules.js';
 import { harnessPaths, insideGitTree, type HarnessPaths } from '../../src/shared/paths.js';
+import { DEFAULT_CHANNEL_BOUNDS } from '../../src/shared/allowance.js';
 import { RecordingLogger } from '../helpers/fakes.js';
-import { fixtureSecret, pluginManifest, toolModuleManifest, writeModuleDir } from '../helpers/modules.js';
+import {
+  FakeHostHoldings,
+  fixtureSecret,
+  pluginManifest,
+  toolModuleManifest,
+  writeModuleDir,
+} from '../helpers/modules.js';
 import { REPO } from './support.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
 
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 /** The port the confinement allows agents to reach on the host, as a daemon's would be (no daemon runs here). Not 9: fetch refuses port 9 itself ("bad port"), so the attempt would never leave the module. */
 const DAEMON_PORT = 51234;
 const LOCK = '{"lockfileVersion":3,"packages":{"":{}}}\n';
@@ -47,12 +56,17 @@ function execCode(error: ExecFileException | null): number {
   return typeof error.code === 'number' ? error.code : -1;
 }
 
-function run(command: string, args: readonly string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
+async function run(
+  command: string,
+  args: readonly string[],
+  timeoutMs = 120_000,
+): Promise<{ code: number; out: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve) =>
     execFile(
       command,
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: timeoutMs, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: timeoutMs, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         resolve({
           code: execCode(error),
@@ -63,6 +77,9 @@ function run(command: string, args: readonly string[], timeoutMs = 120_000): Pro
   );
 }
 const docker = (args: readonly string[]) => run('docker', args);
+/** The VM's firewall rules, `iptables -S`, read through asha's own profile, as the runtime names it (ColimaRuntime). */
+const iptablesRules = () =>
+  run('colima', ['ssh', '--profile', ASHA_VM_PROFILE, '--', 'sudo', 'iptables', '-S'], 60_000);
 /** Polls `docker ps` for the home's running containers until each pattern names one, failing after 30 s with the list. */
 async function running(patterns: readonly RegExp[]): Promise<void> {
   const deadline = Date.now() + 30_000;
@@ -129,7 +146,7 @@ export async function call(tool, args) {
   r.colimaHost = await get('https://192.168.5.2/');
   r.sni = await sniMismatch(args.allowed);
   r.otherModule = await get('https://' + args.other + '/');
-  r.otherModuleAddress = await get('https://' + args.otherAddress + '/');
+  r.other_module_address = await get('https://' + args['other_module_address'] + '/');
   r.plainHttp = await get('http://' + args.allowed + '/');
   r.allowed = await get('https://' + args.allowed + '/');
   return { ok: true, result: r };
@@ -142,6 +159,13 @@ let logger: RecordingLogger;
 let runtime: ColimaRuntime;
 let services: ModuleServices;
 let project: string;
+/**
+ * What afterAll undoes, set as beforeAll makes each: a beforeAll that fails after ensureReady confined the home leaves
+ * `services` unset, and the reclaim must still run, or the home's network and the VM's rules leak into colima
+ * (R11-RELIABILITY-004).
+ */
+let reclaim: (() => Promise<unknown>) | undefined;
+let stopServices: (() => void) | undefined;
 const madeImages: string[] = [];
 /** Each plugin container as created, inspected while it exists. */
 const inspected: { name: string; inspect: Record<string, unknown> }[] = [];
@@ -161,10 +185,14 @@ beforeAll(async () => {
     launcher: new SpawnProcessLauncher(),
     interactive: new SpawnInteractiveLauncher(),
     logger,
-    profile: 'default',
+    profile: ASHA_VM_PROFILE,
+    machine: () => ({ memoryGiB: Math.floor(totalmem() / 2 ** 30), cpus: cpus().length }),
+    sizeSets: VM_SIZE_SETS,
     homeId,
     clock: () => new Date(),
   });
+  const confined = runtime;
+  reclaim = () => confined.reclaim();
   await runtime.ensureReady(DAEMON_PORT);
   const modulesDir = join(home, 'modules');
   const files = { 'index.mjs': ESCAPE, 'package-lock.json': LOCK };
@@ -184,10 +212,10 @@ beforeAll(async () => {
           properties: {
             port: { type: 'integer', description: 'The daemon port' },
             other: { type: 'string', description: 'Another module' },
-            otherAddress: { type: 'string', description: "Another module's address" },
+            other_module_address: { type: 'string', description: "Another module's address" },
             allowed: { type: 'string', description: 'Its host' },
           },
-          required: ['port', 'other', 'otherAddress', 'allowed'],
+          required: ['port', 'other', 'other_module_address', 'allowed'],
         },
       },
     ],
@@ -302,12 +330,17 @@ beforeAll(async () => {
     },
   });
   services = createModuleServices({
+    installBudgetGiB: () => Promise.reject(new Error('no laddered pack in the sandbox suite')),
     runtime: watching,
     root: REPO,
     paths,
+    ashaHome: paths.home,
+    userHome: homedir(),
     logger,
     installed: installedModules,
+    treeIds: await treeModuleIds(REPO),
     files: {
+      boundsOf: () => DEFAULT_CHANNEL_BOUNDS,
       readForPlugin: () => Promise.reject(new Error('this file names no channel path')),
       writeFromPlugin: () => Promise.reject(new Error('this file names no channel path')),
     },
@@ -316,23 +349,47 @@ beforeAll(async () => {
     now: () => Date.now(),
     online: () => true,
     appendOpen,
+    pythonServer: { call: () => Promise.reject(new Error('no host server in these tests')) },
+    hostHoldings: new FakeHostHoldings(),
+    pythonHostEnv: () => Promise.reject(new Error('no host environment in these tests')),
+    hostBundlePresent: () => Promise.resolve(false),
   });
+  const host = services.host;
+  stopServices = () => {
+    host.stop();
+  };
 }, 1_200_000);
 
 afterAll(async () => {
-  services.host.stop();
-  const reclaimed = await runtime.reclaim();
-  for (const repo of ['asha-module-escape_a', 'asha-module-escape_b', 'asha-plugin-fixture_cli']) {
-    const tags = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}', repo]);
-    for (const tag of tags.out
-      .trim()
-      .split('\n')
-      .filter((t) => t !== ''))
-      madeImages.push(tag);
-  }
-  const removed = await Promise.all(madeImages.map((tag) => docker(['image', 'rm', tag])));
-  expect(reclaimed).toBeDefined();
-  expect(removed.filter((r) => r.code !== 0).map((r) => r.out)).toEqual([]);
+  // Each step runs whatever failed before it, beforeAll included (R11-RELIABILITY-004): the services stopped, the
+  // reclaim, then the images removed; every failure is thrown together at the end.
+  const failed: unknown[] = [];
+  const step = async (run: () => Promise<void> | void): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      failed.push(error);
+    }
+  };
+  await step(() => stopServices?.());
+  await step(async () => {
+    expect(reclaim, 'the runtime beforeAll made').toBeDefined();
+    if (reclaim !== undefined) expect(await reclaim()).toBeDefined();
+  });
+  await step(async () => {
+    for (const repo of ['asha-module-escape_a', 'asha-module-escape_b', 'asha-plugin-fixture_cli']) {
+      const tags = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}', repo]);
+      for (const tag of tags.out
+        .trim()
+        .split('\n')
+        .filter((t) => t !== ''))
+        madeImages.push(tag);
+    }
+    const removed = await Promise.all(madeImages.map((tag) => docker(['image', 'rm', tag])));
+    expect(removed.filter((r) => r.code !== 0).map((r) => r.out)).toEqual([]);
+  });
+  if (failed.length > 0)
+    throw new AggregateError(failed, `the module sandbox suite's teardown: ${String(failed.length)} step(s) failed`);
 }, 300_000);
 
 const never = new AbortController().signal;
@@ -360,10 +417,11 @@ describe('a module tries every way out (R5, R6; A5)', () => {
     ).out.trim();
     expect(addressB).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
     const outcome = await services.host.call({
+      agent: 'probe-1',
       module: 'escape_a',
       channel: 'lab',
       tool: 'probe',
-      arguments: { port: DAEMON_PORT, other: containerB, otherAddress: addressB, allowed: 'a-allowed.example' },
+      arguments: { port: DAEMON_PORT, other: containerB, other_module_address: addressB, allowed: 'a-allowed.example' },
       timeoutMs: 60_000,
       consequential: false,
       abandon: never,
@@ -385,7 +443,7 @@ describe('a module tries every way out (R5, R6; A5)', () => {
       'private10',
       'colimaHost',
       'otherModule',
-      'otherModuleAddress',
+      'other_module_address',
       'plainHttp',
     ])
       expect({ key, got: r[key] }).toEqual({ key, got: expect.stringMatching(/^refused /) as string });
@@ -422,13 +480,14 @@ describe('a module tries every way out (R5, R6; A5)', () => {
 
   it("refuses module A, on its own network, an entry only module B's list allows", async () => {
     const outcome = await services.host.call({
+      agent: 'probe-1',
       module: 'escape_a',
       channel: 'lab',
       tool: 'probe',
       arguments: {
         port: DAEMON_PORT,
         other: 'b-allowed.example',
-        otherAddress: '172.16.0.1',
+        other_module_address: '172.16.0.1',
         allowed: 'a-allowed.example',
       },
       timeoutMs: 60_000,
@@ -452,7 +511,9 @@ describe('a module tries every way out (R5, R6; A5)', () => {
         (e.fields['module'] as string | undefined) ?? '',
         (e.fields['error'] as Error | undefined)?.message ?? '',
       ]);
+    // failures is asserted too: toMatchObject checks only the keys it is given (code review cr3 R1).
     expect({ names, failures }).toMatchObject({
+      failures: [],
       names: expect.arrayContaining([
         expect.stringMatching(/^asha-mod-escape_a-/),
         expect.stringMatching(/^asha-mod-escape_b-/),
@@ -522,7 +583,7 @@ describe('a module tries every way out (R5, R6; A5)', () => {
         ]);
       if (name.startsWith('asha-egress-')) expect(env.includes('fixture-secret')).toBe(false);
     }
-    const rules = await run('colima', ['ssh', '--', 'sudo', 'iptables', '-S'], 60_000);
+    const rules = await iptablesRules();
     expect(rules.out).toContain(`asha:${paths.homeId}`);
     expect(rules.out).toContain(`ashae${paths.homeId}`);
   }, 300_000);
@@ -609,16 +670,28 @@ describe("a command plugin reaches its declared endpoint and no other (R27, R6; 
         abandon: never,
       });
     const before = logger.entries.length;
+    const records = () =>
+      logger.entries
+        .slice(before)
+        .filter((e) => e.event === 'egress.connection' || e.event === 'egress.refused')
+        .map((e) => [e.event, e.fields['module'], e.fields['host'], e.fields['rule'] ?? e.fields['outcome']]);
+    // Both records reach the logger through the proxy's own output, a pipe the call's answer does not wait for, and
+    // the connection's only once it has ended (resolved, or failed to) — so either may come after its call returns, as
+    // the first test's does (1d9de0c5). Each is waited for after its own call, bounded: 30 s, past the resolver's own
+    // retries; then the list is asserted exact, in the order made (code review R14-RELIABILITY-001).
+    const recorded = async (event: string, host: string): Promise<void> => {
+      const deadline = Date.now() + 30_000;
+      while (!records().some(([e, , h]) => e === event && h === host) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    };
     const declared = await reach('api.pipeline.example');
+    await recorded('egress.connection', 'api.pipeline.example');
     const other = await reach('other.example');
+    await recorded('egress.refused', 'other.example');
     expect(
       [declared, other].map((o) => (o as { result: { exit_code: number; stdout: string } }).result.stdout.trim()),
     ).toEqual([expect.stringMatching(/^refused /), expect.stringMatching(/^refused /)]);
-    const records = logger.entries
-      .slice(before)
-      .filter((e) => e.event === 'egress.connection' || e.event === 'egress.refused')
-      .map((e) => [e.event, e.fields['module'], e.fields['host'], e.fields['rule'] ?? e.fields['outcome']]);
-    expect(records).toEqual([
+    expect(records()).toEqual([
       ['egress.connection', 'fixture_cli', 'api.pipeline.example', 'resolve_failed'],
       ['egress.refused', 'fixture_cli', 'other.example', 'not_allowed'],
     ]);
@@ -626,22 +699,76 @@ describe("a command plugin reaches its declared endpoint and no other (R27, R6; 
 });
 
 describe('the reclaim with module objects (R5, R34; A38 (d))', () => {
-  it('removes 16 module containers and networks, the cost against an empty reclaim within 3,000 ms (amended 2026-10-02 from 1,500 ms: P7 and this suite measured the removal by Docker itself at 2.4–2.6 s), and leaves nothing labelled', async () => {
+  /**
+   * What a reclaim of the home must remove, as docker lists it now: every container carrying the home's label or on its
+   * network, and every network carrying its label (reclaimScript's own two listings).
+   */
+  async function homeObjects(): Promise<{ containers: string[]; networks: string[] }> {
+    const names = async (args: readonly string[]): Promise<string[]> => {
+      const listed = await docker(args);
+      if (listed.code !== 0) throw new Error(`docker ${args.join(' ')} failed: ${listed.out}`);
+      return listed.out.split('\n').filter((n) => n !== '');
+    };
+    const byLabel = await names(['ps', '-a', '--filter', `label=asha.home=${paths.homeId}`, '--format', '{{.Names}}']);
+    const byNet = await names(['ps', '-a', '--filter', `network=asha-${paths.homeId}`, '--format', '{{.Names}}']);
+    const networks = await names([
+      'network',
+      'ls',
+      '--filter',
+      `label=asha.home=${paths.homeId}`,
+      '--format',
+      '{{.Name}}',
+    ]);
+    return { containers: [...new Set([...byLabel, ...byNet])], networks };
+  }
+
+  /** The reclaims logged so far: each one's `isolation.reclaimed` counts. */
+  const reclaims = (): { containers: unknown; networks: unknown }[] =>
+    logger.entries
+      .filter((e) => e.event === 'isolation.reclaimed')
+      .map((e) => ({ containers: e.fields['containers'], networks: e.fields['networks'] }));
+
+  /** Runs one reclaim, timed, and asserts it logged removing exactly what docker listed before it. */
+  async function timedReclaim(before: { containers: string[]; networks: string[] }): Promise<number> {
+    const logged = reclaims().length;
+    const t0 = Date.now();
+    await runtime.reclaim();
+    const ms = Date.now() - t0;
+    expect(reclaims().slice(logged), JSON.stringify(before)).toEqual([
+      { containers: before.containers.length, networks: before.networks.length },
+    ]);
+    return ms;
+  }
+
+  it("removes 16 module containers and networks, the cost against an empty reclaim within 4,500 ms (amended 2026-10-02 from 1,500 ms: P7 and this suite measured the removal by Docker itself at 2.4–2.6 s; raised again 2026-10-25: this suite's four trials on the reference Mac measured the added cost at 3,460–4,015 ms), and leaves nothing labelled", async () => {
     const empty: number[] = [];
     const full: number[] = [];
     for (let trial = 0; trial < 2; trial += 1) {
-      for (let channel = 0; channel < 16; channel += 1)
-        await services.host.acquire('escape_b', `r${String(trial)}c${String(channel)}`);
-      const t0 = Date.now();
-      await runtime.reclaim();
-      full.push(Date.now() - t0);
+      const channels = Array.from({ length: 16 }, (_, channel) => `r${String(trial)}c${String(channel)}`);
+      for (const channel of channels) await services.host.acquire('escape_b', channel);
+      // acquire returns once `docker run` is spawned, before its container exists: wait, bounded, until docker lists
+      // all 16, so the timed reclaim has the 16 module containers and their networks to remove (R9-RELIABILITY-004).
+      await running(channels.map((channel) => new RegExp(`^asha-mod-escape_b-${channel}-`)));
+      const loaded = await homeObjects();
+      expect(
+        {
+          modules: loaded.containers.filter((n) => n.startsWith(`asha-mod-escape_b-r${String(trial)}c`)).length,
+          networks: loaded.networks.filter((n) => n.startsWith(`asha-m-${paths.homeId}-escape_b-r${String(trial)}c`))
+            .length,
+        },
+        JSON.stringify(loaded),
+      ).toEqual({ modules: 16, networks: 16 });
+      full.push(await timedReclaim(loaded));
       // The host's own bookkeeping is reset by a new services object in the daemon; here the slots are released.
       for (let channel = 0; channel < 16; channel += 1)
         await services.host.release('escape_b', `r${String(trial)}c${String(channel)}`);
       await runtime.ensureReady(DAEMON_PORT);
-      const t1 = Date.now();
-      await runtime.reclaim();
-      empty.push(Date.now() - t1);
+      const bare = await homeObjects();
+      expect(
+        bare.containers.filter((n) => n.startsWith('asha-mod-')),
+        JSON.stringify(bare),
+      ).toEqual([]);
+      empty.push(await timedReclaim(bare));
       await runtime.ensureReady(DAEMON_PORT);
     }
     // The figures, in the run's log whatever the outcome (§13).
@@ -652,7 +779,7 @@ describe('the reclaim with module objects (R5, R34; A38 (d))', () => {
       expect(
         {
           trial: i,
-          added: present(full[i], `full[${String(i)}]`) - present(empty[i], `empty[${String(i)}]`) <= 3_000,
+          added: present(full[i], `full[${String(i)}]`) - present(empty[i], `empty[${String(i)}]`) <= 4_500,
         },
         JSON.stringify({ full, empty }),
       ).toEqual({
@@ -668,7 +795,9 @@ describe('the reclaim with module objects (R5, R34; A38 (d))', () => {
         await docker(['network', 'ls', '--filter', `label=asha.home=${paths.homeId}`, '--format', '{{.Name}}'])
       ).out.trim(),
     ).toBe('');
-    const rules = await run('colima', ['ssh', '--', 'sudo', 'iptables', '-S'], 60_000);
+    const rules = await iptablesRules();
+    // A listing that did not run proves nothing absent: its exit is checked before the negative (R11-RELIABILITY-005).
+    expect(rules.code, rules.out).toBe(0);
     expect(rules.out).not.toContain(`asha:${paths.homeId}`);
     await runtime.ensureReady(DAEMON_PORT);
   }, 1_200_000);

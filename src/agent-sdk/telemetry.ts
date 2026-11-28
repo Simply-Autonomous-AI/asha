@@ -1,9 +1,11 @@
-// The agent's spans (docs/plans/otel-traces.md): one `delivery` span per
-// delivery it handles, and one `chat`, `embed` or `post` span per call it
-// makes to the harness in that delivery — children of the delivery span, even
-// when made after the handler returned (the memory agent's background
-// remember), because the current delivery's span is held in an
-// AsyncLocalStorage that every call made from the handler inherits.
+// The agent's spans (docs/plans/archive/otel-traces.md): one `delivery` span per
+// delivery it handles, and one `chat`, `embed` or `post` span per chat, embed
+// and conversation post it makes in that delivery — children of the delivery
+// span, even when made after the handler returned (the memory agent's
+// background remember), because the current delivery's span is held in an
+// AsyncLocalStorage that every call made from the handler inherits. The
+// presence status, the roster, the ack and the channel stream get no span
+// (docs/plans/archive/otel-traces.md R1).
 //
 // Spans are exported with the official OpenTelemetry packages over OTLP/HTTP
 // JSON to the daemon's /agent/v1/traces. They carry no attributes, events or

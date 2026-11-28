@@ -1,4 +1,4 @@
-// A persisted agent's kept input (docs/plans/patterns-phase-5.md R1–R4, R6; A2), model-free: FakeRuntime as the
+// A persisted agent's kept input (docs/plans/archive/patterns-phase-5.md R1–R4, R6; A2), model-free: FakeRuntime as the
 // containers, the test as both agents of the `mixed` team — `lee`, persisted, and `pat`, not — the real state store on
 // disk. A user's input whose conversation is unfinished when the checkpoint after its turn is promoted stays in
 // pending.json, marked kept, until that conversation settles; a stop leaves it, and the next run re-sends it, so a

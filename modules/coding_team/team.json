@@ -1,0 +1,61 @@
+{
+  "id": "coding_team",
+  "description": "The coding team (docs/plans/coding-team.md): a scripted director and six model members \u2014 analyst, tester, coder, code reviewer, test reviewer and skeptic \u2014 who change a git repository you name and review the change in up to three rounds, in asha's own VM; the result comes back as a bundle you choose to keep.",
+  "entry": "director",
+  "workspace": {
+    "path": "/repo"
+  },
+  "allowance": {
+    "base": {
+      "posts": 108,
+      "bytes": 0,
+      "entries": 0,
+      "returned": 0
+    },
+    "units": {
+      "run": {
+        "posts": 0,
+        "bytes": 0,
+        "entries": 0,
+        "returned": 0
+      }
+    }
+  },
+  "members": [
+    {
+      "name": "director",
+      "recipe": "director.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "analyst",
+      "recipe": "analyst.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "tester",
+      "recipe": "tester.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "coder",
+      "recipe": "coder.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "code-reviewer",
+      "recipe": "code-reviewer.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "test-reviewer",
+      "recipe": "test-reviewer.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "skeptic",
+      "recipe": "skeptic.json",
+      "workspace": "read-only"
+    }
+  ]
+}

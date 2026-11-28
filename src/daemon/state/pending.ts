@@ -1,4 +1,4 @@
-// A persisted agent's record of accepted, unsaved deliveries (docs/plans/agent-persistence.md R9 (a)): pending.json
+// A persisted agent's record of accepted, unsaved deliveries (docs/plans/archive/agent-persistence.md R9 (a)): pending.json
 // in its identity's directory, mode 0600. One entry per delivery the channel has accepted for the agent whose
 // checkpoint is not yet promoted, in delivery order; a delivery is made only once its entry is written and synced.
 // The fields are an allow-list — `user` and `text` only for a user's input, which the re-send needs — and nothing
@@ -45,7 +45,7 @@ export interface PendingEntry {
   /**
    * A user's input only: its conversation was unfinished when the checkpoint after its delivery was promoted, so it
    * stays until the conversation is finished, and is re-sent at the next run if the daemon stops first
-   * (docs/plans/patterns-phase-5.md R1–R3). Only ever `true`; absent otherwise.
+   * (docs/plans/archive/patterns-phase-5.md R1–R3). Only ever `true`; absent otherwise.
    */
   readonly kept?: true;
 }

@@ -128,7 +128,7 @@ const rejection = (promise: Promise<unknown>): Promise<unknown> =>
 
 /**
  * A MemoryFileInvalid whole: the fields callers read, its cause, and the names of all its own properties. A not-JSON
- * file is reported by where it breaks, never by its message, which quotes the input (docs/plans/agent-persistence.md
+ * file is reported by where it breaks, never by its message, which quotes the input (docs/plans/archive/agent-persistence.md
  * R15): the error's log line carries its cause (src/agent-sdk/log.ts), so a cause, or any field beside these, would
  * show here.
  */
@@ -349,7 +349,7 @@ describe('MemoryStore', () => {
   );
 
   it('reports, then overwrites, a file that is not JSON nested deeper than a call stack goes, never failing with a stack overflow', async () => {
-    // R12 (docs/plans/agent-persistence.md) and docs/architecture/memory.md#persisted: an invalid file is refused as
+    // R12 (docs/plans/archive/agent-persistence.md) and docs/architecture/memory.md#persisted: an invalid file is refused as
     // MemoryFileInvalid naming it — here reported, then overwritten. A hundred thousand levels is deeper than a call
     // stack goes: a plain recursion that deep overflows Node 22.13.1's default stack (RangeError, read 2026-10-10).
     // JSON.parse refuses a hundred thousand "[" with a SyntaxError, "Unexpected end of JSON input" (Node 22.13.1, read

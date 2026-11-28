@@ -16,8 +16,18 @@
     "src/portal/app.ts",
     // The eval report, run by hand.
     "evals/report.ts",
-    // The decider, paused work wired to nothing yet: an entry until the owner's record `decider-release` is answered.
+    // The decider, tested but wired to nothing yet (the owner's answer to `decider-release`, 2026-10-17): an entry until decider-tool's wiring imports it.
     "src/daemon/decider/index.ts",
+    // The agent suite's test-only daemon (film-crew decision 63), started by tests/agents/film-crew-fixture-support.ts
+    // as a process, never imported.
+    "tests/agents/disk-reading-daemon.ts",
+    // The coding team's fake project (docs/plans/coding-team.md R28), a package of its own that nothing here imports:
+    // its source is that package's `main`, and its test file is run by its own test command, `node --test`.
+    "modules/coding_team/checks/demo-repo/src/index.js",
+    "modules/coding_team/checks/demo-repo/test/index.test.js",
+    // The coding team's eval's hidden tests (docs/plans/coding-team.md R30), run by `node --test` on a delivered tip in
+    // the eval's scoring container (evals/coding-team/score.ts), never imported here.
+    "evals/coding-team/cases/*.test.js",
   ],
   "ignore": [
     // Copies of internal records the shipped tests read (tests/fixtures/README.md), and the dated probes, run by hand

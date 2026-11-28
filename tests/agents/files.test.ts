@@ -1,7 +1,8 @@
-// A channel's file space in real containers (docs/plans/agent-files.md A3, A6, A11, A12): the test-only scripted image
+// A channel's file space in real containers (docs/plans/archive/agent-files.md A3, A6, A11, A12): the test-only scripted image
 // images/suite-files, which makes no model call, runs one file command per message with the real agent SDK — its
 // file tools and reply_with_files — so every byte goes through ./asha, the daemon, docker and the volume for real.
-// The fixture teams are teams/suite-files (two agents) and teams/suite-files-kept (board and files persisted).
+// The fixture teams are teams/suite-files (two agents), teams/suite-files-kept (board and files persisted) and
+// teams/suite-files-sized (files persisted under an allowance: docs/plans/film-crew.md R34).
 // Every docker call is bounded and labelled by the daemon with this suite's home; the teardown finds no volume left.
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,16 +18,23 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { cpus, homedir, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 
+import { ColimaRuntime } from '../../src/daemon/container-runtime/index.js';
+import { parseListingPage } from '../../src/daemon/container-runtime/list-space.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
+import { SpawnInteractiveLauncher, SpawnProcessLauncher } from '../../src/daemon/process/launcher.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { daemonLog, docker, homeContainers, killDaemonAt, startDaemon, waitFor } from './persistence-support.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 import { REPO, agentSuite, containerOf, homeVolumes, type AgentSuite } from './support.js';
+import { STOP_MS, withStops } from './suite-bounds.js';
+import { ASHA_VM_PROFILE, VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
 
 const LAUNCH_MS = 900_000;
 const TURN_MS = 300_000;
@@ -43,7 +51,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await suite.finish();
-}, 120_000);
+});
 
 const homeId = () => harnessPaths({ ASHA_HOME: suite.home }).homeId;
 
@@ -303,114 +311,340 @@ describe('a channel file space in real containers (agent-files)', () => {
     );
   });
 
-  it('A11: --stop leaves no container or volume of the home; after a SIGKILL the next start removes the stale volume before any agent starts', async (ctx) => {
-    suite.begin(ctx, {
-      id: 'reclaim',
-      title: '--stop, then a SIGKILL and a restart',
-      agents: ['a-1'],
-      expectation:
-        "No container or volume labelled with the home after --stop; the killed daemon's volume removed at the next start, logged files.stale_space_removed, before any agent starts.",
-    });
-    expect((await suite.asha(['--stop'], 100_000)).code).toBe(0);
-    expect(await homeContainers(suite.home)).toEqual([]);
-    expect(homeVolumes(suite.home)).toEqual([]);
+  it(
+    'A11: --stop leaves no container or volume of the home; after a SIGKILL the next start removes the stale volume before any agent starts',
+    async (ctx) => {
+      suite.begin(ctx, {
+        id: 'reclaim',
+        title: '--stop, then a SIGKILL and a restart',
+        agents: ['a-1'],
+        expectation:
+          "No container or volume labelled with the home after --stop; the killed daemon's volume removed at the next start, logged files.stale_space_removed, before any agent starts.",
+      });
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+      expect(await homeContainers(suite.home)).toEqual([]);
+      expect(await homeVolumes(suite.home)).toEqual([]);
 
-    const since = daemonLog(suite.home).length;
-    const [aRaw] = await launch(ctx, 'suite-files', 'lab');
-    const a = present(aRaw, "the launched agent's handle");
-    await write(ctx, 'lab', a, '/channel/left.txt', 'left by a killed daemon', folder('a11'));
-    const left = homeVolumes(suite.home);
-    expect(left).toHaveLength(1);
-    await killDaemonAt(
-      suite.home,
-      (r, all) => all.indexOf(r) >= since && r['event'] === 'agent.connected',
-      10_000,
-      'the launched agent connected',
-    );
-    expect(homeVolumes(suite.home)).toEqual(left);
-
-    const restart = daemonLog(suite.home).length;
-    await startDaemon(join(REPO, 'asha'), suite.home, {
-      ...process.env,
-      ASHA_MODELS_DIR: process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models'),
-    });
-    const after = await waitFor(
-      () => daemonLog(suite.home).slice(restart),
-      (log) => log.some((r) => r['event'] === 'files.stale_space_removed'),
-      60_000,
-      'files.stale_space_removed after the restart',
-    );
-    expect(after.find((r) => r['event'] === 'files.stale_space_removed')).toMatchObject({ level: 'warn', volumes: 1 });
-    expect(homeVolumes(suite.home)).toEqual([]);
-    expect(await homeContainers(suite.home)).toEqual([]);
-    // Then an agent starts on a space of this run's own.
-    await launch(ctx, 'suite-files', 'lab');
-    const log = daemonLog(suite.home).slice(restart);
-    const removedAt = log.findIndex((r) => r['event'] === 'files.stale_space_removed');
-    const firstStart = log.findIndex((r) => r['event'] === 'agent.starting');
-    expect(removedAt).toBeGreaterThanOrEqual(0);
-    expect(firstStart).toBeGreaterThan(removedAt);
-    expect(homeVolumes(suite.home)).not.toEqual(left);
-    expect((await suite.asha(['--stop'], 100_000)).code).toBe(0);
-    expect(homeVolumes(suite.home)).toEqual([]);
-  });
-
-  it('A12: a persisted channel saves its files and file table at the stop and fills the space before its first agent starts', async (ctx) => {
-    suite.begin(ctx, {
-      id: 'persisted',
-      title: 'suite-files-kept on keep: upload, write, stop, relaunch',
-      agents: ['keeper-1'],
-      expectation:
-        "The generation holds board.json, files.tar and files-table.json; after the relaunch the space holds the files before the agent starts, and the table's records are the saved ones.",
-    });
-    const cwd = folder('a12');
-    const [keeperRaw] = await launch(ctx, 'suite-files-kept', 'keep');
-    const keeper = present(keeperRaw, "the launched keeper's handle");
-    const canary = `canary-${randomBytes(4).toString('hex')}`;
-    const kept = randomBytes(2048);
-    writeFileSync(join(cwd, 'kept.bin'), kept);
-    const [uploadRaw] = attachmentsOf(
-      (await command(ctx, 'keep', keeper, `attachments ${canary}`, cwd, ['./kept.bin'])).stdout,
-    );
-    const upload = present(uploadRaw, "the kept upload's attachment");
-    await write(ctx, 'keep', keeper, '/channel/k.txt', 'kept across a restart', cwd);
-    expect((await suite.asha(['--stop'], 100_000)).code).toBe(0);
-
-    const dir = join(suite.home, 'state', 'channels', 'keep');
-    const generation = () =>
-      join(
-        dir,
-        `gen-${String((JSON.parse(readFileSync(join(dir, 'current.json'), 'utf8')) as { generation: number }).generation)}`,
+      const since = daemonLog(suite.home).length;
+      const [aRaw] = await launch(ctx, 'suite-files', 'lab');
+      const a = present(aRaw, "the launched agent's handle");
+      await write(ctx, 'lab', a, '/channel/left.txt', 'left by a killed daemon', folder('a11'));
+      const left = await homeVolumes(suite.home);
+      expect(left).toHaveLength(1);
+      await killDaemonAt(
+        suite.home,
+        (r, all) => all.indexOf(r) >= since && r['event'] === 'agent.connected',
+        10_000,
+        'the launched agent connected',
       );
-    expect(readdirSync(generation()).sort(byCodeUnit)).toEqual(['board.json', 'files-table.json', 'files.tar']);
-    const table = readFileSync(join(generation(), 'files-table.json'), 'utf8');
-    expect(table).not.toContain(canary);
-    // The table's records: path, size, sha256, user and time — the upload the posted message named.
-    expect(JSON.parse(table)).toEqual([
-      {
-        path: upload.path,
-        size: 2048,
-        sha256: sha256(kept),
-        user: 'alice',
-        time: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as string,
-      },
-    ]);
+      expect(await homeVolumes(suite.home)).toEqual(left);
 
-    const since = daemonLog(suite.home).length;
-    const [againRaw] = await launch(ctx, 'suite-files-kept', 'keep');
-    const again = present(againRaw, "the relaunched keeper's handle");
-    const log = daemonLog(suite.home).slice(since);
-    const createdAt = log.findIndex((r) => r['event'] === 'files.space_created' && r['channel'] === 'keep');
-    const startedAt = log.findIndex((r) => r['event'] === 'agent.starting' && r['channel'] === 'keep');
-    expect(createdAt).toBeGreaterThanOrEqual(0);
-    expect(startedAt).toBeGreaterThan(createdAt);
-    const c = containerOf(suite.home, 'keep', again);
-    expect((await inContainer(c, `sha256sum ${upload.path}`)).split(/\s+/)[0]).toBe(sha256(kept));
-    expect((await inContainer(c, 'cat /channel/k.txt')).trim()).toBe('kept across a restart');
-    expect((await inContainer(c, 'stat -c %u:%g /channel')).trim()).toBe('1000:1000');
+      const restart = daemonLog(suite.home).length;
+      await startDaemon(join(REPO, 'asha'), suite.home, {
+        ...process.env,
+        ASHA_MODELS_DIR: process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models'),
+      });
+      const after = await waitFor(
+        () => daemonLog(suite.home).slice(restart),
+        (log) => log.some((r) => r['event'] === 'files.stale_space_removed'),
+        60_000,
+        'files.stale_space_removed after the restart',
+      );
+      expect(after.find((r) => r['event'] === 'files.stale_space_removed')).toMatchObject({
+        level: 'warn',
+        volumes: 1,
+      });
+      expect(await homeVolumes(suite.home)).toEqual([]);
+      expect(await homeContainers(suite.home)).toEqual([]);
+      // Then an agent starts on a space of this run's own.
+      await launch(ctx, 'suite-files', 'lab');
+      const log = daemonLog(suite.home).slice(restart);
+      const removedAt = log.findIndex((r) => r['event'] === 'files.stale_space_removed');
+      const firstStart = log.findIndex((r) => r['event'] === 'agent.starting');
+      expect(removedAt).toBeGreaterThanOrEqual(0);
+      expect(firstStart).toBeGreaterThan(removedAt);
+      expect(await homeVolumes(suite.home)).not.toEqual(left);
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+      expect(await homeVolumes(suite.home)).toEqual([]);
+    },
+    withStops(2),
+  );
 
-    // The restored table is the saved one: the next stop saves exactly its records again.
-    expect((await suite.asha(['--stop'], 100_000)).code).toBe(0);
-    expect(JSON.parse(readFileSync(join(generation(), 'files-table.json'), 'utf8'))).toEqual(JSON.parse(table));
-  });
+  it(
+    'A12: a persisted channel saves its files and file table at the stop and fills the space before its first agent starts',
+    async (ctx) => {
+      suite.begin(ctx, {
+        id: 'persisted',
+        title: 'suite-files-kept on keep: upload, write, stop, relaunch',
+        agents: ['keeper-1'],
+        expectation:
+          "The generation holds board.json, files.tar and files-table.json; after the relaunch the space holds the files before the agent starts, and the table's records are the saved ones.",
+      });
+      const cwd = folder('a12');
+      const [keeperRaw] = await launch(ctx, 'suite-files-kept', 'keep');
+      const keeper = present(keeperRaw, "the launched keeper's handle");
+      const canary = `canary-${randomBytes(4).toString('hex')}`;
+      const kept = randomBytes(2048);
+      writeFileSync(join(cwd, 'kept.bin'), kept);
+      const [uploadRaw] = attachmentsOf(
+        (await command(ctx, 'keep', keeper, `attachments ${canary}`, cwd, ['./kept.bin'])).stdout,
+      );
+      const upload = present(uploadRaw, "the kept upload's attachment");
+      await write(ctx, 'keep', keeper, '/channel/k.txt', 'kept across a restart', cwd);
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+
+      const dir = join(suite.home, 'state', 'channels', 'keep');
+      const generation = () =>
+        join(
+          dir,
+          `gen-${String((JSON.parse(readFileSync(join(dir, 'current.json'), 'utf8')) as { generation: number }).generation)}`,
+        );
+      expect(readdirSync(generation()).sort(byCodeUnit)).toEqual(['board.json', 'files-table.json', 'files.tar']);
+      const table = readFileSync(join(generation(), 'files-table.json'), 'utf8');
+      expect(table).not.toContain(canary);
+      // The table's records: path, size, sha256, user and time — the upload the posted message named.
+      expect(JSON.parse(table)).toEqual([
+        {
+          path: upload.path,
+          size: 2048,
+          sha256: sha256(kept),
+          user: 'alice',
+          time: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as string,
+        },
+      ]);
+
+      const since = daemonLog(suite.home).length;
+      const [againRaw] = await launch(ctx, 'suite-files-kept', 'keep');
+      const again = present(againRaw, "the relaunched keeper's handle");
+      const log = daemonLog(suite.home).slice(since);
+      const createdAt = log.findIndex((r) => r['event'] === 'files.space_created' && r['channel'] === 'keep');
+      const startedAt = log.findIndex((r) => r['event'] === 'agent.starting' && r['channel'] === 'keep');
+      expect(createdAt).toBeGreaterThanOrEqual(0);
+      expect(startedAt).toBeGreaterThan(createdAt);
+      const c = containerOf(suite.home, 'keep', again);
+      expect((await inContainer(c, `sha256sum ${upload.path}`)).split(/\s+/)[0]).toBe(sha256(kept));
+      expect((await inContainer(c, 'cat /channel/k.txt')).trim()).toBe('kept across a restart');
+      expect((await inContainer(c, 'stat -c %u:%g /channel')).trim()).toBe('1000:1000');
+
+      // The restored table is the saved one: the next stop saves exactly its records again.
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+      expect(JSON.parse(readFileSync(join(generation(), 'files-table.json'), 'utf8'))).toEqual(JSON.parse(table));
+    },
+    withStops(2),
+  );
+
+  // docs/plans/film-crew.md R32b, A18. The listing's one-shot in colima itself, as the daemon runs it
+  // (ColimaRuntime.listSpace), on a live space holding the names that are options of node's own when they are not
+  // after `--`: P3 (vi) and the amendment's probe ran the script by hand; this runs the runtime's own call.
+  it(
+    'R32b: a space holding -draft.txt and --require=/channel/x.cjs, listed in pages of 1, gives every entry once and reaches end, and x.cjs never runs',
+    async (ctx) => {
+      suite.begin(ctx, {
+        id: 'listing',
+        title: "the space's listing, page by page, past two names that begin with a dash",
+        agents: ['a-1'],
+        expectation:
+          'Every entry of the space listed exactly once in code-unit order, pages of 1 ending on -draft.txt and on --require=/channel/x.cjs, then end; /channel/MARKER, which x.cjs writes when node loads it, never exists; a measurement by the daemon itself (an upload) is accepted after it.',
+      });
+      const [aRaw] = await launch(ctx, 'suite-files', 'lab');
+      const a = present(aRaw, "the launched agent's handle");
+      const c = containerOf(suite.home, 'lab', a);
+      const dir = folder('r32b');
+      // The hostile names, made as the agent's own user would make them: a file whose name begins with a dash, a folder
+      // tree spelling `--require=/channel/x.cjs`, and the /channel/x.cjs that option would load, which writes a marker.
+      await inContainer(
+        c,
+        [
+          "printf 'draft' > /channel/-draft.txt",
+          "mkdir -p '/channel/--require=/channel'",
+          "printf 'nested' > '/channel/--require=/channel/x.cjs'",
+          `printf '%s' "require('node:fs').writeFileSync('/channel/MARKER', String(process.getuid()))" > /channel/x.cjs`,
+          "printf 'line one\\nline two' > \"$(printf '/channel/new\\nline.txt')\"",
+          'ln -s x.cjs /channel/link',
+        ].join(' && '),
+      );
+      const found = (await inContainer(c, "cd /channel && find . -mindepth 1 -print0 | tr '\\0' '\\1'"))
+        .split('\u0001')
+        .filter((n) => n !== '')
+        .map((n) => n.slice(2))
+        .sort(byCodeUnit);
+      expect(found).toContain('-draft.txt');
+      expect(found).toContain('--require=/channel/x.cjs');
+
+      const logger = new RecordingLogger();
+      const runtime = new ColimaRuntime({
+        runner: new ExecCommandRunner(),
+        launcher: new SpawnProcessLauncher(),
+        interactive: new SpawnInteractiveLauncher(),
+        logger,
+        profile: ASHA_VM_PROFILE,
+        machine: () => ({ memoryGiB: Math.floor(totalmem() / 2 ** 30), cpus: cpus().length }),
+        sizeSets: VM_SIZE_SETS,
+        homeId: homeId(),
+        clock: () => new Date(),
+      });
+      await runtime.ensureRunning();
+      // This run's volume of the channel: its latest files.space_created record names it.
+      const volume = String(
+        present(
+          daemonLog(suite.home).findLast((r) => r['event'] === 'files.space_created' && r['channel'] === 'lab'),
+          'a files.space_created record for lab',
+        )['volume'],
+      );
+      const image = (await docker(['inspect', '--format', '{{.Config.Image}}', `${volume}-files`])).trim();
+      const listed: string[] = [];
+      const ends: string[] = [];
+      let after = '';
+      // One entry a call: the space holds fewer than 32 entries, so 32 calls bound the loop.
+      for (let call = 0; call < 32 && ends.at(-1) !== 'end'; call += 1) {
+        const run = await runtime.listSpace({ volume, image, after, page: 1 });
+        expect(run).toMatchObject({ kind: 'exited', code: 0, overflow: false, stderr: '' });
+        const page = parseListingPage(run.kind === 'exited' ? run.stdout : '');
+        if ('problem' in page) throw new Error(`page ${String(call)} after ${JSON.stringify(after)}: ${page.problem}`);
+        expect(page.entries.length).toBeLessThanOrEqual(1);
+        expect([page.vanished, page.unnamed]).toEqual([0, 0]);
+        // The disk is colima's one data disk: a threshold's figure, compared only as one.
+        expect(page.free).toBeGreaterThan(0);
+        expect(page.volumeBytes).toBeGreaterThan(page.free);
+        for (const entry of page.entries) listed.push(entry.name);
+        ends.push(page.more ? 'more' : 'end');
+        after = page.entries.at(-1)?.name ?? after;
+      }
+      expect(ends.at(-1)).toBe('end');
+      // Every entry once, in code-unit order, the two dash names among the `after`s the calls were given.
+      expect(listed).toEqual(found);
+      expect(listed).toContain('new\nline.txt');
+      // node never took a name for an option of its own: the file --require= would have loaded did not run.
+      expect((await inContainer(c, 'test -e /channel/MARKER && echo ran || echo never')).trim()).toBe('never');
+      // The daemon's own measurement of that space stands: an upload into it is accepted.
+      writeFileSync(join(dir, 'up.txt'), 'uploaded after the listing');
+      const upload = await command(ctx, 'lab', a, 'attachments', dir, [join(dir, 'up.txt')]);
+      expect(upload.code, upload.stderr).toBe(0);
+      expect(attachmentsOf(upload.stdout).map((f) => f.size)).toEqual([26]);
+      expect(daemonLog(suite.home).filter((r) => String(r['event']).startsWith('files.listing_'))).toEqual([]);
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+    },
+    withStops(1),
+  );
+
+  // docs/plans/film-crew.md R34, A18. In colima, through the daemon: teams/suite-files-sized declares an allowance and
+  // persists its files, so its channel is saved in increments. The append is the agent container's own user's — the
+  // SDK's append_file leaves a file of at most 262,144 bytes, and the plan's 10,000,000 need the shell — as is the
+  // link; `asha --stop` is the daemon's stop, and the launch after it starts a new one.
+  it(
+    'R34: a file appended to after its save, a link and a temp file: saved in increments with the sha256 of each file as it then is, restored across a daemon stop and start, and the checkpoint after the restore copies nothing',
+    async (ctx) => {
+      suite.begin(ctx, {
+        id: 'increments',
+        title: 'suite-files-sized on sized: saved in increments, restored across a daemon stop and start',
+        agents: ['keeper-1'],
+        expectation:
+          "The index holds log.bin whole after its append, with its sha256; the link and write_file's temp file are in neither the index nor the restored space; every other file's sha256 is kept; the generation after the restore's first checkpoint holds no files-delta.tar.",
+      });
+      const cwd = folder('r34');
+      const dir = join(suite.home, 'state', 'channels', 'sized');
+      interface Saved {
+        readonly generation: number;
+        readonly generations: readonly number[];
+        readonly entries: { path: string; kind: string; generation?: number; size?: number; sha256?: string }[];
+      }
+      const saved = (): Saved | undefined => {
+        if (!existsSync(join(dir, 'current.json'))) return undefined;
+        const pointer = JSON.parse(readFileSync(join(dir, 'current.json'), 'utf8')) as {
+          generation: number;
+          filesIncrements?: { generations: number[] };
+        };
+        const index = join(dir, `gen-${String(pointer.generation)}`, 'files-index.json');
+        if (pointer.filesIncrements === undefined || !existsSync(index)) return undefined;
+        return {
+          generation: pointer.generation,
+          generations: pointer.filesIncrements.generations,
+          entries: (JSON.parse(readFileSync(index, 'utf8')) as { entries: Saved['entries'] }).entries,
+        };
+      };
+      const fileOf = (state: Saved | undefined, path: string) => state?.entries.find((e) => e.path === path);
+      const [keeperRaw] = await launch(ctx, 'suite-files-sized', 'sized');
+      const keeper = present(keeperRaw, "the launched keeper's handle");
+      const c = containerOf(suite.home, 'sized', keeper);
+      // 1,000,000 bytes, then a turn: its ack is followed by the channel's checkpoint, which saves them.
+      await inContainer(c, "head -c 1000000 /dev/zero | tr '\\0' 'a' > /channel/log.bin");
+      await write(ctx, 'sized', keeper, '/channel/ledger.json', '{"state":"making"}', cwd);
+      const first = await waitFor(
+        saved,
+        (state) => fileOf(state, 'log.bin')?.size === 1_000_000 && fileOf(state, 'ledger.json') !== undefined,
+        60_000,
+        'the first checkpoint saving log.bin and ledger.json',
+      );
+      expect(fileOf(first, 'log.bin')?.sha256).toBe(sha256(Buffer.alloc(1_000_000, 'a')));
+      // Appended to, 10,000,000 bytes more; beside it a link and the name write_file gives a file it is writing.
+      await inContainer(
+        c,
+        [
+          "head -c 10000000 /dev/zero | tr '\\0' 'b' >> /channel/log.bin",
+          'ln -s ledger.json /channel/link',
+          "printf 'half-written' > /channel/.asha-0123456789ab.tmp",
+        ].join(' && '),
+      );
+      await write(ctx, 'sized', keeper, '/channel/note.txt', 'second', cwd);
+      const whole = sha256(Buffer.concat([Buffer.alloc(1_000_000, 'a'), Buffer.alloc(10_000_000, 'b')]));
+      const second = await waitFor(
+        saved,
+        (state) => fileOf(state, 'log.bin')?.size === 11_000_000 && fileOf(state, 'note.txt') !== undefined,
+        60_000,
+        'a checkpoint saving log.bin whole after its append',
+      );
+      expect(fileOf(second, 'log.bin')?.sha256).toBe(whole);
+      expect(
+        present(second, 'the saved state')
+          .entries.map((e) => e.path)
+          .sort(byCodeUnit),
+      ).toEqual(['ledger.json', 'log.bin', 'note.txt']);
+      // The link is skipped, said once a checkpoint at warn; nothing failed to save.
+      const skipped = daemonLog(suite.home).filter((r) => r['event'] === 'state.save_skipped');
+      expect(skipped.length).toBeGreaterThanOrEqual(1);
+      expect(skipped.map((r) => [r['channel'], r['count'], r['first']])).toEqual(
+        skipped.map(() => ['sized', 1, 'link']),
+      );
+      expect(daemonLog(suite.home).filter((r) => r['event'] === 'state.save_failed')).toEqual([]);
+
+      // The daemon stopped and started again: the space is restored from the index before the keeper starts.
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+      const since = daemonLog(suite.home).length;
+      const [againRaw] = await launch(ctx, 'suite-files-sized', 'sized');
+      const again = present(againRaw, "the relaunched keeper's handle");
+      const restored = containerOf(suite.home, 'sized', again);
+      expect((await inContainer(restored, 'sha256sum /channel/log.bin')).split(/\s+/)[0]).toBe(whole);
+      expect((await inContainer(restored, 'cat /channel/ledger.json')).trim()).toBe('{"state":"making"}');
+      expect((await inContainer(restored, 'cat /channel/note.txt')).trim()).toBe('second');
+      expect((await inContainer(restored, 'ls -A /channel | sort')).trim().split('\n')).toEqual([
+        'ledger.json',
+        'log.bin',
+        'note.txt',
+      ]);
+      expect((await inContainer(restored, 'stat -c %u:%g /channel/log.bin')).trim()).toBe('1000:1000');
+      // The checkpoint after the restore copies nothing: a turn that writes no file, then a generation with no delta,
+      // its index still naming the generations that held the files before the stop.
+      const before = present(saved(), 'the saved state after the restore');
+      const noted = await command(ctx, 'sized', again, 'nothing to write', cwd);
+      expect({ code: noted.code, stdout: noted.stdout }).toEqual({ code: 0, stdout: 'noted\n' });
+      const after = await waitFor(
+        saved,
+        (state) => (state?.generation ?? 0) > before.generation,
+        60_000,
+        'the first checkpoint after the restore',
+      );
+      const now = present(after, 'the saved state after that checkpoint');
+      expect(now.generations).toEqual(before.generations);
+      expect(readdirSync(join(dir, `gen-${String(now.generation)}`))).not.toContain('files-delta.tar');
+      expect(fileOf(now, 'log.bin')?.sha256).toBe(whole);
+      const log = daemonLog(suite.home).slice(since);
+      expect(
+        log.filter((r) =>
+          ['state.save_failed', 'state.copy_failed', 'state.save_partial'].includes(String(r['event'])),
+        ),
+      ).toEqual([]);
+      expect((await suite.asha(['--stop'], STOP_MS)).code).toBe(0);
+    },
+    withStops(2),
+  );
 });

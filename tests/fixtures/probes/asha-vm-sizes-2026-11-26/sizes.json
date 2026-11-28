@@ -1,0 +1,51 @@
+{
+  "measuredAt": "2026-11-26T17:53:48.475Z",
+  "commit": "12a3888b",
+  "machine": {
+    "memoryGiB": 512,
+    "cpus": 32
+  },
+  "vmBaseBytes": 223100928,
+  "samples": [
+    {
+      "file": "samples/base.tsv",
+      "sha256": "6a56188e5e2aca896001eef646425504868c5f93e12f70b3d0e20e321cc2d998",
+      "lines": 265,
+      "failed": 0,
+      "peak": {
+        "mem": 601548124,
+        "cpu": 0.15289999999999998,
+        "disk": 30436914559
+      },
+      "absentBases": [
+        "python:3.13-slim-bookworm@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508530",
+        "python:3.14-slim-bookworm@sha256:945c2676dc2b18e0c1f16879244122c57c0ffede60006bf3df159c507a31bcae"
+      ]
+    },
+    {
+      "file": "samples/crew.tsv",
+      "sha256": "eaf77f2f4dc950dc5162e80b7f6edf12ec3d26a5e392d0fbc619c57976f6aabc",
+      "lines": 1082,
+      "failed": 0,
+      "peak": {
+        "mem": 868766189,
+        "cpu": 0.1368,
+        "disk": 31359445822
+      },
+      "absentBases": [
+        "python:3.13-slim-bookworm@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508530",
+        "python:3.14-slim-bookworm@sha256:945c2676dc2b18e0c1f16879244122c57c0ffede60006bf3df159c507a31bcae"
+      ]
+    }
+  ],
+  "base": {
+    "cpus": 4,
+    "memoryGiB": 9,
+    "diskGiB": 100
+  },
+  "full": {
+    "cpus": 4,
+    "memoryGiB": 9,
+    "diskGiB": 100
+  }
+}

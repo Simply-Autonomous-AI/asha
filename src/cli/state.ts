@@ -1,4 +1,4 @@
-// `asha --list-state` and `asha --reset-state` (docs/plans/agent-persistence.md R5, R16): what is saved, removing
+// `asha --list-state` and `asha --reset-state` (docs/plans/archive/agent-persistence.md R5, R16): what is saved, removing
 // it, and erasing one user's memory. Through the daemon's control API when a daemon answers; only when none does,
 // on the files themselves, holding the daemon's own lock (daemon.lock) so no daemon can start meanwhile. An erase
 // needs the container runtime, so it always goes through a daemon, started if none answers.
@@ -7,6 +7,7 @@ import { access } from 'node:fs/promises';
 
 import { LockHeld, acquirePidLock } from '../daemon/process/index.js';
 import { StateInsideGitTree, StateStore, nodeStateFs, selectorProblem } from '../daemon/state/index.js';
+import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../daemon/transcripts/index.js';
 import { present } from '../shared/assert-present.js';
 import { harnessPaths, insideGitTree } from '../shared/paths.js';
 import {
@@ -27,6 +28,8 @@ import {
   streamCut,
   type Ctx,
 } from './commands.js';
+import { idleAbort, type IdleAbort } from './idle-abort.js';
+import { readAnswer } from './interactive.js';
 import { daemonRefusedLine, silenceLine } from '../shared/lines.js';
 import {
   ERASE_CLOSED,
@@ -38,7 +41,7 @@ import {
   removedLines,
 } from '../shared/state-lines.js';
 
-// Shared with the portal's page (docs/plans/portal.md R15); re-exported for the CLI's own tests.
+// Shared with the portal's page (docs/plans/archive/portal.md R15); re-exported for the CLI's own tests.
 /** The arguments of `--reset-state`: the selector, `user=` for an erase, and `--yes`. */
 interface ResetArgs {
   readonly selector: StateSelector;
@@ -172,7 +175,16 @@ async function offline<T>(ctx: Ctx, use: (store: StateStore) => Promise<T>, when
   }
   try {
     return await use(
-      new StateStore({ dir: paths.stateDir, fs: nodeStateFs, logger, clock: () => new Date(), insideGitTree }),
+      new StateStore({
+        dir: paths.stateDir,
+        fs: nodeStateFs,
+        logger,
+        clock: () => new Date(),
+        insideGitTree,
+        // The channels' transcripts, listed and reset with the rest (docs/plans/archive/inspectable-logs.md R6): no daemon
+        // writes them while this command holds the daemon's lock.
+        transcripts: new TranscriptFolder({ dir: transcriptsDir(paths.logsDir), files: nodeTranscriptFiles }),
+      }),
     );
   } catch (error) {
     if (error instanceof StateInsideGitTree) {
@@ -228,15 +240,14 @@ export async function listState(ctx: Ctx): Promise<number> {
 
 /**
  * The confirmation `all`, `channel=…` and an erase without `name=` need (R5, R16): the matching lines and total
- * printed, then on a terminal the typed word `reset`, off one `--yes`; anything else is `✗ reset cancelled`.
+ * printed, then on a terminal the typed word `reset` — one line read, and the input closed after it (readAnswer) —
+ * off one `--yes`; anything else, the end of input or an interrupt too, is `✗ reset cancelled`.
  */
 async function confirmed(ctx: Ctx, args: ResetArgs, matching: StateListResponse): Promise<boolean> {
   for (const line of listLines(matching)) ctx.stdout(`${line}\n`);
   if (ctx.input.isTerminal) {
     ctx.stderr('type reset to remove them: ');
-    const iterator = ctx.input.lines[Symbol.asyncIterator]();
-    const typed = await iterator.next();
-    if (typed.done !== true && typed.value.trim() === 'reset') return true;
+    if ((await readAnswer(ctx.input, ctx.signal))?.trim() === 'reset') return true;
   } else if (args.yes) {
     return true;
   }
@@ -323,24 +334,6 @@ export async function resetState(ctx: Ctx, argv: readonly string[]): Promise<num
 /** eraseUser's selector type: `args.selector` narrowed to the channel-selector shape `user=` requires. */
 type EraseSelector = { readonly channel: string; readonly name?: string; readonly team?: string };
 
-/** eraseUser's idle timer, armed until `dispose`: resets on every event, aborting `controller` on inactivity. */
-function eraseIdleTimer(timing: Ctx['timing'], controller: AbortController): { reset(): void; dispose(): void } {
-  let idle = setTimeout(() => {
-    controller.abort();
-  }, timing.streamIdleMs);
-  return {
-    reset() {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        controller.abort();
-      }, timing.streamIdleMs);
-    },
-    dispose() {
-      clearTimeout(idle);
-    },
-  };
-}
-
 /** eraseUser's confirmation (R16), needed only without `name=`: the matching lines and total, then the typed word. */
 async function confirmEraseSelection(ctx: Ctx, args: ResetArgs, selector: EraseSelector): Promise<number | undefined> {
   if (selector.name !== undefined) return undefined;
@@ -361,7 +354,7 @@ async function followEraseStream(
   response: Response,
   selector: EraseSelector,
   user: string,
-  idle: { reset(): void },
+  idle: Pick<IdleAbort, 'reset'>,
 ): Promise<number> {
   if (response.status === 409) {
     const refusal = (await response.json()) as { error: string; reason: StateRefusalReason };
@@ -397,8 +390,9 @@ async function eraseUser(ctx: Ctx, args: ResetArgs): Promise<number> {
   if (daemon === undefined) return EXIT.failed;
   const confirmResult = await confirmEraseSelection(ctx, args, selector);
   if (confirmResult !== undefined) return confirmResult;
-  const controller = new AbortController();
-  const idle = eraseIdleTimer(ctx.timing, controller);
+  // No interrupt ends an erase: --reset-state runs at the top level, whose ctx.signal nothing aborts (Ctrl-C ends asha).
+  const idle = idleAbort(ctx.timing.streamIdleMs, undefined);
+  const controller = idle.controller;
   try {
     const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.stateReset}`, {
       method: 'POST',

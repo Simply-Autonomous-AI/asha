@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Generated from docs/architecture/workflows.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent workflows</title>
+<meta name="description" content="A workflow is a folder naming a team, the member to address and a prompt; the daemon lists them, and the CLI's --run-workflow and the portal's Run workflow run one on a channel of its own.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Agent workflows</nav>
+<h1>Agent workflows</h1>
+<p class="lede">An <em>agent workflow</em> is a named, repeatable run of a team: a folder <code>workflows/&lt;name&gt;/</code> holding one <code>workflow.json</code> that names the team to launch, the member to send the prompt to, the prompt, and whether the team stops after the reply. The daemon lists them; <a href="../cli/index.html#run-workflow"><code>./asha --run-workflow name=&lt;name&gt;</code></a> and the portal's <a href="../portal/index.html#workflow"><strong>Run workflow</strong></a> run one. They are not the repository's own process workflows — the <code>sdlc/</code> review loops, or <code>.github/workflows/</code> — which run no agent.</p>
+<div class="facts"><span>verified 2026-11-03</span><span><span class="badge built">built</span> 2026-11-03 (`docs/plans/archive/workflows.md`)</span><span>code: <a href="../../src/shared/workflow.ts"><code>src/shared/workflow.ts</code></a>, <a href="../../src/daemon/workflows/index.ts"><code>src/daemon/workflows/index.ts</code></a>, <a href="../../src/cli/commands.ts"><code>src/cli/commands.ts</code></a> (<code>runWorkflow</code>), <a href="../../src/portal/watch-view.ts"><code>src/portal/watch-view.ts</code></a></span><span>tests: <a href="../../tests/unit/workflows.test.ts"><code>workflows.test.ts</code></a>, <a href="../../tests/unit/cli.test.ts"><code>cli.test.ts</code></a>, <a href="../../tests/unit/watch-view.dom.test.ts"><code>watch-view.dom.test.ts</code></a>, <a href="../../tests/agents/image-generation-workflow.test.ts"><code>image-generation-workflow.test.ts</code></a></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>A workflow is <code>workflows/&lt;name&gt;/workflow.json</code>: a title, a team, the member to address, a prompt, and <code>&quot;stop&quot;</code> or <code>&quot;stay&quot;</code> after the reply.</li>
+<li>The daemon lists every folder at <code>GET /v1/workflows</code>, each with its problem when it cannot run; nothing is dropped, but the gate's own are listed only when asked for with <code>?all=1</code>.</li>
+<li><code>./asha --run-workflow name=&lt;name&gt;</code> and the portal's Run workflow run one on a channel of its own, <code>&lt;name&gt;-&lt;8 hex&gt;</code>, and stop the team after, unless it stays or asked you a question.</li>
+<li>Seven ship: <code>coding-docs</code> (the coding agent documents a repository's API, <code>docs/plans/coding-agent.md</code> R19), <code>image-generation</code>, <code>video-generation</code> and <code>film-crew</code> (the real models, on a Mac with the memory), and <code>image-generation-fx</code>, <code>video-generation-fx</code> and <code>film-crew-fx</code> (the gate's, marked <code>gate</code>, so the portal never offers them).</li>
+</ul>
+</div>
+</header>
+<section id="definition">
+<h2>The definition</h2>
+<p><code>workflows/&lt;name&gt;/workflow.json</code>, the folder's name matching <code>^[a-z][a-z0-9-]{0,22}$</code> (so that the run's channel, the name and nine more characters, is a channel name):</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Key</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td><code>title</code></td><td>what the portal lists it as: 1 to 80 characters</td></tr>
+<tr><td><code>team</code></td><td>a team's id: a folder's under <code>teams/</code> (<code>^[a-z][a-z0-9-]{0,31}$</code>), or a team pack's (<code>^[a-z][a-z0-9_]{0,31}$</code>, <a href="modules.html#packs">team packs</a>)</td></tr>
+<tr><td><code>to</code></td><td>the handle the prompt goes to, a member as the launch brings it online: <code>&lt;member&gt;-1</code></td></tr>
+<tr><td><code>prompt</code></td><td>the message: 1 to 4,000 characters, no control character but line feed and tab</td></tr>
+<tr><td><code>end</code></td><td><code>&quot;stop&quot;</code>: the team is stopped after the reply; <code>&quot;stay&quot;</code>: it stays online. Optional, <code>&quot;stop&quot;</code> when absent</td></tr>
+<tr><td><code>gate</code></td><td><code>true</code>: the gate's own workflow, runnable by name but left out of a listing unless it asks for all. Optional, absent normally</td></tr>
+</tbody>
+</table>
+</div>
+<p>Any other key, or a missing one, is refused, naming it. Seven ship: <code>coding-docs</code> (the coding agent's one workflow (<code>docs/plans/coding-agent.md</code>), R19: the <code>coding_docs</code> team's one member, <code>coder-1</code>, on the repository set with <code>--set-folder team=coding_docs</code>, writes <code>docs/API.md</code> describing every exported function in <code>src/</code>, and the session's commit and branch come back; <em>added 2026-11-28 by that plan's step 7</em>); <code>image-generation</code> (the <a href="modules-image-generation.html"><code>image_generation</code></a> team draws a glass teapot on its default <code>generate</code> rung, or the nearest that fits — HiDream-O1-Image until the ladders of 2026-11-05 — on a Mac its memory rule admits, not the 48 GiB reference Mac) and <code>image-generation-fx</code> (the same prompt to its suite pack, <code>suite_image_generation</code>, whose image is a fixture's: what the gate runs, marked <code>&quot;gate&quot;: true</code> so no listing offers it; <em>added 2026-11-06, the owner's report that it appeared in the portal</em>); <code>video-generation</code> (the <a href="modules-video-generation.html"><code>video_generation</code></a> team's producer, <code>producer-1</code>, has the crew film a clip of a paper lantern rising slowly over a quiet village at night, on the studio, which alone holds its 306 GiB of models and its memory; <em>changed 2026-11-17 by <code>docs/plans/film-crew.md</code> step 6, R31: until then it addressed the clip team's <code>generator-1</code>, a lantern over a still lake, its reflection trembling — a reflective surface R11a now keeps out</em>) and <code>video-generation-fx</code> (the crew films a woman in a red coat standing still in a field of grass at dusk, clouds drifting slowly overhead — the fixture's own scene, with no walking and no reflection — sent to <a href="modules-suite-video-generation.html"><code>suite_video_generation</code></a>'s <code>producer-1</code>, whose stills and clips are a fixture's, marked <code>&quot;gate&quot;: true</code>; <em>added 2026-11-15 by <code>docs/plans/video-generation.md</code> step 6, R17</em>; moved to the crew with the suite pack by film-crew step 7, decision 50, 2026-11-17: until then the clip team's lake prompt to <code>generator-1</code>). And, <em>added 2026-11-19 by <code>docs/plans/film-crew.md</code> R54</em>, <code>film-crew</code> (the same team's producer has the crew make a 10-second film of a baker shaping bread dough at a flour-dusted table in a warm kitchen — one character, one place, no walking and no reflection — on the studio; its command returns at the film's last post, hours later, with every post's files saved) and <code>film-crew-fx</code> (the agent suite's fx-a brief, a 5-second film of a woman in a red coat standing still in a field at dusk, the light holding steady as the clouds drift, to <code>suite_video_generation</code>'s <code>producer-1</code>, whose sheets, composites and shots are a fixture's, marked <code>&quot;gate&quot;: true</code>; no agent-suite file runs it yet, D206 in the debt register). Until a host pack is installed, its workflow lists the command that installs it, as the image pack's does.</p>
+</section>
+<section id="listing">
+<h2>The listing</h2>
+<p><code>GET /v1/workflows</code> answers <code>WorkflowsResponse</code> <code>{shipped, workflows}</code>: each folder of <code>workflows/</code> under the daemon's root, in code-unit order, read and parsed at each request, as <code>{name, title, team, to, prompt, end}</code> — or <code>{name, problem}</code>, never dropped: a folder whose name does not match, that holds no <code>workflow.json</code>, whose JSON is refused, whose team the daemon cannot launch (its pack not installed, its definition refused: <code>team &lt;team&gt;: &lt;why&gt;</code>) — a pack with a <code>host</code> environment, until the boot's second stage has installed it: <code>team &lt;id&gt;: its pack &lt;id&gt; could not be installed: &lt;its failure&gt;: asha --install-module path=modules/&lt;id&gt; --yes installs it (…)</code> when it failed, else <code>… is not installed: asha --install-module path=modules/&lt;id&gt; --yes installs it</code> (<code>installedTeamMembers</code>, <a href="../../src/daemon/workflows/index.ts"><code>src/daemon/workflows/index.ts</code></a>; <code>docs/plans/host-pack-auto-install.md</code> R5, R6; since 2026-11-03, the code review of text-to-image step 4's R1-DESIGN-005: such a workflow listed as runnable and failed at its launch), or whose <code>to</code> is none of the team's members (<code>to: &lt;to&gt; is none of team &lt;team&gt;&#39;s members (director-1, …)</code>). While that stage runs, a workflow whose team is such a pack is listed whole, with <code>installing: &quot;team &lt;id&gt;: its pack &lt;id&gt; is being installed: …&quot;</code> — its <code>to</code> checked against the members the pack's team file names, which need no install; a definition refused is still its problem — and it runs: the listing never waits for the stage, and a run's launch does (<code>docs/plans/host-pack-auto-install.md</code> R6 as amended 2026-11-05: until then it was listed as that problem, and the studio's run of it on a fresh daemon refused, exit 1 after 2.7 s). A dot entry (<code>.DS_Store</code>) is not listed. A workflow marked <code>&quot;gate&quot;: true</code> is not listed either, and its team is not resolved, unless the request is <code>?all=1</code> — which <a href="../cli/index.html#run-workflow"><code>./asha --run-workflow</code></a> sends, so the gate can run <code>image-generation-fx</code>; the portal sends no query, so it never offers it (<em>since 2026-11-06</em>). An installed release ships no <code>workflows/</code> folder: <code>{shipped: false, workflows: []}</code>.</p>
+</section>
+<section id="run">
+<h2>A run</h2>
+<p>A run is sequenced by its client, the CLI or the portal, from the routes they already use (debt D145: a daemon route for it is the payoff):</p>
+<ol>
+<li>it reads the listing; a name not listed, or listed with its problem, runs nothing; one listed <code>installing</code> says so, <code>workflow &lt;name&gt;: &lt;installing&gt;; its launch waits for the install</code>, and runs, its launch waiting for the install;</li>
+<li>it makes the run's channel, <code>&lt;name&gt;-</code> and 4 random bytes in hex (<code>image-generation-3f09a1c2</code>), so that every run is on a channel new to the daemon, its members <code>&lt;member&gt;-1</code>;</li>
+<li>it launches the team there (<code>POST /v1/agents</code> <code>{team, channel}</code>), then sends the prompt to <code>to</code> as the user (<code>POST /v1/conversations</code>), the reply's files saved as any message's are;</li>
+<li>under <code>&quot;stop&quot;</code> it stops the channel (<code>POST /v1/channel/stop</code>), unless the team asked the user a question (a message with <code>asks</code>): then, as under <code>&quot;stay&quot;</code>, the team stays online and the last line says how to end it. A launch that failed is followed by a stop, for any member it left; an interrupt stops the team too.</li>
+</ol>
+<p>The CLI's exit codes and lines are in <a href="../cli/index.html#run-workflow">its reference</a>; the portal's notes in <a href="../portal/index.html#workflow">its page</a>.</p>
+</section>
+<footer class="page"><span>Source: <code>docs/architecture/workflows.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

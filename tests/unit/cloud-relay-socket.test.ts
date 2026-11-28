@@ -1,0 +1,583 @@
+// The host's AppSync Events client, its publish budget and its relay-token request (Cloud Connect 2, the web plan's
+// R17, R23, R40, R41, R42, R49, R52; A19's host half, A23's unit half). The socket is a fake that records every message
+// the client sends and lets the test speak AppSync's half; the clock is a fake that runs timers as time is advanced.
+
+import { generateKeyPairSync } from 'node:crypto';
+
+import { describe, expect, it } from 'vitest';
+
+import type { RequestSigner } from '../../src/daemon/cloud/client.js';
+import { hstOfHostId, parseGrant, relayTokenRequest } from '../../src/daemon/cloud/relay-api.js';
+import { kindOf, type FrameKind } from '../../src/daemon/cloud/relay-frames.js';
+import {
+  FRAMES_PER_REQUEST,
+  PublishScheduler,
+  REQUESTS_PER_SECOND,
+  RelayConnection,
+  refusalCode,
+  retryCeilingMs,
+  type Outcome,
+  type SocketLike,
+} from '../../src/daemon/cloud/relay-socket.js';
+
+/** A clock whose timers run, in time order, as the test advances it. */
+class FakeClock {
+  at = 0;
+  private timers: { at: number; run: () => void; cancelled: boolean; seq: number }[] = [];
+  private seq = 0;
+  readonly now = (): number => this.at;
+  readonly schedule = (run: () => void, ms: number): (() => void) => {
+    this.seq += 1;
+    const timer = { at: this.at + ms, run, cancelled: false, seq: this.seq };
+    this.timers.push(timer);
+    return () => {
+      timer.cancelled = true;
+    };
+  };
+
+  pending(): number[] {
+    return this.timers.filter((each) => !each.cancelled).map((each) => each.at - this.at);
+  }
+
+  /** Runs every timer due by `at + ms`, letting promises settle after each. */
+  async advance(ms: number): Promise<void> {
+    await settle();
+    const until = this.at + ms;
+    const due = this.timers
+      .filter((each) => !each.cancelled && each.at <= until)
+      .sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+    if (due === undefined) {
+      this.at = until;
+      await settle();
+      return;
+    }
+    this.timers = this.timers.filter((each) => each !== due);
+    this.at = due.at;
+    due.run();
+    await settle();
+    await this.advance(until - this.at);
+  }
+}
+
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+class FakeSocket implements SocketLike {
+  readyState = 0;
+  readonly sent: Record<string, unknown>[] = [];
+  closed = 0;
+  private readonly listeners = new Map<string, ((event: { readonly data: unknown }) => void)[]>();
+
+  constructor(
+    readonly url: string,
+    readonly protocols: string[],
+  ) {}
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  close(): void {
+    this.closed += 1;
+    this.readyState = 3;
+  }
+  addEventListener(type: string, listener: (event: { readonly data: unknown }) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  emit(type: 'open' | 'close' | 'error'): void {
+    if (type === 'open') this.readyState = 1;
+    (this.listeners.get(type) ?? []).forEach((listener) => {
+      listener({ data: undefined });
+    });
+  }
+  say(message: unknown): void {
+    (this.listeners.get('message') ?? []).forEach((listener) => {
+      listener({ data: JSON.stringify(message) });
+    });
+  }
+}
+
+const HOSTS = {
+  http: 'abcdefghijklmnopqrstuvwxyz.appsync-api.us-west-2.amazonaws.com',
+  realtime: 'abcdefghijklmnopqrstuvwxyz.appsync-realtime-api.us-west-2.amazonaws.com',
+};
+const AUTH = { Authorization: 'tok', host: HOSTS.http };
+
+function harness(): { clock: FakeClock; sockets: FakeSocket[]; connecting: Promise<RelayConnection> } {
+  const clock = new FakeClock();
+  const sockets: FakeSocket[] = [];
+  let ids = 0;
+  const connecting = RelayConnection.connect(
+    {
+      open: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
+        sockets.push(socket);
+        return socket;
+      },
+      clock,
+      random: (size) => {
+        ids += 1;
+        return Buffer.alloc(size, ids);
+      },
+    },
+    HOSTS,
+    'tok',
+  );
+  return { clock, sockets, connecting };
+}
+
+async function connected(): Promise<{ clock: FakeClock; socket: FakeSocket; connection: RelayConnection }> {
+  const { clock, sockets, connecting } = harness();
+  const socket = sockets[0] as FakeSocket;
+  socket.emit('open');
+  socket.say({ type: 'connection_ack', connectionTimeoutMs: 300_000 });
+  return { clock, socket, connection: await connecting };
+}
+
+const ID1 = '01'.repeat(12);
+const ID2 = '02'.repeat(12);
+
+describe('the connection to the Event API', () => {
+  it('opens with the subprotocols and the header AppSync reads, and sends connection_init on open', async () => {
+    const { sockets, connecting } = harness();
+    const socket = sockets[0] as FakeSocket;
+    expect(socket.url).toBe(`wss://${HOSTS.realtime}/event/realtime`);
+    const header = Buffer.from(JSON.stringify({ host: HOSTS.http, Authorization: 'tok' })).toString('base64url');
+    expect(socket.protocols).toEqual(['aws-appsync-event-ws', `header-${header}`]);
+    socket.emit('open');
+    expect(socket.sent).toEqual([{ type: 'connection_init' }]);
+    socket.say({ type: 'connection_ack', connectionTimeoutMs: 300_000 });
+    await expect(connecting).resolves.toBeInstanceOf(RelayConnection);
+  });
+
+  it('is refused when AppSync does not acknowledge within 10 s, refuses it, or closes first', async () => {
+    const timed = harness();
+    const timedOut = expect(timed.connecting).rejects.toThrow('AppSync did not acknowledge the connection within 10 s');
+    await timed.clock.advance(9_999);
+    (timed.sockets[0] as FakeSocket).emit('open');
+    await timed.clock.advance(1);
+    await timedOut;
+    expect((timed.sockets[0] as FakeSocket).closed).toBe(1);
+
+    const refused = harness();
+    (refused.sockets[0] as FakeSocket).say({ type: 'connection_error', errors: [] });
+    await expect(refused.connecting).rejects.toThrow('AppSync refused the connection');
+
+    const lost = harness();
+    (lost.sockets[0] as FakeSocket).emit('close');
+    await expect(lost.connecting).rejects.toThrow('the connection to AppSync closed before it was acknowledged');
+  });
+
+  it('subscribes once with its own authorization, and delivers each event parsed (R52)', async () => {
+    const { socket, connection } = await connected();
+    const events: unknown[] = [];
+    const subscribing = connection.subscribe('/bell/a/h', 'tok', (event) => events.push(event));
+    expect(socket.sent[1]).toEqual({ type: 'subscribe', id: ID1, channel: '/bell/a/h', authorization: AUTH });
+    socket.say({ type: 'subscribe_success', id: ID1 });
+    await expect(subscribing).resolves.toEqual({ ok: true });
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ n: 1 }) });
+    socket.say({ type: 'data', id: ID1, event: 'not json' });
+    socket.say({ type: 'data', id: ID2, event: JSON.stringify({ n: 2 }) });
+    expect(events).toEqual([{ n: 1 }, undefined]);
+    connection.unsubscribe('/bell/a/h');
+    expect(socket.sent[2]).toEqual({ type: 'unsubscribe', id: ID1 });
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ n: 3 }) });
+    expect(events).toHaveLength(2);
+  });
+
+  it("reads a refusal's code, and a subscribe with no answer in 10 s is no_answer, never retried", async () => {
+    const { clock, socket, connection } = await connected();
+    const capped = connection.subscribe('/in/a/h/s', 'tok', () => undefined);
+    socket.say({
+      type: 'subscribe_error',
+      id: ID1,
+      errors: [{ errorType: 'UnauthorizedException', message: 'capped' }],
+    });
+    await expect(capped).resolves.toEqual({ ok: false, code: 'capped' });
+    const silent = connection.subscribe('/in/a/h/t', 'tok', () => undefined);
+    await clock.advance(10_000);
+    await expect(silent).resolves.toEqual({ ok: false, code: 'no_answer' });
+    expect(socket.sent.filter((each) => each['type'] === 'subscribe')).toHaveLength(2);
+  });
+
+  it('publishes up to its events with its token, a failed event a refusal', async () => {
+    const { socket, connection } = await connected();
+    const first = connection.publish('/out/a/h/s', ['e1', 'e2'], 'tok');
+    expect(socket.sent[1]).toEqual({
+      type: 'publish',
+      id: ID1,
+      channel: '/out/a/h/s',
+      events: ['e1', 'e2'],
+      authorization: AUTH,
+    });
+    socket.say({ type: 'publish_success', id: ID1, successful: [], failed: [] });
+    await expect(first).resolves.toEqual({ ok: true });
+    const second = connection.publish('/out/a/h/s', ['e3'], 'tok');
+    socket.say({ type: 'publish_success', id: ID2, failed: [{ identifier: '0', message: 'ThrottlingException' }] });
+    await expect(second).resolves.toEqual({ ok: false, code: 'throttled' });
+  });
+
+  it("is lost when silent past connection_ack's bound, a keep-alive resetting it; a close asked for is not a loss", async () => {
+    const { clock, socket, connection } = await connected();
+    const lost: string[] = [];
+    connection.onLost(() => lost.push('lost'));
+    const waiting = connection.publish('/out/a/h/s', ['e'], 'tok');
+    await clock.advance(299_999);
+    socket.say({ type: 'ka' });
+    await clock.advance(299_999);
+    expect(lost).toEqual([]);
+    await clock.advance(1);
+    expect(lost).toEqual(['lost']);
+    expect(socket.closed).toBe(1);
+    expect(connection.isOpen).toBe(false);
+    await expect(waiting).resolves.toEqual({ ok: false, code: 'no_answer' });
+    await expect(connection.publish('/out/a/h/s', ['e'], 'tok')).resolves.toEqual({ ok: false, code: 'lost' });
+
+    const asked = await connected();
+    const none: string[] = [];
+    asked.connection.onLost(() => none.push('lost'));
+    asked.connection.close();
+    asked.socket.emit('close');
+    expect(none).toEqual([]);
+  });
+
+  it('reads the codes the handlers and AppSync refuse with', () => {
+    expect(refusalCode([{ errorType: 'X', message: 'already_subscribed' }])).toBe('already_subscribed');
+    expect(refusalCode([{ code: 'meter_unavailable' }])).toBe('meter_unavailable');
+    expect(refusalCode([{ errorType: 'LimitExceededError' }])).toBe('throttled');
+    expect(refusalCode([{ message: 'Too Many Requests' }])).toBe('throttled');
+    expect(refusalCode([{ errorType: 'UnauthorizedException' }])).toBe('unauthorized');
+    expect(refusalCode([{ errorType: 'BadRequestException' }])).toBe('other');
+    expect(refusalCode('capped')).toBe('other');
+    expect(refusalCode(undefined)).toBe('other');
+  });
+});
+
+const HEARTBEAT_ACK = kindOf('heartbeat_ack') as FrameKind;
+const OPEN_KIND = kindOf('open') as FrameKind;
+
+interface Call {
+  readonly channel: string;
+  readonly events: readonly string[];
+  readonly token: string;
+  answer(outcome: Outcome): void;
+}
+
+function scheduler(random = 0.5): { clock: FakeClock; calls: Call[]; publish: PublishScheduler } {
+  const clock = new FakeClock();
+  const calls: Call[] = [];
+  const publish = new PublishScheduler({
+    clock,
+    random: () => random,
+    publish: (channel, events, token) =>
+      new Promise((resolve) => {
+        calls.push({ channel, events, token, answer: resolve });
+      }),
+  });
+  return { clock, calls, publish };
+}
+
+function lane(channel: string, stops: string[] = []): Parameters<PublishScheduler['add']>[0] {
+  return {
+    channel,
+    token: () => `tok-${channel}`,
+    stop: (code) => {
+      stops.push(`${channel}:${code}`);
+    },
+  };
+}
+
+describe("the connection's one publish budget (R41, A19)", () => {
+  it('sends at most 20 requests in any second, the rest as the second turns', async () => {
+    expect(REQUESTS_PER_SECOND).toBe(20);
+    const { clock, calls, publish } = scheduler();
+    const lanes = Array.from({ length: 25 }, (_, index) => publish.add(lane(`/out/${String(index)}`)));
+    lanes.forEach((each) => each.enqueue(HEARTBEAT_ACK, 'e'));
+    expect(calls).toHaveLength(20);
+    calls.forEach((call) => {
+      call.answer({ ok: true });
+    });
+    await clock.advance(999);
+    expect(calls).toHaveLength(20);
+    await clock.advance(1);
+    expect(calls).toHaveLength(25);
+    expect(calls.map((call) => call.channel).slice(20)).toEqual([
+      '/out/20',
+      '/out/21',
+      '/out/22',
+      '/out/23',
+      '/out/24',
+    ]);
+  });
+
+  it('sends at most 5 frames of one session a request, one request in flight a session, the sessions in turn', async () => {
+    expect(FRAMES_PER_REQUEST).toBe(5);
+    const { clock, calls, publish } = scheduler();
+    const a = publish.add(lane('/out/a'));
+    const b = publish.add(lane('/out/b'));
+    ['a1', 'a2', 'a3'].forEach((event) => a.enqueue(HEARTBEAT_ACK, event));
+    ['t1', 't2', 't3'].forEach((event) => a.enqueue(kindOf('telemetry') as FrameKind, event));
+    b.enqueue(HEARTBEAT_ACK, 'b1');
+    expect(calls.map((call) => [call.channel, call.events, call.token])).toEqual([
+      ['/out/a', ['a1'], 'tok-/out/a'],
+      ['/out/b', ['b1'], 'tok-/out/b'],
+    ]);
+    (calls[0] as Call).answer({ ok: true });
+    await clock.advance(0);
+    expect((calls[2] as Call).events).toEqual(['a2', 'a3', 't1', 't2', 't3']);
+  });
+
+  it('drops the oldest of a full drop-oldest kind and closes the session for a full close kind', () => {
+    const { calls, publish } = scheduler();
+    const stops: string[] = [];
+    const handle = publish.add(lane('/out/a', stops));
+    ['h0', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].forEach((event) => handle.enqueue(HEARTBEAT_ACK, event));
+    expect(calls.map((call) => call.events)).toEqual([['h0']]);
+    expect(publish.counts).toEqual({ retried: 0, dropped: 1 });
+    (['o1', 'o2', 'o3', 'o4', 'o5'] as const).forEach((event) => {
+      expect(handle.enqueue(OPEN_KIND, event)).toBe(true);
+    });
+    expect(handle.enqueue(OPEN_KIND, 'o6')).toBe(false);
+    expect(stops).toEqual(['/out/a:queue_full']);
+  });
+
+  it('retries a throttled or meter_unavailable request after a random delay under a doubling ceiling, 6 attempts', async () => {
+    expect([1, 2, 3, 4, 5, 6, 7].map(retryCeilingMs)).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000, 8_000]);
+    const { clock, calls, publish } = scheduler(0.5);
+    publish.add(lane('/out/a')).enqueue(HEARTBEAT_ACK, 'e');
+    (calls[0] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(124);
+    expect(calls).toHaveLength(1);
+    await clock.advance(1);
+    expect(calls).toHaveLength(2);
+    (calls[1] as Call).answer({ ok: false, code: 'meter_unavailable' });
+    await clock.advance(250);
+    expect(calls).toHaveLength(3);
+    (calls[2] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(500);
+    (calls[3] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(1_000);
+    (calls[4] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(2_000);
+    expect(calls).toHaveLength(6);
+    (calls[5] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(10_000);
+    expect(calls).toHaveLength(6);
+    expect(publish.counts).toEqual({ retried: 5, dropped: 1 });
+  });
+
+  it('never retries capped or already_subscribed: the session is told and the frames dropped', async () => {
+    const { clock, calls, publish } = scheduler();
+    const stops: string[] = [];
+    publish.add(lane('/out/a', stops)).enqueue(HEARTBEAT_ACK, 'e');
+    publish.add(lane('/out/b', stops)).enqueue(HEARTBEAT_ACK, 'e');
+    (calls[0] as Call).answer({ ok: false, code: 'capped' });
+    (calls[1] as Call).answer({ ok: false, code: 'already_subscribed' });
+    await clock.advance(60_000);
+    expect(calls).toHaveLength(2);
+    expect(stops).toEqual(['/out/a:capped', '/out/b:already_subscribed']);
+    expect(publish.counts).toEqual({ retried: 0, dropped: 2 });
+  });
+
+  it('serves a removed session never again, and drops what it had waiting', async () => {
+    const { clock, calls, publish } = scheduler();
+    const handle = publish.add(lane('/out/a'));
+    ['e1', 'e2'].forEach((event) => handle.enqueue(HEARTBEAT_ACK, event));
+    handle.remove();
+    expect(handle.enqueue(HEARTBEAT_ACK, 'e3')).toBe(false);
+    (calls[0] as Call).answer({ ok: true });
+    await clock.advance(1_000);
+    expect(calls).toHaveLength(1);
+    expect(publish.counts).toEqual({ retried: 0, dropped: 1 });
+  });
+});
+
+const HOST_ID = Buffer.alloc(16, 0x0f).toString('base64url');
+const HST = '0f'.repeat(16);
+const ACCT = 'a1'.repeat(20);
+const OCAL = 'ca'.repeat(20);
+const PEM = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  .publicKey.export({ type: 'spki', format: 'pem' })
+  .toString();
+const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+const HOST_CLAIMS = { aud: 'sa-relay', rol: 'host', acct: ACCT, hst: HST, stg: 'beta', iat: 1_000, exp: 1_300 };
+const token = (claims: Record<string, unknown>): string =>
+  `${b64({ alg: 'RS256', kid: 'k1', typ: 'sa-relay+jwt' })}.${b64(claims)}.sig`;
+const GRANT = {
+  token: token(HOST_CLAIMS),
+  acct: ACCT,
+  hst: HST,
+  ocal: OCAL,
+  keys: [{ kid: 'k1', publicKey: PEM }],
+  hosts: HOSTS,
+  channels: false,
+  grants: [],
+};
+
+describe("the mint's answer (R23, R40, R42, R49)", () => {
+  it("names the host's hst as the hex of its id's 16 bytes", () => {
+    expect(hstOfHostId(HOST_ID)).toBe(HST);
+  });
+
+  it('is read whole for this host, its stage and life from the token', () => {
+    const parsed = parseGrant(GRANT, HOST_ID);
+    expect(parsed).toMatchObject({
+      ok: true,
+      grant: {
+        token: GRANT.token,
+        stage: 'beta',
+        lifetimeSeconds: 300,
+        acct: ACCT,
+        hst: HST,
+        ocal: OCAL,
+        hosts: HOSTS,
+        channels: false,
+        grants: [],
+      },
+    });
+    expect(parsed.ok && [...parsed.grant.keys.keys()]).toEqual(['k1']);
+  });
+
+  it.each([
+    ['another host', { ...GRANT, hst: '1f'.repeat(16) }, "hst is not this host's"],
+    ['an acct not of its form', { ...GRANT, acct: 'A1'.repeat(20) }, 'acct or ocal is not of its form'],
+    [
+      'a tab token',
+      { ...GRANT, token: token({ ...HOST_CLAIMS, rol: 'tab' }) },
+      'the token is not a host token for this host',
+    ],
+    [
+      'a token for another account',
+      { ...GRANT, token: token({ ...HOST_CLAIMS, acct: 'b2'.repeat(20) }) },
+      'the token is not a host token for this host',
+    ],
+    [
+      'an expired-at-birth token',
+      { ...GRANT, token: token({ ...HOST_CLAIMS, exp: 1_000 }) },
+      'the token is not a host token for this host',
+    ],
+    [
+      'a short RSA key',
+      {
+        ...GRANT,
+        keys: [
+          {
+            kid: 'k1',
+            publicKey: generateKeyPairSync('rsa', { modulusLength: 1024 })
+              .publicKey.export({ type: 'spki', format: 'pem' })
+              .toString(),
+          },
+        ],
+      },
+      'the relay public keys are not RSA keys of 2,048 bits or more',
+    ],
+    ['no keys', { ...GRANT, keys: [] }, 'the relay public keys are not RSA keys of 2,048 bits or more'],
+    [
+      'an Event API in another region (R23)',
+      { ...GRANT, hosts: { ...HOSTS, http: 'abc.appsync-api.us-east-1.amazonaws.com' } },
+      'the Event API names are not AppSync names in us-west-2',
+    ],
+    [
+      'a realtime name that is not AppSync',
+      { ...GRANT, hosts: { ...HOSTS, realtime: 'evil.example' } },
+      'the Event API names are not AppSync names in us-west-2',
+    ],
+    ['channels not a boolean', { ...GRANT, channels: 'yes' }, 'channels is not a boolean'],
+    [
+      'a grant not of its form',
+      { ...GRANT, grants: [{ cal: OCAL, role: 'Owner', userName: 'x' }] },
+      'grants is not a list of grants',
+    ],
+  ])('is refused for %s', (_, body, why) => {
+    expect(parseGrant(body, HOST_ID)).toEqual({ ok: false, why });
+  });
+
+  const SIGNER: RequestSigner = { headers: (method, path) => ({ 'x-sa-signature': `${method} ${path}` }) };
+
+  function request(
+    status: number,
+    body: unknown,
+  ): { calls: [string, RequestInit][]; answer: ReturnType<ReturnType<typeof relayTokenRequest>> } {
+    const calls: [string, RequestInit][] = [];
+    const clock = new FakeClock();
+    const ask = relayTokenRequest({
+      fetch: (url, init) => {
+        calls.push([url instanceof Request ? url.url : url.toString(), init ?? {}]);
+        return Promise.resolve(new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
+      },
+      schedule: clock.schedule,
+    });
+    return { calls, answer: ask('https://api.example', HOST_ID, SIGNER, 'host-token', new AbortController().signal) };
+  }
+
+  it('is asked by POST with the host token and the signature, never following a redirect', async () => {
+    const { calls, answer } = request(200, GRANT);
+    await expect(answer).resolves.toMatchObject({ kind: 'ok', grant: { acct: ACCT } });
+    expect(calls).toHaveLength(1);
+    const [url, init] = calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.example/hosts/relay-token');
+    expect(init.method).toBe('POST');
+    expect(init.redirect).toBe('error');
+    expect(init.headers).toEqual({ authorization: 'Bearer host-token', 'x-sa-signature': 'POST /hosts/relay-token' });
+  });
+
+  it.each([
+    [404, { error: 'not_found' }, { kind: 'off' }],
+    [
+      429,
+      { error: 'capped', scope: 'server', until: '2026-11-29T00:00:00.000Z' },
+      {
+        kind: 'capped',
+        scope: 'server',
+        until: '2026-11-29T00:00:00.000Z',
+      },
+    ],
+    [
+      429,
+      { error: 'capped', scope: 'planet', until: '2026-11-29T00:00:00.000Z' },
+      {
+        kind: 'failed',
+        detail: 'the mint answered capped without a scope and a time',
+      },
+    ],
+    [429, { error: 'throttled' }, { kind: 'unavailable', status: 429 }],
+    [503, 'gateway', { kind: 'unavailable', status: 503 }],
+    [401, { error: 'unbound' }, { kind: 'unbound', code: 'unbound' }],
+    [401, { error: 'expired' }, { kind: 'unbound', code: 'expired' }],
+    [
+      409,
+      { error: 'clock_skew', serverTime: '2026-11-28T12:00:00.000Z' },
+      {
+        kind: 'clock_skew',
+        serverTime: Date.parse('2026-11-28T12:00:00.000Z'),
+      },
+    ],
+    [403, { error: 'forbidden' }, { kind: 'failed', detail: 'the mint answered 403 outside its contract' }],
+    [200, 'not json', { kind: 'failed', detail: 'the mint answered 200 with no JSON object' }],
+    [200, { ...GRANT, hst: '1f'.repeat(16) }, { kind: 'failed', detail: "the mint's answer: hst is not this host's" }],
+  ])('answers %i %j as data', async (status, body, expected) => {
+    await expect(request(status, body).answer).resolves.toEqual(expected);
+  });
+
+  it('refuses an answer over 64 KiB, and one that never comes is unreachable', async () => {
+    await expect(request(200, 'x'.repeat(65_537)).answer).resolves.toEqual({
+      kind: 'failed',
+      detail: 'the mint answered over 64 KiB',
+    });
+    const clock = new FakeClock();
+    const ask = relayTokenRequest({
+      fetch: (_, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason as Error);
+          });
+        }),
+      schedule: clock.schedule,
+    });
+    const answer = ask('https://api.example', HOST_ID, SIGNER, 'host-token', new AbortController().signal);
+    expect(clock.pending()).toEqual([30_000]);
+    await clock.advance(30_000);
+    await expect(answer).resolves.toEqual({ kind: 'unreachable', detail: 'no answer within 30 s' });
+  });
+});

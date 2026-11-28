@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- Generated from docs/patterns/d03-video-generation.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Generation Demo</title>
+<meta name="description" content="D3 · The Video Generation team, the film crew, on clips — the producer takes one message, the script-supervisor reads which of six cases it is (a new clip, an animation of a build or an upload, a continuation of a build, or an earlier one made again with a change), the storyboard-artist writes the shot, the cinematographer makes its still and films it on the crew's one rung of each command, the review measures every segment, the visual critic, the motion-critic, two analyzers and the continuity reviewer's subject check judge it, a degraded take is made again once with fewer segments or cut, and you receive the video, its record, its sheet and its still. Its team, how to run it, its message flow and its tests.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="patterns">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Video Generation Demo</nav>
+<h1>D3 · The Video Generation team</h1>
+<p class="lede"><strong>This page demos a product team, not a catalogue pattern</strong>: <a href="../architecture/modules-video-generation.html">the Video Generation team</a>, <a href="../architecture/modules-video-generation.html#crew">the film crew</a> — here on clips: the scripted producer and cinematographer, the script-supervisor, the storyboard-artist, the visual critic, the motion-critic, the two analyzers and the continuity reviewer, whose subject check counts each vehicle and thing in each frame, with its direction, for the crew to compare (film-crew R11c, decision 87) — running for real on the pinned local models, with HiDream making the still and Wan 2.2's pipelines filming on the host. Nothing is staged: how the message is read is the script-supervisor's one answer, the shot is the storyboard-artist's, the still is the image model's, the clip is the video model's, the measures are the review's, and the verdicts are the judges', each given after reading the review or looking at the frames. The team lives in <code>modules/video_generation/</code>.</p>
+<div class="facts"><span>written 2026-11-15</span><span>status: <span class="badge built">built</span> — the team and this page; not yet run on the studio (`docs/plans/video-generation.md` step 8), and not in the gate</span><span>studio only: <code>npm run eval:studio -- d03</code></span><span>team: <code>modules/video_generation/</code> (not in the public release until licence-agreement)</span><span>tests: <code>tests/studio/d03-video-generation.studio.test.ts</code> (this page, on the studio), <code>tests/agents/video-generation-fixture.test.ts</code> (the team on fixtures, in the gate)</span><span>plan: <code>docs/plans/video-generation.md</code> (R18, R19)</span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Scenarios: <code>d03-a</code> — &quot;a steam train crossing a stone viaduct in autumn hills, cinematic&quot;, a new five-second clip (<code>b1</code>); <code>d03-b</code> — &quot;keep b1 going for twenty seconds&quot;, a continuation of <code>b1.mp4</code> in extend mode through VACE (<code>b2</code>); <code>d03-c</code> — &quot;redo b2 but at night&quot;, a change of look: the last frame of <code>b1</code> (the clip <code>b2</code> continued) edited to night on <code>b2</code>'s seed, judged as a still, then <code>b2</code>'s extend from that still in <code>b2</code>'s mode, on its rung and seed (<code>b3</code>). Each is one message and one clip, and each clip's last post says what it was made from.</li>
+<li>Members: <code>producer-1</code> and <code>cinematographer-1</code> run the clip as code and make no model call; <code>script-supervisor-1</code> reads the message first and names its case with the build or still it means; <code>storyboard-artist-1</code> writes the shot — its seconds and one paragraph of motion — <a href="../architecture/modules-video-generation.html#avoided">adding no walking or running, no reflective surface and no passer-by</a> the message does not ask for; <code>visual-critic-1</code> judges a new clip's still in its still form, then calls <code>look_at</code> on each take's sheet and six frames, says whether every figure and every reflection of one is one whole body, and accepts, truncates or asks for the take again; <code>motion-critic-1</code> looks at the strips of each person or animal the critic located; <code>structure-analyzer-1</code> and <code>color-analyzer-1</code> each call <code>look_at</code> on the review's probe frames for their own side of the picture, the review's numbers as context, neither seeing another judge's answer. The crew's other members wait for a film.</li>
+<li>Models: the leads on <code>qwen3-vl-8b-instruct-q4_k_m</code> (19 GiB), naming it and making no call; the writing members — <code>script-supervisor</code>, <code>writer</code> and <code>storyboard-artist</code>, since 2026-11-18 (film-crew decision 84) — the reviewers — <code>script-reviewer-story</code>, <code>script-reviewer-craft</code> and <code>storyboard-reviewer</code>, since 2026-11-19 (decision 109) — and <code>visual-critic</code>, <code>motion-critic</code>, <code>structure-analyzer</code>, <code>color-analyzer</code> and <code>continuity-reviewer</code> on <code>qwen3.8-27b-q8_0</code> (41 GiB) — two chat models resident, 60 GiB.</li>
+<li>Image and video models: the still on <code>hidream-i1-full</code> (the image pack's <code>generate</code>); <code>animate</code> on <code>wan-2-2-i2v-svi</code> — Wan 2.2 I2V A14B, Lightning, SVI 2.0 Pro and RIFE, the crew's one animate rung; <code>extend</code> on <code>vace</code> — Wan 2.2 VACE-Fun A14B over the T2V base — or <code>svi</code>, the I2V chain from the clip's last frame; <code>review</code>, <code>strips</code> and <code>cut</code> on <code>cpu</code>, model-free (<a href="../architecture/modules-video-generation.html#ladder">the pack's page</a>).</li>
+<li>The pipelines run in the packs' sandboxed host servers, one model set resident at a time. The environment needs 199 GiB beside the chat models (<code>vace</code> 283 GiB when it runs), so the launch is refused on a 48 GiB Mac, naming the sum, and this page runs on the 512 GiB studio with its other tenant stopped. The gate runs the same crew on fixture stills and clips instead.</li>
+<li><strong>The pack screens nothing it makes</strong>: no classifier checks the prompt, an input still or clip, or the video. You are responsible for what you ask it to make.</li>
+</ul>
+</div>
+</header>
+<section id="flow">
+<h2>How the messages flow</h2>
+<figure class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 520" role="img" aria-labelledby="d03-t d03-d">
+  <title id="d03-t">D3 · The Video Generation team</title>
+  <desc id="d03-d">you describe a video in one message; the generator script consults the prompt-analyst, whose one answer is the message's case, then the prompt-writer, whose one answer is the shape, quality, seconds and motion; the generator takes the next build number and runs generate on the host, which writes the clip, its poster, its sheet and its record; it runs review, which measures every segment; it consults the visual critic, which looks at the sheet and six frames, and the structure-analyzer and the color-analyzer, which each read the review; a build kept short or asked to regenerate is filmed once more with fewer segments and cut if still short; you receive the video, its record and its sheet.</desc>
+  <style>
+  /* For a viewer showing this diagram on its own: docs/assets/docs.css, by tools/docs/svg-standalone.mts. */
+  svg:root { background: #ffffff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  svg:root .box { fill: #ffffff; stroke: #17211d; stroke-width: 1.2; }
+  svg:root .box.accent { fill: #e0efec; stroke: #0e6b66; }
+  svg:root .box.host { fill: #f1f4f2; stroke: #52605a; stroke-dasharray: 4 3; }
+  svg:root .box.planned { fill: #ece8f8; stroke: #5b44b0; stroke-dasharray: 4 3; }
+  svg:root .label { fill: #17211d; font-size: 13px; }
+  svg:root .label.small { font-size: 11px; fill: #52605a; }
+  svg:root .label.mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+  svg:root .label.title { font-weight: 600; }
+  svg:root .edge { stroke: #0e6b66; stroke-width: 1.5; fill: none; }
+  svg:root .edge.dim { stroke: #52605a; stroke-dasharray: 4 3; }
+  </style>
+  <defs><marker id="d03-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0e6b66"/></marker></defs>
+  <rect class="box" x="10" y="10" width="90" height="34" rx="5"/>
+  <text class="label mono" x="55" y="32" text-anchor="middle">you</text>
+  <path class="edge dim" d="M55 44 V506"/>
+  <rect class="box accent" x="130" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="185" y="32" text-anchor="middle">generator</text>
+  <path class="edge dim" d="M185 44 V506"/>
+  <rect class="box accent" x="270" y="10" width="120" height="34" rx="5"/>
+  <text class="label mono" x="330" y="32" text-anchor="middle">prompt-analyst</text>
+  <path class="edge dim" d="M330 44 V506"/>
+  <rect class="box accent" x="410" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="465" y="32" text-anchor="middle">prompt-writer</text>
+  <path class="edge dim" d="M465 44 V506"/>
+  <rect class="box host" x="540" y="10" width="120" height="34" rx="5"/>
+  <text class="label mono" x="600" y="32" text-anchor="middle">video (host)</text>
+  <path class="edge dim" d="M600 44 V506"/>
+  <text class="label small" x="600" y="56" text-anchor="middle">(Wan 2.2, VACE, SVI)</text>
+  <rect class="box" x="680" y="10" width="170" height="34" rx="5"/>
+  <text class="label mono" x="765" y="32" text-anchor="middle">critic + 2 analyzers</text>
+  <path class="edge dim" d="M765 44 V506"/>
+  <text class="label small" x="765" y="56" text-anchor="middle">(vision model)</text>
+  <path class="edge" d="M55 84 V108 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="64" y="102">a red paper boat…</text>
+  <path class="edge" d="M185 114 V138 H330" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="132">consult: classify</text>
+  <path class="edge" d="M330 144 V168 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="162">CASE: new</text>
+  <path class="edge" d="M185 174 V198 H465" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="192">consult: write the motion</text>
+  <path class="edge" d="M465 204 V228 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="222">SHAPE, QUALITY, SECONDS, the paragraph</text>
+  <path class="edge" d="M185 234 V258 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="252">b1 is free: generate(name=b1, seed=1)</text>
+  <path class="edge" d="M600 264 V288 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="282">GENERATED: b1.mp4, poster, sheet, b1.json</text>
+  <path class="edge" d="M185 294 V318 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="312">review(name=b1r): each segment's measures, the keep</text>
+  <path class="edge" d="M185 324 V348 H765" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="342">consult: look at b1's sheet and six frames; read b1r-review.json</text>
+  <path class="edge" d="M765 354 V378 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="372">ACCEPT, TRUNCATE k or REGENERATE n, each</text>
+  <path class="edge dim" d="M185 384 V408 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="402">kept short: once more with fewer segments (b1e), then cut (b1c)</text>
+  <path class="edge" d="M185 414 V444 H55" marker-end="url(#d03-a)"/>
+  <text class="label small" x="64" y="438">the video, its record, its sheet</text>
+  <text class="label small" x="200" y="490">one message, one build; the generator's script makes no model call</text>
+</svg>
+<figcaption>you describe the video in one message; the producer first consults the script-supervisor, whose one answer names the message's case, and checks it against the channel; it hands the clip to the cinematographer, which consults the storyboard-artist, whose one answer is the shot's board; for a new clip it generates a still on the host and has the visual critic judge it; it takes the next build number and runs animate or extend on the host, which writes the clip, its poster, its sheet and its record at the channel root; it runs review, which measures every segment; it consults the visual critic, which looks at the sheet and six frames, the motion-critic on the strips of each figure the critic located, and the structure-analyzer and the color-analyzer, which each read the review; a take kept short or asked to regenerate is filmed once more with fewer segments, and the kept take cut if it is still short; you receive the video, its record, its sheet and its still, the last post saying what it was made from.</figcaption>
+</figure>
+<p>The picture shows the clip team's generator, which the crew replaced on 2026-11-17 (<code>docs/plans/film-crew.md</code> step 7); its caption is the crew's flow, and the picture is made again from the text-to-image team with the page's preview below. A new clip's still is generated and judged first, at most two rounds and two retries in all; the other cases start from a still or a clip they are given. An animation (<code>animate-build</code>, <code>animate-upload</code>) runs <code>animate</code> on the build's poster or the uploaded still, with as many segments as the board's seconds need, up to five. A continuation (<code>extend-build</code>) runs <code>extend</code> from the build's clip — in extend mode its last 17 frames are kept and the rest generated, on <code>vace</code> unless the length is past what VACE's five windows deliver (20 s), when it runs on <code>svi</code>. A redo (<code>redo-generate</code>, <code>redo-animate</code>) gives the storyboard-artist the earlier build's shot to keep, apart from the change, and films on that build's seed and rung — a redo of a continuation from the clip that build continued; the crew animates on one model, so &quot;another model&quot; is said and the clip redone on it. The code's floor is the review's: the longest run of segments from the first that passes the floors for gross failures — not blank (sharpness ≥ 20), not flat (luma std ≥ 3), not heavily clipped (≤ 6 %), and no corrupted seam (a colour step ≤ 20.0 ΔE). A take whose floors keep nothing is a gross failure, made again on the next seed within R7's two retries. The review's other measures are reported to the judges and never refuse. An analyzer or the critic may lower the floor, never raise it; a first take kept short is filmed once more before anything is cut, and never a third time; a second take the judges refuse again carries the better take on, with their objections.</p>
+<p><span class="todo">TODO: the committed WebM preview of this demo (the owner's answer to </span><code>video-generation-preview-clip</code>, 2026-11-08: a ≤ 10 MB clip under <code>docs/patterns/videos/</code> with its sidecar) is recorded from the first studio run, <code>docs/plans/video-generation.md</code> step 8, with the docs guard's preview case; until then this page shows no clip.</p>
+</section>
+<section id="run">
+<h2>Run it</h2>
+<p>On a machine that can hold the models, launch the team and send each scenario its one message: exactly the commands below, which the demo's eval file reads from this page and runs. The daemon's start installs the team pack itself (<code>docs/plans/host-pack-auto-install.md</code>): the first time it builds the <code>video</code> venv, downloads the models of every rung that fits the machine into the cache — 276.73 GiB on the studio — and signs the sandbox bundle, and the launch waits for it, showing its progress; after that, the launch finds it installed.</p>
+<p>The <code># bound</code> line is the most the eval file's run may take: 392,680,000 ms, a clip's bound (98,170,000 ms: the producer's consult of the script-supervisor at 2,280,000, the cinematographer's message bound of 95,765,000 — its largest unit's, a shot's at the formats' maxima, <code>docs/plans/film-crew.md</code> R48, which bounds a clip's board, still, takes and cut — and the producer's 125,000 margin) for each of the four clips the eval file sends, this block's three and the upload after them. That is above the 54,000,000 ms every other product-team demo page may say: the owner raised it for this page alone (2026-11-08, <code>video-generation-d03-third-scenario</code>: the page's bound is the measured figure), and <code>run-block.ts</code> holds the raise by this page's file name. <em>(50,660,000 until 2026-11-15, when P1's runs 12 and 13 measured the chain and VACE; 56,900,000 until the motion check the same day, video-generation R33; 61,700,000 until 2026-11-16, when a paragraph that adds walking, a reflective surface or a passer-by became the writer's to correct, at most twice, R35; 64,100,000, four of the clip team's generator's turns, until film-crew step 7 moved this page to the crew, 2026-11-17; 148,600,000 until the continuity reviewer's subject check on every take, film-crew R11c, 2026-11-18; 151,000,000 until the model-call bound was raised to 2,220,000 the same day, film-crew decision 86, each model member's consult then 2,280,000 for 300,000; 301,480,000 until the subject check counted each of a take's six frames in a consult of its own, film-crew decision 107, 2026-11-19.)</em> Each rung's measured seconds and memory are in the pack's manifest; a command's first call also loads its pipeline.</p>
+<pre><code class="language-asha-run">./asha --launch team=video_generation
+# bound: 392680000 ms
+# d03-a
+./asha to=producer-1 user=alice message=&quot;a steam train crossing a stone viaduct in autumn hills, cinematic&quot;
+# d03-b
+./asha to=producer-1 user=alice message=&quot;keep b1 going for twenty seconds&quot;
+# d03-c
+./asha to=producer-1 user=alice message=&quot;redo b2 but at night&quot;
+</code></pre>
+<p><em>Changed 2026-11-17 by <code>docs/plans/film-crew.md</code> step 6 (R31, decision 56) and step 7:</em> the real team is the film crew, so the block addresses its producer, <code>producer-1</code>, which hands each clip to the cinematographer (<a href="../architecture/modules-video-generation.html#crew">the crew</a>), and <code>d03-a</code>'s prompt is R31's, with no rain-soaked street (a reflective surface, R11a). Step 7 moved the rest of the page, the studio suite and <code>d03-u</code> to the crew: its upload is <code>b1</code>'s poster, a train, named <code>train.png</code>. <code>d03-c</code> is expected red on the studio until the owner answers <code>video-redo-continuation-look</code> (film-crew decision 60): its assertions are the clip team's, unchanged.</p>
+<p><code>d03-u</code> attaches a file, which the portal's demo runner cannot send, so it is not in the block: after <code>d03-c</code>, send a still of your own as <code>train.png</code> (the eval file sends <code>b1-poster.png</code>, the team's own frame, under that name). It comes last so that the block's <code>b1</code>, <code>b2</code> and <code>b3</code> are the same clips whether you send it or not:</p>
+<pre><code>./asha to=producer-1 user=alice file=train.png message=&quot;animate this picture, the train rolling slowly across the viaduct&quot;
+</code></pre>
+<p>Each clip's last post says what it was made from: <code>Clip b1: &lt;message&gt; — from the still b1p</code> (<code>d03-a</code>, the still the crew generated); <code>Clip b2: &lt;message&gt; — extending b1</code> (<code>d03-b</code>); <code>Clip b3: &lt;message&gt; — from the still b3p, the last frame of b1 edited as asked; it holds none of b1&#39;s own frames, and redoing b1 with the same change gives b1 that look too</code> (<code>d03-c</code>: a continuation keeps the clip it continues and matches its colour, so a change of light, time of day, weather, season, place or style is made from that clip's last frame, edited, rather than by continuing it — film-crew decision 85, the owner's answer (a) to <code>video-redo-continuation-look</code>; a change of only motion, pace or camera continues the clip again); <code>Clip b4: &lt;message&gt; — from the still /channel/upload-&lt;16 hex&gt;/train.png</code> (<code>d03-u</code>). A clip that cannot finish — a member that did not answer, a still or take that failed its floors past its retries, a render the GPU lost — posts <code>Failed: clip b&lt;n&gt; — &lt;why&gt;</code>. When the reading is wrong, say what you meant in the next message.</p>
+<p>The last post carries four files: the video — <code>b&lt;n&gt;.mp4</code>, the clip at 30 fps (at most 20,000,000 bytes), or after a second take <code>b&lt;n&gt;e.mp4</code>, after a cut <code>b&lt;n&gt;c.mp4</code>; the kept take's record, <code>b&lt;n&gt;.json</code> or <code>b&lt;n&gt;e.json</code> — the command, the pipeline, its models and their revisions, the prompt, the seed, the segments and their frames, the steps, the duration, the clip's sha256, and the message that asked for it with its case and a redo's or a continuation's base, which a later script-supervisor reads; its sheet, one frame a second; and the still it started from. A take the judges objected to but that was carried on posts <code>Carried on with b&lt;n&gt; v&lt;k&gt;: …</code> with their objections first. The clip's ledger, <code>clip-b&lt;n&gt;.json</code>, and its board, <code>board-b&lt;n&gt;-v1.json</code> and <code>.md</code>, stay at the channel root.</p>
+</section>
+<section id="tests">
+<h2>Its tests</h2>
+<ul>
+<li><strong>On the studio:</strong> <code>tests/studio/d03-video-generation.studio.test.ts</code> runs this page's block exactly, through <code>./asha</code> on the real daemon, with <code>d03-u</code>'s upload after <code>d03-c</code>, and asserts each clip from its records with <code>assertVideoBuild</code> (<a href="../testing/index.html#video-generation">Testing</a>) — the script-supervisor's one consult and its reading as each scenario's case; the producer's hand-off; the storyboard-artist's board, round by round — up to three, each a write and at most two corrections (R7) — each consult paired with its answer by the crew's own log; a new clip's still on <code>hidream-i1-full</code> and the critic's still form; each judged take's critic look, motion consults and two analyzer consults, neither analyzer carrying another judge's answer; the module calls in order, each the cinematographer's, against the crew's own log, every non-zero exit one the crew answered; <code>d03-c</code>'s redo read as a change of look (<code>look: changed</code>), <code>b1</code>'s last frame taken and edited on <code>qwen-image-edit-2511-lightning</code>, judged in the still form, and the <code>extend</code> from that still on <code>vace</code> or <code>svi</code>, as the crew runs it; the outcome the crew's own reconciliation makes of the judges' answers — a second take, a cut, carried on, or the clip failed; the last post's four files, the record naming its rung's models at their catalogue revisions, and the video held to its record — its sha256, its own frames read from the MP4's boxes, and its length within one frame. <code>d03-b</code> runs on <code>vace</code>; <code>d03-c</code> on <code>b2</code>'s seed, mode and rung, from the still <code>b3p…</code>, an edit on <code>b2</code>'s seed, continuing no clip. Before the launch it records <code>vm_stat</code> and every llama-server not its own, and refuses, naming them, when one is up that is neither the permanent tenant on port 28181 nor a Pico eval server, or when the pack's memory is not free; after the last scenario it records them again, with the team's two chat models' memory. It never asserts the models' prose.</li>
+<li><strong>In the gate:</strong> <code>tests/agents/video-generation-fixture.test.ts</code> launches <code>suite_video_generation</code>, the same crew whose judges run on the 8B, whose writing members and reviewers run on the 27B as they ship (film-crew decisions 84 and 109) and whose commands copy committed fixture stills and clips, and sends nine messages — a new clip, a long animate, two uploads, a redo, another model, a continuation, and two redos of that continuation, its look kept and changed — asserting the same records and posts, so the gate never loads an image or video model.</li>
+<li><strong>Unit:</strong> the crew's protocol (the generator's until film-crew step 7), the pack's manifest and engine, the run block's raised bound for this page and the MP4 reader — <a href="../architecture/modules-video-generation.html">the pack's page</a> and <a href="../testing/index.html#video-generation">Testing</a> list them.</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/patterns/d03-video-generation.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

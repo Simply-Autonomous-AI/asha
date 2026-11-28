@@ -1,0 +1,279 @@
+{
+  "commit": "b3d07d9b5e96798cf0adefe578d74e9bff68fb6a",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p11-b/planner-gather-room",
+  "control": false,
+  "doc": null,
+  "dropStep": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-time-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-time-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2139,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 1102,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday"
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday",
+          "posted": false
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "7e5c60a87b590ea58a9d8a7eded70ef0679bd3f9a882cffe0494624ae6b8ccff",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-time-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-time-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2139,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 937,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday"
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday",
+          "posted": false
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "7e5c60a87b590ea58a9d8a7eded70ef0679bd3f9a882cffe0494624ae6b8ccff",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-time-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-time-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2139,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 942,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday"
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        },
+        {
+          "author": "note-day-1",
+          "text": "notice: meeting on Thursday",
+          "posted": false
+        },
+        {
+          "author": "note-room-1",
+          "text": "notice: meeting on Thursday, in the Juniper room",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "7e5c60a87b590ea58a9d8a7eded70ef0679bd3f9a882cffe0494624ae6b8ccff",
+      "ok": true
+    }
+  ]
+}

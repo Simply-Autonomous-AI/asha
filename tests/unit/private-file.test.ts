@@ -14,6 +14,9 @@ const armed = vi.hoisted(() => ({
   rename: undefined as Error | undefined,
   rmSync: undefined as Error | undefined,
   renameSync: undefined as Error | undefined,
+  // fsyncSync fails once, after `skip` real calls: the directory's sync is the first in writePrivateFile (its file is
+  // synced by its handle) and the second in writePrivateFileSync (after the file's own).
+  fsyncSync: undefined as { skip: number; error: Error } | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -43,6 +46,15 @@ vi.mock('node:fs', async (importOriginal) => {
       if (error !== undefined) throw error;
       real.rmSync(...args);
     },
+    fsyncSync: (...args: Parameters<typeof real.fsyncSync>) => {
+      const at = armed.fsyncSync;
+      if (at !== undefined && at.skip === 0) {
+        armed.fsyncSync = undefined;
+        throw at.error;
+      }
+      if (at !== undefined) at.skip -= 1;
+      real.fsyncSync(...args);
+    },
     renameSync: (...args: Parameters<typeof real.renameSync>) => {
       const error = armed.renameSync;
       armed.renameSync = undefined;
@@ -52,7 +64,7 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-const { TemporaryNotRemoved, writePrivateFile, writePrivateFileSync } =
+const { ReplacedNotSynced, TemporaryNotRemoved, writePrivateFile, writePrivateFileSync } =
   await import('../../src/daemon/private-file/index.js');
 
 const failure = (code: string, message: string) => Object.assign(new Error(message), { code });
@@ -61,6 +73,7 @@ let dir: string;
 beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), 'asha-private-')));
   armed.rm = armed.rename = armed.rmSync = armed.renameSync = undefined;
+  armed.fsyncSync = undefined;
 });
 
 describe.each([
@@ -76,7 +89,7 @@ describe.each([
     'renameSync',
     'rmSync',
   ],
-] as const)('%s', (_name, write, renameFn, rmFn) => {
+] as const)('%s', (name, write, renameFn, rmFn) => {
   it('writes the content whole, mode 0600, leaving no temporary', async () => {
     await write(join(dir, 'key'), 'secret');
     expect(await readFile(join(dir, 'key'), 'utf8')).toBe('secret');
@@ -109,5 +122,24 @@ describe.each([
       rmFailed,
       join(dir, String(temp)),
     ]);
+  });
+
+  it('a failed directory sync after the rename is ReplacedNotSynced: the target holds the new content, no temporary is left, the sync’s error its cause (R2-DESIGN-040)', async () => {
+    await write(join(dir, 'key'), 'old');
+    const syncFailed = failure('EIO', 'fsync failed');
+    armed.fsyncSync = { skip: name === 'writePrivateFile' ? 0 : 1, error: syncFailed };
+    const error = (await write(join(dir, 'key'), 'new').catch((e: unknown) => e)) as InstanceType<
+      typeof ReplacedNotSynced
+    >;
+    expect(error).toBeInstanceOf(ReplacedNotSynced);
+    expect([error.name, error.message, error.cause, error.target]).toEqual([
+      'ReplacedNotSynced',
+      `${join(dir, 'key')} was replaced, but syncing its directory failed: fsync failed`,
+      syncFailed,
+      join(dir, 'key'),
+    ]);
+    expect(armed.fsyncSync).toBeUndefined();
+    expect(await readFile(join(dir, 'key'), 'utf8')).toBe('new');
+    expect(await readdir(dir)).toEqual(['key']);
   });
 });

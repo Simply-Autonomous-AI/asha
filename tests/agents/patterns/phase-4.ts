@@ -1,4 +1,4 @@
-// The phase-4 scenarios' checkers (docs/plans/patterns-phase-4.md R7): P11's p11-a and p11-b, each claim as the plan's
+// The phase-4 scenarios' checkers (docs/plans/archive/patterns-phase-4.md R7): P11's p11-a and p11-b, each claim as the plan's
 // Scenarios lists it, read only from the run's exit code, stdout and transcript (the --verbose tool-call lines among
 // them), the daemon log's records of the conversation and its members' blackboard.posted records, the scenario's board
 // entries read through GET /v1/blackboard, and the team folder. Each is run by tests/agents/p11-blackboard.test.ts on

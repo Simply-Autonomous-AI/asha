@@ -1,4 +1,4 @@
-// One channel's blackboard (docs/plans/agent-tools.md R10), directly: a read's JSON — what enters an agent's
+// One channel's blackboard (docs/plans/archive/agent-tools.md R10), directly: a read's JSON — what enters an agent's
 // context — is at most 8 KiB, and an entry is refused unless a read of it alone fits (completion review finding 4).
 
 import { describe, expect, it } from 'vitest';
@@ -40,7 +40,7 @@ describe('Blackboard', () => {
   });
 });
 
-describe('Blackboard sessions and a resumed board (docs/plans/agent-persistence.md R14, A12)', () => {
+describe('Blackboard sessions and a resumed board (docs/plans/archive/agent-persistence.md R14, A12)', () => {
   it('a new board is session 1, and every entry carries it', () => {
     const b = board();
     const posted = b.post('hewo-1', 'x');

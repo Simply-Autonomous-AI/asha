@@ -1,4 +1,4 @@
-// The page's credential and user ID (docs/plans/portal.md R1, R13): read once from the URL fragment `asha --portal`
+// The page's credential and user ID (docs/plans/archive/portal.md R1, R13): read once from the URL fragment `asha --portal`
 // opens (`#c=<credential>&u=<user ID>`), the fragment then removed from the address, and kept only in memory and in
 // the tab's sessionStorage — never in the browser's lasting storage, a cookie, a URL, a log or an error report. A reload of the tab
 // keeps them; closing it drops them; a daemon restart makes the credential dead (run `asha --portal` again).

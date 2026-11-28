@@ -1,5 +1,5 @@
 // A pattern page's run-command block (docs/plans/orchestration-patterns.md R3, A1), parsed — moved here from
-// evals/patterns/run-block.ts by docs/plans/portal-scene-chat.md R16, so the daemon's demo route reads a page with the
+// evals/patterns/run-block.ts by docs/plans/archive/portal-scene-chat.md R16, so the daemon's demo route reads a page with the
 // agent suite's own parser; it imports only ./assert-present.js, itself dependency-free. The block is the one fenced
 // block marked `asha-run` in docs/patterns/pNN-<slug>.md,
 // holding the commands a reader types to run the demo — the team's launch,
@@ -7,9 +7,9 @@
 // commands under a `# <scenario id>` line: one message, or several run in
 // order, a later one naming `conversation=@previous`, which the suite replaces
 // with the conversation id of the scenario's previous command
-// (docs/plans/patterns-phase-3.md R9). A scenario may also stop the daemon,
+// (docs/plans/archive/patterns-phase-3.md R9). A scenario may also stop the daemon,
 // `./asha --stop`, or launch a team, `./asha --launch team=<team>` — a
-// relaunch after a stop (docs/plans/patterns-phase-5.md R8). The pattern's agent-suite file runs
+// relaunch after a stop (docs/plans/archive/patterns-phase-5.md R8). The pattern's agent-suite file runs
 // exactly these commands, read from the page, never a copy of them; the page's
 // reader and the suite therefore run the same thing.
 //
@@ -24,6 +24,63 @@ import { present } from './assert-present.js';
 
 /** The fence's info string that marks a run-command block. */
 const RUN_BLOCK_INFO = 'asha-run';
+
+/** A page's kind, by its file name: a product-team demo's `dNN-<slug>.md` (docs/plans/nonneural-3d-modeler.md R21), else a pattern page. */
+type PageKind = 'pattern' | 'demo';
+
+/**
+ * Each kind's scenario ids and cap on its `# bound` line: a pattern page's bound is on one request, at most 45,000 ms
+ * (orchestration-patterns R8); a demo page's is on one whole suite file, at most 54,000,000 ms — its scenarios are
+ * whole builds of several rounds, not one request (3d-modeler R21; amended 2026-11-01, the demo's real builds:
+ * two described objects, each a few minutes of model time, do not fit the scripted era's 600,000; amended
+ * 2026-11-03 by text-to-image step 6: D2's two builds, each up to its director's 3,305,000 ms — a first generate
+ * of about ten minutes and an edit of about eighteen on the studio — do not fit 900,000; amended 2026-11-04, the
+ * owner's raised generate bound: each build up to its director's 4,205,000 ms, two of them 8,410,000, so the cap
+ * was 9,000,000; amended 2026-11-05 by image-generation step 14: D2's five builds, one per case of the analyst's
+ * (A27), each up to its director's 4,625,000 ms, are 23,125,000, so the cap was 24,000,000; amended 2026-11-05 by
+ * image-generation R32: the owner's "try it with another model" step after d02-a makes six builds, 27,750,000, so the
+ * cap was 28,000,000; amended 2026-11-18 by film-crew decision 86, the model-call bound raised to 2,220,000: the
+ * director's margin is a turn's two model calls and the SDK's (extension-modules R34), 4,445,000 for 125,000, so each
+ * build is up to 8,945,000 and six are 53,670,000, and the cap is 54,000,000).
+ */
+const KINDS: Readonly<Record<PageKind, { readonly letter: 'p' | 'd'; readonly maxBoundMs: number }>> = {
+  pattern: { letter: 'p', maxBoundMs: 45_000 },
+  demo: { letter: 'd', maxBoundMs: 54_000_000 },
+};
+
+/**
+ * A demo page with a cap of its own, by its file name, in place of its kind's. D3's, raised above the kind's: its four clips
+ * (its block's three and the upload its studio file sends after them, docs/plans/video-generation.md R18), each up to
+ * 98,170,000 ms — the producer's consult of the script-supervisor, 2,280,000, the cinematographer's message bound of
+ * 95,765,000 (a shot's at the formats' maxima, docs/plans/film-crew.md R48) and the producer's 125,000 margin — are
+ * 392,680,000,
+ * above the 54,000,000 cap every other demo page keeps (the owner, 2026-11-08, record
+ * video-generation-d03-third-scenario: "Raise the bound for this page only"; its option b: "The page's bound is the
+ * measured figure" — so it follows the team's bound: the generator's 50,660,000 until P1's runs 12 and 13 on
+ * 2026-11-15, 56,900,000 until the motion check, R33, the same day, 61,700,000 until the writer's two corrections,
+ * R35, on 2026-11-16, 64,100,000 until film-crew step 7 moved the page to the crew, 2026-11-17, 148,600,000 until
+ * the continuity reviewer's subject check on every take, film-crew R11c, 2026-11-18, 151,000,000 until the
+ * model-call bound was raised the same day, film-crew decision 86, each consult then 2,280,000 for 300,000, and
+ * 301,480,000 until the subject check counted each frame in a consult of its own, film-crew decision 107, 2026-11-19).
+ */
+const PAGE_MAX_BOUND_MS: Readonly<Record<string, number>> = {
+  'd03-video-generation.md': 392_680_000,
+  // D4's (docs/plans/film-crew.md R54): 1.5 times the longest of three recorded studio runs, rounded up to the minute,
+  // the test refusing the next millisecond. Until three runs are recorded (debt D206), R48's studio-test timeout —
+  // twice the expected time — of each of its three messages: a 20-second film's 14,326,000, a revision's shot, merge,
+  // reel and part, 2,077,000, and a clip's shot, 1,431,000 (Appendix A's nominal figures; tests/studio/film-demo.ts
+  // placeholderBound), twice their sum rounded up to the minute (35,040,000 until film-crew decision 109).
+  'd04-film-crew.md': 35_700_000,
+};
+
+/** The most a page's `# bound` may say: its own cap, else its kind's. */
+function maxBoundOf(page: string, kind: PageKind): number {
+  return PAGE_MAX_BOUND_MS[page.split('/').at(-1) ?? ''] ?? KINDS[kind].maxBoundMs;
+}
+
+function pageKind(page: string): PageKind {
+  return /^d\d{2}-[a-z0-9-]+\.md$/.test(page.split('/').at(-1) ?? '') ? 'demo' : 'pattern';
+}
 
 /** Whether a scenario's command is a control command — `--stop` or `--launch team=<team>` — rather than a message (patterns-phase-5 R8). */
 export function isControl(args: readonly string[]): boolean {
@@ -157,16 +214,32 @@ function addScenarioCommand(
   return current;
 }
 
-/** The lines after the launch and the bound (R9): each scenario's commands, by its `# pNN-x` id, in the page's order. */
+/**
+ * A `# pNN-x` scenario line's id (`# dNN-x` on a demo page), or undefined for any other line. An id of the other
+ * kind is refused: the demo route and the selector read a scenario's kind from its page.
+ */
+function scenarioId(page: string, kind: PageKind, line: string): string | undefined {
+  const id = /^# ([pd]\d{2}-[a-z])$/.exec(line)?.[1];
+  const { letter } = KINDS[kind];
+  if (id !== undefined && !id.startsWith(letter))
+    throw new RunBlockInvalid(
+      page,
+      `scenario ${id} is a ${kind === 'pattern' ? 'demo' : 'pattern'} page's id; a ${kind} page's scenarios are "# ${letter}NN-x"`,
+    );
+  return id;
+}
+
+/** The lines after the launch and the bound (R9): each scenario's commands, by its id (scenarioId), in the page's order. */
 function parseScenarios(
   page: string,
+  kind: PageKind,
   rest: readonly string[],
   command: (line: string) => string[],
 ): Map<string, string[][]> {
   const scenarios = new Map<string, string[][]>();
   let current: CurrentScenario | undefined;
   for (const line of rest) {
-    const id = /^# (p\d{2}-[a-z])$/.exec(line)?.[1];
+    const id = scenarioId(page, kind, line);
     if (id !== undefined) {
       if (current !== undefined && current.commands.length === 0)
         throw new RunBlockInvalid(page, `scenario ${current.id} has no command`);
@@ -209,12 +282,14 @@ export function parseRunBlock(page: string, markdown: string): RunBlock {
   if (team === undefined)
     throw new RunBlockInvalid(page, `its first line must be "./asha --launch team=<team>", not: ${first}`);
   const boundMs = Number(/^# bound: ([1-9]\d*) ms$/.exec(bound ?? '')?.[1] ?? Number.NaN);
-  if (!Number.isInteger(boundMs) || boundMs > 45_000)
+  const kind = pageKind(page);
+  const maxBoundMs = maxBoundOf(page, kind);
+  if (!Number.isInteger(boundMs) || boundMs > maxBoundMs)
     throw new RunBlockInvalid(
       page,
-      `its second line must be "# bound: <ms> ms", at most 45000 (orchestration-patterns R8), not: ${bound ?? '(none)'}`,
+      `its second line must be "# bound: <ms> ms", at most ${String(maxBoundMs)}, not: ${bound ?? '(none)'}`,
     );
-  const scenarios = parseScenarios(page, rest, command);
+  const scenarios = parseScenarios(page, kind, rest, command);
   return { page, launch, team, boundMs, scenarios };
 }
 

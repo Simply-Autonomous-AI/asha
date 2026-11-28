@@ -1,4 +1,4 @@
-// The portal folders a test daemon reads at start (docs/plans/portal.md R2): the integration tier's compiled page
+// The portal folders a test daemon reads at start (docs/plans/archive/portal.md R2): the integration tier's compiled page
 // (tests/helpers/portal-build.global.ts), or, for a unit test that starts a daemon and never loads the page, a stub
 // holding every allow-listed file.
 

@@ -1,4 +1,4 @@
-// Draws the scene (scene-sim.ts) on the watch view's canvas (docs/plans/portal.md R9; docs/plans/portal-scene-chat.md
+// Draws the scene (scene-sim.ts) on the watch view's canvas (docs/plans/archive/portal.md R9; docs/plans/archive/portal-scene-chat.md
 // R1–R6, R5b). Adapted from the SimplyAutonomous.AI website's renderer (its `site/robots.js`, by the same holder under
 // the same licences): one flat floor over the whole canvas (its backdrop and perspective gone,
 // docs/plans/demo-scene-refresh.md R1), the dashed dock, and each robot — rounded body, visor with
@@ -7,6 +7,7 @@
 // with fillText, never as markup (portal R13). Colours come from portal.css's custom properties.
 
 import { present } from '../shared/assert-present.js';
+import { AGENT_COLOURS } from './agent-colour.js';
 import {
   SCENE,
   labelFont,
@@ -20,7 +21,8 @@ import {
 
 interface Colours {
   readonly floor: string;
-  readonly shells: readonly [string, string, string];
+  /** Each agent's colour, `--agent-0` … `--agent-11`: a robot's shell is its chat bubbles' colour (portal-agent-activity R2). */
+  readonly agents: readonly string[];
   readonly visor: string;
   readonly eyes: string;
   readonly tread: string;
@@ -44,6 +46,11 @@ export class SceneRenderer {
     private readonly canvas: HTMLCanvasElement,
     private readonly sim: SceneSim,
     win: Window,
+    /**
+     * A robot's palette index, by its handle: the page's AgentColours for the watched channel, the one its chat
+     * bubbles are coloured by (portal-agent-activity R2).
+     */
+    private readonly colourOf: (handle: string) => number,
   ) {
     const ctx = canvas.getContext('2d');
     if (ctx === null) throw new Error('the canvas has no 2D context');
@@ -57,7 +64,7 @@ export class SceneRenderer {
     };
     this.colours = {
       floor: token('--scene-floor'),
-      shells: [token('--scene-shell'), token('--scene-shell-2'), token('--scene-shell-3')],
+      agents: Array.from({ length: AGENT_COLOURS }, (_, i) => token(`--agent-${String(i)}`)),
       visor: token('--scene-visor'),
       eyes: token('--scene-eyes'),
       tread: token('--scene-tread'),
@@ -263,7 +270,9 @@ export class SceneRenderer {
     const bob = animate ? Math.abs(Math.sin(t * 6 + robot.phase)) * 1.6 * s : 0;
     const x = robot.x;
     const base = robot.y;
-    const shell = present(C.shells[robot.shell % 3], 'C.shells[robot.shell % 3]');
+    // The body and arms in its member's colour, the one its chat bubbles carry (the owner, 2026-11-05).
+    const colour = this.colourOf(robot.handle);
+    const shell = present(C.agents[colour], `C.agents[${String(colour)}]`);
     this.shadow(x, base, s);
     // Treads.
     ctx.fillStyle = C.tread;

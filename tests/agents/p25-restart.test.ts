@@ -1,4 +1,4 @@
-// P25 · Supervisor restart: the demo of docs/patterns/p25-restart.md on the real model (docs/plans/patterns-phase-3.md
+// P25 · Supervisor restart: the demo of docs/patterns/p25-restart.md on the real model (docs/plans/archive/patterns-phase-3.md
 // R2, R5). It runs the team's launch and each scenario's message exactly as the page's run-command block gives them,
 // with the fault the plan's Traces give each, through colima's docker (AGENTS.md §3): p25-a pauses worker-1's
 // container before the message and kills it once the daemon logs the message posted, so the delivery is held and the
@@ -29,7 +29,12 @@ const DOCKER_MS = 30_000;
 const POSTED_MS = 30_000;
 let suite: AgentSuite;
 
-/** One docker command, on colima's daemon (AGENTS.md §3: never a bare `docker`); a failure or a timeout throws with docker's words. */
+/**
+ * One docker command, on asha's VM (AGENTS.md §3: never a bare `docker`); a failure or a timeout throws with docker's
+ * words. The socket is support.ts's DOCKER_HOST, read once before the launch: p25-b's kill of a restarted container
+ * races the agent's boot and answer (about a second), and a `colima status` before each kill (0.4–0.5 s on an idle
+ * Mac, 2026-11-26) let worker-1 answer first at 7baf449d.
+ */
 function docker(args: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) =>
     execFile(

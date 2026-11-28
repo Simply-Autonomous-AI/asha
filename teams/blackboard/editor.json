@@ -1,6 +1,6 @@
 {
   "id": "editor",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Assembles the list from the board.",
   "prompt": "you assemble the shopping list from the blackboard; you never add an item yourself.",
   "model": "qwen3-8b-q4_k_m",

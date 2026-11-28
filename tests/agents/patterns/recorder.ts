@@ -1,4 +1,4 @@
-// The demo recorder (docs/plans/demo-videos.md R1–R5): a video of one pattern demo as the portal shows it, taken beside
+// The demo recorder (docs/plans/archive/demo-videos.md R1–R5): a video of one pattern demo as the portal shows it, taken beside
 // the demo's own agent-suite run. `agentSuite` starts it when ASHA_RECORD_DIR is set and `finishSuite` ends it before
 // its --stop; it starts no daemon of its own (the suite's first command does), follows each stop the suite makes before
 // the end by loading the page again (R3), and writes what it saw to `<ASHA_RECORD_DIR>/recording.json` beside its
@@ -510,7 +510,12 @@ export function privateIn(text: string, privacy: PromotionInput['privacy']): str
   if (privacy.tmp !== '' && text.includes(privacy.tmp)) found.push('the temporary folder');
   if (/\/(Users|home)\/[^\s/]+|\/private\/(tmp|var)\/|\/var\/folders\//.test(text))
     found.push('a home or temporary path');
-  if (/\b[0-9a-f]{64}\b/i.test(text)) found.push('a 64-hex value');
+  // A returned file's digest is not a private value: the portal renders it in every file line it draws
+  // (`file <name> (<n> bytes, sha256 <hex>) Download <name>`, chat-thread's pinned format), and R21 as amended
+  // (2026-10-28) demos exactly that — the six certified files with their download affordances. D1 is the first
+  // demo whose thread holds file lines, so the 64-hex rule exempts precisely that rendering, nothing else.
+  const withoutFileLines = text.replace(/file \S+ \(\d+ bytes, sha256 [0-9a-f]{64}\) Download \S+/g, '');
+  if (/\b[0-9a-f]{64}\b/i.test(withoutFileLines)) found.push('a 64-hex value');
   return [...new Set(found)];
 }
 

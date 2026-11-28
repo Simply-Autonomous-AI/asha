@@ -16,7 +16,9 @@ npm install && npm run build
 ## Test
 
 - **What the tests need:** gitleaks 8.30.1 or later below 9 (`brew install gitleaks`), for the secret scan and its
-  tests, and Playwright's pinned browsers (`npx playwright-core install --no-remove chromium-headless-shell firefox`),
+  tests, Homebrew's Python 3.14 (`brew install python@3.14`), for the unit test that compiles the decider's
+  launcher, with numpy and Pillow beside it (`brew install numpy pillow`), for the modeler_3d checker's and
+  preparer's tests (`python3.14 -I` ignores the user site, so `pip install --user` does not count), and Playwright's pinned browsers (`npx playwright-core install --no-remove chromium-headless-shell firefox`),
   for the portal's tests.
 - **What continuous integration runs** on every push and pull request, on macOS: the typecheck, `npm test` (the unit
   tests), `npm run test:integration` and `npm run scan:secrets`. They need no GPU and no model.

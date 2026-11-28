@@ -1,4 +1,4 @@
-// Erasing one user's saved memory (docs/plans/agent-persistence.md R5, R10, R16; A16): the recorded image built and
+// Erasing one user's saved memory (docs/plans/archive/agent-persistence.md R5, R10, R16; A16): the recorded image built and
 // its erase label re-checked; run once over a copy of the saved /memory with no network, no environment and no
 // --rm, exactly its arguments; its one stdout line read; its /memory checked, without knowing its layout, to be the
 // current generation less exactly what it reported; only then promoted — anything else keeps the previous
@@ -6,8 +6,8 @@
 // inputs removed from the record of unsaved deliveries; an identity being erased counted as online.
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -25,6 +25,8 @@ import {
   type Harness,
 } from '../helpers/persistence.js';
 import { splitRestore } from '../helpers/daemon-fakes.js';
+import { RecordingLogger } from '../helpers/fakes.js';
+import { TranscriptWriter, nodeTranscriptFiles } from '../../src/daemon/transcripts/index.js';
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const IDENTITY = { channel: 'main', team: null, name: 'keeper' };
@@ -107,6 +109,146 @@ const without = (folder: string) => (_spec: unknown, memory: Buffer) => {
   });
 };
 
+/** A transcript of main under `home` holding a join, two of ivy's lines and one of jack's (inspectable-logs R6 (c)). */
+function transcribed(home: string): { readonly writer: TranscriptWriter; readonly file: string } {
+  const dir = join(home, 'logs', 'transcripts');
+  const writer = new TranscriptWriter({
+    dir,
+    files: nodeTranscriptFiles,
+    clock: () => new Date('2026-11-05T10:00:00.000Z'),
+    logger: new RecordingLogger(),
+    run: 'a1b2c3d4',
+    secrets: () => [],
+    fieldCapBytes: 262_144,
+    fileCapBytes: 1_000_000,
+    totalCapBytes: 1_000_000,
+  });
+  writer.start();
+  writer.channelEvent('main', { type: 'agent_joined', agent: 'keeper-1' });
+  for (const [id, user] of [
+    ['t1', 'ivy'],
+    ['t2', 'jack'],
+    ['t3', 'ivy'],
+  ] as const)
+    writer.channelEvent('main', {
+      type: 'message',
+      message: {
+        id,
+        channel: 'main',
+        user,
+        at: '2026-11-05T10:00:00.000Z',
+        conversation: id,
+        from: user,
+        to: null,
+        kind: 'input',
+        text: `${user} says teal`,
+      },
+    });
+  return { writer, file: join(dir, 'main', '2026-11-05.jsonl') };
+}
+
+describe("an erase of the channel's transcript (docs/plans/archive/inspectable-logs.md R6 (c), A6)", () => {
+  it("removes the user's transcript lines after the memory's erase and the kept assets, streams and logs their count, and keeps every other line", async () => {
+    const first = await saved();
+    const { writer, file } = transcribed(first.home);
+    const h = await harness({ root: first.root, home: first.home, transcripts: writer });
+    h.runtime.onOneShot = without('aaaa');
+    const lines = (await readFile(file, 'utf8')).split('\n');
+    const bytes = Buffer.byteLength(`${lines[1] ?? ''}\n${lines[3] ?? ''}\n`);
+    const events = await erase(h, 'ivy');
+    expect(events).toEqual([
+      {
+        type: 'erased',
+        identity: 'main/-/keeper',
+        files: 2,
+        bytes: 'ivy likes teal'.length + 'ivy said hi'.length,
+        pendingMessages: 1,
+      },
+      { type: 'kept', kind: 'agent', identity: 'main/-/keeper', asset: 'workspace' },
+      { type: 'transcript_erased', channel: 'main', lines: 2, bytes },
+      { type: 'erase_done' },
+    ]);
+    expect(await readFile(file, 'utf8')).toBe(`${lines[0] ?? ''}\n${lines[2] ?? ''}\n`);
+    expect(h.logger.entries.filter((e) => e.event === 'state.transcript_erased')).toEqual([
+      { level: 'info', event: 'state.transcript_erased', fields: { channel: 'main', lines: 2, bytes } },
+    ]);
+    for (const e of h.logger.entries) expect(JSON.stringify(e.fields)).not.toContain('ivy');
+  });
+
+  it("still removes the user's transcript lines when the memory's erase throws (colima not ready), then throws that failure (the completion review's F3)", async () => {
+    const first = await saved();
+    const { writer, file } = transcribed(first.home);
+    const h = await harness({ root: first.root, home: first.home, transcripts: writer });
+    const notReady = new Error('colima is not running');
+    h.runtime.readyError = notReady;
+    const lines = (await readFile(file, 'utf8')).split('\n');
+    const bytes = Buffer.byteLength(`${lines[1] ?? ''}\n${lines[3] ?? ''}\n`);
+    const prepared = await h.supervisor.state.prepareErase({ channel: 'main', name: 'keeper' }, 'ivy');
+    if (!prepared.ok) throw new Error(`refused: ${prepared.reason}`);
+    const events: StateEraseEvent[] = [];
+    await expect(prepared.run((e) => events.push(e))).rejects.toBe(notReady);
+    // The transcript needs no container: its erase is reported, nothing else, and no erase_done follows the failure.
+    expect(events).toEqual([{ type: 'transcript_erased', channel: 'main', lines: 2, bytes }]);
+    expect(await readFile(file, 'utf8')).toBe(`${lines[0] ?? ''}\n${lines[2] ?? ''}\n`);
+    // The whole log: the transcript's erase alone (the caller logs the failure); no one-shot ran.
+    expect(h.logger.entries).toEqual([
+      { level: 'info', event: 'state.transcript_erased', fields: { channel: 'main', lines: 2, bytes } },
+    ]);
+    expect(h.runtime.oneShots).toEqual([]);
+    // The failed run released the identity: a second erase is prepared, not refused online.
+    expect(await h.supervisor.state.prepareErase({ channel: 'main', name: 'keeper' }, 'ivy')).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("logs the transcript's own failure and still throws the memory's when both erases fail (the unit-test review's R1-SEM-002)", async () => {
+    const first = await saved();
+    const { writer, file } = transcribed(first.home);
+    const h = await harness({ root: first.root, home: first.home, transcripts: writer });
+    const notReady = new Error('colima is not running');
+    h.runtime.readyError = notReady;
+    const before = await readFile(file, 'utf8');
+    const prepared = await h.supervisor.state.prepareErase({ channel: 'main', name: 'keeper' }, 'ivy');
+    if (!prepared.ok) throw new Error(`refused: ${prepared.reason}`);
+    // The channel's folder read-only: the transcript's rewrite cannot create its file.
+    await chmod(dirname(file), 0o500);
+    const events: StateEraseEvent[] = [];
+    try {
+      await expect(prepared.run((e) => events.push(e))).rejects.toBe(notReady);
+    } finally {
+      await chmod(dirname(file), 0o700);
+    }
+    expect(events).toEqual([]);
+    expect(await readFile(file, 'utf8')).toBe(before);
+    expect(h.logger.entries).toEqual([
+      {
+        level: 'error',
+        event: 'state.transcript_erase_failed',
+        fields: { channel: 'main', error: expect.objectContaining({ code: 'EACCES' }) as unknown },
+      },
+    ]);
+  });
+
+  it('erases a transcript where no agent has saved memory: not nothing_matches, and nothing reported kept', async () => {
+    const h0 = await harness({});
+    const { writer, file } = transcribed(h0.home);
+    const h = await harness({ root: h0.root, home: h0.home, transcripts: writer });
+    const all = (await readFile(file, 'utf8')).split('\n');
+    const jacks = all[2] ?? '';
+    expect(await erase(h, 'jack', { channel: 'main' })).toEqual([
+      { type: 'transcript_erased', channel: 'main', lines: 1, bytes: Buffer.byteLength(`${jacks}\n`) },
+      { type: 'erase_done' },
+    ]);
+    const kept = (await readFile(file, 'utf8')).split('\n');
+    expect(kept).toEqual([...all.slice(0, 2), ...all.slice(3)]);
+    expect(await erase(h, 'nobody', { channel: 'other' })).toEqual({
+      ok: false,
+      reason: 'nothing_matches',
+      detail: 'nothing saved matches channel=other',
+    });
+  });
+});
+
 describe('an erase (R16; A16)', () => {
   it('runs the one-shot with exactly its arguments, no network flag of its own to set, the home label via the runtime, and a restore of /memory alone; promotes the smaller generation; removes the container', async () => {
     const first = await saved();
@@ -148,7 +290,7 @@ describe('an erase (R16; A16)', () => {
     const afterWorkspace = present(after.assets.workspace, "after's workspace asset record");
     expect(afterWorkspace.sha256).toBe(beforeWorkspace.sha256);
     const file = join(h.state.agentDir(IDENTITY), `gen-${String(after.generation)}`, 'memory.tar');
-    expect((await readStoredEntries(file, 'memory')).map((e) => e.name)).toEqual([
+    expect((await readStoredEntries(file, 'memory', (f) => h.state.stream(f))).map((e) => e.name)).toEqual([
       'memory',
       'memory/bbbb',
       'memory/bbbb/semantic.json',

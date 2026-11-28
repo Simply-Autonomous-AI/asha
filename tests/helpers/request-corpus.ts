@@ -1,4 +1,4 @@
-// The first request of every turn the gate's model-facing checks put to a model (docs/plans/agent-files.md A13):
+// The first request of every turn the gate's model-facing checks put to a model (docs/plans/archive/agent-files.md A13):
 // every routing case, held-out case and rainbow case as the routing eval builds it (evals/routing/run.ts), and every
 // message the eval tests send (tests/eval/hello-world.eval.test.ts), built by the hello-world agent's own
 // helloWorldTurn with its recipe's persona. Its fingerprint — per request, the messages' sha256 and each tool's — is
@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
-import { helloWorldTurn } from '../../images/hello-world/src/agent.js';
+import { helloWorldTurn } from '../../images/default-image/src/agent.js';
 import { Definitions } from '../../src/daemon/definitions/index.js';
 import type { ChatRequest, ConversationMessage } from '../../src/shared/protocol.js';
 import { CASES, caseMessage } from '../../evals/routing/cases.js';

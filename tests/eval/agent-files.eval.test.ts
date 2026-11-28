@@ -26,10 +26,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { present } from '../../src/shared/assert-present.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 const CHANNEL = 'files';
 const LINE_MS = 300_000;
 
@@ -65,12 +66,13 @@ async function untilClosed(n: number, line: number): Promise<void> {
   }
 }
 
-function docker(args: readonly string[]): Promise<string> {
+async function docker(args: readonly string[]): Promise<string> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolveOut, reject) =>
     execFile(
       'docker',
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: 30_000, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 30_000, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         if (error) reject(new Error(`docker ${args.join(' ')}: ${stderr || error.message}`));
         else resolveOut(stdout);
@@ -114,10 +116,15 @@ describe('files through an interactive session, on the real model (agent-files A
       `Gym locker\nOpened 2026-09-12\nThe locker code is ${secret}\nBring a padlock\n`,
     );
 
-    // stdout and stderr in one pipe, so what the CLI printed is in the order it printed it.
+    // stdout and stderr in one pipe, so what the CLI printed is in the order it printed it. The home is the CLI's own
+    // to create, so the session agrees as a user's command line can (licence-agreement R7): its first line's launch is
+    // refused, the agreement printed, posted with `how: "flag"` and the line repeated.
     const child = spawn(
       '/bin/sh',
-      ['-c', `exec '${ASHA}' --verbose --interactive user=alice recipe=suite-files-hello channel=${CHANNEL} 2>&1`],
+      [
+        '-c',
+        `exec '${ASHA}' --accept-all-licenses --verbose --interactive user=alice recipe=suite-files-hello channel=${CHANNEL} 2>&1`,
+      ],
       {
         cwd,
         env,

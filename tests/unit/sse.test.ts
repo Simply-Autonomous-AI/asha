@@ -1,4 +1,4 @@
-// The control API's one stream format (docs/plans/model-streaming.md R5): the daemon's writer and the CLI's reader.
+// The control API's one stream format (docs/plans/archive/model-streaming.md R5): the daemon's writer and the CLI's reader.
 
 import { describe, expect, it } from 'vitest';
 

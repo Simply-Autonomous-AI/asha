@@ -1,0 +1,339 @@
+<!doctype html>
+<!-- Generated from docs/research/2026-11-03-long-video-context-ab.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long-Video Context, Measured</title>
+<meta name="description" content="Which way of handing one Wan 2.2 segment to the next keeps the picture — the pinned pixel and latent hand-offs, SVI 2.0 Pro, and the ten-segment limit, measured on one seed and prompt.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="research">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Research Notes</a> / Long-Video Context, Measured</nav>
+<h1>Long video: how many frames to hand the next segment (A/B, 2026-11-03)</h1>
+<div class="facts"><span>status: as imported, 2026-11-03</span><span>measured on the studio</span><span>source: a sibling generation project’s docs/research/</span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Five-segment chains were compared on one seed and prompt: the pixel hand-off, the exact latent hand-off, and SVI 2.0 Pro’s start-image anchor.</li>
+<li>The loss is the model continuing its own output, not the decode round trip; an exact latent hand-off falls as fast as the pixel one.</li>
+<li>SVI 2.0 Pro holds structure (0.94–0.97 aligned tower SSIM); the trust limit is about five segments (0.948), with 0.807 at ten.</li>
+<li>Run ids, artefact paths and recipe names are the sibling project’s, kept as written; asha’s plan restates the figures it uses.</li>
+</ul>
+</div>
+<p>Observed on studio, commit 82f8cd8 (runs) and aebde59 (re-review with the
+centre-crop camera measure). Recipe <code>image-to-video-wan-2-2-long</code>, 3 segments of
+81 frames at 16 fps, 704x576, seed 42, input <code>docs/workflows/inputs/35c7e592171d.png</code>,
+Lightning 8 steps, <code>color_match: mkl</code>. Three-line story prompt, one line per
+segment:</p>
+<pre><code>waves crash against the rocks below the lighthouse as the camera slowly pushes in
+the lighthouse beam sweeps across the dark water as dusk falls
+the camera rises above the lighthouse as the first stars appear
+</code></pre>
+<p>Reviewed by <code>harness/src/video_review.py</code>; runs and reviews are in
+<code>artifacts/runs/&lt;id&gt;</code> and <code>artifacts/reviews/&lt;id&gt;</code> on studio, the A/B lines in
+<code>artifacts/reports/long-video-ab-ctx-20261103T1138Z.jsonl</code>.</p>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#results">Results</a></li>
+<li><a href="#what-the-pictures-show-17-arm-sheet-jpg-seam-2-jpg">What the pictures show (17 arm, <code>sheet.jpg</code>, <code>seam-2.jpg</code>)</a></li>
+<li><a href="#reading">Reading</a></li>
+<li><a href="#diagnostic-runs-the-prompt-switch-and-colour-matching-2026-11-03">Diagnostic runs: the prompt switch and colour matching (2026-11-03)</a></li>
+<li><a href="#ten-segments-pinned-at-30-fps-2026-11-03">Ten segments, pinned, at 30 fps (2026-11-03)</a></li>
+<li><a href="#colour-matching-off-five-pinned-segments-2026-11-03">Colour matching off, five pinned segments (2026-11-03)</a></li>
+<li><a href="#the-pixel-hand-off-s-round-trip-measured-2026-11-03">The pixel hand-off's round trip, measured (2026-11-03)</a></li>
+<li><a href="#the-latent-hand-off-run-to-completion-2026-11-03">The latent hand-off, run to completion (2026-11-03)</a></li>
+<li><a href="#stable-video-infinity-2-0-pro-2026-11-03">Stable Video Infinity 2.0 Pro (2026-11-03)</a></li>
+<li><a href="#ten-segments-through-the-svi-recipe-the-limit-2026-11-04">Ten segments through the SVI recipe: the limit (2026-11-04)</a></li>
+</ol>
+</nav>
+<section id="results">
+<h2>Results</h2>
+<p>&quot;Change&quot; is the mean absolute luma difference per frame (0–255 scale), per
+segment. &quot;Seam jump&quot; is the change across the seam over the median change
+inside segments; &quot;speed ratio&quot; is the mean change in the 8 frames after the seam
+over the 8 before.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>context</th><th>run</th><th>change s1 / s2 / s3</th><th>spread</th><th>seam jump 1 / 2</th><th>speed ratio 1 / 2</th><th>sharpness s1 / s2 / s3</th><th>flicker</th></tr></thead>
+<tbody>
+<tr><td>1 (baseline)</td><td>e1326be9</td><td>1.475 / 1.521 / 4.69</td><td>3.18</td><td>—</td><td>—</td><td>929 / 904 / 700</td><td>—</td></tr>
+<tr><td>5</td><td>753198d8</td><td>1.475 / 1.623 / 5.131</td><td>3.48</td><td>2.01 / 4.14</td><td>1.70 / 3.59</td><td>929 / 1030 / 858</td><td>0.247</td></tr>
+<tr><td>9</td><td>f46368f5</td><td>1.475 / 1.546 / 4.538</td><td>3.08</td><td>2.45 / 4.08</td><td>1.52 / 3.50</td><td>929 / 948 / 761</td><td>0.200</td></tr>
+<tr><td>17</td><td>a0bef1cd</td><td>1.475 / 1.774 / 2.865</td><td>1.94</td><td>3.43 / 4.00</td><td>1.89 / 2.23</td><td>929 / 855 / 720</td><td>0.177</td></tr>
+</tbody>
+</table>
+</div>
+<p>Camera motion (phase correlation on the frame centre) is 0.002–0.007 px/frame
+in every segment of every arm: the camera never moves, although lines 1 and 3
+ask for a push-in and a rise. The contact sheet of the 17 arm agrees — the
+framing of frame 208 is the framing of frame 0.</p>
+</section>
+<section id="what-the-pictures-show-17-arm-sheet-jpg-seam-2-jpg">
+<h2>What the pictures show (17 arm, <code>sheet.jpg</code>, <code>seam-2.jpg</code>)</h2>
+<ul>
+<li>The speed-up is the water, not the camera: segment 3's sea turns to white,
+smoothed foam churning across the whole lower half.</li>
+<li>The seams are visible: the first new frame after the second seam differs
+from the last handed-on frame about 4x as much as neighbouring frames do in
+every arm; at the first seam 2.0x (context 5) to 3.4x (context 17) — more
+context made the first seam WORSE. The baseline's seams were not measured.</li>
+<li>Sharpness falls segment by segment in every arm (929 to 720–858).</li>
+</ul>
+</section>
+<section id="reading">
+<h2>Reading</h2>
+<ul>
+<li>One seed per arm, so these are single observations, not findings: 5 and 9
+context frames did not help; 17 cut the speed spread from 3.18 to 1.94 but
+did not remove it; the second seam stayed at ~4x in every arm and the first
+grew with the context.</li>
+<li>Two causes are not separated by this A/B: the third line of the prompt changes
+what the segment is asked for, and the chain may compound its own drift
+(each segment continues frames that are already busier and softer than the
+ones before). Next: the same chain with one prompt for every segment, and one
+with colour matching off, both at 17.</li>
+</ul>
+</section>
+<section id="diagnostic-runs-the-prompt-switch-and-colour-matching-2026-11-03">
+<h2>Diagnostic runs: the prompt switch and colour matching (2026-11-03)</h2>
+<p>Same chain, context 17, seed 42; commit aebde59. Reports
+<code>artifacts/reports/long-video-ab-oneprompt-20261103T1338Z.jsonl</code> and
+<code>long-video-ab-nomatch-20261103T1419Z.jsonl</code>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>arm</th><th>run</th><th>change s1 / s2 / s3</th><th>spread</th><th>seam jump 1 / 2</th><th>speed ratio 1 / 2</th><th>ΔE s1 / s2 / s3</th><th>sharpness s1 / s2 / s3</th></tr></thead>
+<tbody>
+<tr><td>story prompt (above)</td><td>a0bef1cd</td><td>1.475 / 1.774 / 2.865</td><td>1.94</td><td>3.43 / 4.00</td><td>1.89 / 2.23</td><td>0.38 / 0.40 / 0.40</td><td>929 / 855 / 720</td></tr>
+<tr><td>one prompt for all segments</td><td>96c19247</td><td>1.476 / 1.600 / 1.428</td><td>1.12</td><td>3.98 / 3.95</td><td>1.81 / 1.41</td><td>0.37 / 0.36 / 0.32</td><td>923 / 855 / 816</td></tr>
+<tr><td>story prompt, <code>color_match: none</code></td><td>aef09077</td><td>1.415 / 1.952 / 3.875</td><td>2.74</td><td>4.61 / 5.11</td><td>2.27 / 2.64</td><td>1.04 / 5.73 / 13.24</td><td>879 / 1034 / 932</td></tr>
+</tbody>
+</table>
+</div>
+<p>The one prompt: &quot;waves crash against the rocks below the lighthouse as its beam
+sweeps across the water at dusk&quot;.</p>
+<p>Reading (one seed each):</p>
+<ul>
+<li><strong>The speed-up follows the change of prompt at the seam.</strong> With one prompt
+for every segment the speed is flat (spread 1.12); with a new line per
+segment, segment 3 (&quot;the camera rises above the lighthouse as the first stars
+appear&quot;) runs 2–3x faster. The lines are not at fault as text — the
+model cannot move the camera here, and turns the new instruction into busier
+water. What the pipeline does wrong is switch the conditioning abruptly at a
+seam, so the new segment starts a different motion regime.</li>
+<li><strong>Colour matching is not the cause.</strong> Without it the chain still speeds up,
+and its colour drifts away from the start image segment by segment (ΔE 1.0 →
+5.7 → 13.2): the matching is doing its job.</li>
+<li><strong>The seam jump does not depend on either.</strong> ~4x the median frame change at
+both seams with one prompt: the re-rendered context, which context_pin
+addresses, is the remaining suspect. Sharpness still falls per segment
+(923 → 816).</li>
+</ul>
+</section>
+<section id="ten-segments-pinned-at-30-fps-2026-11-03">
+<h2>Ten segments, pinned, at 30 fps (2026-11-03)</h2>
+<p>Run 20261103T154007121Z-5b98e311, commit b1c19b4: one prompt, context 17,
+<code>context_pin: on</code>, <code>segments: 10</code>, <code>output_fps: 30</code> (RIFE 4.25). 1231 frames,
+41 s, 7884 s on studio. Report <code>artifacts/reports/long-video-ab-ten-20261103T1540Z.jsonl</code>.
+Seam numbers are measured on the 30 fps output and are not comparable to the
+16 fps tables above (<code>seamsComparable: false</code>).</p>
+<ul>
+<li><p>Speed stays flat: per-segment change 0.69–1.13, spread 1.63; seam speed
+ratios 1.03–2.42 (the first seam the highest).</p>
+</li>
+<li><p>The seams do not show in the seam strips: no pop at any of the nine.</p>
+</li>
+<li><p><strong>The picture degrades segment by segment, and the measures miss it.</strong> On the
+contact sheet, from segment 3 on the image turns posterized and
+over-contrasted: halos around the tower, the red lantern lost to white, the
+foam turned lilac and blue, the rocks flattened. ΔE to the start image stays
+0.27–0.39 (the colour match holds the global histogram) and the Laplacian
+sharpness stays 723–917 (the halos count as edges). The review needs a
+measure of structure against the start frame, not of colour or sharpness.</p>
+</li>
+<li><p>At 30 fps the per-frame change alternates high and low (e.g. 1.57, 0.44,
+1.21, 0.17): pairs of output frames that straddle a source frame change more
+than pairs inside one source interval. To be checked by eye for judder in the
+water.</p>
+</li>
+<li><p><strong>The loss happens at the hand-offs, not inside segments.</strong> Whole-video
+pass (every 6th frame, block SSIM against frame 0 on the tower and lantern,
+no water): segment 1 0.99, then 0.97, 0.93, 0.89, 0.87, 0.83, 0.82, 0.79,
+0.75, 0.73 — flat inside each segment, a step down of 0.02–0.04 at every
+seam. Full-resolution crops of the tower every 2 s agree: the red lantern
+is gone by segment 3, the tower turns into a dark haloed silhouette by
+segment 5. Whatever compounds is in passing the context on (decode, colour
+match, re-encode, pin), not in sampling a segment.</p>
+</li>
+</ul>
+<p>Next: the same chain at 5 segments with <code>color_match: none</code>, to see whether
+colour matching drives the burn-in; then the VACE arm with the start image as
+a reference.</p>
+</section>
+<section id="colour-matching-off-five-pinned-segments-2026-11-03">
+<h2>Colour matching off, five pinned segments (2026-11-03)</h2>
+<p>Run 20261103T181455349Z-9cf8b39d, commit b1c19b4: one prompt, context 17,
+pinned, 5 segments, <code>color_match: none</code>; 16 fps. Report
+<code>artifacts/reports/long-video-ab-drift-nomatch-20261103T1814Z.jsonl</code>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>per segment</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead>
+<tbody>
+<tr><td>tower SSIM to frame 0, MKL on (5b98e311)</td><td>0.99</td><td>0.97</td><td>0.93</td><td>0.89</td><td>0.87</td></tr>
+<tr><td>tower SSIM to frame 0, matching off</td><td>0.99</td><td>0.96</td><td>0.91</td><td>0.85</td><td>0.80</td></tr>
+<tr><td>ΔE to the start image, matching off</td><td>1.2</td><td>4.4</td><td>8.4</td><td>15.0</td><td>18.8</td></tr>
+</tbody>
+</table>
+</div>
+<p>Colour matching does not cause the structural loss; it slows it. Without it the
+colour runs away (mean saturation doubles by segment 4) and structure falls
+faster. The loss is in the pixel hand-off itself — next, the latent hand-off.</p>
+</section>
+<section id="the-pixel-hand-off-s-round-trip-measured-2026-11-03">
+<h2>The pixel hand-off's round trip, measured (2026-11-03)</h2>
+<p>In the latent hand-off experiment (runs/exp-latent/latent_chain.py on studio,
+gate-workspace at b1c19b4; same chain as above, 5 segments), each hand-off
+compared the encode of the handed-on frames with the previous segment's own
+final latents for the same positions: mean absolute difference 0.196, 0.191,
+0.215, 0.208 (latent units) at hand-offs 1–4. That is what the pixel hand-off
+pins to instead of the latents the frames came from. The pinned latents were
+then held exactly (maximum error 0.0). That run was SIGKILLed in its single
+whole-chain decode, so it produced no video; its re-run is owed
+(docs/queue.yaml).</p>
+</section>
+<section id="the-latent-hand-off-run-to-completion-2026-11-03">
+<h2>The latent hand-off, run to completion (2026-11-03)</h2>
+<p><code>runs/exp-latent/latent_chain.py</code>, gate-workspace at b1c19b4; kept in
+<code>artifacts/experiments/latent-handoff-20261103</code> on studio (script, review,
+sheets, 16 and 30 fps videos). Same chain as the five-segment runs above (one
+prompt, context 17, seed 42, MKL on the output only), with each segment pinned
+to the previous segment's own final latents (maximum error 0.0 at every
+hand-off) and decoded on its own. Sampling shared the GPU with another tenant
+from segment 2 on, so segment times (766, 965, ~1000, 1391, 1504 s) are not
+comparable.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>per segment</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead>
+<tbody>
+<tr><td>tower SSIM to frame 0, pixel hand-off (5b98e311)</td><td>0.99</td><td>0.97</td><td>0.93</td><td>0.89</td><td>0.87</td></tr>
+<tr><td>tower SSIM to frame 0, latent hand-off</td><td>0.993</td><td>0.975</td><td>0.940</td><td>0.902</td><td>0.869</td></tr>
+<tr><td>sharpness, latent hand-off</td><td>936</td><td>862</td><td>779</td><td>738</td><td>628</td></tr>
+</tbody>
+</table>
+</div>
+<p>Seam jumps 1.96–2.58x, speed ratios 1.45–1.88; ΔE 0.09–0.31; speed flat
+(1.42–1.67).</p>
+<p><strong>The round trip is not the cause.</strong> With the hand-off exact, structure falls
+as fast as it did through decode and re-encode. The tower crops show the same
+failure: the red lantern turns cyan and the tower gains halos by segment 4.
+What compounds is the model continuing its own output: every segment
+regenerates the scene from a context that is already slightly off, and nothing
+pulls it back to the start image. The next arm is the one built for exactly
+that: Stable Video Infinity 2.0 Pro, whose LoRA is trained on the model's own
+errors and which conditions every segment on the start image as an anchor.</p>
+</section>
+<section id="stable-video-infinity-2-0-pro-2026-11-03">
+<h2>Stable Video Infinity 2.0 Pro (2026-11-03)</h2>
+<p><code>runs/exp-svi/svi_chain.py</code>, gate-workspace at b1c19b4; kept in
+<code>artifacts/experiments/svi-pro-20261103</code> on studio. Same base, Lightning (slot
+1, 0.6), 8 steps euler shift 5, CFG 1, one prompt, seed 42, 5 segments, but
+SVI 2.0 Pro's conditioning: every segment <code>[VAE(start image) | previous segment&#39;s last latent | latent zeros]</code> under the stock first-frame mask, the
+SVI Pro LoRA pair (<code>epfl-vita/svi-model</code>, MIT) in slot 2 at 1.0, nothing
+pinned, the first 5 frames of every later segment dropped. <strong>No colour match.</strong>
+385 frames; the GPU was shared with another tenant throughout (segments
+935–1104 s).</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>per segment</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead>
+<tbody>
+<tr><td>tower SSIM to frame 0, unaligned</td><td>0.977</td><td>0.936</td><td>0.929</td><td>0.910</td><td>0.819</td></tr>
+<tr><td>the same, after the best shift within ±8 px (MKL'd)</td><td>0.963</td><td>0.973</td><td>0.962</td><td>0.954</td><td>0.942</td></tr>
+<tr><td>the latent hand-off, after the same shift search</td><td>0.979</td><td>0.955</td><td>0.922</td><td>0.892</td><td>0.868</td></tr>
+<tr><td>sharpness</td><td>954</td><td>976</td><td>996</td><td>969</td><td>986</td></tr>
+<tr><td>ΔE to the start image (no matching)</td><td>0.99</td><td>1.55</td><td>2.79</td><td>5.84</td><td>9.68</td></tr>
+</tbody>
+</table>
+</div>
+<p>Seam jumps 1.87–2.50x, speed ratios 1.00–1.40; per-segment change 0.82–1.19.
+The shift search is <code>runs/exp-review/why.py</code> (block SSIM over the tower,
+every 12th frame, MKL to the start image first, ±8 px in steps of 2); the best
+shift grows from (2, 0) to (6, 4) px over the chain, and for the latent
+hand-off it is (0, 0) throughout.</p>
+<p><strong>Structure holds.</strong> On the tower crops and the contact sheet the lantern
+stays red, the tower sharp and unhaloed, the rocks and foam intact to the last
+frame — where both pinned chains had lost the lantern and haloed the tower by
+segment 4. The fall in unaligned SSIM is the camera drifting a few pixels, not
+the picture: aligned, the tower is 0.94–0.97 in every segment. Colour does
+drift without matching; MKL on the output (the motion latent taken before it,
+so it is never fed back) is the recipe's default.</p>
+<p>Built as <code>image-to-video-wan-2-2-long-svi</code> (commit bc2074e): the engine's
+<code>context_handoff: svi</code>. The VACE arm was dropped, not run: SVI answers the
+question it was queued to answer, and the GPU time went to the ten-segment
+demo through the recipe.</p>
+</section>
+<section id="ten-segments-through-the-svi-recipe-the-limit-2026-11-04">
+<h2>Ten segments through the SVI recipe: the limit (2026-11-04)</h2>
+<p><code>genr run image-to-video-wan-2-2-long-svi --param segments=10</code>, seed 42, the
+lighthouse prompt, every other parameter the recipe's default (MKL on the
+output, RIFE to 30 fps). Studio's checkout at bc2074e, clean. Run
+<code>20261104T072008183Z-c2a9c397</code>, kept in <code>artifacts/runs/</code>; 1433 frames at
+30 fps, 48 s, 3 h 14 min (segment 1 shared the GPU with another job; the rest
+ran 17–21 min each). An earlier attempt, <code>20261104T033907894Z-46b337e8</code>,
+hit the 3 h <code>GENR_EXECUTE_TIMEOUT_MS</code> default after 7 segments under
+contention; this one ran with it raised to 6 h.</p>
+<p>The ±8 px shift search ran out of range from segment 6 (the camera pulls back
+slowly, the tower ending 50 px off its first position), so the measure here is
+<code>artifacts/experiments/svi-demo-20261104/aligned.py</code>: the tower (x 38–62 %,
+y 8–52 %) found in every 24th frame by block SSIM over ±48 px, then refined
+±3 px; Laplacian sharpness of the tower so found and of the bottom third; mean
+RGB of the top fifth. The search is by position only: the camera also pulls
+back in segments 9–10 (the tower smaller, 50 px off, at the edge of the
+search), so those two segments mix picture loss with framing.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>per segment</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th><th>9</th><th>10</th></tr></thead>
+<tbody>
+<tr><td>tower SSIM, found</td><td>0.973</td><td>0.969</td><td>0.962</td><td>0.958</td><td>0.948</td><td>0.926</td><td>0.904</td><td>0.887</td><td>0.860</td><td>0.807</td></tr>
+<tr><td>tower sharpness</td><td>494</td><td>505</td><td>475</td><td>467</td><td>441</td><td>402</td><td>380</td><td>341</td><td>304</td><td>328</td></tr>
+<tr><td>foreground sharpness</td><td>1606</td><td>1770</td><td>1557</td><td>1505</td><td>1558</td><td>1226</td><td>937</td><td>551</td><td>425</td><td>704</td></tr>
+<tr><td>sky mean RGB</td><td>156,155,180</td><td>156,155,180</td><td>157,157,182</td><td>158,158,183</td><td>158,159,185</td><td>155,157,183</td><td>153,155,181</td><td>154,157,184</td><td>145,150,177</td><td>135,139,166</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>video_review</code> on the same video (seams at 16 fps mapped to 30, not
+comparable to the 16 fps runs above): block-SSIM structure 0.99, 0.98, 0.98,
+0.97, 0.92, 0.86, 0.83, 0.82, 0.81, 0.79; ΔE after matching 0.32–0.42 to
+segment 5, 0.51 in 6, 0.70–1.14 in 7–10; clipped 0–0.7 % to segment 8, 1.3 %
+in 9, 4.2 % in 10.</p>
+<p><strong>The limit is about five segments, on this one seed and prompt.</strong> Through
+segment 5 every measure stays within about 11 % of segment 1, and the steepest
+steps come after it; the line is a judgement on a gradual curve, not a
+threshold crossed. From segment 6 the picture softens a step per
+segment, foam and rocks first, and by 9–10 the sky cools and darkens under the
+colour match. Nothing breaks the way the pinned chains did — the lantern stays
+red until the lamp lights in segment 10, as the prompt asks; the tower and house keep their shape — so this is gradual decay, not
+collapse. Five segments (385 frames at 16 fps, 24 s; about 720 at 30 fps) is
+the recipe's default, and the demo on its docs page is a five-segment run
+through the recipe.</p>
+<p><strong>The demo at the limit.</strong> <code>--param segments=5</code>, everything else as above:
+run <code>20261104T103802994Z-121964b9</code> (kept in <code>artifacts/runs/</code>), 721 frames at
+30 fps, 24 s, 1 h 12 min with the GPU to itself. <code>video_review</code> gives the ten-segment
+run's figures for segments 1–4 to the third decimal, and segment 5's structure
+and ΔE too (tower SSIM 0.973, 0.969, 0.962, 0.958, 0.948 in both); segment 5's
+sharpness differs only because that segment ends a frame earlier here, so the
+sampled frames differ. The chain is reproducible run to run on the same seed. It is on the recipe's page
+after the suite's own two passes.</p>
+<p><strong>The suite's passes</strong> (c5d72b3, report
+<code>artifacts/reports/rerun-docs-image-to-video-wan-2-2-long-svi.json</code>): portrait
+with one prompt and landscape with one line per segment, five segments each,
+both passed — 721 frames at 30 fps, 3978.5 s and 3973.8 s, peak 125.00 and
+124.00 GiB. <code>video_review</code> structure 0.99 → 0.96 (portrait) and 0.99 → 0.92
+(landscape, unaligned, the camera drifting), ΔE after matching 0.27–0.57.</p>
+</section>
+<footer class="page"><span>Source: <code>docs/research/2026-11-03-long-video-context-ab.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

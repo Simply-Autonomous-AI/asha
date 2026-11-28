@@ -1,6 +1,6 @@
 {
   "id": "optimist",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Argues for the motion, from its benefits.",
   "prompt": "you argue for the motion, from its benefits.",
   "model": "qwen3-8b-q4_k_m",

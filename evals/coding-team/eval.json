@@ -1,0 +1,14 @@
+{
+  "recipes": [
+    "modules/coding_team/director.json",
+    "modules/coding_team/analyst.json",
+    "modules/coding_team/tester.json",
+    "modules/coding_team/coder.json",
+    "modules/coding_team/code-reviewer.json",
+    "modules/coding_team/test-reviewer.json",
+    "modules/coding_team/skeptic.json"
+  ],
+  "cases": 5,
+  "repeats": 3,
+  "inputs": ["modules/coding_team", "images/coding-team-member", "images/coding-team-director"]
+}

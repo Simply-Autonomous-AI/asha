@@ -1,6 +1,7 @@
 {
   "id": "plan-execute",
   "description": "P6, plan-and-execute: a planner keeps a task ledger and a progress ledger, runs each step through its agent, and re-plans a step that stalls.",
+  "entry": "planner",
   "members": [
     {
       "name": "planner",

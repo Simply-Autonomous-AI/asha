@@ -1,0 +1,130 @@
+{
+  "id": "suite_model_training",
+  "description": "The model training team's twin (docs/plans/model-training-team.md, Tests and the twin; Answered 32, 33, 53, 61 and 62): the director's image and team as model_training has them, its blocks a standard-library script answering from a fixture table and its eleven model members one scripted image answering from answers.md, so the suite runs every turn without training, converting or measuring and with no model call.",
+  "entry": "director",
+  "persist": [
+    "files"
+  ],
+  "resume": {
+    "member": "director",
+    "text": "continue"
+  },
+  "allowance": {
+    "base": {
+      "posts": 16,
+      "bytes": 1000000,
+      "entries": 16,
+      "returned": 1
+    },
+    "units": {
+      "iteration": {
+        "posts": 64,
+        "bytes": 268435456,
+        "entries": 64,
+        "returned": 4
+      },
+      "evalset": {
+        "posts": 48,
+        "bytes": 16777216,
+        "entries": 16,
+        "returned": 0
+      },
+      "reading": {
+        "posts": 1,
+        "bytes": 0,
+        "entries": 0,
+        "returned": 0
+      }
+    }
+  },
+  "dataFolder": true,
+  "spaces": [
+    {
+      "name": "train",
+      "members": [
+        "director",
+        "data-curator",
+        "data-reviewer"
+      ],
+      "bytes": 4294967296,
+      "entries": 10000
+    },
+    {
+      "name": "eval",
+      "members": [
+        "director",
+        "eval-writer",
+        "eval-reviewer"
+      ],
+      "bytes": 4294967296,
+      "entries": 2000
+    },
+    {
+      "name": "measure",
+      "members": [
+        "director"
+      ],
+      "bytes": 17179869184,
+      "entries": 4000
+    },
+    {
+      "name": "intake",
+      "members": [
+        "director",
+        "intake"
+      ],
+      "bytes": 268435456,
+      "entries": 2000
+    }
+  ],
+  "members": [
+    {
+      "name": "director",
+      "recipe": "director.json"
+    },
+    {
+      "name": "intake",
+      "recipe": "intake.json"
+    },
+    {
+      "name": "strategist",
+      "recipe": "strategist.json"
+    },
+    {
+      "name": "analyst",
+      "recipe": "analyst.json"
+    },
+    {
+      "name": "data-curator",
+      "recipe": "data-curator.json"
+    },
+    {
+      "name": "data-reviewer",
+      "recipe": "data-reviewer.json"
+    },
+    {
+      "name": "eval-writer",
+      "recipe": "eval-writer.json"
+    },
+    {
+      "name": "eval-reviewer",
+      "recipe": "eval-reviewer.json"
+    },
+    {
+      "name": "eval-builder",
+      "recipe": "eval-builder.json"
+    },
+    {
+      "name": "defect-hunter",
+      "recipe": "defect-hunter.json"
+    },
+    {
+      "name": "reporter",
+      "recipe": "reporter.json"
+    },
+    {
+      "name": "release-engineer",
+      "recipe": "release-engineer.json"
+    }
+  ]
+}

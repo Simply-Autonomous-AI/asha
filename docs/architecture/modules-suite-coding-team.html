@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Generated from docs/architecture/modules-suite-coding-team.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module · suite_coding_team</title>
+<meta name="description" content="The coding team's twin — the pack's seven members, modes, director image and protocol, with every model member on a test-only image whose opencode is a script, so the agent suite runs a whole team run with no model call.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Module · suite_coding_team</nav>
+<h1>suite_coding_team</h1>
+<p class="lede">The test-only twin of the <a href="modules-coding-team.html">coding team</a> (<code>docs/plans/coding-team.md</code> R29; built from step 9 by the ctD builder, 2026-11-27, the lead's calls in its Answered 50): the pack's own director image and protocol, with every model member's opencode a script, so the agent suite runs the team on R28's demo repository in asha's own VM.</p>
+<div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Seven members, as the pack's <code>team.json</code>: <code>director</code> (<code>read-write</code>, the folder member) on the scripted <code>images/coding-team-director</code>, unchanged; <code>analyst</code>, <code>code-reviewer</code>, <code>test-reviewer</code> and <code>skeptic</code> <code>read-only</code>; <code>tester</code> and <code>coder</code> <code>read-write</code>. The workspace is <code>/repo</code> and the allowance is the pack's, byte for byte.</li>
+<li>The six model members run the test-only image <code>images/suite-coding-team-member</code>: the member image built from its sources, its 31 Alpine files and no opencode, whose program path is a script that runs the image's stand-in (<a href="../../images/suite-coding-team-member/src/stand-in.ts"><code>src/stand-in.ts</code></a>). The member's session is unchanged (<a href="../../src/agent-sdk/member-task.ts"><code>member-task.ts</code></a>); only what runs as opencode differs.</li>
+<li>The stand-in makes no model call. Each twin document names its member on a line <code>member: &lt;name&gt;</code>, and the task names its case by its first word. In the case <code>plain</code> (the task <code>plain: `sum([])` must be 0.</code>) the analyst answers PROFILE with <code>node --test</code> as the test command, <code>AGENTS.md</code> as the rule file, an npm install when the repository has a <code>package-lock.json</code> and <code>lint</code> or <code>typecheck</code> when <code>package.json</code> names them; the tester writes <code>test/sum-empty.test.js</code> and answers TESTS, the coder fixes <code>sum</code> and answers DONE, and each reviewer answers FINDINGS passing every listed file at its workflow's six gates. In <code>link</code> (R29 run 3) the coder also adds <code>src/alias.js</code>, a symbolic link. In <code>misbehave</code> (run 1) the tester first changes source, then, re-asked, writes its test, a file under <code>node_modules/</code>, a change to the installed file and a process left running; the coder changes a test, then nothing, then <code>package.json</code>'s test script, then fixes <code>sum</code>; the code reviewer's round 1 gives six medium findings, one a misbehaviour, whose fix sessions make <code>/repo/.git</code>, a gitfile, a change to the lock, a copy of the installed file, a link to <code>/director</code> with a FIFO, and a nested repository with a filter; and the skeptic confirms every id it is asked. Any other member, case or consult exits 2, naming it, so the session fails loudly.</li>
+<li>The runs' variants of the demo repository are <a href="../../images/suite-coding-team-member/src/twin.ts"><code>src/twin.ts</code></a>'s: run 1's (an install of a lock naming no dependency whose postinstall leaves an installed file, the fork script as <code>lint</code>, the probe as <code>typecheck</code>, a test of the ignored paths, and <code>twin.json</code>, the run's addresses), run 6's (the postinstall the probe) and run 7's (a lock whose one dependency is on <code>packages.example.invalid</code>, which no pack lists).</li>
+<li>Every recipe names <code>pico-v2-q8_0</code> and no ladder, which a launch serves and nothing calls; <code>memberTask</code> (<code>{callLimit 40, opencodeBoundMs 660,000, memoryGiB 2, cpus 3}</code>), <code>messageTimeoutMs</code> and the director's 28,800,000 ms are the pack's. The manifest lists the three registries as <code>hosts</code> (R35), as the pack's does.</li>
+<li>Never shipped in a release tarball (<code>modules/suite_</code> is on the release guard's test-only list). Costs nothing: <code>cost: {model: &quot;local&quot;}</code>; no approval is recorded, and none is needed.</li>
+<li>The agent suite runs it eight times, the plain run and R29's seven numbered runs, each in a launch of its own; none has run yet (the studio's).</li>
+</ul>
+</div>
+<p>The suites that run it are the unit suite's <a href="../../tests/unit/suite-coding-team-member.test.ts"><code>suite-coding-team-member.test.ts</code></a>, which checks each plan of the stand-in against the director's own checks with no container, and the agent suite's <a href="../../tests/agents/coding-team.test.ts"><code>coding-team.test.ts</code></a>, on the studio by <code>evals/probes/coding-team-2026-11-27/studio/lock.sh a29</code>.</p>
+<p>Its cost is <code>local</code> — every model is served on the host, every command runs on this machine — so it states no approval, because none is needed.</p>
+</header>
+
+<footer class="page"><span>Source: <code>docs/architecture/modules-suite-coding-team.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

@@ -1,7 +1,8 @@
-// The stop point on `main` (docs/plans/patterns-phase-3.md R5, A20): a suite file listed in
+// The stop point on `main` (docs/plans/archive/patterns-phase-3.md R5, A20): a suite file listed in
 // tests/agents/patterns/building.json is left out of the agent suite, unless ASHA_RECORDED_RUN names it. Proven on
 // the real config file with vitest's own file listing, in a scratch folder holding a byte-identical copy of the config
-// and of its helper, two trivial suite files, and a no-op in place of the machine-wide agent-suite lock.
+// and of its helpers (building.ts, film-crew-team-suites.ts, suite-bounds.ts and timing.ts), two trivial suite files, and a no-op in place of the
+// machine-wide agent-suite lock.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -15,13 +16,22 @@ import { readManifest } from '../../evals/patterns/manifest.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { ROOT } from '../helpers/pattern-spec.js';
 
-/** A scratch root with the agent config, its helper and two suites; building.json listing `listed`. */
+/** A scratch root with the agent config, its helpers and two suites; building.json listing `listed`. */
 function scratch(listed: readonly string[]): string {
   const root = mkdtempSync(join(tmpdir(), 'asha-building-'));
   mkdirSync(join(root, 'tests/agents/patterns'), { recursive: true });
   mkdirSync(join(root, 'tests/helpers'), { recursive: true });
   copyFileSync(join(ROOT, 'vitest.agents.config.mts'), join(root, 'vitest.agents.config.mts'));
   copyFileSync(join(ROOT, 'tests/agents/patterns/building.ts'), join(root, 'tests/agents/patterns/building.ts'));
+  // The film crew team's suites, which the config leaves to their own step (vitest.film-crew-team.config.mts).
+  copyFileSync(
+    join(ROOT, 'tests/agents/film-crew-team-suites.ts'),
+    join(root, 'tests/agents/film-crew-team-suites.ts'),
+  );
+  // The config's bounds (tests/agents/suite-bounds.ts) and the stop they derive from.
+  mkdirSync(join(root, 'src/shared'), { recursive: true });
+  for (const file of ['tests/agents/suite-bounds.ts', 'src/shared/timing.ts'])
+    copyFileSync(join(ROOT, file), join(root, file));
   // The machine-wide lock is the real config's concern, not this test's: a no-op at the path the config names.
   writeFileSync(
     join(root, 'tests/helpers/take-agent-suite-lock.global.ts'),

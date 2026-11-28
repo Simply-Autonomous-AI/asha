@@ -27,7 +27,7 @@ What asha is, what it is for, and the rules every change follows. Procedures are
 
 | Fact | Value | Source |
 |---|---|---|
-| Package | `asha` 0.2.7 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
+| Package | `asha` 0.2.8 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
 | Runtime | Node.js `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` (the range both Vitest 5 and ESLint 10 support, needed for `npm install`; product code stops at `@types/node` 22.13 and `lib` ES2024, [Quality](../quality/index.md#typecheck)), TypeScript 6.0.3 | [package.json](../../package.json) |
 | Status | First slice: single- and multi-agent hello world, and the `memory` recipe with four memory tiers | [AGENTS.md](../../AGENTS.md) §1 |
 | Remote | A private server, only sometimes reachable (`git remote get-url origin`) | [AGENTS.md](../../AGENTS.md) §2 |
@@ -53,9 +53,9 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 
 ### How the principles apply here {#repo-rules}
 
-- **§1:** no deploy path. The gate is `npm run check` (lint → format check → typecheck → secret scan → unit → integration → build → demo selection → agents → eval → routing); nothing is done until it is green.
+- **§1:** no deploy path. The gate is `npm run check`, one runner (`tools/gate/`) over thirteen steps — the first five at once (lint, unused code, format check, typecheck, secret scan), then unit → integration → build → demo selection → agents → the film crew team → eval → routing — and nothing is done until it is green. An agent runs it as `npm run -s check:quiet`.
 - **§2:** origin is a private server; commit and push freely.
-- **§3:** the agent suite (`npm run test:agents`) and the eval (`npm run eval`) run real agents, both in the gate. `npm run eval:routing` measures the model's routing choices; its gate step, `npm run eval:routing:gate`, is the last step of the gate (since 2026-09-29).
+- **§3:** the agent suite (`npm run test:agents`), the film crew team's suites (`npm run test:film-crew-team`, since 2026-11-26) and the eval (`npm run eval`) run real agents, all three in the gate. `npm run eval:routing` measures the model's routing choices; its gate step, `npm run eval:routing:gate`, is the last step of the gate (since 2026-09-29).
 - **§7:** a paid model API, a hosted service, a second model backend or a second container runtime each needs a written justification first.
 - **§11:** every failure goes through [`src/daemon/log.ts`](../../src/daemon/log.ts) (`JsonLinesLogger`).
 - **§12:** model licences, revisions, digests, and llama.cpp and colima behaviour are recorded with source and date in [Models](../architecture/models.md).
@@ -67,11 +67,11 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 | Area | Rule |
 |---|---|
 | Pins | Every model is pinned by Hugging Face commit sha plus a sha256 per file. A name or branch is never a pin. |
-| Licences | Verified for the exact repo and revision served, and commercially permissive. |
+| Licences | Verified for the exact repo and revision served; commercially permissive or one the owner lists; agreed to by each user (at their first launch that uses it, `docs/plans/licence-agreement.md`). |
 | Formats | GGUF or safetensors only. Pickle formats are never downloaded. |
 | Model cache | Only the harness writes it: stage, verify every sha256, rename atomically. A digest mismatch is fatal and never retried. |
 | Images | Rebuilt from the tree under test: each is tagged by its `asha.source` digest, so a changed tree is a new tag and a new build. |
-| Model access | Agents never reach a model server directly; every call goes through `/agent/v1/model/chat`. |
+| Model access | Agents never reach a model server directly; every call goes through `/agent/v1/model/chat` or its OpenAI-compatible form, `/agent/v1/chat/completions`, both the same gateway call. |
 | Environments | Nothing guesses an endpoint or environment. The one automatic behaviour, the CLI starting a daemon, is announced on stderr. |
 | Recipes | A recipe is the whole agent: one image, one model, and its bounds. |
 | Determinism | Output the gate asserts exactly decodes deterministically (`chat.temperature: 0`). |
@@ -114,4 +114,5 @@ TODO: the Terms of Service for asha (and the Privacy Policy it relies on) are to
 <a class="card" href="workflows.md"><h3>Workflows</h3><p>How a change is planned, built, reviewed and called done, with the checklists.</p></a>
 <a class="card" href="documentation.md"><h3>Documentation contract</h3><p>How these pages are written, rendered and guarded, with a template.</p></a>
 <a class="card" href="history.md"><h3>History</h3><p>How asha was built, guard proofs and corrections, newest first.</p></a>
+<a class="card" href="retired-drafts.md"><h3>Retired planning drafts</h3><p>The four planning artefacts written outside the repository, and what became of each.</p></a>
 </div>

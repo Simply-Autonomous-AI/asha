@@ -1,16 +1,22 @@
-// The demo recorder's judgement (docs/plans/demo-videos.md R4, R5; A2): every reason promotion refuses a recording,
+// The demo recorder's judgement (docs/plans/archive/demo-videos.md R4, R5; A2): every reason promotion refuses a recording,
 // each on a recording that is clean but for it; the tick mapping; the encode's checks on a fake ffmpeg, its frames
 // removed after a success and kept after a failure; the frame's title read from a page; and no `recordVideo` anywhere
 // in the recorder.
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
+import { treeDigest } from '../../src/daemon/model-store/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { AgentSuiteRunning } from '../helpers/suite-lock.js';
+import { writeLadderedDemoTree } from '../helpers/ladders.js';
+import { demoModels } from '../../evals/patterns/selection.js';
 import {
   END_BUDGET_MS,
   END_HOLD_MAX_MS,
@@ -386,6 +392,30 @@ describe('promotion (R4, R5)', () => {
       "document 1's thread holds a home or temporary path",
     );
     expect(onlyReason({ recording: kept(`token ${'c'.repeat(64)}`) })).toBe("document 1's thread holds a 64-hex value");
+    // A returned file's digest in the portal's own file-line rendering is not a private value (R5 as amended
+    // 2026-10-28, the D1 recording — the first demo whose thread holds file lines): the exemption is exactly the
+    // chat-thread format, nothing else — a bare 64-hex, in any other wording, is still refused.
+    expect(
+      refusals(
+        input({
+          recording: recording({
+            threads: [
+              {
+                document: 1,
+                lines: [
+                  'The build is certified.',
+                  'file model.step (17730 bytes, sha256 a91b0650c303ba5631edbb73e089b79dbe920a75a789c70bdfa6e5708ec15e6b) Download model.step',
+                ],
+              },
+              { document: 2, lines: ['lead-1: Done.'] },
+            ],
+          }),
+        }),
+      ),
+    ).toEqual([]);
+    expect(onlyReason({ recording: kept(`sha256 ${'c'.repeat(64)} alone`) })).toBe(
+      "document 1's thread holds a 64-hex value",
+    );
     expect(refusals(input({ recording: recording({ purpose: 'Run from /var/folders/xy/abc/T/x.' }) }))).toEqual([
       'the title holds the temporary folder',
       'the title holds a home or temporary path',
@@ -716,5 +746,22 @@ describe("the demo commands' resolve hook (tools/demos/ts-hooks.mjs)", () => {
       expect(scripts[name], name).toMatch(
         /^node --experimental-transform-types --disable-warning=ExperimentalWarning --import \.\/tools\/demos\/register\.mjs tools\/demos\/(record|reel)\.mts$/,
       );
+  });
+});
+
+describe("the recorder's models of a demo (docs/plans/model-ladder.md R12; A12)", () => {
+  it("lists every rung of a member's model ladder, and whether the cache holds each", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'asha-record-ladder-'));
+    const demo = await writeLadderedDemoTree(root);
+    const modelsDir = join(root, 'models');
+    const file = join(root, 'catalogue', 'mid-model.json');
+    const mid = parseCatalogueEntry(JSON.parse(await readFile(file, 'utf8')), file);
+    await mkdir(join(modelsDir, `sha256-${treeDigest(mid.files)}`), { recursive: true });
+    expect(await demoModels(root, demo, modelsDir)).toEqual([
+      { id: 'big-model', cached: false },
+      { id: 'mid-model', cached: true },
+      { id: 'small-model', cached: false },
+    ]);
+    await rm(root, { recursive: true, force: true });
   });
 });

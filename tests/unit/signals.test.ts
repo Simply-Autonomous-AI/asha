@@ -2,7 +2,7 @@
 // every SIGINT, SIGTERM and SIGHUP reaches asha while its handlers are
 // installed — a second signal during a stop is logged and ignored, never
 // Node's default (which ends the process at once, logging nothing) — and
-// SIGHUP stops the daemon like SIGTERM. Since docs/plans/portal.md R14 every
+// SIGHUP stops the daemon like SIGTERM. Since docs/plans/archive/portal.md R14 every
 // signal goes to the daemon's one stop trigger, which the portal's stop route
 // calls too.
 
@@ -19,7 +19,15 @@ import { EXIT, runCli, type CliContext } from '../../src/cli/commands.js';
 import { AGENT_CHAT_TIMEOUT_MS } from '../../src/shared/protocol.js';
 import { SHUTDOWN_SIGNALS, shutdownSignals, type ShutdownSignal } from '../../src/cli/signals.js';
 import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
-import { FakeModelServer, FakeRuntime, FakeStore, REAL_STATE, fixtureRoot } from '../helpers/daemon-fakes.js';
+import {
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  REAL_STATE,
+  FAKE_VM,
+  FAKE_PROCESSES,
+  fixtureRoot,
+} from '../helpers/daemon-fakes.js';
 import { NOT_INTERACTIVE, NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
 
 describe('shutdownSignals', () => {
@@ -77,12 +85,20 @@ describe('asha --server and its stop signals', () => {
         modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
         store: new FakeStore(),
         ...REAL_STATE,
+        ...FAKE_VM,
+        ...FAKE_PROCESSES,
         fetch: globalThis.fetch,
       }),
       shutdownSignals: shutdownSignals(source),
       spawnServer: () => Promise.reject(new Error('not used')),
       kill: () => undefined,
       isAlive: () => true,
+      // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+      processRunning: () => {
+        throw new Error('processRunning not expected');
+      },
+      // The real clock, which these bounds have always read.
+      now: () => Date.now(),
       sleep: () => Promise.resolve(undefined),
       // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
       processCommand: () => Promise.resolve(null),
@@ -122,7 +138,7 @@ describe('asha --server and its stop signals', () => {
 
   const signals = (logger: RecordingLogger) =>
     logger.entries.filter((e) => e.event === 'daemon.stop_requested').map((e) => [e.level, e.fields]);
-  /** How many times the daemon's stop ran: stopDaemon logs daemon.stopping once each run (docs/plans/portal.md R14). */
+  /** How many times the daemon's stop ran: stopDaemon logs daemon.stopping once each run (docs/plans/archive/portal.md R14). */
   const stopRuns = (logger: RecordingLogger) => logger.events().filter((e) => e === 'daemon.stopping').length;
 
   it('SIGTERM then SIGTERM again during the stop: one stop, through to daemon.stopped, the second signal logged and ignored', async () => {
@@ -163,7 +179,7 @@ describe('asha --server and its stop signals', () => {
     expect(logger.events().filter((e) => e === 'daemon.stopped')).toHaveLength(1);
   });
 
-  it('a stop the portal began ends --server with exit 0, and a signal during it is logged and ignored (docs/plans/portal.md R14)', async () => {
+  it('a stop the portal began ends --server with exit 0, and a signal during it is logged and ignored (docs/plans/archive/portal.md R14)', async () => {
     const source = new EventEmitter();
     const { exited, logger, daemon } = await serve(source);
 

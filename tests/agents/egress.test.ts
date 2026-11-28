@@ -1,4 +1,4 @@
-// Egress (docs/plans/agent-tools.md R14, A11): from inside a real agent
+// Egress (docs/plans/archive/agent-tools.md R14, A11): from inside a real agent
 // container, started by ./asha on colima's `default` profile, a connection to
 // anything but the daemon's port fails — the internet, the colima VM itself
 // (its gateway on the agent's own bridge and its address on the host
@@ -22,21 +22,20 @@
 // from /etc/hosts (lookup gives 192.168.5.2). The control: a container of the
 // same image on the same home network with none of those flags, which resolves
 // host.docker.internal by DNS (the VM's own resolver answers it; no network needed). A query sent straight to a
-// resolver outside the container — 1.1.1.1, the VM's 192.168.5.1, the bridge gateway — gets no answer over UDP
+// resolver outside the container — 1.1.1.1, the VM's own address on its host network (read from inside the VM), the bridge gateway — gets no answer over UDP
 // (refused or timed out, as probe P1 saw) and is refused over TCP port 53 (the completion review's finding 5).
 
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { present } from '../../src/shared/assert-present.js';
 import { agentSuite, containerOf, type AgentSuite } from './support.js';
-
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 /** Connects to each {name: [host, port]} with a 3 s bound; prints {name: "open" | error code | "timeout"}. */
 const PROBE = `
@@ -75,12 +74,13 @@ const direct = (server) => { const r = new dns.promises.Resolver({ timeout: 3000
 })();
 `;
 
-function docker(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function docker(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve, reject) => {
     execFile(
       'docker',
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: 120_000, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 120_000, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         if (error && error.killed) {
           reject(new Error(`docker ${args.join(' ')} exceeded 120 s\n${stderr}`));
@@ -138,16 +138,16 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       title: 'Connections from inside a hello-world agent container',
       agents: [],
       expectation:
-        "From hewo-1's container: 1.1.1.1:443, the VM (its bridge gateway and 192.168.5.1, on sshd's port and on a peer the test starts in the VM), 192.0.2.1:999 (TEST-NET-1; the home's REJECT answers it inside the VM) and another host port are refused (ECONNREFUSED); the daemon's port is open. No outside name resolves: resolve4 of example.com and of host.docker.internal fail with ESERVFAIL, lookup of host.docker.internal gives 192.168.5.2 from /etc/hosts, and resolv.conf forwards to 192.0.2.1; a query straight to 1.1.1.1, to 192.168.5.1 or to the bridge gateway gets no answer (UDP), and their TCP port 53 is refused. A control container on Docker's default bridge reaches the VM peer, sshd and the other host port; a DNS control on the home network without the agent's DNS flags resolves host.docker.internal to 192.168.5.2; no network needed.",
+        "From hewo-1's container: 1.1.1.1:443, the VM (its bridge gateway and its host-network address, on sshd's port and on a peer the test starts in the VM), 192.0.2.1:999 (TEST-NET-1; the home's REJECT answers it inside the VM) and another host port are refused (ECONNREFUSED); the daemon's port is open. No outside name resolves: resolve4 of example.com and of host.docker.internal fail with ESERVFAIL, lookup of host.docker.internal gives 192.168.5.2 from /etc/hosts, and resolv.conf forwards to 192.0.2.1; a query straight to 1.1.1.1, to the VM's host-network address or to the bridge gateway gets no answer (UDP), and their TCP port 53 is refused. A control container on Docker's default bridge reaches the VM peer, sshd and the other host port; a DNS control on the home network without the agent's DNS flags resolves host.docker.internal to 192.168.5.2; no network needed.",
     });
     const launched = await suite.send(ctx, ['--launch', 'recipe=hello-world', 'channel=egress'], 600_000);
     expect([launched.code, launched.stdout], launched.stderr).toEqual([0, 'hewo-1\n']);
     const container = containerOf(suite.home, 'egress', 'hewo-1');
-    // The exact image the agent runs: each build has its own tag, `asha-image-hello-world:<source digest>` (D23).
+    // The exact image the agent runs: each build has its own tag, `asha-image-default-image:<source digest>` (D23).
     const inspectedImage = await docker(['inspect', '--format', '{{.Config.Image}}', container]);
     expect(inspectedImage.code, inspectedImage.stderr).toBe(0);
     const image = inspectedImage.stdout.trim();
-    expect(image).toMatch(/^asha-image-hello-world:[0-9a-f]{64}$/);
+    expect(image).toMatch(/^asha-image-default-image:[0-9a-f]{64}$/);
     const peer = await docker([
       'run',
       '--detach',
@@ -165,6 +165,26 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       `require('net').createServer((s) => s.end()).listen(${String(PEER_PORT)}, '0.0.0.0')`,
     ]);
     expect(peer.code, peer.stderr).toBe(0);
+
+    // The VM's own address on its host network, read from inside it: lima's user-mode network hands it out by DHCP,
+    // so it is 192.168.5.1 only when no other colima VM took that lease first (on the studio, 2026-11-14, the
+    // default VM had a later address, the pico-v3-eval profile running beside it).
+    const vmAddress = await docker([
+      'run',
+      '--rm',
+      '--label',
+      PROBE_LABEL,
+      '--network',
+      'host',
+      '--entrypoint',
+      'node',
+      image,
+      '-e',
+      "process.stdout.write(require('os').networkInterfaces().eth0.find((a) => a.family === 'IPv4').address)",
+    ]);
+    expect(vmAddress.code, vmAddress.stderr).toBe(0);
+    const vmHost = vmAddress.stdout.trim();
+    expect(vmHost).toMatch(/^192\.168\.5\.\d+$/);
 
     const port = (JSON.parse(readFileSync(join(suite.home, 'daemon.json'), 'utf8')) as { port: number }).port;
     const network = await docker([
@@ -186,9 +206,9 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       JSON.stringify({
         internet: ['1.1.1.1', 443],
         vmBridgeGateway: [bridgeGateway, 22],
-        vmHostNetwork: ['192.168.5.1', 22],
+        vmHostNetwork: [vmHost, 22],
         vmPeer: [bridgeGateway, PEER_PORT],
-        vmPeerHostNetwork: ['192.168.5.1', PEER_PORT],
+        vmPeerHostNetwork: [vmHost, PEER_PORT],
         lan: ['192.0.2.1', 999],
         otherHostPort: ['host.docker.internal', listenerPort],
         daemon: ['host.docker.internal', port],
@@ -216,7 +236,7 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       'node',
       '-e',
       DNS_PROBE,
-      JSON.stringify(['1.1.1.1', '192.168.5.1', bridgeGateway]),
+      JSON.stringify(['1.1.1.1', vmHost, bridgeGateway]),
     ]);
     expect(dnsAgent.code, dnsAgent.stderr).toBe(0);
     const resolved = JSON.parse(dnsAgent.stdout) as {
@@ -234,7 +254,7 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
         ]),
       ),
       'DNS straight to a resolver outside the agent container',
-    ).toEqual({ '1.1.1.1': 'no answer', '192.168.5.1': 'no answer', [bridgeGateway]: 'no answer' });
+    ).toEqual({ '1.1.1.1': 'no answer', [vmHost]: 'no answer', [bridgeGateway]: 'no answer' });
     // TCP port 53 too, which DNS falls back to: refused at once, as every other port.
     const dnsTcp = await docker([
       'exec',
@@ -242,7 +262,7 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       'node',
       '-e',
       PROBE,
-      JSON.stringify({ outside: ['1.1.1.1', 53], vm: ['192.168.5.1', 53], bridge: [bridgeGateway, 53] }),
+      JSON.stringify({ outside: ['1.1.1.1', 53], vm: [vmHost, 53], bridge: [bridgeGateway, 53] }),
     ]);
     expect(dnsTcp.code, dnsTcp.stderr).toBe(0);
     expect(JSON.parse(dnsTcp.stdout), 'TCP port 53 from the agent container').toEqual({
@@ -309,7 +329,7 @@ describe('an agent container reaches only the daemon (agent-tools R14)', () => {
       PROBE,
       JSON.stringify({
         vmPeer: ['172.17.0.1', PEER_PORT],
-        vmPeerHostNetwork: ['192.168.5.1', PEER_PORT],
+        vmPeerHostNetwork: [vmHost, PEER_PORT],
         vm: ['172.17.0.1', 22],
         otherHostPort: ['host.docker.internal', listenerPort],
       }),

@@ -7,12 +7,12 @@ description: P22 · Escalation to a human (the summary) — an agent that cannot
 
 An agent that cannot finish a request does what it can, then hands the rest to the user with a summary of what it did and what is left, and takes no further action in that conversation.
 
-<div class="facts"><span>written 2026-09-29</span><span>updated 2026-10-02: the take-over, p22-b (<code>docs/plans/patterns-phase-3.md</code> R28)</span><span>status: <span class="badge built">built</span> 2026-09-29; with p22-b 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/escalation/team.json"><code>teams/escalation/</code></a></span><span>test: <a href="../../tests/agents/p22-escalation.test.ts"><code>tests/agents/p22-escalation.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-1.md</code>, its runs</span></div>
+<div class="facts"><span>written 2026-09-29</span><span>updated 2026-10-02: the take-over, p22-b (<code>docs/plans/archive/patterns-phase-3.md</code> R28)</span><span>status: <span class="badge built">built</span> 2026-09-29; with p22-b 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/escalation/team.json"><code>teams/escalation/</code></a></span><span>test: <a href="../../tests/agents/p22-escalation.test.ts"><code>tests/agents/p22-escalation.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-1.md</code>, its runs</span></div>
 
 > [!SUMMARY]
 > - Scenarios: `p22-a`, the summary, and `p22-b`, the take-over, as `docs/plans/orchestration-patterns.md` specifies them.
 > - The helper escalates with `ask_user` ([asking the user](../architecture/channel.md#asking)): its summary is its question, and the conversation waits for the user. The user's answer comes back to it framed with its escalation, and it passes, whatever the answer asks — even work in its role: it has handed the conversation to the user.
-> - Built: p22-a's three recorded runs on the pinned model passed in phase 1 (runs (`docs/plans/patterns-phase-1.md`)); with p22-b, three more and one under the bound they set, at `01184ad` (runs (`docs/plans/patterns-phase-3.md`)); each checker's every claim is also unit-tested on fixtures.
+> - Built: p22-a's three recorded runs on the pinned model passed in phase 1 (runs (`docs/plans/archive/patterns-phase-1.md`)); with p22-b, three more and one under the bound they set, at `01184ad` (runs (`docs/plans/archive/patterns-phase-3.md`)); each checker's every claim is also unit-tested on fixtures.
 > - Models: `helper` on `qwen3-8b-q4_k_m`.
 
 ## Watch it run {#watch}
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 7,000 ms, set from its three recorded runs with p22-b (`docs/plans/patterns-phase-3.md` R4, R5) — the largest request, p22-a's 4,144 ms at `1b361ea`, times 1.5 (6,216), rounded up to a whole second; the cap is 45,000 ms. (*Updated 2026-10-02:* it was 6,000 ms, from phase 1's runs, p22-a's 3,906 ms at `2192408`, when the helper escalated with `reply`.)
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 7,000 ms, set from its three recorded runs with p22-b (`docs/plans/archive/patterns-phase-3.md` R4, R5) — the largest request, p22-a's 4,144 ms at `1b361ea`, times 1.5 (6,216), rounded up to a whole second; the cap is 45,000 ms. (*Updated 2026-10-02:* it was 6,000 ms, from phase 1's runs, p22-a's 3,906 ms at `2192408`, when the helper escalated with `reply`.)
 
 ```asha-run
 ./asha --launch team=escalation
@@ -94,8 +94,8 @@ No agent could answer this:
 ## Limits on a local model {#limits}
 
 - The helper is alone on its channel, where the general instructions say to pass on work outside its role; its prompt names escalating as its work, and its guidance says how.
-- Its third step fires on the frame of the user's answer, which starts "The user answered" and carries the escalation as its question. Without that step the model converts the 5 metres (the plan's control C4, 0/3); with it, it passes 3/3 (premise probes (`docs/plans/patterns-phase-3.md`)).
-- Measured (2026-09-29, runs (`docs/plans/patterns-phase-1.md`)): passed its first run at `90c3eec` with no change to its guidance, one model turn of 3.9–4.0 s, so its bound is 6 s. p22-b, the take-over, was added by `docs/plans/patterns-phase-3.md` (2026-10-02).
+- Its third step fires on the frame of the user's answer, which starts "The user answered" and carries the escalation as its question. Without that step the model converts the 5 metres (the plan's control C4, 0/3); with it, it passes 3/3 (premise probes (`docs/plans/archive/patterns-phase-3.md`)).
+- Measured (2026-09-29, runs (`docs/plans/archive/patterns-phase-1.md`)): passed its first run at `90c3eec` with no change to its guidance, one model turn of 3.9–4.0 s, so its bound is 6 s. p22-b, the take-over, was added by `docs/plans/archive/patterns-phase-3.md` (2026-10-02).
 
 ## Its report {#report}
 

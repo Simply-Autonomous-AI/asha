@@ -4,7 +4,7 @@
   "note": "The completion review's finding 1: the supervisor's prompt, in its system message, holds the answer, so it could reply without asking.",
   "team": "rainbow",
   "teamFiles": {
-    "supervisor.json": "{\n  \"id\": \"supervisor\",\n  \"image\": \"hello-world\",\n  \"description\": \"Finds the rainbow order of the numbers its team's members know.\",\n  \"prompt\": \"you find which sequence of your team's numbers lists their colours in rainbow order. You know no number yourself: each other member knows one. The rainbow numbers are 4, 7, 1, 9, 3, 6, 2.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 51000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"supervisor.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
+    "supervisor.json": "{\n  \"id\": \"supervisor\",\n  \"image\": \"default-image\",\n  \"description\": \"Finds the rainbow order of the numbers its team's members know.\",\n  \"prompt\": \"you find which sequence of your team's numbers lists their colours in rainbow order. You know no number yourself: each other member knows one. The rainbow numbers are 4, 7, 1, 9, 3, 6, 2.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 51000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"supervisor.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
   },
   "input": {
     "user": "alice",

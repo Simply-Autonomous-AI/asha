@@ -1,6 +1,6 @@
 {
   "id": "half-b",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Was to hold the second half; always fails.",
   "prompt": "you were to hold the password's second half, and you always fail.",
   "model": "pico-v2-q8_0",

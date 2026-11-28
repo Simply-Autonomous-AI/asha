@@ -13,6 +13,14 @@ import { describe, expect, it } from 'vitest';
 import { Definitions, UnknownImage } from '../../src/daemon/definitions/index.js';
 import { licencesOffAllowlist, parseModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
+import {
+  CHECKER_ONLY_ENTRIES,
+  PACK_IN_PROGRESS_FILES,
+  checkerOnlyEntries,
+  packInProgressFiles,
+} from '../helpers/module-folders.js';
+import { shipsPublicly } from '../helpers/oss-tree.js';
+import { referenceModuleIds } from '../helpers/tree-tables.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MODULES = join(ROOT, 'modules');
@@ -46,16 +54,38 @@ function filesUnder(dir: string, prefix = ''): string[] {
     .sort(byCodeUnit);
 }
 
-const ids = readdirSync(MODULES)
-  .filter((name) => statSync(join(MODULES, name)).isDirectory())
-  .sort(byCodeUnit);
+// Every directory in modules/ is a reference module but NOT_MODULES, and the list below is exact, so one without a
+// module.json fails. NOT_MODULES are the retired Non-neural 3D Modeler's checker, which holds no module.json and
+// exactly CHECKER_ONLY_ENTRIES (docs/plans/nonneural-3d-modeler-removal.md R4), and each pack in progress, which holds
+// exactly its PACK_IN_PROGRESS_FILES (tests/helpers/module-folders.ts says which and why).
+const ids = referenceModuleIds(MODULES);
 
 describe('the reference modules in modules/ (A37)', () => {
-  it('are exactly tavily, bedrock and the aws_cli plugin', () => {
-    expect(ids).toEqual(['aws_cli', 'bedrock', 'tavily']);
+  it('are exactly tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
+    // The packs it leaves out, image_generation and video_generation, and the film crew's suite variant
+    // suite_video_generation, are tests/unit/reference-modules-tree.test.ts's (docs/plans/oss-release.md R12; the
+    // owner's answer to oss-0-2-8-film-crew).
+    expect(ids.filter((id) => shipsPublicly(`modules/${id}/`))).toEqual([
+      'aws_cli',
+      'bedrock',
+      'coding_team',
+      'suite_coding_team',
+      'suite_image_generation',
+      'suite_jobs',
+      'suite_model_training',
+      'tavily',
+    ]);
   });
 
-  for (const id of ['aws_cli', 'bedrock', 'tavily']) {
+  it('beside them, modules/modeler_3d holds the checker alone, checks/ and python/csg/, and no module.json (R4)', () => {
+    expect(checkerOnlyEntries(MODULES)).toEqual(CHECKER_ONLY_ENTRIES);
+  });
+
+  it('beside them, each pack in progress holds exactly its files and no module.json (tests/helpers/module-folders.ts)', () => {
+    expect(packInProgressFiles(MODULES)).toEqual(PACK_IN_PROGRESS_FILES);
+  });
+
+  for (const id of ids) {
     describe(id, () => {
       const dir = join(MODULES, id);
       const raw = JSON.parse(readFileSync(join(dir, 'module.json'), 'utf8')) as Record<string, unknown>;
@@ -85,7 +115,7 @@ describe('the reference modules in modules/ (A37)', () => {
         expect(filesUnder(dir).filter((f) => /\.(ts|mts|cts|map)$/.test(f))).toEqual([]);
       });
 
-      if (id !== 'aws_cli') {
+      if (id === 'tavily' || id === 'bedrock') {
         it('is plain ES-module JavaScript whose package-lock.json lists no package and which imports nothing', () => {
           const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8')) as {
             packages: Record<string, unknown>;
@@ -111,18 +141,37 @@ describe('the reference modules in modules/ (A37)', () => {
   });
 });
 
-describe('harness-images/ (R37)', () => {
-  it('holds the module base, the egress proxy and the plugin base, each with a Dockerfile', () => {
+describe('harness-images/ (R37; the Python bases, 3d-modeler R5)', () => {
+  it('holds the module base, the egress proxy, the plugin base and the two Python bases, each with a Dockerfile', () => {
     const names = readdirSync(join(ROOT, 'harness-images'))
       .filter((n) => statSync(join(ROOT, 'harness-images', n)).isDirectory())
       .sort(byCodeUnit);
-    expect(names).toEqual(['egress-proxy', 'module-base', 'plugin-base']);
+    expect(names).toEqual(['egress-proxy', 'module-base', 'plugin-base', 'python-base-3.13', 'python-base-3.14']);
     for (const name of names) expect(existsSync(join(ROOT, 'harness-images', name, 'Dockerfile'))).toBe(true);
   });
 
   it('none of them is an agent image: Definitions.image refuses each name with UnknownImage', async () => {
     const definitions = new Definitions(ROOT);
-    for (const name of ['egress-proxy', 'module-base', 'plugin-base'])
-      await expect(definitions.image(name)).rejects.toThrow(UnknownImage);
+    // Every folder on disk, so a harness image added later is checked too (R1-SEM-009).
+    const names = readdirSync(join(ROOT, 'harness-images'))
+      .filter((n) => statSync(join(ROOT, 'harness-images', n)).isDirectory())
+      .sort(byCodeUnit);
+    expect(names).toHaveLength(5);
+    const refusals = await Promise.all(
+      names.map((name) =>
+        definitions.image(name).then(
+          (): { name: string; refused: unknown } => ({ name, refused: false }),
+          (error: unknown) => ({ name, refused: error }),
+        ),
+      ),
+    );
+    for (const { name, refused } of refusals) {
+      expect(Object.getPrototypeOf(refused), name).toBe(UnknownImage.prototype);
+      expect(refused).toEqual(new UnknownImage(name));
+      expect({ image: (refused as UnknownImage).image, message: (refused as Error).message }).toEqual({
+        image: name,
+        message: `no image named "${name}" (no images/${name}/Dockerfile)`,
+      });
+    }
   });
 });

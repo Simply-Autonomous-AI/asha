@@ -93,7 +93,7 @@ export async function refuseWhileAgentSuiteRuns(props: SuiteLockProps & { readon
   if (Number.isInteger(holder) && props.isAlive(holder)) throw new AgentSuiteRunning(props.file, holder, props.what);
 }
 
-// The other direction (docs/plans/debt-paydown.md R20, debt D29 narrowed): a unit or integration run registers itself
+// The other direction (docs/plans/archive/debt-paydown.md R20, debt D29 narrowed): a unit or integration run registers itself
 // before it checks the lock, and an agent suite or eval that has taken the lock waits for every registered run still
 // alive. Registering first closes the window where a unit run checked, found no lock, and an agent suite then took it
 // and started beside it.

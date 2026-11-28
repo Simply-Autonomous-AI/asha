@@ -7,14 +7,17 @@
 
 import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { cp, mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import { expect, type TestContext } from 'vitest';
 
 import { RESULTS_PATHS } from '../../evals/patterns/selection.js';
 import { present } from '../../src/shared/assert-present.js';
+import { hasErrno } from '../../src/shared/errno.js';
+import { removeHomeBundles } from '../helpers/host-packs.js';
+import { agreeToLicences } from '../helpers/licences.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import {
@@ -26,7 +29,10 @@ import {
 } from '../../src/shared/protocol.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
 import { startRecorder } from './patterns/recorder.js';
+import { STOP_MS } from './suite-bounds.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 export const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
@@ -125,6 +131,27 @@ export function requireProgress(run: Pick<Run, 'args' | 'stderr'>): void {
 }
 
 /**
+ * docs/plans/resource-scheduler.md R38: a run the scheduler refused for memory — the CLI's
+ * `✗ insufficient_resources: <detail>` line — is a failed precondition of the suite, red, with R7's detail, and is
+ * never retried: the machine had not the memory, which no second try makes. Throws naming the run's arguments.
+ */
+export function requireAdmitted(run: Pick<Run, 'args' | 'stderr'>): void {
+  const refused = notAdmitted(run);
+  if (refused !== undefined) throw refused;
+}
+
+/** requireAdmitted's error for `run`, or undefined when it was not refused for memory. */
+function notAdmitted(run: Pick<Run, 'args' | 'stderr'>): Error | undefined {
+  const prefix = '✗ insufficient_resources: ';
+  const line = run.stderr.split('\n').find((l) => l.startsWith(prefix));
+  if (line === undefined) return undefined;
+  const detail = line.slice(prefix.length);
+  return new Error(
+    `failed precondition: asha ${run.args.join(' ')} was refused insufficient_resources, and is not retried: ${detail}`,
+  );
+}
+
+/**
  * A message send must name its user: without user= the CLI sends the machine's login name (cli-interactive R16),
  * which would then be written into the committed results. Throws before anything runs; a --launch needs none.
  */
@@ -192,14 +219,21 @@ function git(args: string[]): string {
   return execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
 }
 
-/** A fresh harness home for one suite; the model cache is shared so a run does not re-download 5 GB. */
+/**
+ * A fresh harness home for one suite; the model cache is shared so a run does not re-download 5 GB. The home agrees
+ * first, before any ./asha run, to every licence and notice the tree makes known now, through the production writer
+ * (licence-agreement R7): one entry, `how: "flag"`, as whoever runs the suite agrees by running it (the plan's question
+ * 4). A fresh home has no installed module, and every module a suite installs is the tree's (already known), so no
+ * suite adds an item after this; one that installs a TeamPack from outside the tree before a launch agrees again.
+ */
 export async function agentSuite(name: string, channel: string): Promise<AgentSuite> {
   const home = await mkdtemp(join(tmpdir(), `asha-agents-${name}-`));
+  await agreeToLicences(home, REPO);
   const env = {
     ...process.env,
     ...TEST_DAEMON_ENV,
     ASHA_HOME: home,
-    // The same cache the demo selector fingerprints (docs/plans/demo-selector.md R7).
+    // The same cache the demo selector fingerprints (docs/plans/archive/demo-selector.md R7).
     ASHA_MODELS_DIR: harnessPaths({ ASHA_MODELS_DIR: process.env['ASHA_MODELS_DIR'] }).modelsDir,
   };
   const recorded = new Map<string, Recorded>();
@@ -208,7 +242,7 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
   // eval's), not an input to these agents.
   const dirty = git(['status', '--porcelain', '--', '.', ...RESULTS_PATHS.map((path) => `:!${path}`)]) !== '';
   const startedAt = new Date().toISOString();
-  // A pattern demo recorded by `npm run demos:record` (docs/plans/demo-videos.md R1): the recorder follows this suite's
+  // A pattern demo recorded by `npm run demos:record` (docs/plans/archive/demo-videos.md R1): the recorder follows this suite's
   // daemon from here, starting none of its own, and ends before the suite's --stop.
   const recordDir = process.env['ASHA_RECORD_DIR'];
   if (recordDir !== undefined && !isAbsolute(recordDir))
@@ -216,8 +250,13 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
   const recorder =
     recordDir === undefined ? undefined : startRecorder({ dir: recordDir, suite: name, home, channel, repo: REPO });
 
-  // Every run asks for progress: the transcripts and the stderr assertions read it (cli-interactive R15).
-  const asha = (given: readonly string[], timeoutMs: number, options?: RunOptions): Promise<Run> =>
+  // Every run asks for progress: the transcripts and the stderr assertions read it (cli-interactive R15). The VM's
+  // socket is read first, so DOCKER_HOST names it before any container of the suite can exist.
+  const asha = async (given: readonly string[], timeoutMs: number, options?: RunOptions): Promise<Run> => {
+    await readDockerHost();
+    return runAsha(given, timeoutMs, options);
+  };
+  const runAsha = (given: readonly string[], timeoutMs: number, options?: RunOptions): Promise<Run> =>
     new Promise((resolveRun, reject) => {
       const t0 = Date.now();
       const startedAt = new Date(t0).toISOString();
@@ -237,6 +276,12 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
           }
           if (error && typeof error.code !== 'number') {
             reject(error instanceof Error ? error : new Error(error.message));
+            return;
+          }
+          // R38: a launch refused for memory fails the scenario here, red, and is never run again.
+          const refused = notAdmitted({ args, stderr });
+          if (refused !== undefined) {
+            reject(refused);
             return;
           }
           resolveRun({
@@ -292,12 +337,14 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
         dirty,
         startedAt,
         scenarios: [...recorded.values()],
-        // --stop waits up to 90 s itself (an agent's 70 s stop grace, then the model servers); after a recorder's end
-        // (END_BUDGET_MS, 18 s, at most), inside the 120 s hook bound.
-        stop: () => asha(['--stop'], 100_000),
+        // --stop waits up to 2,250 s itself (an agent's 2,230 s stop grace, a model call at its bound drained, then the
+        // model servers); with no call in flight it takes seconds. STOP_MS covers the CLI's whole wait, and the hook's
+        // bound (HOOK_MS, vitest.agents.config.mts) covers a recorder's end (END_BUDGET_MS, 18 s at most) and it.
+        stop: () => asha(['--stop'], STOP_MS),
         resultsDir: join(REPO, 'tests', 'agents', 'results'),
         llamaServers: hostLlamaServers,
         volumesLeft: () => homeVolumes(home),
+        removeBundles: () => removeHomeBundles(REPO, home, env.ASHA_MODELS_DIR),
       });
     },
   };
@@ -314,22 +361,26 @@ export interface FinishSuiteProps {
   readonly scenarios: readonly unknown[];
   /** Stops the suite's daemon (`./asha --stop`). */
   readonly stop: () => Promise<Pick<Run, 'code' | 'stdout' | 'stderr'>>;
-  /** Where `<name>.json` is written. */
+  /** Where `<name>.json` is written, and the run's logs are kept, as `logs/<name>/`. */
   readonly resultsDir: string;
   /** The llama-server processes running on the host now. */
   readonly llamaServers: () => readonly HostProcess[];
   /** The volumes labelled with the suite's home still in the VM: none may remain after its stop (agent-files R10a). */
-  readonly volumesLeft: () => readonly string[];
+  readonly volumesLeft: () => Promise<readonly string[]>;
+  /** Removes the bundles the home signed into the shared host venvs (host-pack-auto-install R10), after the stop. */
+  readonly removeBundles: () => Promise<void>;
 }
 
 /**
- * Stops the suite's daemon, writes its results file, then fails the suite if the stop was unclean, lost
- * started work, or any model call came within a quarter of the chat bound (the margin check).
+ * Stops the suite's daemon, keeps its logs and writes its results file, then fails the suite if the stop was unclean,
+ * lost started work, or any model call came within a quarter of the chat bound (the margin check).
  */
 export async function finishSuite(props: FinishSuiteProps): Promise<void> {
   const stopped = await props.stop();
+  await props.removeBundles();
   const calls = modelCalls(props.home);
   await mkdir(props.resultsDir, { recursive: true });
+  await keepLogs(props.home, join(props.resultsDir, 'logs', props.name));
   const results = {
     suite: props.name,
     commit: props.commit,
@@ -346,10 +397,23 @@ export async function finishSuite(props: FinishSuiteProps): Promise<void> {
   expect({ code: stopped.code, stdout: stopped.stdout, stderr: stopped.stderr }).toMatchObject({ code: 0 });
   expect(stopTimeErrors(props.home)).toEqual([]);
   // The stop's reclaim removed every channel file space of the home (agent-files R10a).
-  expect(props.volumesLeft(), `volumes labelled with ${props.name}'s home after its stop`).toEqual([]);
+  expect(await props.volumesLeft(), `volumes labelled with ${props.name}'s home after its stop`).toEqual([]);
   const slow = slowChatCalls(calls);
   if (slow.length > 0)
     throw new Error(marginFailure(props.name, slow, foreignLlamaServers(props.llamaServers(), props.home)));
+}
+
+/**
+ * Copies the home's logs — the daemon's, each agent's and each model server's — to `dest`, replacing the last run's:
+ * the home is removed with the run's temporary folder, and an agent that left mid-run once in eleven D1 runs could not
+ * be explained from its transcript alone (3d-modeler step 17; PRINCIPLES §21). Copied to a run-unique sibling first,
+ * then renamed into place (§13), so `dest` is always one whole run's.
+ */
+async function keepLogs(home: string, dest: string): Promise<void> {
+  const staged = `${dest}.${String(process.pid)}-${String(Date.now())}`;
+  await cp(harnessPaths({ ASHA_HOME: home }).logsDir, staged, { recursive: true });
+  await rm(dest, { recursive: true, force: true });
+  await rename(staged, dest);
 }
 
 /**
@@ -379,7 +443,7 @@ export function cacheHits(calls: readonly ModelCallRecord[]): ModelCallRecord[] 
 
 /**
  * The most a chat call may take and leave the chat bound its margin: 75 % of AGENT_CHAT_TIMEOUT_MS
- * (docs/plans/prompt-prefix.md R14; debt D19). A call nearer the bound is a guard about to fail a correct
+ * (docs/plans/archive/prompt-prefix.md R14; debt D19). A call nearer the bound is a guard about to fail a correct
  * run (PRINCIPLES §14.5), so the suite fails now, while the cause can still be found.
  */
 const CHAT_MARGIN_MS = Math.floor(AGENT_CHAT_TIMEOUT_MS * 0.75);
@@ -390,19 +454,41 @@ function slowChatCalls(calls: readonly ModelCallRecord[]): ModelCallRecord[] {
 }
 
 /** The colima VM's docker socket, as ColimaRuntime uses it (the default profile). */
-export const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
+
+/**
+ * asha's VM's Docker socket, for a suite's own `docker` commands (docs/plans/asha-vm.md R12): read from
+ * `ashaDockerHost()` before a suite's first `./asha` run, so it is set before any container of the suite exists.
+ * Imported as a live binding by tests/studio/film-eval-support.ts. Until then it names no socket that exists, so a
+ * `docker` run with it fails, saying so, rather than reaching the CLI's current context.
+ */
+export let DOCKER_HOST = 'unix:///asha-vm-socket-unread-until-a-suite-runs';
+/** The one read of the socket a process makes, kept once it succeeds; a read that fails is tried again next time. */
+let dockerHostRead: Promise<void> | undefined;
+function readDockerHost(): Promise<void> {
+  dockerHostRead ??= ashaDockerHost(new ExecCommandRunner()).then(
+    (socket) => {
+      DOCKER_HOST = socket;
+    },
+    (error: unknown) => {
+      dockerHostRead = undefined;
+      throw error;
+    },
+  );
+  return dockerHostRead;
+}
 
 /**
  * The volumes labelled with a harness home's id (`docker volume ls --filter label=asha.home=<id>`, agent-files R10a).
  * A failing docker throws: an empty list must mean none, never "the listing did not run" (PRINCIPLES §14).
  */
-export function homeVolumes(home: string): string[] {
+export async function homeVolumes(home: string): Promise<string[]> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   const out = execFileSync(
     'docker',
     ['volume', 'ls', '--quiet', '--filter', `label=asha.home=${harnessPaths({ ASHA_HOME: home }).homeId}`],
     {
       encoding: 'utf8',
-      env: { ...process.env, DOCKER_HOST },
+      env: { ...process.env, DOCKER_HOST: dockerHost },
       timeout: 30_000,
     },
   );
@@ -430,12 +516,62 @@ export function hostLlamaServers(): HostProcess[] {
   });
 }
 
+/** A llama-server of a suite's daemon, its memory now: its pid, its weights file's name and its resident GiB. */
+export interface ModelServerMemory {
+  readonly pid: number;
+  readonly weights: string;
+  readonly residentGiB: number;
+}
+
+/** `ps`'s rss is in KiB. */
+const KIB_PER_GIB = 1_048_576;
+/** Two decimals, as the catalogue's measurements are read. */
+const HUNDREDTHS = 100;
+
+/**
+ * The llama-servers a home's daemon started, from `ps -Ao pid=,rss=,args=`: each of its own names the home in its
+ * `--api-key-file`, and its weights after `-m` or `--model`. A server of the home naming no weights throws.
+ */
+export function modelServersOf(ps: string, home: string): ModelServerMemory[] {
+  return ps.split('\n').flatMap((line) => {
+    const head = /^\s*(\d+)\s+(\d+)\s+/.exec(line);
+    if (head === null) return [];
+    const command = line.slice(head[0].length);
+    const firstArg = /^\S+/.exec(command);
+    if (firstArg === null || !/(^|\/)llama-server$/.test(firstArg[0]) || !command.includes(home)) return [];
+    const weights = /\s(?:-m|--model)\s+(\S+)/.exec(command)?.[1];
+    if (weights === undefined) throw new Error(`a llama-server of ${home} names no weights: ${command}`);
+    return [
+      {
+        pid: Number(head[1]),
+        weights: basename(weights),
+        residentGiB: Math.round((Number(head[2]) * HUNDREDTHS) / KIB_PER_GIB) / HUNDREDTHS,
+      },
+    ];
+  });
+}
+
+/** The llama-servers a home's daemon has running now, with their memory (`ps`). A failing `ps` throws. */
+export function homeModelServers(home: string): ModelServerMemory[] {
+  return modelServersOf(execFileSync('ps', ['-Ao', 'pid=,rss=,args='], { encoding: 'utf8', timeout: 10_000 }), home);
+}
+
+/** Each server's largest sample, by pid, in the order first seen: a restarted server is a server of its own. */
+export function peakResident(samples: readonly (readonly ModelServerMemory[])[]): ModelServerMemory[] {
+  const peaks = new Map<number, ModelServerMemory>();
+  for (const server of samples.flat()) {
+    const held = peaks.get(server.pid);
+    if (held === undefined || server.residentGiB > held.residentGiB) peaks.set(server.pid, server);
+  }
+  return [...peaks.values()];
+}
+
 /**
  * The llama-servers this suite's daemon did not start — each of its own names the suite's home in its
  * `--api-key-file` — with any key file path, key or Hugging Face token on their command lines left out
  * (`--hf-token`/`-hft`, llama-server 0.5.0's `--help`, read 2026-09-29; added after prompt-prefix's completion review).
  */
-function foreignLlamaServers(processes: readonly HostProcess[], home: string): HostProcess[] {
+export function foreignLlamaServers(processes: readonly HostProcess[], home: string): HostProcess[] {
   const hidden: Readonly<Record<string, string>> = {
     '--api-key-file': 'key file',
     '--api-key': 'key',
@@ -453,7 +589,34 @@ function foreignLlamaServers(processes: readonly HostProcess[], home: string): H
     }));
 }
 
-/** The margin check's failure: the suite, each slow call's handle and duration, and the other model servers running (the owner's answer of 2026-09-27, record targets-shared-mac). */
+/** What a llama-server's command line says of it that a record or a message may carry: its `--port`, and the file name
+ * of its `-m`/`--model` weights, each null when the command names none — read in the space-separated form only, as
+ * P1's guard.sh and `modelServersOf` read them. Never the command itself: a server another project started names its
+ * home folder and that project in its paths (the studio's tenant did, 2111e78a's D4 record). */
+export interface ServerArgs {
+  readonly port: number | null;
+  readonly weights: string | null;
+}
+
+/** A llama-server's `--port` and weights' file name from its command line: "-m /m/x.gguf --port 28181" is port 28181 and
+ * weights "x.gguf"; "-hf org/m" is neither. Testers: https://regex101.com/?regex=(%3F%3A%5E%7C%5Cs)--port%5Cs%2B(%5Cd%2B)(%3F%3D%5Cs%7C%24)&testString=-m%20%2Fm%2Fx.gguf%20--port%2028181%0A--port%3D28181%0A--port%2028181x
+ * and https://regex101.com/?regex=(%3F%3A%5E%7C%5Cs)(%3F%3A-m%7C--model)%5Cs%2B(%5CS%2B)&testString=-m%20%2Fm%2Fx.gguf%0A--model%20%2Fm%2Fpico-v3%2Fy.gguf%0A-hf%20org%2Fm */
+export function serverArgsOf(command: string): ServerArgs {
+  const port = /(?:^|\s)--port\s+(\d+)(?=\s|$)/.exec(command)?.[1];
+  const weights = /(?:^|\s)(?:-m|--model)\s+(\S+)/.exec(command)?.[1];
+  return { port: port === undefined ? null : Number(port), weights: weights === undefined ? null : basename(weights) };
+}
+
+/** A server's port and weights as a message names them: "port 28181, weights x.gguf", or "no --port, no -m". */
+export function serverArgsNamed(args: ServerArgs): string {
+  return [
+    args.port === null ? 'no --port' : `port ${String(args.port)}`,
+    args.weights === null ? 'no -m' : `weights ${args.weights}`,
+  ].join(', ');
+}
+
+/** The margin check's failure: the suite, each slow call's handle and duration, and the other model servers running —
+ * each by pid, port and weights, never its command line (the owner's answer of 2026-09-27, record targets-shared-mac). */
 export function marginFailure(
   suite: string,
   slow: readonly ModelCallRecord[],
@@ -465,14 +628,14 @@ export function marginFailure(
     foreign.length === 0
       ? 'No other llama-server was running when the suite finished.'
       : `Other llama-server processes running (not this suite's daemon's; stop them and re-run):`,
-    ...foreign.map((p) => `  pid ${String(p.pid)}: ${p.command}`),
+    ...foreign.map((p) => `  pid ${String(p.pid)}, ${serverArgsNamed(serverArgsOf(p.command))}`),
   ].join('\n');
 }
 
 /**
  * One model call as the daemon logged it (`model.chat`, `model.chat_failed`, `model.embed`, `model.embed_failed`).
  * A `model.chat` also carries the prompt tokens the server counted and how many came from its prompt cache
- * (docs/plans/prompt-prefix.md R10).
+ * (docs/plans/archive/prompt-prefix.md R10).
  */
 export interface ModelCallRecord {
   readonly at: string;
@@ -521,28 +684,50 @@ export function modelCalls(home: string): ModelCallRecord[] {
  * `agent.drain_incomplete`, `agent.background_failed`, `memory.write_failed`, `memory.save_failed`, and
  * `memory.file_malformed` and `memory.records_dropped`: a memory file healed to empty, or records dropped from it, lose
  * what it held (the owner, 2026-10-11, record `memory-unreadable-session-episodic`: a malformed tier file is a major
- * defect, logged loudly for the failure scan).
+ * defect, logged loudly for the failure scan). A home whose daemon never started has no agent logs to check; one whose
+ * daemon started and has no logs/agents is named as such.
  */
 export function stopTimeErrors(home: string): string[] {
-  const records = (file: string): Record<string, unknown>[] =>
-    readFileSync(file, 'utf8')
-      .split('\n')
-      // An agent's log also holds plain lines and stack traces; only JSON records are read (as jq's `fromjson?`).
-      .flatMap((line) => {
-        if (!line.startsWith('{')) return [];
-        try {
-          return [JSON.parse(line) as Record<string, unknown>];
-        } catch {
-          return [];
-        }
-      });
   const found: string[] = [];
   const daemonLog = join(home, 'logs', 'daemon.jsonl');
+  const daemonRecords = jsonRecords(daemonLog);
   let stopping = false;
-  for (const r of records(daemonLog)) {
+  for (const r of daemonRecords) {
     if (r['event'] === 'daemon.started') stopping = false;
     if (r['event'] === 'daemon.stopping') stopping = true;
     if (stopping && r['level'] === 'error') found.push(`${daemonLog}: ${JSON.stringify(r).slice(0, 300)}`);
+  }
+  const started = daemonRecords.some((r) => r['event'] === 'daemon.started');
+  return [...found, ...agentLogsLost(join(home, 'logs', 'agents'), started)];
+}
+
+/** A log's JSON records, in order: an agent's log also holds plain lines and stack traces, skipped (as jq's `fromjson?`). */
+function jsonRecords(file: string): Record<string, unknown>[] {
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .flatMap((line) => {
+      if (!line.startsWith('{')) return [];
+      try {
+        return [JSON.parse(line) as Record<string, unknown>];
+      } catch {
+        return [];
+      }
+    });
+}
+
+/** The records in the agent logs under `agents` that say started work or saved memory was lost (stopTimeErrors). */
+function agentLogsLost(agents: string, daemonStarted: boolean): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(agents);
+  } catch (error) {
+    if (!hasErrno(error, 'ENOENT')) throw error;
+    // The daemon makes logs/agents as it starts: only a home whose daemon never started — the CLI's own records
+    // only, as `--install-module` writes them — lacks it, and no agent ran there to have lost anything (A18's
+    // csg-checker suite). Missing after a start, it is a defect of its own.
+    return daemonStarted
+      ? [`${agents}: missing, though the daemon started in this home and makes it as it starts`]
+      : [];
   }
   const lost = new Set([
     'agent.drain_incomplete',
@@ -552,13 +737,11 @@ export function stopTimeErrors(home: string): string[] {
     'memory.file_malformed',
     'memory.records_dropped',
   ]);
-  const agents = join(home, 'logs', 'agents');
-  for (const name of readdirSync(agents)) {
-    for (const r of records(join(agents, name))) {
-      if (lost.has(String(r['event']))) found.push(`${join(agents, name)}: ${JSON.stringify(r).slice(0, 300)}`);
-    }
-  }
-  return found;
+  return names.flatMap((name) =>
+    jsonRecords(join(agents, name))
+      .filter((r) => lost.has(String(r['event'])))
+      .map((r) => `${join(agents, name)}: ${JSON.stringify(r).slice(0, 300)}`),
+  );
 }
 
 /** The agents' answers to the user: every output line, in order. */
@@ -612,6 +795,7 @@ export function containerOf(home: string, channel: string, handle: string): stri
 
 /** One user's memory, read from inside the given agent container. */
 export async function readContainerMemory(container: string, scopeKey: string): Promise<MemoryContents> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   const script = [
     "const fs=require('fs');const out={};",
     "for (const t of ['session','episodic','semantic','procedural']) {",
@@ -626,7 +810,7 @@ export async function readContainerMemory(container: string, scopeKey: string): 
     execFile(
       'docker',
       ['exec', container, 'node', '-e', script],
-      { env: { ...process.env, DOCKER_HOST: `unix://${homedir()}/.colima/default/docker.sock` }, timeout: 30_000 },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 30_000 },
       (error, out, err) => {
         if (error) reject(new Error(`docker exec ${container}: ${err || error.message}`));
         else resolveOut(out);
@@ -698,7 +882,7 @@ export interface DeliverySpan {
 /**
  * Every asha.delivery span of the conversation's trace (logs/traces-<date>.jsonl), in start order: one per delivery
  * the channel made — an input, a message to an agent, a call's question, a gather — and none for a call's answer or a
- * reply, which go to no agent (docs/plans/agent-calls.md R7). No span at all throws: the trace was not found.
+ * reply, which go to no agent (docs/plans/archive/agent-calls.md R7). No span at all throws: the trace was not found.
  */
 export function conversationDeliveries(home: string, conversation: string): DeliverySpan[] {
   const trace = traceIdFor(conversation);
@@ -739,13 +923,14 @@ export function agentLog(home: string, channel: string, handle: string): Record<
  * A file of an agent's /workspace, read from its running container (`docker exec … cat`), or null when the file does
  * not exist there. Any other failure — no container, docker not answering, 30 s passed — throws with docker's words.
  */
-export function readWorkspaceFile(container: string, path: string): Promise<string | null> {
+export async function readWorkspaceFile(container: string, path: string): Promise<string | null> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolveFile, reject) => {
     execFile(
       'docker',
       ['exec', container, 'cat', `/workspace/${path}`],
       {
-        env: { ...process.env, DOCKER_HOST: `unix://${homedir()}/.colima/default/docker.sock` },
+        env: { ...process.env, DOCKER_HOST: dockerHost },
         timeout: 30_000,
         killSignal: 'SIGKILL',
       },
@@ -758,7 +943,7 @@ export function readWorkspaceFile(container: string, path: string): Promise<stri
   });
 }
 
-/** Bound on one read of a channel's board through the control API (docs/plans/patterns-phase-4.md R6): a read answers from memory. */
+/** Bound on one read of a channel's board through the control API (docs/plans/archive/patterns-phase-4.md R6): a read answers from memory. */
 export const BOARD_READ_TIMEOUT_MS = 10_000;
 
 /** The running daemon's port and control credential, from the suite home's daemon.json (never printed or recorded). */

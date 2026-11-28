@@ -1,4 +1,4 @@
-// The lifetime of every daemon a test run starts through ./asha (docs/plans/idle-shutdown.md R6): spread into the
+// The lifetime of every daemon a test run starts through ./asha (docs/plans/archive/idle-shutdown.md R6): spread into the
 // environment of each command a suite or eval runs, so a daemon it auto-starts, or starts with --server, ends with
 // the run — however the run ends — instead of lingering for days.
 

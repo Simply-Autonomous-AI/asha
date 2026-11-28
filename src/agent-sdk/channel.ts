@@ -4,7 +4,7 @@
 // is put to the model; and how the model's calls become channel posts. Each
 // agent adds its own role prompt and tools on top (AgentPersona).
 //
-// The shared prefix (docs/plans/prompt-prefix.md): a request's system message
+// The shared prefix (docs/plans/archive/prompt-prefix.md): a request's system message
 // and tools are the same, byte for byte, for every agent of a recipe on a
 // channel — no handle, no list of agents, no memory in either — so the model
 // server's prompt cache reuses them from one agent's turn to the next. What is
@@ -12,7 +12,7 @@
 // that carries the incoming message (identityLine, TurnProps.memory). An agent
 // alone on its channel has no one to share with: its handle stays in line 1.
 //
-// A call (docs/plans/agent-calls.md): consult asks named agents and brings
+// A call (docs/plans/archive/agent-calls.md): consult asks named agents and brings
 // every answer back to the caller in one gather. A call's question is a turn
 // of its own — its own short instructions, and only reply (which answers the
 // caller) and pass, then the agent's own tools — so a callee cannot send its
@@ -38,6 +38,7 @@ import {
   type GatherAnswer,
   type ToolCall,
   type ToolDefinition,
+  type AnswerSchema,
 } from '../shared/protocol.js';
 import { LAUNCH_AGENT_TOOL_NAME } from '../shared/tools.js';
 import type { AgentContext, ModelClient } from './index.js';
@@ -57,11 +58,11 @@ export const SEND_MESSAGE = 'send_message';
 export const LIST_AGENTS = 'list_agents';
 export const PASS = 'pass';
 export const CONSULT = 'consult';
-/** Answer the user with files from /channel: a channel tool a recipe selects (docs/plans/agent-files.md R12). */
+/** Answer the user with files from /channel: a channel tool a recipe selects (docs/plans/archive/agent-files.md R12). */
 export const REPLY_WITH_FILES = 'reply_with_files';
-/** Ask the user and wait for their answer in this conversation: a channel tool a recipe selects (docs/plans/patterns-phase-3.md R23). */
+/** Ask the user and wait for their answer in this conversation: a channel tool a recipe selects (docs/plans/archive/patterns-phase-3.md R23). */
 export const ASK_USER = 'ask_user';
-/** Bring an agent onto the channel from a recipe the launch grant names (docs/plans/patterns-phase-3.md R29). */
+/** Bring an agent onto the channel from a recipe the launch grant names (docs/plans/archive/patterns-phase-3.md R29). */
 export const LAUNCH_AGENT = LAUNCH_AGENT_TOOL_NAME;
 
 /** launch_agent, as a grant offers it after the selected tools (R29): its `recipe` an enum of the grant's ids. The probes' words. */
@@ -84,7 +85,7 @@ export function launchAgentTool(recipes: readonly string[]): ToolDefinition {
 /** What launch_agent gives the model (R30): the new agent's handle, or why there is none. */
 export type LaunchResult = { readonly handle: string } | { readonly error: string };
 
-/** The channel tools: every other call is an own-tool call, run in a tool round (docs/plans/agent-tools.md R3). */
+/** The channel tools: every other call is an own-tool call, run in a tool round (docs/plans/archive/agent-tools.md R3). */
 const CHANNEL_TOOLS: ReadonlySet<string> = new Set([
   REPLY,
   SEND_MESSAGE,
@@ -120,7 +121,7 @@ export const LIST_AGENTS_TOOL: ToolDefinition = {
   },
 };
 
-/** What an agent adds to the shared channel layer: all of it from its recipe (docs/plans/collaborating-agents.md R1, R2). */
+/** What an agent adds to the shared channel layer: all of it from its recipe (docs/plans/archive/collaborating-agents.md R1, R2). */
 export interface AgentPersona {
   /** One or more sentences: what this agent does. Its recipe's prompt. */
   readonly role: string;
@@ -129,10 +130,27 @@ export interface AgentPersona {
   /** The agent's own tools, offered after the channel tools: the ones its recipe selects (AgentContext.tools.definitions). */
   readonly tools: readonly ToolDefinition[];
   /**
-   * Its recipe names `nestedCalls: true` (docs/plans/patterns-phase-3.md R33): its call turns offer consult too. Absent:
+   * Its recipe names `nestedCalls: true` (docs/plans/archive/patterns-phase-3.md R33): its call turns offer consult too. Absent:
    * a call turn answers or passes, byte for byte as before.
    */
   readonly nestedCalls?: boolean;
+  /**
+   * Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): its consult tool takes one member per
+   * call, and its send_message takes exactly one named member — R15c's handoff; "all-agents" is not in its enum.
+   * Absent: consult asks one to ten agents in one call, as before.
+   */
+  readonly singleConsult?: boolean;
+  /**
+   * Its recipe's `answerSchema` (docs/plans/image-generation.md R34): its reply takes these fields in place of `text`.
+   * Absent: reply takes `text`, byte for byte as before.
+   */
+  readonly answerSchema?: AnswerSchema;
+  /**
+   * Its recipe names `noPass: true` (docs/plans/archive/agent-calls.md R4 as amended 2026-10-31): its call turns offer no
+   * `pass`, and their frame says a consult to it is always its answer — a one-shot step member that must answer,
+   * never pass. Absent: the call turn offers reply and pass, byte for byte as before.
+   */
+  readonly noPass?: boolean;
 }
 
 /**
@@ -224,7 +242,7 @@ export function channelAgents(handle: string, others: readonly string[]): string
  * and is refused as a destination by sendProblem, so it cannot message itself.
  * Offered only when there is another agent to message.
  */
-export function sendMessageTool(agents: readonly string[]): ToolDefinition {
+export function sendMessageTool(agents: readonly string[], single = false): ToolDefinition {
   if (agents.length < 2) throw new Error('send_message needs at least one other agent on the channel');
   return {
     type: 'function',
@@ -234,13 +252,19 @@ export function sendMessageTool(agents: readonly string[]): ToolDefinition {
       parameters: {
         type: 'object',
         properties: {
-          to: {
-            type: 'string',
-            enum: [TO_ALL_AGENTS, ...agents],
-            description:
-              'An agent handle: a task or a question for that agent, which answers the user itself. ' +
-              `"${TO_ALL_AGENTS}": a question to all other agents, such as who can take a task.`,
-          },
+          to: single
+            ? {
+                type: 'string',
+                enum: [...agents],
+                description: 'The one agent to hand this to — exactly one named member, never a broadcast.',
+              }
+            : {
+                type: 'string',
+                enum: [TO_ALL_AGENTS, ...agents],
+                description:
+                  'An agent handle: a task or a question for that agent, which answers the user itself. ' +
+                  `"${TO_ALL_AGENTS}": a question to all other agents, such as who can take a task.`,
+              },
           text: { type: 'string', description: 'The message' },
         },
         required: ['to', 'text'],
@@ -256,23 +280,28 @@ export function sendMessageTool(agents: readonly string[]): ToolDefinition {
  * the list for the shared prefix (prompt-prefix R3) and refused by
  * consultProblem. Offered only when there is another agent.
  */
-export function consultTool(agents: readonly string[]): ToolDefinition {
+export function consultTool(agents: readonly string[], single = false): ToolDefinition {
   if (agents.length < 2) throw new Error('consult needs at least one other agent on the channel');
   return {
     type: 'function',
     function: {
       name: CONSULT,
-      description:
-        'Ask other agents and get their answers back yourself, for when you are to tell the user the answers yourself. Each agent you name gets its text as a question or a task, ' +
-        'and all their answers come back to you together, in one message, for you to use. The user sees none of it.',
+      description: single
+        ? 'Ask one other agent and get its answer back yourself, for when you are to tell the user the answers yourself. ' +
+          'The agent gets your text as a question or a task and its answer comes back to you, for you to use; the user sees none of it. ' +
+          'To ask several agents, consult again for each — one member per consult.'
+        : 'Ask other agents and get their answers back yourself, for when you are to tell the user the answers yourself. Each agent you name gets its text as a question or a task, ' +
+          'and all their answers come back to you together, in one message, for you to use. The user sees none of it.',
       parameters: {
         type: 'object',
         properties: {
           requests: {
             type: 'array',
             minItems: 1,
-            maxItems: CALL_MAX_ADDRESSEES,
-            description: 'One request per agent, each agent named once',
+            maxItems: single ? 1 : CALL_MAX_ADDRESSEES,
+            description: single
+              ? 'One request: the one agent you are asking now'
+              : 'One request per agent, each agent named once',
             items: {
               type: 'object',
               properties: {
@@ -291,12 +320,16 @@ export function consultTool(agents: readonly string[]): ToolDefinition {
 
 /**
  * The tools offered for a normal turn: reply, send_message and consult when there are other agents, list_agents,
- * pass, then the agent's own. The same for every agent of a recipe on the channel (prompt-prefix R3, R8).
+ * pass, then the agent's own. The same for every agent of a recipe on the channel (prompt-prefix R3, R8). A
+ * singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a) asks its members only through consults, one member per
+ * consult: send_message is not offered to it, so a broadcast attempt is the not-offered correction.
  */
 export function channelTools(
   handle: string,
   others: readonly string[],
   own: readonly ToolDefinition[],
+  singleConsult = false,
+  answerSchema?: AnswerSchema,
 ): ToolDefinition[] {
   const agents = channelAgents(handle, others);
   // A selected reply_with_files right after reply, before every other tool, as the premise probe offered it (agent-files
@@ -304,15 +337,112 @@ export function channelTools(
   const withFiles = own.filter((t) => t.function.name === REPLY_WITH_FILES);
   const ask = own.filter((t) => t.function.name === ASK_USER);
   const rest = own.filter((t) => t.function.name !== REPLY_WITH_FILES && t.function.name !== ASK_USER);
+  // A singleConsult persona (R15a) consults one member per call; since R15c (the handoff chain) it is also offered
+  // send_message with exactly one named addressee — the enum omits "all-agents" — so the one handoff its workflow
+  // names is the only send it can make, and a broadcast attempt is not even expressible.
+  let calling: ToolDefinition[] = [];
+  if (others.length > 0) {
+    calling = singleConsult
+      ? [sendMessageTool(agents, true), consultTool(agents, true)]
+      : [sendMessageTool(agents), consultTool(agents, false)];
+  }
   return [
-    REPLY_TOOL,
+    shapedReply(REPLY_TOOL, answerSchema),
     ...withFiles,
     ...ask,
-    ...(others.length > 0 ? [sendMessageTool(agents), consultTool(agents)] : []),
+    ...calling,
     LIST_AGENTS_TOOL,
     PASS_TOOL,
     ...rest,
   ];
+}
+
+/**
+ * What the turn's attaches add to each model request (docs/plans/nonneural-3d-modeler.md R10, film-crew R35): the
+ * images `look_at` attached and the sounds `listen_to` attached — each the accumulated set, each path once — on this and
+ * every later round of the turn; neither key when nothing is attached.
+ */
+function attachedOf(budget: TurnBudget): Pick<ChatRequest, 'images' | 'audio'> {
+  return {
+    ...(budget.images.length > 0 ? { images: [...budget.images] } : {}),
+    ...(budget.audio.length > 0 ? { audio: [...budget.audio] } : {}),
+  };
+}
+
+/** A reply tool with its `text` replaced by a recipe's fields (docs/plans/image-generation.md R34), or as it is. */
+function shapedReply(tool: ToolDefinition, answerSchema: AnswerSchema | undefined): ToolDefinition {
+  if (answerSchema === undefined) return tool;
+  return { type: 'function', function: { ...tool.function, parameters: { ...answerSchema } } };
+}
+
+/**
+ * A reply's fields written as its text (docs/plans/image-generation.md R34): one `KEY: value` line per field, in the
+ * order the model filled them, each value on one line — what a caller reads, whatever the JSON held. Arguments that are
+ * not all strings stay as they are, with no `text`: the ordinary correction, "the reply has no text".
+ */
+export function shapedReplyArguments(args: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const fields = Object.entries(args);
+  if (fields.length === 0 || !fields.every(([, value]) => typeof value === 'string')) return args;
+  return {
+    text: fields.map(([key, value]) => `${key.toUpperCase()}: ${String(value).replace(/\s+/g, ' ').trim()}`).join('\n'),
+  };
+}
+
+type AnswerVariant = AnswerSchema['anyOf'][number];
+
+/**
+ * Whether a string is one of a field's `enum`, when it has one. A length bound is not checked: it is the prompt's
+ * guidance, which not every server's grammar enforces, and a model at temperature 0 sends the same over-long reason
+ * again, so correcting it spends the corrections and loses an answer the reader takes (the review eval at `ad5bd052`).
+ */
+function fieldFits(value: string, field: AnswerVariant['properties'][string]): boolean {
+  const { enum: allowed } = field;
+  return !Array.isArray(allowed) || allowed.includes(value);
+}
+
+/** Whether a reply's arguments are one variant exactly: only its fields, every required one, each a string that fits. */
+function variantFits(args: Readonly<Record<string, unknown>>, variant: AnswerVariant): boolean {
+  return (
+    variant.required.every((name) => Object.hasOwn(args, name)) &&
+    Object.entries(args).every(([name, value]) => {
+      const field = Object.hasOwn(variant.properties, name) ? variant.properties[name] : undefined;
+      return field !== undefined && typeof value === 'string' && fieldFits(value, field);
+    })
+  );
+}
+
+/** One variant as the correction names it: each field, its allowed values, `(optional)` when not required. */
+function variantForm(variant: AnswerVariant): string {
+  return Object.entries(variant.properties)
+    .map(([name, field]) => {
+      const allowed = Array.isArray(field.enum) ? ` = ${field.enum.map((v) => JSON.stringify(v)).join(' | ')}` : '';
+      return `${name}${allowed}${variant.required.includes(name) ? '' : ' (optional)'}`;
+    })
+    .join(', ');
+}
+
+/**
+ * What is wrong with a reply's arguments under the recipe's answerSchema (R34), or null when they fit one variant: only
+ * its fields, every required one, each a string, each listed value one of its `enum`. A
+ * server whose grammar enforces the schema never sends a misfit; one given flattened parameters (the catalogue's
+ * `toolParameters` `"flat"`) or none can, and the model is then corrected, naming the forms, rather than its reply
+ * posted for the reader to refuse.
+ */
+export function answerProblem(args: Readonly<Record<string, unknown>>, schema: AnswerSchema): string | null {
+  if (schema.anyOf.some((variant) => variantFits(args, variant))) return null;
+  const forms = schema.anyOf.map((variant, at) => `(${String(at + 1)}) ${variantForm(variant)}`).join('; ');
+  return `the reply fits none of the answer's forms; call reply again with the fields of exactly one, each a string, a listed value where values are listed: ${forms}`;
+}
+
+/** Each reply call of a response that fits no variant of the answerSchema, by call id, with its problem; none without one. */
+function misfitsOf(response: ChatResponse & { ok: true }, schema: AnswerSchema | undefined): Map<string, string> {
+  if (schema === undefined) return new Map();
+  return new Map(
+    response.toolCalls.flatMap((c) => {
+      const problem = c.name === REPLY ? answerProblem(c.arguments, schema) : null;
+      return problem === null ? [] : [[c.id, problem] as const];
+    }),
+  );
 }
 
 /** reply in a call turn: the answer goes to the caller only (R4). */
@@ -346,12 +476,18 @@ export const CALL_PASS_TOOL: ToolDefinition = {
 };
 
 /** The tools offered for a call turn: reply (to the caller) and pass, then the agent's own — nothing that posts elsewhere (R4). */
-export function callTools(asker: string, own: readonly ToolDefinition[]): ToolDefinition[] {
+export function callTools(
+  asker: string,
+  own: readonly ToolDefinition[],
+  noPass = false,
+  answerSchema?: AnswerSchema,
+): ToolDefinition[] {
   // Never reply_with_files: a call's answer carries no file (agent-files R12); caller and callee share /channel. Never
-  // ask_user: a call turn answers its caller, never the user (patterns-phase-3 R23).
+  // ask_user: a call turn answers its caller, never the user (patterns-phase-3 R23). noPass (agent-calls R4 as
+  // amended 2026-10-31): a one-shot step member's call turn offers no pass at all — it must answer.
   return [
-    callAnswerTool(asker),
-    CALL_PASS_TOOL,
+    shapedReply(callAnswerTool(asker), answerSchema),
+    ...(noPass ? [] : [CALL_PASS_TOOL]),
     ...own.filter((t) => t.function.name !== REPLY_WITH_FILES && t.function.name !== ASK_USER),
   ];
 }
@@ -365,14 +501,14 @@ export function nestedCallLine(asker: string): string {
   return `Agent ${asker} has asked you something. Answer with a tool call: ${REPLY} to answer ${asker}, ${CONSULT} to ask other agents first (their answers come back to you, and then you answer ${asker}), or ${PASS} if you cannot.`;
 }
 
-/** A granted callee's call instructions (R33): callInstructions with its fourth line nestedCallLine's. */
-export function nestedCallInstructions(asker: string, role: string): string {
+/** A granted callee's call instructions (R33): callInstructions with its fourth line nestedCallLine's — unless no other agent is online, when consult is not offered and the plain line stands. */
+export function nestedCallInstructions(asker: string, role: string, others: readonly string[]): string {
   const lines = callInstructions(asker, role).split('\n');
-  lines[3] = nestedCallLine(asker);
+  if (others.length > 0) lines[3] = nestedCallLine(asker);
   return lines.join('\n');
 }
 
-/** A granted callee's call tools (R33): reply (to the asker), consult, pass, then its own. */
+/** A granted callee's call tools (R33): reply (to the asker), consult when another agent is online, pass, then its own. */
 export function nestedCallTools(
   asker: string,
   handle: string,
@@ -380,6 +516,10 @@ export function nestedCallTools(
   own: readonly ToolDefinition[],
 ): ToolDefinition[] {
   const [answer, ...rest] = callTools(asker, own);
+  // consultTool throws with no other agent online; a granted callee whose asker left (or was the only other
+  // agent) gets the plain call turn instead — its model has only answer and pass, and the answer it does
+  // produce is refused call_closed and logged call.answer_late, as any late answer is.
+  if (others.length === 0) return [present(answer, "the call turn's answer tool"), ...rest];
   return [present(answer, "the call turn's answer tool"), consultTool(channelAgents(handle, others)), ...rest];
 }
 
@@ -387,14 +527,23 @@ export function nestedCallTools(
  * A call turn's system instructions (agent-calls R4): the asker's handle and the role, never the callee's own handle,
  * so every callee of one call shares them; its fourth line says the turn answers the asker or passes.
  */
-export function callInstructions(asker: string, role: string): string {
+export function callInstructions(asker: string, role: string, noPass = false): string {
+  // noPass (agent-calls R4 as amended 2026-10-31) is the recipe-scoped form of the consult frame a one-day shared
+  // reword tried to be: the reword flipped the pattern scenarios' consult behavior (P8's critic accepted a first
+  // draft it must revise), so the shared frame keeps its original bullet and a one-shot step member — one whose
+  // recipe names noPass — gets the in-role frame beside a turn that offers no pass at all.
+  const roleLine = noPass
+    ? `- A consult to you is always yours: ${asker} chose you for it — answer it with ${REPLY}, choosing sensible values for whatever it omits.`
+    : `- Only take on work your role covers. If your role does not cover it, or you do not know, call ${PASS}.`;
   return [
     'You are an agent in a chat shared by the user and other agents.',
     `Your role: ${role}`,
     '',
-    `Agent ${asker} has asked you something. Answer with a tool call: ${REPLY} to answer ${asker}, or ${PASS} if you cannot.`,
+    noPass
+      ? `Agent ${asker} has asked you something. Answer with a tool call: ${REPLY} to answer ${asker}.`
+      : `Agent ${asker} has asked you something. Answer with a tool call: ${REPLY} to answer ${asker}, or ${PASS} if you cannot.`,
     `- Your reply goes to ${asker} only. The user does not see it.`,
-    `- Only take on work your role covers. If your role does not cover it, or you do not know, call ${PASS}.`,
+    roleLine,
     '- A question about you or your role is always yours to answer, with your role exactly as given above.',
   ].join('\n');
 }
@@ -405,7 +554,12 @@ export function callInstructions(asker: string, role: string): string {
  * identityLine, so every agent of a recipe on the channel shares them. Alone, line 1 names the agent, as before
  * prompt-prefix (R1 as amended 2026-09-29).
  */
-export function channelInstructions(handle: string, others: readonly string[], role: string): string {
+export function channelInstructions(
+  handle: string,
+  others: readonly string[],
+  role: string,
+  singleConsult = false,
+): string {
   const alone = others.length === 0;
   const lines = [
     alone
@@ -424,7 +578,9 @@ export function channelInstructions(handle: string, others: readonly string[], r
       `- If the user wants you to tell them yourself what another agent answers or does, call ${CONSULT}: the answers come back to you, and you then reply. If the user only asks you to ask another agent something or to get it to do something, send it to that agent with ${SEND_MESSAGE}, and that agent answers the user itself.`,
       '- When the user or an agent asks you to get another agent to do something, send that agent the task written as an instruction to it — for example "Say: Good morning", not just "Good morning". Do not do the task yourself.',
       `- To see which agents are online and what each one does, call ${LIST_AGENTS}.`,
-      `- To find which agent can take a task outside your role, call ${LIST_AGENTS} first. If no agent's description covers it, call ${PASS}; ask "${TO_ALL_AGENTS}" only when the descriptions leave it unclear.`,
+      singleConsult
+        ? `- Your ${SEND_MESSAGE} takes exactly one named agent: hand your step's result to the one member your instructions name, with the text your instructions give. Never broadcast; there is no all-agents addressee for you.`
+        : `- To find which agent can take a task outside your role, call ${LIST_AGENTS} first. If no agent's description covers it, call ${PASS}; ask "${TO_ALL_AGENTS}" only when the descriptions leave it unclear.`,
       `- If an agent asks who can take a task, say you will take it only if your role is exactly that kind of work; otherwise call ${PASS}.`,
     );
   }
@@ -442,7 +598,7 @@ export function channelInstructions(handle: string, others: readonly string[], r
  * text. A call's question and a gather are framed from their `call` field
  * alone, never from their text (R4, R9). A message the channel re-sends after
  * the agent was restarted says so first, on a line of its own, from its
- * `restarted` field alone (docs/plans/patterns-phase-3.md R12).
+ * `restarted` field alone (docs/plans/archive/patterns-phase-3.md R12).
  */
 export function describeMessage(message: ConversationMessage, handle: string): string {
   const framed = frameMessage(message, handle);
@@ -521,19 +677,23 @@ export function approvedFrame(approved: ApprovedCall): string {
   ].join('\n');
 }
 
-/** One addressee's line in a gather (R9). */
-function answerLine(answer: GatherAnswer): string {
+/**
+ * One addressee's line in a gather (R9); with `asked`, what the caller asked it, in parentheses after its handle
+ * (a singleConsult caller's latest answers, 3d-modeler R15a).
+ */
+function answerLine(answer: GatherAnswer, asked?: string): string {
+  const who = asked === undefined ? answer.from : `${answer.from} (asked ${asked})`;
   switch (answer.outcome) {
     case 'answered':
-      return `- ${answer.from}: ${answer.text ?? ''}`;
+      return `- ${who}: ${answer.text ?? ''}`;
     case 'passed':
-      return `- ${answer.from} passed: ${answer.reason ?? ''}`;
+      return `- ${who} passed: ${answer.reason ?? ''}`;
     case 'timed_out':
-      return `- ${answer.from}: no answer (timed out)`;
+      return `- ${who}: no answer (timed out)`;
     case 'left':
-      return `- ${answer.from}: no answer (left: ${answer.detail ?? ''})`;
+      return `- ${who}: no answer (left: ${answer.detail ?? ''})`;
     case 'unanswered':
-      return `- ${answer.from}: no answer`;
+      return `- ${who}: no answer`;
   }
 }
 
@@ -553,13 +713,36 @@ function gatherFrame(call: Extract<ConversationMessage['call'], { role: 'gather'
           `- each of ${call.requests.map((r) => r.to).join(', ')}: ${present(call.requests[0], "the gather's first request").text}`,
         ]
       : call.requests.map((r) => `- ${r.to}: ${r.text}`);
+  // A singleConsult caller's earlier calls in this conversation (docs/plans/nonneural-3d-modeler.md R15a), each turn being
+  // context-free: one line per member consulted, its latest answer — the earlier calls' and then this gather's own,
+  // so the current round's answer wins — so the state is "whom have I asked and what did each say last", not a raw
+  // list where a re-consulted member looks unanswered (the s9 runs: the designer re-consulted off a raw list).
+  // Ordered by when each member last answered, the newest last: a member re-consulted after a REVISE moves below
+  // it (amended 2026-10-27, D1's studio runs: kept in first-answer order, the re-consulted fixture's DONE stayed
+  // above the reviewer's REVISE and the designer re-consulted it ten times).
+  // Each line also says what the caller asked that member, so a turn can read, say, the round it asked for last.
+  const earlier = call.earlier ?? [];
+  const latest = new Map<string, string>();
+  for (const c of [...earlier, call])
+    for (const a of c.answers) {
+      latest.delete(a.from);
+      latest.set(a.from, answerLine(a, c.requests.find((r) => r.to === a.from)?.text));
+    }
+  const soFar =
+    earlier.length > 0
+      ? [
+          "The answers your consults in this conversation have brought you, each member's latest, the newest last:",
+          ...latest.values(),
+        ]
+      : [];
   return [
     `You consulted ${String(n)} ${n === 1 ? 'agent' : 'agents'} while working on this message from ${who}:`,
     call.context.text,
     'You asked:',
     ...asked,
     'Their answers:',
-    ...call.answers.map(answerLine),
+    ...call.answers.map((a) => answerLine(a)),
+    ...soFar,
   ].join('\n');
 }
 
@@ -570,7 +753,7 @@ function gatherFrame(call: Extract<ConversationMessage['call'], { role: 'gather'
  * other agents (R5's first, step 8's wordings 1 and 2) made the agent forward a request no agent could do to the
  * agent named beside it (routing `ignore-user-request`, agent suite `off-role`); the handle alone ("You are
  * hewo-1.") kept that, but made a caller consult with bare words ("pink") instead of instructions ("Say: pink")
- * (agent-calls `fan-out-relay`; docs/plans/prompt-prefix.md, amendment).
+ * (agent-calls `fan-out-relay`; docs/plans/archive/prompt-prefix.md, amendment).
  */
 export function identityLine(handle: string): string {
   return `You are ${handle}, an agent in a chat shared by the user and other agents, with the role given above.`;
@@ -611,10 +794,15 @@ export function channelTurn(props: TurnProps): ChatRequest {
   let instructions: string;
   if (question) {
     instructions = nested
-      ? nestedCallInstructions(asker, props.persona.role)
-      : callInstructions(asker, props.persona.role);
+      ? nestedCallInstructions(asker, props.persona.role, props.others)
+      : callInstructions(asker, props.persona.role, props.persona.noPass === true);
   } else {
-    instructions = channelInstructions(props.handle, props.others, props.persona.role);
+    instructions = channelInstructions(
+      props.handle,
+      props.others,
+      props.persona.role,
+      props.persona.singleConsult === true,
+    );
   }
   const messages: ChatMessage[] = [
     { role: 'system', content: withGuidance(instructions, props.persona.guidance) },
@@ -624,9 +812,17 @@ export function channelTurn(props: TurnProps): ChatRequest {
   const own = props.message.approved === undefined ? props.persona.tools : [];
   let tools: ToolDefinition[];
   if (question) {
-    tools = nested ? nestedCallTools(asker, props.handle, props.others, own) : callTools(asker, own);
+    tools = nested
+      ? nestedCallTools(asker, props.handle, props.others, own)
+      : callTools(asker, own, props.persona.noPass === true, props.persona.answerSchema);
   } else {
-    tools = channelTools(props.handle, props.others, own);
+    tools = channelTools(
+      props.handle,
+      props.others,
+      own,
+      props.persona.singleConsult === true,
+      props.persona.answerSchema,
+    );
   }
   return {
     messages,
@@ -639,7 +835,7 @@ export function channelTurn(props: TurnProps): ChatRequest {
 
 /**
  * Opens a recipe's guidance: the general lines above are every agent's, the guidance is this recipe's, and where
- * they differ the guidance wins (docs/plans/patterns-phase-1.md R7: a pipeline stage forwards instead of replying,
+ * they differ the guidance wins (docs/plans/archive/patterns-phase-1.md R7: a pipeline stage forwards instead of replying,
  * an agent alone escalates instead of passing).
  */
 export const GUIDANCE_PRECEDENCE =
@@ -693,7 +889,7 @@ export interface DecideProps {
    */
   readonly replyWithFiles?: (reply: FilesReply) => Promise<FilesReplyResult>;
   /**
-   * A launch grant's tool (docs/plans/patterns-phase-3.md R30, R31), all three required when the turn offers
+   * A launch grant's tool (docs/plans/archive/patterns-phase-3.md R30, R31), all three required when the turn offers
    * `launch_agent`: `launchAgent` launches for the delivery in hand; after a round in which it returned a handle, the
    * roster is read again (`readRoster`) and the next request is `rebuild`'s for it, followed by the turn's earlier
    * assistant and tool messages. `onRoster` is told the roster the turn ended with.
@@ -702,6 +898,13 @@ export interface DecideProps {
   readonly readRoster?: () => Promise<AgentInfo[]>;
   readonly rebuild?: (roster: readonly AgentInfo[]) => ChatRequest;
   readonly onRoster?: (roster: readonly AgentInfo[]) => void;
+  /**
+   * The persona's `singleConsult` (docs/plans/nonneural-3d-modeler.md R15a): a consult naming more than one member goes back
+   * to the model as that call's correction. Undefined — the default — consult asks one to ten agents in one call.
+   */
+  readonly singleConsult?: boolean;
+  /** The persona's `answerSchema` (docs/plans/image-generation.md R34): a reply's fields are written as its text. */
+  readonly answerSchema?: AnswerSchema;
 }
 
 /** A reply_with_files' arguments, checked (agent-files R12). */
@@ -710,8 +913,14 @@ interface FilesReply {
   readonly files: readonly string[];
 }
 
-/** What posting one came to: posted, or refused by the daemon (nothing posted). */
-export type FilesReplyResult = { readonly ok: true } | { readonly ok: false; readonly reason: 'file_refused' };
+/**
+ * What posting one came to: posted, or refused by the daemon (nothing posted) — for a file of the reply
+ * (`file_refused`), or because the channel's allowance has no room for more returned files and drops none
+ * (`returned_full`, docs/plans/film-crew.md R32a: a script stops its production; a model is told `file_refused`, as it
+ * can do no more about one than the other).
+ */
+export type FilesReplyResult =
+  { readonly ok: true } | { readonly ok: false; readonly reason: 'file_refused' | 'returned_full' };
 
 /** A reply_with_files the daemon refused, as the model sees it: the tool result, and nothing else (agent-tools R9). */
 export const FILE_REFUSED_RESULT = JSON.stringify({ ok: false, reason: 'file_refused' });
@@ -722,7 +931,7 @@ export const FILE_REFUSED_RESULT = JSON.stringify({ ok: false, reason: 'file_ref
  * list_agents) goes back to the model as an error naming the tools it can
  * call. Each list_agents call is answered with the roster as a tool result
  * and the model is asked again. A response with an own-tool call is a tool
- * round (docs/plans/agent-tools.md R3): its own-tool calls run in order, each
+ * round (docs/plans/archive/agent-tools.md R3): its own-tool calls run in order, each
  * result goes back to the model, any channel call in the same response is
  * answered "not run", nothing is posted, and the model is asked again. A call
  * that cannot be posted (an unknown destination, no text, a bad consult, an
@@ -756,7 +965,7 @@ function problemsFor(
   return new Map(
     response.toolCalls.flatMap((c) => {
       const problem =
-        sendProblem(c, turn.others, callTurn) ??
+        sendProblem(c, turn.others, callTurn, props.singleConsult === true, turn.offered.includes('write_file')) ??
         filesProblem(c) ??
         askProblem(c) ??
         relayProblem(c, props.message) ??
@@ -788,6 +997,56 @@ function recordCorrection(
 interface RoundCounters {
   lookups: number;
   toolRounds: number;
+  /**
+   * For a singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a), the immediately previous tool round's calls that
+   * succeeded, by repeat key: an identical call again — same tool, same arguments — is answered as that call's
+   * correction, its result being the directly preceding message. A call that failed (an `error` result, or a command's
+   * non-zero `exit_code`) may be retried as it was: its key is not kept. Only the previous round: a call two rounds
+   * later is the model's lawful business. Every other persona's repeat runs again, as before.
+   */
+  lastOwnKeys: ReadonlySet<string>;
+}
+
+/**
+ * A tool call's repeat key: its name and its arguments with every object's keys sorted by code unit, so the same call
+ * spelled with a different key order twice still matches (R15a's guard).
+ */
+function repeatKey(call: ToolCall): string {
+  const stable = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+    if (value !== null && typeof value === 'object')
+      return `{${Object.keys(value as Record<string, unknown>)
+        .sort(byCodeUnit)
+        .map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`)
+        .join(',')}}`;
+    return JSON.stringify(value);
+  };
+  return `${call.name} ${stable(call.arguments)}`;
+}
+
+/**
+ * Whether a tool result is a success, for R15a's repeat guard: not an `{"error": …}` object and not a command's result
+ * with a non-zero `exit_code`. Any other text — a file's content, a listing — succeeded.
+ */
+function succeeded(content: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return true;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return true;
+  const r = parsed as { error?: unknown; exit_code?: unknown };
+  if (r.error !== undefined) return false;
+  return !(typeof r.exit_code === 'number' && r.exit_code !== 0);
+}
+
+/** A singleConsult persona's own-tool immediate repeat, as its tool result (R15a): the result is above; act on it. */
+function repeatOwnResult(call: ToolCall): string {
+  return JSON.stringify({
+    error: 'repeated_call',
+    detail: `you already called ${call.name} with these arguments in your previous round, and its result is directly above. Do not call it again with the same arguments: make your next call, or reply.`,
+  });
 }
 
 /** Answers every list_agents call with the roster; any other call in the same round is dropped and must be made again. */
@@ -804,7 +1063,7 @@ function answerListAgents(response: ChatResponse & { ok: true }, turn: TurnState
 }
 
 /**
- * Runs one round of the agent's own tools (docs/plans/agent-tools.md R3), granting launch_agent its own handling
+ * Runs one round of the agent's own tools (docs/plans/archive/agent-tools.md R3), granting launch_agent its own handling
  * (patterns-phase-3 R30, R31): a launch that returns a handle rebuilds `turn` for the new roster, so a later
  * round's consult and send_message already name it.
  */
@@ -814,12 +1073,20 @@ async function runOwnToolRound(
   tools: TurnTools,
   budget: TurnBudget,
   turn: TurnState,
+  counters: RoundCounters,
 ): Promise<void> {
   turn.messages.push({ role: 'assistant', content: response.text, toolCalls: response.toolCalls });
   let launched = false;
+  const keys = new Set<string>();
   for (const call of response.toolCalls) {
+    const key = repeatKey(call);
     let content: string;
     if (CHANNEL_TOOLS.has(call.name)) content = 'not run: call it again once you have the results';
+    // R15a, a singleConsult persona's only: an identical call again runs nothing — its result is directly above.
+    else if (props.singleConsult === true && counters.lastOwnKeys.has(key)) {
+      content = repeatOwnResult(call);
+      keys.add(key);
+    }
     // asha's result of an approved call launches nothing either (R12 (d)): it is answered as any own tool there.
     else if (
       call.name === LAUNCH_AGENT &&
@@ -832,8 +1099,10 @@ async function runOwnToolRound(
       launched ||= 'handle' in result;
       content = JSON.stringify(result);
     } else content = await tools.run(call, budget);
+    if (!CHANNEL_TOOLS.has(call.name) && succeeded(content)) keys.add(key);
     turn.messages.push({ role: 'tool', toolCallId: call.id, content });
   }
+  counters.lastOwnKeys = keys;
   // R31: a new agent is on the roster, so the next request is built as a new turn's would be, for the new roster,
   // and the turn's rounds so far follow it: consult and send_message now name the new handle.
   if (launched) {
@@ -848,7 +1117,7 @@ async function runOwnToolRound(
 }
 
 /**
- * One round of the turn loop (docs/plans/agent-tools.md R3): advances `turn` and `counters` and returns the
+ * One round of the turn loop (docs/plans/archive/agent-tools.md R3): advances `turn` and `counters` and returns the
  * turn's final calls once the model's response is valid and complete, or undefined to ask the model again.
  */
 async function runRound(
@@ -886,7 +1155,7 @@ async function runRound(
     counters.toolRounds += 1;
     if (counters.toolRounds > MAX_TOOL_ROUNDS)
       throw new ToolCallInvalid(`still calling tools after ${String(MAX_TOOL_ROUNDS)} rounds`);
-    await runOwnToolRound(response, props, tools, budget, turn);
+    await runOwnToolRound(response, props, tools, budget, turn, counters);
     return undefined;
   }
   if (response.toolCalls.length === 0) {
@@ -929,7 +1198,7 @@ export async function decide(props: DecideProps): Promise<ToolCall[]> {
   }
   const callTurn = callAsker(props.message) !== undefined;
   const budget = new TurnBudget();
-  const counters: RoundCounters = { lookups: 0, toolRounds: 0 };
+  const counters: RoundCounters = { lookups: 0, toolRounds: 0, lastOwnKeys: new Set() };
   let corrections = 0;
   /** Sends the response back with a problem per call that has one; the others are not run. */
   const correct = (response: ChatResponse & { ok: true }, problems: ReadonlyMap<string, string>): void => {
@@ -942,9 +1211,27 @@ export async function decide(props: DecideProps): Promise<ToolCall[]> {
     recordCorrection(response, problems, turn);
   };
   for (;;) {
-    const response: ChatResponse = await props.model.chat({ ...turn.request, messages: turn.messages });
+    const response: ChatResponse = await props.model.chat({
+      ...turn.request,
+      ...attachedOf(budget),
+      messages: turn.messages,
+    });
     if (!response.ok) throw new ModelCallFailed(response.reason, response.detail);
-    const done = await runRound(response, props, tools, budget, turn, counters, callTurn, correct);
+    const misfits = misfitsOf(response, props.answerSchema);
+    if (misfits.size > 0) {
+      correct(response, misfits);
+      continue;
+    }
+    const shaped =
+      props.answerSchema === undefined
+        ? response
+        : {
+            ...response,
+            toolCalls: response.toolCalls.map((c) =>
+              c.name === REPLY ? { ...c, arguments: shapedReplyArguments(c.arguments) } : c,
+            ),
+          };
+    const done = await runRound(shaped, props, tools, budget, turn, counters, callTurn, correct);
     if (done !== undefined) return done;
   }
 }
@@ -1054,33 +1341,62 @@ function combinationProblem(call: ToolCall, calls: readonly ToolCall[], callTurn
  * Why a reply, send_message or consult call cannot be posted, worded for the
  * model, with the valid choices; null when it can be posted, or when the call
  * does not post at all. In a call turn a reply is an answer, at most 1,000
- * characters (R5).
+ * characters (R5); when the turn offers write_file, the correction names that
+ * route (docs/plans/nonneural-3d-modeler.md R23(a)).
  */
-export function sendProblem(call: ToolCall, others: readonly string[], callTurn: boolean): string | null {
-  if (call.name === CONSULT) return consultProblem(call, others);
+export function sendProblem(
+  call: ToolCall,
+  others: readonly string[],
+  callTurn: boolean,
+  singleConsult = false,
+  canWrite = false,
+): string | null {
+  if (call.name === CONSULT) return consultProblem(call, others, singleConsult);
   if (!isSend(call)) return null;
-  const to = call.arguments['to'];
-  const text = call.arguments['text'];
   if (call.name === SEND_MESSAGE) {
-    const valid = [TO_ALL_AGENTS, ...others];
-    if (typeof to !== 'string' || !valid.includes(to)) {
-      const hint = to === TO_USER ? ` To answer the user, call ${REPLY}.` : '';
-      return `error: ${JSON.stringify(to)} is not a destination. The valid destinations are: ${valid.join(', ')}.${hint}`;
-    }
+    // A singleConsult persona's send_message takes exactly one named member (R15c's handoff): "all-agents" is not
+    // in its tool's enum, and a call that names it anyway is refused here too, so the rule holds at every layer.
+    const problem = sendDestinationProblem(call.arguments['to'], others, singleConsult);
+    if (problem !== null) return problem;
   }
+  return sendTextProblem(call, callTurn, canWrite);
+}
+
+/** The send_message destination's refusal, if any: a member's name, or "all-agents" for a persona allowed it. */
+function sendDestinationProblem(to: unknown, others: readonly string[], singleConsult: boolean): string | null {
+  const valid = singleConsult ? others : [TO_ALL_AGENTS, ...others];
+  if (typeof to === 'string' && valid.includes(to)) return null;
+  let hint = '';
+  if (to === TO_USER) hint = ` To answer the user, call ${REPLY}.`;
+  if (to === TO_ALL_AGENTS && singleConsult) hint = ' This channel takes one named member per message from you.';
+  return `error: ${JSON.stringify(to)} is not a destination. The valid destinations are: ${valid.join(', ')}.${hint}`;
+}
+
+/**
+ * The text rules every post satisfies: it is there, and a call-turn reply fits the bound. The over-long correction
+ * names the file route only to an agent offered write_file — an instruction it cannot follow is never said (R23(a)).
+ */
+function sendTextProblem(call: ToolCall, callTurn: boolean, canWrite: boolean): string | null {
+  const text = call.arguments['text'];
   if (typeof text !== 'string' || text.trim() === '')
     return `error: the ${call.name === REPLY ? 'reply' : 'message'} has no text.`;
   if (callTurn && call.name === REPLY && text.length > CALL_MAX_ANSWER_CHARS) {
-    return `error: the answer is ${String(text.length)} characters; it can be at most ${CALL_MAX_ANSWER_CHARS.toLocaleString('en-US')}. Shorten it.`;
+    const remedy = canWrite ? 'Write it to /channel with write_file and reply with the path.' : 'Shorten it.';
+    return `error: the answer is ${String(text.length)} characters; it can be at most ${CALL_MAX_ANSWER_CHARS.toLocaleString('en-US')}. ${remedy}`;
   }
   return null;
 }
 
-/** Why a consult cannot be posted (R1): no requests, more than 10, an addressee that is not another agent or is named twice, an empty text. */
-function consultProblem(call: ToolCall, others: readonly string[]): string | null {
+/**
+ * Why a consult cannot be posted (R1): no requests, more than 10, an addressee that is not another agent or is named
+ * twice, an empty text — and, for a singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a), more than one request.
+ */
+function consultProblem(call: ToolCall, others: readonly string[], singleConsult = false): string | null {
   const requests = call.arguments['requests'];
   if (!Array.isArray(requests) || requests.length === 0)
     return `error: ${CONSULT} needs requests: a list of {to, text}, one per agent.`;
+  if (singleConsult && requests.length > 1)
+    return `error: ${CONSULT} asks one member at a time on this channel; it named ${String(requests.length)}. Consult again for each further member, waiting for each answer.`;
   if (requests.length > CALL_MAX_ADDRESSEES)
     return `error: ${CONSULT} can ask at most ${String(CALL_MAX_ADDRESSEES)} agents; it asked ${String(requests.length)}.`;
   const seen = new Set<string>();
@@ -1127,7 +1443,7 @@ export interface RequestedAction {
  * What a reply, send_message or consult call asks for, as the model wrote it
  * and before validation: one entry per destination, in order. A reply goes to
  * the user — or, in a call turn (the message is a call's question), to the
- * caller, the message's sender (docs/plans/agent-calls.md R14). A consult has
+ * caller, the message's sender (docs/plans/archive/agent-calls.md R14). A consult has
  * one entry per request. The routing eval grades exactly this, so it grades
  * what act() would post. Any other argument is ignored.
  */
@@ -1154,6 +1470,9 @@ export function sendAction(call: ToolCall, others: readonly string[]): SendActio
   const to = call.name === REPLY ? TO_USER : call.arguments['to'];
   const text = call.arguments['text'];
   if (call.name === SEND_MESSAGE) {
+    // The last-resort shape check, not the rule's home: a singleConsult persona's all-agents send is refused at
+    // decide() time by sendProblem (which knows the persona) and at the daemon's post path (R15c), so act() never
+    // receives one in the serve flow; this check pins the destination shape for every other caller.
     const allowed = [TO_ALL_AGENTS, ...others];
     if (typeof to !== 'string' || !allowed.includes(to)) {
       throw new ToolCallInvalid(`${SEND_MESSAGE} to ${JSON.stringify(to)}; the destinations are ${allowed.join(', ')}`);
@@ -1175,6 +1494,11 @@ const WORKING_STATUS = 'ok';
 export function passStatus(reason: string): string {
   const why = reason.trim();
   return why === '' ? 'pass' : `pass: ${why}`;
+}
+
+/** A pass call's reason as passStatus takes it: the model's string, or none when it sent anything else (lint-format R11). */
+export function passReason(call: ToolCall): string {
+  return stringArgument(call.arguments['reason']);
 }
 
 /** What act() needs of the agent's context: posting, consulting, answering a call, and the log. */
@@ -1347,7 +1671,7 @@ export async function act(
     const pass = calls.find((c) => c.name === PASS);
     // A turn that replied with files has taken the work: no pass is said beside it.
     if (pass !== undefined && filed.length === 0)
-      await context.post({ conversation, kind: 'status', text: passStatus(stringArgument(pass.arguments['reason'])) });
+      await context.post({ conversation, kind: 'status', text: passStatus(passReason(pass)) });
     return;
   }
   await actOnPosts(sends, consults, conversation, delivery, context, poster);
@@ -1377,6 +1701,35 @@ async function answer(calls: readonly ToolCall[], delivery: Delivery, context: A
       delivery: delivery.deliveryId,
       reason: result.reason,
     });
+}
+
+/**
+ * Ends a call turn whose model never made a valid tool call — decide()'s ToolCallInvalid past maxCorrections — as a
+ * pass through the answer route (docs/plans/nonneural-3d-modeler.md R23(d)): the callee could not answer, so the
+ * daemon records `passed`, the caller's gather proceeds, and the agent stays on the channel with its handle. A throw
+ * out of the handler would exit the container (the live run of 2026-11-01, exit 1). Returns false, posting nothing,
+ * when the turn answers no call: there the failure stays the handler's to throw.
+ */
+export async function passInvalidCallTurn(
+  error: ToolCallInvalid,
+  delivery: Delivery,
+  context: Pick<AgentContext, 'answerCall' | 'log'>,
+): Promise<boolean> {
+  if (callAsker(delivery.message) === undefined) return false;
+  const reason = error.message.slice(0, 200);
+  context.log.warn('call.tool_call_invalid', {
+    conversation: delivery.message.conversation,
+    delivery: delivery.deliveryId,
+    detail: reason,
+  });
+  const result = await context.answerCall({ delivery: delivery.deliveryId, pass: reason });
+  if (!result.ok)
+    context.log.warn('call.answer_late', {
+      conversation: delivery.message.conversation,
+      delivery: delivery.deliveryId,
+      reason: result.reason,
+    });
+  return true;
 }
 
 /** Posts one action: a reply as `output` to the user; a message to the channel or an agent as `internal`. */

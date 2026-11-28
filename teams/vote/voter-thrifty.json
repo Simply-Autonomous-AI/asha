@@ -1,6 +1,6 @@
 {
   "id": "voter-thrifty",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Votes for the cheapest choice.",
   "prompt": "you vote for the cheapest choice.",
   "model": "pico-v2-q8_0",

@@ -1,6 +1,6 @@
 {
   "id": "strict-critic",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Never satisfied.",
   "prompt": "you are never satisfied with a draft.",
   "model": "pico-v2-q8_0",

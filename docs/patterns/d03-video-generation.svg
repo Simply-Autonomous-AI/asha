@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 520" role="img" aria-labelledby="d03-t d03-d">
+  <title id="d03-t">D3 · The Video Generation team</title>
+  <desc id="d03-d">you describe a video in one message; the generator script consults the prompt-analyst, whose one answer is the message's case, then the prompt-writer, whose one answer is the shape, quality, seconds and motion; the generator takes the next build number and runs generate on the host, which writes the clip, its poster, its sheet and its record; it runs review, which measures every segment; it consults the visual critic, which looks at the sheet and six frames, and the structure-analyzer and the color-analyzer, which each read the review; a build kept short or asked to regenerate is filmed once more with fewer segments and cut if still short; you receive the video, its record and its sheet.</desc>
+  <style>
+  /* For a viewer showing this diagram on its own: docs/assets/docs.css, by tools/docs/svg-standalone.mts. */
+  svg:root { background: #ffffff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  svg:root .box { fill: #ffffff; stroke: #17211d; stroke-width: 1.2; }
+  svg:root .box.accent { fill: #e0efec; stroke: #0e6b66; }
+  svg:root .box.host { fill: #f1f4f2; stroke: #52605a; stroke-dasharray: 4 3; }
+  svg:root .box.planned { fill: #ece8f8; stroke: #5b44b0; stroke-dasharray: 4 3; }
+  svg:root .label { fill: #17211d; font-size: 13px; }
+  svg:root .label.small { font-size: 11px; fill: #52605a; }
+  svg:root .label.mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+  svg:root .label.title { font-weight: 600; }
+  svg:root .edge { stroke: #0e6b66; stroke-width: 1.5; fill: none; }
+  svg:root .edge.dim { stroke: #52605a; stroke-dasharray: 4 3; }
+  </style>
+  <defs><marker id="d03-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0e6b66"/></marker></defs>
+  <rect class="box" x="10" y="10" width="90" height="34" rx="5"/>
+  <text class="label mono" x="55" y="32" text-anchor="middle">you</text>
+  <path class="edge dim" d="M55 44 V506"/>
+  <rect class="box accent" x="130" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="185" y="32" text-anchor="middle">generator</text>
+  <path class="edge dim" d="M185 44 V506"/>
+  <rect class="box accent" x="270" y="10" width="120" height="34" rx="5"/>
+  <text class="label mono" x="330" y="32" text-anchor="middle">prompt-analyst</text>
+  <path class="edge dim" d="M330 44 V506"/>
+  <rect class="box accent" x="410" y="10" width="110" height="34" rx="5"/>
+  <text class="label mono" x="465" y="32" text-anchor="middle">prompt-writer</text>
+  <path class="edge dim" d="M465 44 V506"/>
+  <rect class="box host" x="540" y="10" width="120" height="34" rx="5"/>
+  <text class="label mono" x="600" y="32" text-anchor="middle">video (host)</text>
+  <path class="edge dim" d="M600 44 V506"/>
+  <text class="label small" x="600" y="56" text-anchor="middle">(Wan 2.2, VACE, SVI)</text>
+  <rect class="box" x="680" y="10" width="170" height="34" rx="5"/>
+  <text class="label mono" x="765" y="32" text-anchor="middle">critic + 2 analyzers</text>
+  <path class="edge dim" d="M765 44 V506"/>
+  <text class="label small" x="765" y="56" text-anchor="middle">(vision model)</text>
+  <path class="edge" d="M55 84 V108 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="64" y="102">a red paper boat…</text>
+  <path class="edge" d="M185 114 V138 H330" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="132">consult: classify</text>
+  <path class="edge" d="M330 144 V168 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="162">CASE: new</text>
+  <path class="edge" d="M185 174 V198 H465" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="192">consult: write the motion</text>
+  <path class="edge" d="M465 204 V228 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="222">SHAPE, QUALITY, SECONDS, the paragraph</text>
+  <path class="edge" d="M185 234 V258 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="252">b1 is free: generate(name=b1, seed=1)</text>
+  <path class="edge" d="M600 264 V288 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="282">GENERATED: b1.mp4, poster, sheet, b1.json</text>
+  <path class="edge" d="M185 294 V318 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="312">review(name=b1r): each segment's measures, the keep</text>
+  <path class="edge" d="M185 324 V348 H765" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="342">consult: look at b1's sheet and six frames; read b1r-review.json</text>
+  <path class="edge" d="M765 354 V378 H185" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="372">ACCEPT, TRUNCATE k or REGENERATE n, each</text>
+  <path class="edge dim" d="M185 384 V408 H600" marker-end="url(#d03-a)"/>
+  <text class="label small" x="196" y="402">kept short: once more with fewer segments (b1e), then cut (b1c)</text>
+  <path class="edge" d="M185 414 V444 H55" marker-end="url(#d03-a)"/>
+  <text class="label small" x="64" y="438">the video, its record, its sheet</text>
+  <text class="label small" x="200" y="490">one message, one build; the generator's script makes no model call</text>
+</svg>

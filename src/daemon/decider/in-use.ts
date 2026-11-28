@@ -29,7 +29,12 @@ export function socketPathPattern(uid: number): RegExp {
 export interface InUseFs {
   /** The folder's entries; [] when it does not exist. */
   list(dir: string): Promise<string[]>;
-  readText(path: string): Promise<string>;
+  /**
+   * The file's text; null when it is gone already — another home's sweep may have removed it between this one's
+   * listing and its read (the model cache is shared, the s2 review's R1-DESIGN-005), which is fine: it had nothing
+   * this sweep had to stop.
+   */
+  readText(path: string): Promise<string | null>;
   /** Removes a file; gone already is fine. */
   removeFile(path: string): Promise<void>;
   /** Removes a folder and what it holds; gone already is fine. */
@@ -54,27 +59,45 @@ export interface OrphanSweepProps {
  * whose command holds both `decider/launch.py` and the file's socket path, is sent SIGTERM, then SIGKILL 3,000 ms later
  * if still alive (`decider.orphan_stopped`, info, or `decider.orphan_survived`, error, if alive 1,000 ms after the
  * SIGKILL); one whose command does not hold both is never signalled (`decider.orphan_skipped`, warn). Then the file is
- * removed, and its socket folder with it. A `ps` that fails throws: the caller's start or removal fails. Resolves with
- * the pids of the live daemons whose files were left alone.
+ * removed, and its socket folder with it. A failure (a `ps` that fails, a signal refused, a removal that fails) throws
+ * once every file has been handled to its end — the one failure as it was, several as one AggregateError naming each
+ * (the s2 review's R1-DESIGN-031: the first alone was thrown, the rest dropped, and their handlers ran on) — and the
+ * caller's start or removal fails. Resolves with the pids of the live daemons whose files were left alone.
  */
 export async function sweepDeciderOrphans(props: OrphanSweepProps): Promise<number[]> {
   const dir = join(props.modelsDir, IN_USE_DIR);
   const live: number[] = [];
-  const dead: number[] = [];
+  const dead: string[] = [];
   for (const name of await props.fs.list(dir)) {
     // Only the files a daemon writes: its pid as decimal digits. Anything else is not this sweep's.
     if (!/^[1-9]\d*$/.test(name)) continue;
     const pid = Number(name);
     if (props.isAlive(pid)) live.push(pid);
-    else dead.push(pid);
+    else dead.push(join(dir, name));
   }
-  await Promise.all(dead.map((pid) => handleDeadFile(props, join(dir, String(pid)))));
+  const settled = await Promise.allSettled(dead.map((file) => handleDeadFile(props, file)));
+  const failures = settled.flatMap((outcome, i) =>
+    outcome.status === 'rejected'
+      ? [{ file: present(dead[i], 'the dead file of a settled handler'), error: outcome.reason as unknown }]
+      : [],
+  );
+  // `as Error` only satisfies @typescript-eslint/only-throw-error: the failure is thrown exactly as it was caught.
+  if (failures.length === 1) throw present(failures[0], 'the one failure').error as Error;
+  if (failures.length > 1)
+    throw new AggregateError(
+      failures.map((f) => f.error),
+      `the orphan sweep failed on ${String(failures.length)} in-use files: ${failures
+        .map((f) => `${f.file}: ${f.error instanceof Error ? f.error.message : String(f.error)}`)
+        .join('; ')}`,
+    );
   return live;
 }
 
 /** One dead daemon's file: its decider stopped when it is still the one the file names, then the file and its socket folder removed. */
 async function handleDeadFile(props: OrphanSweepProps, file: string): Promise<void> {
-  const content = (await props.fs.readText(file)).trim();
+  const content = (await props.fs.readText(file))?.trim();
+  // Gone already: another home's sweep removed this dead daemon's file first (R1-DESIGN-005).
+  if (content === undefined) return;
   const fields = /^([1-9]\d*) (\S+)$/.exec(content);
   // Empty: the daemon never spawned its decider (R6's file before the first spawn). Anything else malformed names nothing to stop.
   if (fields === null) {

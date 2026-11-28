@@ -1,0 +1,31 @@
+{
+  "name": "stacked cubes",
+  "units": "mm",
+  "dims": {
+    "x": 10,
+    "y": 10,
+    "z": 20
+  },
+  "tolerance_mm": 0.5,
+  "parts": [
+    {
+      "name": "body",
+      "colour": "#ff0000",
+      "material": "PLA",
+      "description": "the lower cube"
+    },
+    {
+      "name": "cap",
+      "colour": "#00ff00",
+      "material": "PETG",
+      "description": "the upper cube"
+    }
+  ],
+  "formats": [
+    "step",
+    "3mf"
+  ],
+  "engines": [
+    "geometry"
+  ]
+}

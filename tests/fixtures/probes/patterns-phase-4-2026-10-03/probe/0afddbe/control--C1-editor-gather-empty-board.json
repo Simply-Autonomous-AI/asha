@@ -1,0 +1,219 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C1-editor-gather-empty-board",
+  "control": true,
+  "doc": null,
+  "dropStep": null,
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "pass",
+          "arguments": {
+            "reason": "No items found on the blackboard"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2145,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2186,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "pass",
+              "arguments": {
+                "reason": "No items found on the blackboard"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2227,
+          "completionTokens": 23
+        }
+      ],
+      "ms": 2396,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "pass",
+          "arguments": {
+            "reason": "No items found on the blackboard"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2145,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2186,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "pass",
+              "arguments": {
+                "reason": "No items found on the blackboard"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2227,
+          "completionTokens": 23
+        }
+      ],
+      "ms": 2401,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "pass",
+          "arguments": {
+            "reason": "No items found on the blackboard"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {}
+            }
+          ],
+          "text": "",
+          "promptTokens": 2108,
+          "completionTokens": 15
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2145,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "blackboard_read",
+              "arguments": {
+                "since": 0
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2186,
+          "completionTokens": 19
+        },
+        {
+          "calls": [
+            {
+              "name": "pass",
+              "arguments": {
+                "reason": "No items found on the blackboard"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2227,
+          "completionTokens": 23
+        }
+      ],
+      "ms": 2401,
+      "seed": [],
+      "board": [],
+      "reply": null,
+      "requestSha256": "1b969245f09701a5d0204314182a1c552fee0e82c1595ea2bdd5138bc15c96ec",
+      "ok": false
+    }
+  ]
+}

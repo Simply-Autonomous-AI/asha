@@ -1,4 +1,4 @@
-// Agent persistence over the daemon's real HTTP server (docs/plans/agent-persistence.md R2, R5, R9 (a), (i), R15,
+// Agent persistence over the daemon's real HTTP server (docs/plans/archive/agent-persistence.md R2, R5, R9 (a), (i), R15,
 // R16; A2, A4, A8 tests 8 and 11, A15, A16): a persisted agent's launch following its re-sent conversations on the
 // launch stream; a user's message to a full record refused by the stream's error event; the state routes; and a
 // user's ID and text in no warn or error record, and in none of R9's events, through the failure paths. The agents
@@ -16,10 +16,11 @@ import {
   HarnessClient,
   TRACE_LIMITS,
   serveAgent,
-  type AgentProcess,
   type DeliveryHandler,
 } from '../../src/agent-sdk/index.js';
-import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
+import { type RunningDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from '../helpers/agreed-daemon.js';
 import { serializeError } from '../../src/daemon/log.js';
 import { StateInsideGitTree } from '../../src/daemon/state/index.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
@@ -28,12 +29,21 @@ import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
 import { Routes, type ConversationEvent, type LaunchEvent, type StateEraseEvent } from '../../src/shared/protocol.js';
 import { SseDecoder } from '../../src/shared/sse.js';
-import { FakeModelServer, FakeRuntime, FakeStore, REAL_STATE, TEST_LIFETIME } from '../helpers/daemon-fakes.js';
+import {
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  REAL_STATE,
+  FAKE_VM,
+  TEST_LIFETIME,
+  asContainer,
+  assertNoAgentFailed,
+  REAL_PROCESSES,
+} from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { persistenceRoot, until } from '../helpers/persistence.js';
 import { builtPortal } from '../helpers/portal-folders.js';
 
-const NO_SIGNALS: AgentProcess = { onTerminate: () => () => undefined, exit: () => undefined };
 const MANIFEST = { tools: [], answerTools: [], keepsMemory: true, eraseUser: true, stateSchema: 1 } as const;
 
 interface Daemon {
@@ -44,8 +54,6 @@ interface Daemon {
   readonly logger: RecordingLogger;
   readonly runtime: FakeRuntime;
   readonly root: string;
-  /** Each in-process agent's run. */
-  readonly agents: Promise<unknown>[];
 }
 
 const running: Daemon[] = [];
@@ -57,11 +65,38 @@ const holds: (() => void)[] = [];
  * the gate at 6933f15 lost, past the 10 s hook bound).
  */
 let ending = false;
+/**
+ * Every in-process agent of the test, across its daemons: each agent's end, and each failure its loop ended in
+ * (asContainer) — never swallowed: afterEach takes the ones the test declared and asserts none is left.
+ */
+const agentsDone: Promise<unknown>[] = [];
+const agentFailures: unknown[] = [];
+let expectedAgentFailures: readonly string[] = [];
+
+/**
+ * Declares the failures a test causes on purpose, by message, in order. A container a test exits under its agent
+ * leaves that in-process agent connected until the daemon stops and cuts its stream (`terminated`) — after the test's
+ * body, so afterEach takes them, exactly, before it asserts that no other agent failed.
+ */
+function expectAgentFailures(messages: readonly string[]): void {
+  expectedAgentFailures = messages;
+}
+
+/** A failure as its message, as the lists above compare it. */
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 afterEach(async () => {
   ending = true;
   for (const release of holds.splice(0)) release();
   for (const d of running.splice(0)) await d.daemon.stop();
   ending = false;
+  await Promise.all(agentsDone.splice(0));
+  const expected = expectedAgentFailures;
+  expectedAgentFailures = [];
+  const taken = agentFailures.splice(0, expected.length);
+  const left = agentFailures.splice(0);
+  expect(taken.map(messageOf)).toEqual(expected);
+  assertNoAgentFailed(left);
 });
 
 /** A turn that does not finish until the test ends: its delivery stays in hand, unacknowledged. */
@@ -111,7 +146,6 @@ async function daemon(props: {
   const paths = harnessPaths({ ASHA_HOME: home });
   const logger = new RecordingLogger();
   const runtime = new FakeRuntime('127.0.0.1');
-  const agents: Promise<unknown>[] = [];
   const workspace = await mkdtemp(join(tmpdir(), 'asha-int-p-ws-'));
   runtime.onStart = (spec: ContainerSpec) => {
     const environment = {
@@ -133,19 +167,25 @@ async function daemon(props: {
       fetch: globalThis.fetch,
       telemetry,
     });
-    agents.push(
-      serveAgent({
-        client,
-        telemetry,
-        name: 'keep',
-        handler: props.handler,
-        process: NO_SIGNALS,
-        imageTools: { manifest: MANIFEST, handlers: {} },
-        workspace,
-        channelSpace: null,
-        log: new RecordingAgentLog(),
-        drainMs: 5_000,
-      }).catch((e: unknown) => e),
+    // The in-process "container" (asContainer): its loop's end exits it 0; a failure exits it 1 and is kept.
+    agentsDone.push(
+      asContainer(
+        serveAgent({
+          client,
+          telemetry,
+          name: 'keep',
+          handler: props.handler,
+          process: runtime.processOf(spec.name),
+          imageTools: { manifest: MANIFEST, handlers: {} },
+          workspace,
+          channelSpace: null,
+          log: new RecordingAgentLog(),
+          drainMs: 5_000,
+        }),
+        runtime,
+        spec.name,
+        agentFailures,
+      ),
     );
   };
   const started = await startDaemon({
@@ -156,10 +196,12 @@ async function daemon(props: {
     pid: process.pid,
     logger,
     dependencies: {
+      ...REAL_PROCESSES,
       runtime,
       modelServer: new FakeModelServer('http://127.0.0.1:9'),
       store: new FakeStore(),
       ...REAL_STATE,
+      ...FAKE_VM,
       ...(props.insideGitTree === undefined ? {} : { insideGitTree: props.insideGitTree }),
       fetch: globalThis.fetch,
     },
@@ -178,7 +220,6 @@ async function daemon(props: {
     logger,
     runtime,
     root,
-    agents,
   };
   running.push(d);
   return d;
@@ -194,14 +235,20 @@ async function control(d: Daemon, route: string, body?: unknown, signal?: AbortS
   });
 }
 
-async function events(response: Response): Promise<{ events: unknown[]; heartbeats: number }> {
+/** A stream's events and the heartbeat comments among them, read to its end; `onHeartbeat` is called at each comment. */
+async function events(
+  response: Response,
+  onHeartbeat: () => void = () => undefined,
+): Promise<{ events: unknown[]; heartbeats: number }> {
   const sse = new SseDecoder();
   const decoder = new TextDecoder();
   const out: unknown[] = [];
   let heartbeats = 0;
   for await (const chunk of present<ReadableStream<Uint8Array>>(response.body, 'response body')) {
     const text = decoder.decode(chunk, { stream: true });
-    heartbeats += text.split(': heartbeat').length - 1;
+    const comments = text.split(': heartbeat').length - 1;
+    heartbeats += comments;
+    if (comments > 0) onHeartbeat();
     out.push(...sse.push(text));
   }
   return { events: out, heartbeats };
@@ -252,9 +299,22 @@ describe('the launch route following re-sent conversations (R9 (i); A8 test 11)'
   it("with followResent: launched, then resending and the conversation's events in order, heartbeats, and settled; the stream ends there", async () => {
     const home = await mkdtemp(join(tmpdir(), 'asha-int-p-'));
     await plantedResend(home, 'do task 3');
-    const d = await daemon({ home, handler: replies });
+    // The re-sent turn is held until the stream has carried a heartbeat (heartbeatMs 50), bounded at 2 s, so the
+    // stream is idle past heartbeatMs while it follows the conversation (R11-STATIC-001).
+    let heard!: () => void;
+    const heartbeat = new Promise<void>((resolve) => (heard = resolve));
+    const d = await daemon({
+      home,
+      handler: async (delivery, context) => {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([heartbeat, new Promise((resolve) => (timer = setTimeout(resolve, 2_000)))]);
+        clearTimeout(timer);
+        await replies(delivery, context);
+      },
+    });
     const { events: seen, heartbeats } = (await events(
       await control(d, Routes.agents, { channel: 'main', recipe: 'keeper', followResent: true }),
+      heard,
     )) as { events: LaunchEvent[]; heartbeats: number };
     const types = seen.map((e) => e.type).filter((t) => t !== 'phase');
     expect(types.slice(0, 3)).toEqual(['announced', 'launched', 'resending']);
@@ -267,7 +327,7 @@ describe('the launch route following re-sent conversations (R9 (i); A8 test 11)'
     >;
     expect(reply.message).toMatchObject({ conversation: resending.conversation, text: 'done: do task 3', to: 'ivy' });
     expect(seen.at(-1)).toEqual({ type: 'settled', conversation: resending.conversation });
-    expect(heartbeats).toBeGreaterThanOrEqual(0);
+    expect(heartbeats).toBeGreaterThan(0);
   });
 
   it('without followResent — an older CLI — the stream ends at launched, and the re-sent reply still reaches the channel', async () => {
@@ -341,6 +401,12 @@ describe('the launch route following re-sent conversations (R9 (i); A8 test 11)'
       spawnServer: () => Promise.reject(new Error('not used')),
       kill: () => undefined,
       isAlive: () => true,
+      // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+      processRunning: () => {
+        throw new Error('processRunning not expected');
+      },
+      // The real clock, which these bounds have always read.
+      now: () => Date.now(),
       sleep: () => Promise.resolve(),
       // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
       processCommand: () => Promise.resolve(null),
@@ -399,7 +465,10 @@ describe("a user's message to a persisted agent whose record is full (R9 (a); A8
       {
         type: 'error',
         reason: 'pending_full',
-        detail: "agent main/-/keeper's record of unsaved deliveries is full: at most 32 entries and 4194304 bytes",
+        // The record's size and bound, and — no checkpoint failing — that it clears as the agent works (the owner's
+        // answer to persisted-pending-over-bound).
+        detail:
+          "agent main/-/keeper's record of unsaved deliveries is full: it holds 32 entries and 8484 bytes, and this delivery would take it past its bound of 32 entries and 4194304 bytes; its checkpoints are not failing, so its entries leave as it acknowledges their deliveries and their conversations finish",
       },
     ]);
     expect(d.logger.events().filter((e) => e === 'channel.posted')).toHaveLength(posted);
@@ -414,19 +483,14 @@ describe('the state routes (R5, R16; A4, A16)', () => {
     await events(await control(d, Routes.agents, { channel: 'main', recipe: 'keeper' }));
     // One checkpoint: a delivery and its ack.
     await converse(d, { user: 'ivy', channel: 'main', message: 'hello' }, replied);
-    await until(async () => {
-      expect(((await (await control(d, Routes.state)).json()) as { assets: unknown[] }).assets.length).toBeGreaterThan(
-        0,
+    const assetsNow = async () =>
+      ((await (await control(d, Routes.state)).json()) as { assets: { identity: string; asset: string }[] }).assets.map(
+        (a) => `${a.identity} ${a.asset}`,
       );
+    // The checkpoint's memory and workspace, and the channel's transcript (docs/plans/archive/inspectable-logs.md R6 (a)).
+    await until(async () => {
+      expect(await assetsNow()).toEqual(['main/-/keeper memory', 'main/-/keeper workspace', 'main transcript']);
     });
-    const listed = (await (await control(d, Routes.state)).json()) as {
-      assets: { identity: string; asset: string }[];
-      totalBytes: number;
-    };
-    expect(listed.assets.map((a) => `${a.identity} ${a.asset}`)).toEqual([
-      'main/-/keeper memory',
-      'main/-/keeper workspace',
-    ]);
     const refused = await control(d, Routes.stateReset, { channel: 'main', name: 'keeper' });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
@@ -439,12 +503,15 @@ describe('the state routes (R5, R16; A4, A16)', () => {
       error: 'main/-/keeper is online; stop it first (asha --stop)',
       reason: 'online',
     });
-    // Its container exits: offline, the reset succeeds.
+    // Its container exits: offline, the reset succeeds. Its in-process agent stays connected until the daemon stops and
+    // cuts its stream: the one failure this test causes.
+    expectAgentFailures(['terminated']);
     d.runtime.exit(present(d.runtime.starts[0], 'd.runtime.starts[0]').name, 0);
     await until(async () => {
       expect((await control(d, Routes.stateReset, { channel: 'main', name: 'keeper' })).status).toBe(200);
     });
-    expect(((await (await control(d, Routes.state)).json()) as { assets: unknown[] }).assets).toEqual([]);
+    // A name= reset removes the agent's assets and no transcript: the transcript is the channel's (inspectable-logs R6 (b)).
+    expect(await assetsNow()).toEqual(['main transcript']);
   });
 
   it.each([
@@ -474,8 +541,11 @@ describe('the state routes (R5, R16; A4, A16)', () => {
     await events(await control(d, Routes.agents, { channel: 'main', recipe: 'keeper' }));
     await converse(d, { user: 'ivy', channel: 'main', message: 'hello' }, replied);
     await until(async () => {
-      expect(((await (await control(d, Routes.state)).json()) as { assets: unknown[] }).assets).toHaveLength(2);
+      // The memory, the workspace and the channel's transcript (inspectable-logs R6 (a)).
+      expect(((await (await control(d, Routes.state)).json()) as { assets: unknown[] }).assets).toHaveLength(3);
     });
+    // Its in-process agent stays connected until the daemon stops and cuts its stream: the one failure this test causes.
+    expectAgentFailures(['terminated']);
     d.runtime.exit(present(d.runtime.starts[0], 'd.runtime.starts[0]').name, 0);
     // A slow one-shot: heartbeats keep the stream alive while it works.
     d.runtime.onOneShot = async (_s, memory) => {
@@ -493,7 +563,8 @@ describe('the state routes (R5, R16; A4, A16)', () => {
     expect([erase.status, erase.headers.get('content-type')]).toEqual([200, 'text/event-stream']);
     const { events: seen, heartbeats } = (await events(erase)) as { events: StateEraseEvent[]; heartbeats: number };
     expect(heartbeats).toBeGreaterThan(0);
-    expect(seen.at(-1)).toEqual({ type: 'erase_done' });
+    // The transcript's erase after the memory's, then the end (inspectable-logs R6 (c)).
+    expect(seen.slice(-2).map((e) => e.type)).toEqual(['transcript_erased', 'erase_done']);
   });
 });
 
@@ -539,10 +610,25 @@ describe("no user ID and no user's text in a failure event, or in R9's events (R
         }),
         e.event,
       ).not.toContain('zora');
+    // Both agents still hold their turns in-process: the one the daemon killed for the expired delivery, and the one
+    // whose container exited. Released while the daemon runs, each one's ack is refused — the daemon dropped each token
+    // when its container exited — and its loop ends: the two failures this test causes (a killed container's in-process
+    // agent outlives its kill, and its failure is kept like any other: R11-RELIABILITY-001).
+    ending = true;
+    for (const release of holds.splice(0)) release();
+    const refused = 'harness rejected /agent/v1/channel/ack: HTTP 401: {"error":"missing or unknown agent token"}';
+    await until(() => {
+      expect(agentFailures.map(messageOf)).toEqual([refused, refused]);
+    });
+    agentFailures.length = 0;
   }, 20_000);
 
-  /** Makes every container whose name matches `which` print zora's line and exit 1 before coming online. */
-  function dying(d: Daemon, which: RegExp): void {
+  /**
+   * Makes every container whose name matches `which` print zora's line and exit 1 before coming online. Each death's
+   * outcome is kept in the list returned, for the test to compare: `'exited'`, or the error that kept it from exiting.
+   */
+  function dying(d: Daemon, which: RegExp): Promise<unknown>[] {
+    const deaths: Promise<unknown>[] = [];
     const start = d.runtime.onStart;
     d.runtime.onStart = (spec: ContainerSpec) => {
       if (!which.test(spec.name)) {
@@ -550,12 +636,16 @@ describe("no user ID and no user's text in a failure event, or in R9's events (R
         return;
       }
       queueMicrotask(() => {
-        (async () => {
-          await appendFile(spec.logFile, 'pass: zora asked\n');
-          d.runtime.exit(spec.name, 1);
-        })().catch(() => undefined);
+        deaths.push(
+          (async () => {
+            await appendFile(spec.logFile, 'pass: zora asked\n');
+            d.runtime.exit(spec.name, 1);
+            return 'exited';
+          })().catch((error: unknown) => error),
+        );
       });
     };
+    return deaths;
   }
 
   /** The error records: none holds zora, and each names the container's log file. */
@@ -575,10 +665,12 @@ describe("no user ID and no user's text in a failure event, or in R9's events (R
 
   it("a recipe's launch whose container prints zora's line and exits: launch.failed names the log, holds no zora; the stream's detail carries the tail", async () => {
     const d = await daemon({ handler: replies });
-    dying(d, /-hewo-|-greeter-/);
+    const deaths = dying(d, /-hewo-|-greeter-/);
     const { events: seen } = (await events(
       await control(d, Routes.agents, { channel: 'main', recipe: 'greeter' }),
     )) as { events: LaunchEvent[]; heartbeats: number };
+    // The one container that died, its line written.
+    expect(await Promise.all(deaths)).toEqual(['exited']);
     expect(seen.at(-1)).toMatchObject({
       type: 'error',
       reason: 'agent_start',
@@ -589,12 +681,13 @@ describe("no user ID and no user's text in a failure event, or in R9's events (R
 
   it("a message with recipe= whose agent exits before coming online: conversation.agent_unavailable holds no zora; the stream's detail carries the tail", async () => {
     const d = await daemon({ handler: replies });
-    dying(d, /./);
+    const deaths = dying(d, /./);
     const seen = await converse(
       d,
       { user: 'ivy', channel: 'main', recipe: 'greeter', message: 'hello' },
       (e) => e.type === 'error',
     );
+    expect(await Promise.all(deaths)).toEqual(['exited']);
     expect(seen.at(-1)).toMatchObject({
       type: 'error',
       reason: 'agent_start',
@@ -605,11 +698,12 @@ describe("no user ID and no user's text in a failure event, or in R9's events (R
 
   it("a team's launch whose second member exits: team.launch_failed and launch.failed hold no zora; the stream's detail carries the tail", async () => {
     const d = await daemon({ handler: replies });
-    dying(d, /-bea-/);
+    const deaths = dying(d, /-bea-/);
     const { events: seen } = (await events(await control(d, Routes.agents, { channel: 'main', team: 'pair' }))) as {
       events: LaunchEvent[];
       heartbeats: number;
     };
+    expect(await Promise.all(deaths)).toEqual(['exited']);
     expect(seen.at(-1)).toMatchObject({
       type: 'error',
       reason: 'agent_start',

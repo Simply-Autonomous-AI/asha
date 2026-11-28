@@ -40,14 +40,44 @@ const PRESETS: Linter.Config[] = [
   { files: ['**/*.{js,mjs,cjs}'], ...tseslint.configs.disableTypeChecked },
 ];
 
-const EVERYWHERE = ['sonarjs/no-hardcoded-ip', 'sonarjs/no-os-command-from-path'];
+/**
+ * Off in every file. The first two are the owner's answer to `lint-slow-rules`, (a), 2026-11-27: sonarjs/deprecation
+ * duplicates @typescript-eslint/no-deprecated (proved below to report the same use, with this one off), and
+ * sonarjs/aws-restricted-ip-admin-access is a CDK rule in a repository with no CDK.
+ */
+const EVERYWHERE = [
+  'sonarjs/aws-restricted-ip-admin-access', // a CDK rule (no CDK here); the comment also keeps gitleaks' generic-api-key from reading the next name as a value
+  'sonarjs/deprecation',
+  'sonarjs/no-hardcoded-ip',
+  'sonarjs/no-os-command-from-path',
+];
 const TODO_MARKER_FILES = ['tools/docs/render.mts', 'tests/unit/docs-plans.test.ts'];
+
+/**
+ * Code that runs only inside an agent's container (the owner's answer to `coding-agent-task-folder`, 2026-11-26),
+ * exactly: the coding image's task loop and the two coding images' own sources. The rest of the agent SDK and the other
+ * images' sources also run on the host (evals/, tools/film-crew/), so they are not exempt (the review of 33b2187c,
+ * R1-SECURITY-001).
+ */
+const AGENT_CONTAINER_ONLY = ['src/agent-sdk/folder-task.ts', 'images/coding/src/', 'images/suite-coding/src/'];
+
+/**
+ * Host code exempt because it writes only a container's own /tmp paths into docker's argument list: the owner's answer
+ * to `coding-team-install-tmp-lint`, (a), 2026-11-27.
+ */
+const CONTAINER_ARGUMENTS_ONLY = ['src/daemon/workspace/install.ts'];
+
+function inAgentContainer(file: string): boolean {
+  return AGENT_CONTAINER_ONLY.some((p) => (p.endsWith('/') ? file.startsWith(p) : file === p));
+}
 
 /** The rules eslint.config.mjs switches off for a file beyond the presets, sorted. */
 function exemptions(file: string): string[] {
   return [
     ...EVERYWHERE,
-    ...(file.startsWith('tests/') ? ['sonarjs/publicly-writable-directories'] : []),
+    ...(file.startsWith('tests/') || inAgentContainer(file) || CONTAINER_ARGUMENTS_ONLY.includes(file)
+      ? ['sonarjs/publicly-writable-directories']
+      : []),
     ...(TODO_MARKER_FILES.includes(file) ? ['sonarjs/todo-tag'] : []),
   ].sort(byCodeUnit);
 }
@@ -114,9 +144,9 @@ describe('npm run lint and npm run format:check', () => {
       format: scripts['format'],
       'format:check': scripts['format:check'],
     }).toEqual({
-      lint: 'eslint --max-warnings 0 .',
+      lint: 'node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 .',
       'lint:unused': 'knip',
-      'lint:fix': 'eslint --max-warnings 0 --fix .',
+      'lint:fix': 'node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 --fix .',
       format: 'prettier --write .',
       'format:check': 'prettier --check .',
     });
@@ -194,17 +224,47 @@ describe('eslint.config.mjs', () => {
   it('the exemptions differ by file as expected: one file of each kind', () => {
     expect(
       Object.fromEntries(
-        ['src/shared/abort.ts', 'tools/demos/register.mjs', 'tests/unit/tsconfig.test.ts', ...TODO_MARKER_FILES].map(
-          (f) => [f, exemptions(f)],
-        ),
+        [
+          'src/shared/abort.ts',
+          'tools/demos/register.mjs',
+          'tests/unit/tsconfig.test.ts',
+          'src/agent-sdk/folder-task.ts',
+          'src/agent-sdk/index.ts',
+          'images/coding/src/main.ts',
+          'images/suite-coding/src/main.ts',
+          'images/default-image/src/main.ts',
+          'images/coding/Dockerfile.ts',
+          'src/daemon/images/index.ts',
+          'src/daemon/workspace/install.ts',
+          'src/daemon/workspace/volumes.ts',
+          ...TODO_MARKER_FILES,
+        ].map((f) => [f, exemptions(f)]),
       ),
     ).toEqual({
       'src/shared/abort.ts': EVERYWHERE,
       'tools/demos/register.mjs': EVERYWHERE,
       'tests/unit/tsconfig.test.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories'],
+      'src/agent-sdk/folder-task.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories'],
+      'src/agent-sdk/index.ts': EVERYWHERE,
+      'images/coding/src/main.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories'],
+      'images/suite-coding/src/main.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories'],
+      'images/default-image/src/main.ts': EVERYWHERE,
+      'images/coding/Dockerfile.ts': EVERYWHERE,
+      'src/daemon/images/index.ts': EVERYWHERE,
+      'src/daemon/workspace/install.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories'],
+      'src/daemon/workspace/volumes.ts': EVERYWHERE,
       'tools/docs/render.mts': [...EVERYWHERE, 'sonarjs/todo-tag'],
       'tests/unit/docs-plans.test.ts': [...EVERYWHERE, 'sonarjs/publicly-writable-directories', 'sonarjs/todo-tag'],
     });
+  });
+
+  it('no code the host runs reaches a file exempt as agent-container code, by any chain of imports', () => {
+    // The host's entry points: the daemon, the CLI, the tools and the evals (their dated probes run where their scripts
+    // say, and are not linted).
+    const host = trackedFiles().filter(
+      (f) => CODE.test(f) && /^(src\/daemon|src\/cli|tools|evals)\//.test(f) && !f.startsWith('evals/probes/'),
+    );
+    expect(reachingAgentContainerCode(host)).toEqual([]);
   });
 
   it('lints every tracked TypeScript and JavaScript file but the dated probes and their copies', async () => {
@@ -243,6 +303,34 @@ describe('eslint.config.mjs', () => {
     },
   );
 
+  // The premise of turning sonarjs/deprecation off (the owner's answer to `lint-slow-rules`, (a), 2026-11-27): the rule
+  // it duplicates still reports a deprecated use through the real config, and the off one reports nothing.
+  it(
+    'reports, through the real config, a deprecated use by @typescript-eslint/no-deprecated and none by sonarjs/deprecation',
+    { timeout: 30_000 },
+    async () => {
+      const canary = new ESLint({
+        cwd: ROOT,
+        overrideConfig: { languageOptions: { parserOptions: { disallowAutomaticSingleRunInference: true } } },
+      });
+      const [result] = await canary.lintText(
+        '/** @deprecated use newer */\nexport function old(): number {\n  return 1;\n}\nexport const n = old();\n' +
+          'export const u = new Buffer(1);\n',
+        { filePath: join(ROOT, 'src/shared/abort.ts') },
+      );
+      expect(result?.messages.map((m) => [m.ruleId, m.line, m.column, m.severity, m.message])).toEqual([
+        ['@typescript-eslint/no-deprecated', 5, 18, 2, '`old` is deprecated. use newer'],
+        [
+          '@typescript-eslint/no-deprecated',
+          6,
+          22,
+          2,
+          '`Buffer` is deprecated. since v10.0.0 - Use `Buffer.alloc()` instead (also see `Buffer.allocUnsafe()`).',
+        ],
+      ]);
+    },
+  );
+
   it('reports an eslint-disable comment instead of obeying it, so --max-warnings 0 fails on it', async () => {
     const [result] = await eslint.lintText('// eslint-disable-next-line no-unused-vars\nexport const x = 1;\n', {
       filePath: join(ROOT, 'tools/demos/register.mjs'),
@@ -268,13 +356,14 @@ describe('Prettier', () => {
 
   it('checks every tracked TypeScript and JavaScript file but the dated probes and their copies, and no other kind of file', async () => {
     const ignorePath = [join(ROOT, '.gitignore'), join(ROOT, '.prettierignore')];
-    const checked: string[] = [];
-    for (const f of trackedFiles()) {
-      const info = await prettier.getFileInfo(join(ROOT, f), { ignorePath });
-      if (!info.ignored && info.inferredParser !== null) checked.push(f);
-    }
+    // Resolved together, as the next test does: one at a time took over 5 s at a load of 16 to 23. Together they still
+    // take 1.1 s unloaded (7,336 files, 2026-11-26), 0.26 s of it without the two ignore files, which Prettier reads
+    // again for every file, and passed the 5 s default under load; so this test's own bound is 30 s.
+    const files = trackedFiles();
+    const infos = await Promise.all(files.map((f) => prettier.getFileInfo(join(ROOT, f), { ignorePath })));
+    const checked = files.filter((_, i) => infos[i]?.ignored === false && infos[i].inferredParser !== null);
     expect(checked).toEqual(linted());
-  });
+  }, 30_000);
 
   it("checks nothing in the folders git keeps out, the agents' checkouts, the reviews' runs or the dated probes", async () => {
     const ignorePath = [join(ROOT, '.gitignore'), join(ROOT, '.prettierignore')];
@@ -288,3 +377,40 @@ describe('Prettier', () => {
     expect(await prettier.check("export const a = { b: 'c' };\n", options)).toBe(true);
   });
 });
+
+/** The relative imports of a file, resolved to tracked paths (`.js` read as the `.ts` or `.mts` it compiles from). */
+function importsOf(file: string): string[] {
+  const text = readFileSync(join(ROOT, file), 'utf8');
+  // Every quoted relative path: an import's or export's specifier, static or dynamic, and any other such string,
+  // which can only add a chain to follow, never hide one.
+  const specs = [...text.matchAll(/['"](\.\.?\/[^'"\n]+)['"]/g)].map((m) => String(m[1]));
+  return specs.flatMap((spec) => {
+    const path = join(dirname(file), spec);
+    return [path, path.replace(/\.js$/, '.ts'), path.replace(/\.mjs$/, '.mts')].filter(
+      (p, i, all) => all.indexOf(p) === i,
+    );
+  });
+}
+
+/** Each chain from a host file to an exempt file, as `host -> ... -> exempt`; none when the exemption holds. */
+function reachingAgentContainerCode(host: readonly string[]): string[] {
+  const tracked = new Set(trackedFiles());
+  const found: string[] = [];
+  for (const start of host) {
+    const seen = new Set<string>([start]);
+    const queue: string[][] = [[start]];
+    while (queue.length > 0) {
+      const chain = queue.shift() ?? [];
+      const at = chain.at(-1) ?? '';
+      if (inAgentContainer(at)) {
+        found.push(chain.join(' -> '));
+        continue;
+      }
+      for (const next of importsOf(at).filter((p) => tracked.has(p) && !seen.has(p))) {
+        seen.add(next);
+        queue.push([...chain, next]);
+      }
+    }
+  }
+  return found;
+}

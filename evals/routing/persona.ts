@@ -1,5 +1,5 @@
 // The persona the routing eval gives an agent: exactly what its recipe gives
-// the running agent (docs/plans/collaborating-agents.md R10, A11) — the
+// the running agent (docs/plans/archive/collaborating-agents.md R10, A11) — the
 // recipe's prompt as its role, its full-text documents as its guidance, and the
 // tools the recipe selects, in its order. The running agent gets the same three
 // from its welcome event (AgentContext.prompt, .guidance and .tools); the eval
@@ -8,7 +8,13 @@
 import { dirname } from 'node:path';
 
 import { COMMON_TOOL_DEFINITIONS, type AgentPersona } from '../../src/agent-sdk/index.js';
-import { guidanceOf, loadDocuments, type Recipe, type Team } from '../../src/daemon/definitions/index.js';
+import {
+  guidanceOf,
+  loadDocuments,
+  type ParsedRecipe,
+  type Recipe,
+  type Team,
+} from '../../src/daemon/definitions/index.js';
 import { COMMON_TOOL_NAMES, type CommonToolName } from '../../src/shared/tools.js';
 
 /** The recipe's tools. A tool that is not a common tool has no definition here, and fails loudly (PRINCIPLES §9). */
@@ -41,7 +47,7 @@ export function recipePersona(recipe: Pick<Recipe, 'id' | 'prompt' | 'tools' | '
 export async function teamMemberPersona(
   team: Team,
   name: string,
-): Promise<{ readonly recipe: Recipe; readonly persona: AgentPersona }> {
+): Promise<{ readonly recipe: ParsedRecipe; readonly persona: AgentPersona }> {
   const member = team.members.find((m) => m.name === name);
   if (member === undefined) throw new Error(`team ${team.id} has no member "${name}"`);
   const { recipe } = member;

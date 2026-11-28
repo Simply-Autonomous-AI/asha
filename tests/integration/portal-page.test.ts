@@ -1,4 +1,4 @@
-// The portal's page in the pinned headless Chromium, against the real daemon (docs/plans/portal.md A6, A9, A10, A11,
+// The portal's page in the pinned headless Chromium, against the real daemon (docs/plans/archive/portal.md A6, A9, A10, A11,
 // A15): every failure the page can meet shown where it happened and reported as R6 says — never quoting stream data,
 // a user ID or the credential — and each bound of R18 passed on a manual clock; every view against runCli on the same
 // daemon or the same fixture; the scene drawing a message's arc within 1,000 ms and holding still with reduced motion;
@@ -577,6 +577,8 @@ describe('the telemetry panel (A11; R10)', { timeout: 60_000 }, () => {
     await expect
       .poll(async () => (await cells('Last error'))[0], { timeout: 4_000, interval: 100 })
       .toMatch(/^asha\.chat \S+ at \d\d:\d\d:\d\dZ$/);
+    // A failed model call fails the turn, not the agent (agent-calls R20, amended 2026-11-01 by ecba59c6): the handler catches
+    // ModelCallFailed and stays answerable, so no agent failure is left to take.
   });
 });
 
@@ -598,7 +600,7 @@ describe('the stop (A15; R14)', { timeout: 60_000 }, () => {
     await h.daemon.stopped;
   });
 
-  it('a stop held past 90,000 ms (manual clock): stopping all the while, then the ✗ line --stop prints', async () => {
+  it('a stop held past SERVER_STOP_MS, 2,250,000 ms (manual clock): stopping all the while, then the ✗ line --stop prints', async () => {
     expect((await h.cli(['--launch', 'recipe=hello-world', 'channel=lab'])).code).toBe(0);
     const held = h.holdStop();
     p = await h.open(browser, 'alice', { clock: true });
@@ -606,12 +608,16 @@ describe('the stop (A15; R14)', { timeout: 60_000 }, () => {
     await p.page.click('#stop-button');
     await p.page.click('#stop-yes');
     await p.page.locator('#stop-state', { hasText: 'stopping (pid' }).waitFor();
-    for (let t = 0; t < SERVER_STOP_MS / 1_000 - 1; t += 1) {
-      await p.page.clock.runFor(1_000);
+    // To two seconds before the bound in one jump — fastForward fires the poll's one due timer once, at the new time, so
+    // its health request's own bound starts there and it is answered 503 — then a second at a time: 2,249 one-second
+    // steps at 2,250,000 ms would outlast the test's own bound.
+    expect(SERVER_STOP_MS).toBe(2_250_000);
+    for (const step of [SERVER_STOP_MS - 2_000, 1_000]) {
+      await (step === 1_000 ? p.page.clock.runFor(step) : p.page.clock.fastForward(step));
       // The health request the timer started, answered 503, before the clock moves on.
       await p.page.waitForTimeout(15);
+      expect(await p.page.locator('#stop-state').textContent()).toMatch(/^stopping \(pid \d+\)$/);
     }
-    expect(await p.page.locator('#stop-state').textContent()).toMatch(/^stopping \(pid \d+\)$/);
     await p.page.clock.runFor(1_000);
     await p.page.locator('#status-output pre.errors', { hasText: 'still running' }).waitFor();
     expect(await errorsOf(p.page, '#status-output')).toBe(

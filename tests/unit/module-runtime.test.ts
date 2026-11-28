@@ -34,7 +34,13 @@ const BRIDGE = `ashae${HOME_ID}`;
 const SOCKET = 'unix:///Users/u/.colima/default/docker.sock';
 const STATUS = JSON.stringify({ runtime: 'docker', docker_socket: SOCKET });
 
+/** The whole-table mount read of asha's own VM (asha-vm R6 (a)), and a VM's answer with no host mount. */
+const MOUNT_READ = 'colima ssh --profile default -- sh -c cat /proc/sys/kernel/random/boot_id; cat /proc/mounts';
+const CLEAN_VM = ok('3f2a9c1e-5b7d-4e8f-a012-6c9d8e7f1a2b\n/dev/root / ext4 rw,relatime 0 0\n');
+
+/** A runtime of asha's own VM, its mount read answered ahead of whatever the test scripts for `colima ssh`. */
 function runtimeWith(runner: FakeRunner) {
+  runner.first(MOUNT_READ, CLEAN_VM);
   const interactive = new FakeInteractive();
   const logger = new RecordingLogger();
   const runtime = new ColimaRuntime({
@@ -45,6 +51,7 @@ function runtimeWith(runner: FakeRunner) {
     profile: 'default',
     homeId: HOME_ID,
     clock: () => new Date('2026-10-01T00:00:00Z'),
+    machine: () => ({ memoryGiB: 512, cpus: 32 }),
   });
   return { runtime, interactive, logger };
 }
@@ -66,7 +73,12 @@ describe('ensureRunning (R28): colima up, nothing confined', () => {
       .on('colima status', ok(STATUS));
     const { runtime } = runtimeWith(runner);
     await expect(runtime.ensureRunning()).resolves.toBe('ready');
-    expect(runner.lines()).toEqual(['colima version', 'docker --version', 'colima status --profile default --json']);
+    expect(runner.lines()).toEqual([
+      'colima version --profile default',
+      'docker --version',
+      'colima status --profile default --json',
+      MOUNT_READ,
+    ]);
   });
 });
 
@@ -356,7 +368,7 @@ describe('egress rules in the VM (R6 (d), A5)', { timeout: 20_000 }, () => {
     const again = await vm.run(installScript(HOME_ID, 51234));
     expect([again.code, again.stdout.trim()]).toEqual([
       0,
-      'asha-isolation: ready jump_fixed=0 input_jump_fixed=0 home_rules_replaced=0',
+      'asha-isolation: boot 3f2a9c1e-5b7d-4e8f-a012-6c9d8e7f1a2b\nasha-isolation: ready jump_fixed=0 input_jump_fixed=0 home_rules_replaced=0',
     ]);
     expect((await rules(vm)).filter((r) => r.startsWith(`-i ${BRIDGE} `))).toHaveLength(EGRESS_REJECTED.length);
     // The reclaim, with a docker that lists nothing.
@@ -389,6 +401,71 @@ exit 0
       '',
       'Cannot connect to the Docker daemon',
     ]);
+  });
+});
+
+describe("the shared VM's reclaim removes only containers carrying the home's label (asha-vm R11; rules/containers.md: touch only what you created and labelled)", () => {
+  /**
+   * The whole reclaim against a docker holding two containers on the home network: `aaa`, labelled
+   * `asha.home=<homeId>`, and `bbb`, which carries no label — another project's, attached to the network by hand.
+   * `network rm` refuses while any container is still on the network, as Docker does.
+   */
+  async function reclaim(select: 'network-or-label' | 'label') {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-shared-reclaim-'));
+    const vm = await FakeVm.create(DOCKER_TABLE);
+    await vm.run(installScript(HOME_ID, 51234));
+    const { readFile, writeFile } = await import('node:fs/promises');
+    await writeFile(join(dir, 'labelled'), 'aaa\n');
+    await writeFile(join(dir, 'unlabelled'), 'bbb\n');
+    await vm.addCommand(
+      'docker',
+      `#!/bin/sh
+D=${dir}
+echo "$*" >> $D/log
+case "$*" in
+  "ps --all --quiet --filter network=asha-${HOME_ID}") cat $D/labelled $D/unlabelled; exit 0 ;;
+  "ps --all --quiet --filter label=asha.home=${HOME_ID}") cat $D/labelled; exit 0 ;;
+  "rm --force "*) shift 2; for c in "$@"; do for f in labelled unlabelled; do grep -v "^$c$" $D/$f > $D/p || true; mv $D/p $D/$f; done; done; exit 0 ;;
+  "network ls --quiet --filter name=^asha-${HOME_ID}$") echo n1; exit 0 ;;
+  "network rm asha-${HOME_ID}") if [ -s $D/labelled ] || [ -s $D/unlabelled ]; then echo "Error response from daemon: error while removing network: network asha-${HOME_ID} has active endpoints" >&2; exit 1; fi; exit 0 ;;
+  "volume ls "*|"network ls --quiet --filter label="*) exit 0 ;;
+esac
+exit 2
+`,
+    );
+    const run = await vm.run(reclaimScript(HOME_ID, select));
+    return {
+      code: run.code,
+      stdout: run.stdout.trim(),
+      stderr: run.stderr.trim(),
+      docker: (await readFile(join(dir, 'log'), 'utf8')).trim().split('\n'),
+      left: (await readFile(join(dir, 'unlabelled'), 'utf8')) + (await readFile(join(dir, 'labelled'), 'utf8')),
+    };
+  }
+
+  it('the shared VM: the unlabelled container on the home network is left alone, and the network with it, failing the sweep loudly', async () => {
+    expect(await reclaim('label')).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: `Error response from daemon: error while removing network: network asha-${HOME_ID} has active endpoints`,
+      // No listing by network: the containers are the labelled ones alone, removed in one call; then the network.
+      docker: [
+        `ps --all --quiet --filter label=asha.home=${HOME_ID}`,
+        'rm --force aaa',
+        `ps --all --quiet --filter label=asha.home=${HOME_ID}`,
+        `volume ls --quiet --filter label=asha.home=${HOME_ID}`,
+        `network ls --quiet --filter name=^asha-${HOME_ID}$`,
+        `network rm asha-${HOME_ID}`,
+      ],
+      left: 'bbb\n',
+    });
+  });
+
+  it("asha's own VM: every container on the home network is removed, as before, and the network with them", async () => {
+    const r = await reclaim('network-or-label');
+    expect([r.code, r.stderr, r.left]).toEqual([0, '', '']);
+    expect(r.stdout).toBe('asha-isolation: reclaimed rules=2 containers=2 network=1 volumes=0 networks=0');
+    expect(r.docker.filter((line) => line.startsWith('rm '))).toEqual(['rm --force aaa bbb']);
   });
 });
 

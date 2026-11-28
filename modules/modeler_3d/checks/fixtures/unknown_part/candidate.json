@@ -1,0 +1,12 @@
+{
+  "member": "geometry",
+  "model": "qwen3-8b-q4_k_m",
+  "files": [
+    "candidate.json",
+    "model.3mf",
+    "spec.json"
+  ],
+  "materials": "multi",
+  "step": "none",
+  "triangles": 36
+}

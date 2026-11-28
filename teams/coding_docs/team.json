@@ -1,0 +1,11 @@
+{
+  "id": "coding_docs",
+  "description": "coding-agent R19: the coding agent as a team of one, the owner's one workflow; its folder is set with team=coding_docs.",
+  "entry": "coder",
+  "members": [
+    {
+      "name": "coder",
+      "recipe": "coder.json"
+    }
+  ]
+}

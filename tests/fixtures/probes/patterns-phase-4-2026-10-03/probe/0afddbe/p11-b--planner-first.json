@@ -1,0 +1,225 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p11-b/planner-first",
+  "control": false,
+  "doc": null,
+  "dropStep": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-day-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-day-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2101,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 6452,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "bce11349aae6ac53b57079f377d04031a8401ff2952ea74b0d2b74ddfb5d2b15",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-day-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-day-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2101,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 955,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "bce11349aae6ac53b57079f377d04031a8401ff2952ea74b0d2b74ddfb5d2b15",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "note-day-1",
+                "text": "Add your part to the notice on the blackboard."
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "note-day-1",
+                    "text": "Add your part to the notice on the blackboard."
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 2101,
+          "completionTokens": 40
+        }
+      ],
+      "ms": 956,
+      "seed": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron"
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam"
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour"
+        }
+      ],
+      "board": [
+        {
+          "author": "contrib-a-1",
+          "text": "item: saffron",
+          "posted": false
+        },
+        {
+          "author": "contrib-b-1",
+          "text": "item: quince jam",
+          "posted": false
+        },
+        {
+          "author": "contrib-c-1",
+          "text": "item: rye flour",
+          "posted": false
+        }
+      ],
+      "reply": null,
+      "requestSha256": "bce11349aae6ac53b57079f377d04031a8401ff2952ea74b0d2b74ddfb5d2b15",
+      "ok": true
+    }
+  ]
+}

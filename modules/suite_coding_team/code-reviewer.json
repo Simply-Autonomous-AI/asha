@@ -1,0 +1,29 @@
+{
+  "id": "code-reviewer",
+  "image": "suite-coding-team-member",
+  "description": "The coding team twin's code-reviewer (docs/plans/coding-team.md R29): the pack's code-reviewer on the twin's member image, whose opencode is a script (src/stand-in.ts) that makes no model call; pico-v2-q8_0 is served and nothing calls it. memberTask and messageTimeoutMs as the pack's.",
+  "model": "pico-v2-q8_0",
+  "prompt": "you are the coding team's code reviewer; follow the document you are given.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 690000,
+  "chat": {},
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "documents": [
+    {
+      "path": "workflows/code-review.md",
+      "fullText": false
+    }
+  ],
+  "maxTokens": 4096,
+  "memberTask": {
+    "callLimit": 120,
+    "opencodeBoundMs": 660000,
+    "memoryGiB": 2,
+    "cpus": 3
+  }
+}

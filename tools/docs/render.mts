@@ -179,7 +179,9 @@ export function renderPage(props: RenderPageProps): string {
   const { file } = props;
   const { meta, body } = parseFrontMatter(file, props.source);
   const dir = posix.dirname(file);
-  if (file.split('/').length > 2) throw new DocsRenderError(file, 'is nested deeper than docs/<section>/<page>.md');
+  // One folder is a level deeper: the done plans' archive, docs/plans/archive/<page>.md (the owner, 2026-11-27).
+  if (file.split('/').length > 2 && !/^plans\/archive\/[^/]+\.md$/.test(file))
+    throw new DocsRenderError(file, 'is nested deeper than docs/<section>/<page>.md');
   const ids = new Set<string>();
   const claim = (id: string, heading: string): string => {
     if (id === '')

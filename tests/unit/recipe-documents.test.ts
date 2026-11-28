@@ -1,4 +1,4 @@
-// A recipe's documents (docs/plans/collaborating-agents.md R2, R3, R12; A1, A10):
+// A recipe's documents (docs/plans/archive/collaborating-agents.md R2, R3, R12; A1, A10):
 // the schema, the checks made when its agent is launched, and the system
 // message they become.
 
@@ -16,6 +16,7 @@ import {
   withGuidance,
 } from '../../src/agent-sdk/index.js';
 import {
+  fixedRecipe,
   DefinitionError,
   DocumentMissing,
   DocumentNotText,
@@ -34,7 +35,7 @@ import type { ConversationMessage } from '../../src/shared/protocol.js';
 const FILE_TOOLS = ['list_files', 'read_file', 'write_file', 'append_file'];
 const base = {
   id: 'guided',
-  image: 'hello-world',
+  image: 'default-image',
   description: 'Follows its guidance.',
   prompt: 'you follow your guidance.',
   model: 'm-1',
@@ -136,7 +137,7 @@ describe('a recipe names documents (R2, R3)', () => {
 describe('loadDocuments: read and checked at launch, before any container starts (R2, R12)', () => {
   let folder: string;
   const recipe = (documents: Recipe['documents']): Recipe =>
-    parseRecipe({ ...base, documents }, join(folder, 'guided.json'));
+    fixedRecipe(parseRecipe({ ...base, documents }, join(folder, 'guided.json')));
   const load = (documents: Recipe['documents']) =>
     loadDocuments({ recipe: recipe(documents), file: join(folder, 'guided.json'), folder });
   beforeEach(async () => {

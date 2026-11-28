@@ -8,19 +8,34 @@
 // here, once, where they enter (PRINCIPLES §10); every schema is closed — an
 // unknown key is an error, never ignored.
 
+import { existsSync, readFileSync } from 'node:fs';
 import { access, readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+
+import { present } from '../../shared/assert-present.js';
 
 import { byCodeUnit, byKey } from '../../shared/order.js';
+import { hasInvisible, invisibleIn, visible } from '../../shared/visible.js';
 import {
   AGENT_ASSETS,
+  AGENT_CHAT_TIMEOUT_MS,
   LAUNCH_MAX_PER_CONVERSATION,
   LAUNCH_MAX_RECIPES,
   NAME_PATTERN,
+  RECIPE_CHAT_TIMEOUT_MIN_MS,
+  RECIPE_MAX_TOKENS_LIMIT,
   type AgentAsset,
   type LaunchGrant,
+  answerSchemaProblem,
+  type AnswerSchema,
 } from '../../shared/protocol.js';
-import type { CatalogRecipe, CatalogTeam, DefinitionProblem, DefinitionsResponse } from '../../shared/protocol.js';
+import type {
+  CatalogRecipe,
+  CatalogTeam,
+  DefinitionProblem,
+  DefinitionsResponse,
+  FolderTask,
+} from '../../shared/protocol.js';
 import {
   DECIDE_TOOL_NAME,
   FILE_TOOL_NAMES,
@@ -30,13 +45,20 @@ import {
   type ImageManifest,
 } from '../../shared/tools.js';
 import { parseDecisions, type Decision } from './decisions.js';
+import type { PackRoot } from './packs.js';
+import { loadLadder, type FoundEntry, type ModelLadder } from './ladders.js';
 import { loadTeam, TeamDefinitionError, UnknownTeam, type Team } from './teams.js';
+import { parseEngine, type Engine } from './engines.js';
 
 export * from './tools.js';
 export * from './documents.js';
 export * from './teams.js';
 export * from './decisions.js';
+export * from './engines.js';
+export type { ModelLadder } from './ladders.js';
+export { ladderRungModels } from './ladders.js';
 
+/** One file of a catalogue entry's Hugging Face revision: its path in the repository, its size and its sha256. */
 export interface CatalogueFile {
   readonly path: string;
   readonly size: number;
@@ -60,10 +82,72 @@ interface CatalogueEntryBase {
   readonly license: { readonly id: string; readonly source: string; readonly verified: string };
 }
 
+/** A chat entry's output figure and where it comes from (docs/plans/model-ladder.md R28, PRINCIPLES §12). */
+interface ChatOutputFigure {
+  /** The figure: `min(stated ?? serve.trainedContext, serve.contextSize - 1)`. */
+  readonly tokens: number;
+  /** The maximum output the model's card, configuration or GGUF states at the pinned revision; null when none does. */
+  readonly stated: number | null;
+  /** Where `stated` was read, or, when it is null, where it was looked for. */
+  readonly source: string;
+  /** The date it was read, YYYY-MM-DD. */
+  readonly verified: string;
+}
+
 /** A model agents chat with. */
 export interface ChatModelEntry extends CatalogueEntryBase {
   readonly kind: 'chat';
-  readonly serve: { readonly contextSize: number };
+  readonly serve: {
+    readonly contextSize: number;
+    /**
+     * The window the entry's GGUF states, its `<architecture>.context_length` (docs/plans/coding-agent.md R1), with its
+     * source and date in docs/architecture/models.md. `contextSize` is never above it, and below it only with a
+     * `contextReason`. Every shipped chat entry records it (tests/unit/catalogue-window.test.ts).
+     */
+    readonly trainedContext?: number;
+    readonly contextReason?: string;
+    /**
+     * The server's resident size at its peak, in GiB, as the recorded measurement bounds it
+     * (docs/plans/nonneural-3d-modeler.md R11; the worst case the memory probes recorded, models.md's table). A launch sums
+     * the peaks it would hold resident against the machine's memory. Every chat entry records one (resource-scheduler R6).
+     */
+    readonly residentPeakGiB: number;
+    /**
+     * The model hears (docs/plans/film-crew.md R35): its projector carries an audio encoder, so llama-server takes a
+     * request's `input_audio` parts. Only `true`, and only beside `mmproj`; absent for a model that hears nothing,
+     * whose requests carrying sound the gateway refuses `audio_unsupported` before the call.
+     */
+    readonly audio?: true;
+    /**
+     * Load flags passed to the entry's engine's server after the harness's own, as flag and value pairs
+     * (docs/plans/model-builds.md R12): only the closed list SERVE_ARGS admits, and only on an entry with an engine.
+     */
+    readonly args?: readonly string[];
+    /** The entry's own wait for its server's health, in place of the model server's 120 s (R25). */
+    readonly readyTimeoutMs?: number;
+    /** The entry's own bound to a chat call's first chunk, in place of the gateway's CHAT_QUEUE_BOUND_MS (R25). */
+    readonly firstChunkBoundMs?: number;
+    /** The entry's own bound between a chat call's chunks, in place of the gateway's CHAT_IDLE_BOUND_MS (R25). */
+    readonly idleBoundMs?: number;
+    /**
+     * The entry's output figure (docs/plans/model-ladder.md R28): the most tokens one call on it may write, thinking
+     * included, the smaller of the maximum output its source states (`stated`, or its `trainedContext` when none
+     * states one) and its window less one. A launch of a laddered recipe naming no `maxTokens` gives its agent this
+     * figure in place of DEFAULT_MAX_TOKENS; a fixed-model recipe never reads it.
+     */
+    readonly output?: ChatOutputFigure;
+  };
+  /**
+   * The engine that serves the entry (docs/plans/model-builds.md R2): an id of the harness's own `engines/`, checked
+   * where the entry is loaded. Absent: the stock llama-server.
+   */
+  readonly engine?: string;
+  /**
+   * The multimodal projector, an optional path that MUST be one of the entry's `files` (docs/plans/nonneural-3d-modeler.md
+   * R9): pinned by size and sha256 like every file, verified by the model store, passed to llama-server as
+   * `--mmproj` with `--image-max-tokens 512`.
+   */
+  readonly mmproj?: string;
   /** Sampling parameters merged into every chat request for this model. */
   readonly chat: Readonly<Record<string, unknown>>;
   /**
@@ -71,12 +155,27 @@ export interface ChatModelEntry extends CatalogueEntryBase {
    * that requires a tool call sends the assistant turn already opened with it.
    */
   readonly toolCallStart: string;
+  /**
+   * `flat` when the model's chat template names each argument of a call in its own tag (Qwen3.5's
+   * `<parameter=…>`): llama.cpp builds such a call's grammar from a root object's `properties` alone, so a tool whose
+   * parameters are a root `anyOf` (a recipe's `answerSchema`) would admit no argument at all. The gateway then sends
+   * those parameters as one flat object (`flatToolParameters`, docs/architecture/models.md). Absent: tools as written.
+   */
+  readonly toolParameters?: 'flat';
 }
 
 /** A model that turns text into vectors, for semantic search. */
 export interface EmbeddingModelEntry extends CatalogueEntryBase {
   readonly kind: 'embedding';
-  readonly serve: { readonly contextSize: number; readonly pooling: 'last' | 'mean' | 'cls' };
+  readonly serve: {
+    readonly contextSize: number;
+    readonly pooling: 'last' | 'mean' | 'cls';
+    /**
+     * The server's resident size at its peak, in GiB, as a chat entry's (resource-scheduler R6, Answered 14): the GiB
+     * its start is admitted for; every embedding entry records one (that plan's step 3a).
+     */
+    readonly residentPeakGiB: number;
+  };
   readonly embed: {
     /** Vector length the model returns; a response of any other length is rejected. */
     readonly dimensions: number;
@@ -99,12 +198,85 @@ export interface DeciderBaseEntry extends CatalogueEntryBase {
   readonly kind: 'decider-base';
 }
 
-export type CatalogueEntry = ChatModelEntry | EmbeddingModelEntry | DeciderEntry | DeciderBaseEntry;
+/**
+ * A model a pack's `host` environment's server loads (docs/plans/archive/text-to-image.md R2; was `mesh`,
+ * docs/plans/nonneural-3d-modeler.md R14): safetensors weights served by that Python server, never by
+ * llama-server. `serve.env` names that environment.
+ */
+export interface HostedModelEntry extends CatalogueEntryBase {
+  readonly kind: 'hosted';
+  readonly serve: { readonly env: string };
+}
+
+/**
+ * A catalogue/<id>.json, one of five kinds (the `kind` field): a chat or embedding model llama-server serves, a
+ * decider and its base, and a hosted model a pack's `host` environment serves.
+ */
+export type CatalogueEntry = ChatModelEntry | EmbeddingModelEntry | DeciderEntry | DeciderBaseEntry | HostedModelEntry;
 
 /** A model llama-server serves: a chat or an embedding model. */
 export type ServedEntry = ChatModelEntry | EmbeddingModelEntry;
 
-export interface Recipe {
+/** A recipe's ladder as its launch resolved it (docs/plans/model-ladder.md R2, R5): the rung chosen, 1-based, of `rungs`. */
+export interface RecipeLadder {
+  readonly id: string;
+  readonly rung: number;
+  readonly rungs: number;
+  /** Named by `rung=` (R9). */
+  readonly forced: boolean;
+  /** The rung's entry's output figure, `serve.output.tokens` (R28); absent when its entry gives none. */
+  readonly outputTokens?: number;
+}
+
+/**
+ * A recipe as {@link parseRecipe} reads it (docs/plans/model-ladder.md R2): exactly one of `model` and `modelLadder`.
+ * Only a launch's resolution turns it into a {@link Recipe}, whose model is fixed.
+ */
+export interface ParsedRecipe extends RecipeFields {
+  /** A catalogue id or a provider's `<module>/<name>`; null when the recipe names a ladder. */
+  readonly model: string | null;
+  /** The id of the ladder the recipe names; null when it names a model. */
+  readonly modelLadder: string | null;
+}
+
+/**
+ * A recipe as a launch holds it, and as every reader at a launch or after it takes it: one agent — its image, its
+ * model and its bounds — the defaults applied, its model fixed (R2). A recipe that named a model resolves to itself with
+ * `ladder: null`; one that named a ladder is given the launch's chosen rung.
+ */
+export interface Recipe extends RecipeFields {
+  /** Catalogue id of the model the agent's chat calls are served by: the recipe's own, or its ladder's chosen rung. */
+  readonly model: string;
+  /** The ladder the recipe named and the rung its launch chose; null for a recipe that named a model. */
+  readonly ladder: RecipeLadder | null;
+}
+
+/**
+ * A recipe that names a model, as the launch holds it (R2): itself with `ladder: null`. Throws for one that names a
+ * ladder: only the launch's resolution may give it a model.
+ */
+export function fixedRecipe(parsed: ParsedRecipe): Recipe {
+  const { model, modelLadder, ...fields } = parsed;
+  if (model === null)
+    throw new Error(`fixedRecipe: recipe ${parsed.id} names model ladder ${String(modelLadder)}, not a model`);
+  return { ...fields, model, ladder: null };
+}
+
+/**
+ * A recipe given its ladder's chosen rung (R5): `model` the rung's id, `ladder` the choice. A recipe naming no
+ * `maxTokens` takes the rung's output figure (R28), where its entry gives one, in every place that would otherwise fall
+ * back to DEFAULT_MAX_TOKENS: they all read the recipe's `maxTokens`.
+ */
+export function rungRecipe(parsed: ParsedRecipe, model: string, ladder: RecipeLadder): Recipe {
+  const { modelLadder, model: none, ...fields } = parsed;
+  if (modelLadder !== ladder.id || none !== null)
+    throw new Error(`rungRecipe: recipe ${parsed.id} does not name model ladder ${ladder.id}`);
+  const maxTokens = fields.maxTokens ?? ladder.outputTokens;
+  return { ...fields, ...(maxTokens === undefined ? {} : { maxTokens }), model, ladder };
+}
+
+/** Every field of a recipe but its model (helper of {@link ParsedRecipe} and {@link Recipe}). */
+interface RecipeFields {
   readonly id: string;
   /** The image (images/<name>/) the agent runs. Exactly one per recipe. */
   readonly image: string;
@@ -112,11 +284,9 @@ export interface Recipe {
   readonly description: string;
   /**
    * The agent's system prompt: its role text, which the SDK puts into its instructions on every turn
-   * (docs/plans/collaborating-agents.md R1). No image carries one; the welcome event hands it to the agent.
+   * (docs/plans/archive/collaborating-agents.md R1). No image carries one; the welcome event hands it to the agent.
    */
   readonly prompt: string;
-  /** Catalogue id of the model the agent's chat calls are served by. */
-  readonly model: string;
   /** Bound on launch → the agent connected to the channel. */
   readonly startupTimeoutMs: number;
   /** Bound on one delivery → its ack. An agent that exceeds it is stopped. */
@@ -127,17 +297,17 @@ export interface Recipe {
   readonly embeddingModel: string | null;
   /**
    * The tools the agent is offered after the channel tools, by name: common tools (the SDK's) and tools its
-   * image declares ([] for none). Checked at launch, before any container starts (docs/plans/agent-tools.md R1).
+   * image declares ([] for none). Checked at launch, before any container starts (docs/plans/archive/agent-tools.md R1).
    */
   readonly tools: readonly string[];
   /**
    * Markdown documents (guidance, workflows) the harness places in the agent's /workspace at start, each at its
-   * path relative to the recipe's folder ([] for none; docs/plans/collaborating-agents.md R2). A full-text one
+   * path relative to the recipe's folder ([] for none; docs/plans/archive/collaborating-agents.md R2). A full-text one
    * is also in the system prompt on every turn.
    */
   readonly documents: readonly RecipeDocument[];
   /**
-   * What the agent keeps across sessions (docs/plans/agent-persistence.md R1): any of "memory" and "workspace"; []
+   * What the agent keeps across sessions (docs/plans/archive/agent-persistence.md R1): any of "memory" and "workspace"; []
    * — the default, when absent — keeps nothing, so every lifecycle is as it was before persistence.
    */
   readonly persist: readonly AgentAsset[];
@@ -149,21 +319,71 @@ export interface Recipe {
   /** Host folders its command plugin calls may name, besides /channel (R30): [] — the default — names none. */
   readonly roots: readonly RootSpec[];
   /**
-   * Its supervisor's restart intensity (docs/plans/patterns-phase-3.md R10, R12): an agent that exits on its own while
+   * Its supervisor's restart intensity (docs/plans/archive/patterns-phase-3.md R10, R12): an agent that exits on its own while
    * online is restarted under its handle, at most `max` times in any `withinMs`. Absent — the default — never restarts.
    */
   readonly restart?: RestartPolicy;
   /**
-   * The recipes its agent may launch onto its channel, and how many per conversation (docs/plans/patterns-phase-3.md
+   * The recipes its agent may launch onto its channel, and how many per conversation (docs/plans/archive/patterns-phase-3.md
    * R29): only in a team's folder, whose recipe files it names, each checked at the team's load. Absent — the default —
    * launches none.
    */
   readonly launch?: LaunchGrant;
   /**
-   * Its call turns may consult other agents before answering (docs/plans/patterns-phase-3.md R33, R34): a nested call,
+   * Its call turns may consult other agents before answering (docs/plans/archive/patterns-phase-3.md R33, R34): a nested call,
    * at most one level deep. Absent — the default — a call turn answers or passes, as agent-calls R4 says.
    */
   readonly nestedCalls?: true;
+  /**
+   * Its consults name one member each (docs/plans/nonneural-3d-modeler.md R15a): the consult tool its agent is offered takes
+   * exactly one request, and a call naming more is refused to the model as a correction. Absent — the default —
+   * consult asks one to ten agents in one call, as agent-calls R1 says.
+   */
+  readonly singleConsult?: true;
+  /**
+   * Its agent may hand its next unit to itself (docs/plans/film-crew.md R3a): an internal message it addresses to its
+   * own handle is posted, and delivered to it once it acks the delivery it posted it from. Absent — the default — a
+   * message to oneself is refused, as it always was.
+   */
+  readonly selfDelivery?: true;
+  /**
+   * The shape of its `reply` (docs/plans/image-generation.md R34): a JSON Schema its reply tool takes in place of `text`,
+   * every field a string, so the model fills named fields and the SDK writes them as one `KEY: value` line each.
+   * Absent: reply takes `text`, byte for byte as before.
+   */
+  readonly answerSchema?: AnswerSchema;
+  /** Its recipe names `noPass: true` (docs/plans/archive/agent-calls.md R4 as amended 2026-10-31): its call turns offer no pass. */
+  readonly noPass?: true;
+  /**
+   * Its agent may call the two dataset routes (docs/plans/model-training-team.md R20): only `true`, and only for a recipe
+   * whose image says `"scripted": true` ({@link checkDatasets}), so that no model is offered them. Absent — the default — none.
+   */
+  readonly datasets?: true;
+  /**
+   * The most tokens one of its agent's model calls may ask for (docs/plans/nonneural-3d-modeler.md R26(e)): an integer
+   * in 1..RECIPE_MAX_TOKENS_LIMIT, for a thinking model whose thinking comes before its answer. Absent — the default —
+   * DEFAULT_MAX_TOKENS.
+   */
+  readonly maxTokens?: number;
+  /**
+   * The bound on one whole model call of its agent (docs/plans/coding-agent.md R4): RECIPE_CHAT_TIMEOUT_MIN_MS to
+   * AGENT_CHAT_TIMEOUT_MS, refused outside it at load. The welcome carries it and the agent's SDK takes it in place of
+   * its own. Absent — the default — the SDK's own bound, AGENT_CHAT_TIMEOUT_MS in every image.
+   */
+  readonly chatTimeoutMs?: number;
+  /**
+   * A folder image's task bounds (docs/plans/coding-agent.md R14): opencode's calls and session, the container's memory
+   * and CPUs. Present exactly when its image says `"folder": true` and declares `loopTools`, checked at the launch
+   * (`checkFolderTask`); absent — the default — for every other recipe.
+   */
+  readonly folderTask?: FolderTask;
+  /**
+   * A coding team member's session bounds (docs/plans/coding-team.md R27, R34): coding-agent's `folderTask` keys and
+   * ranges, opencode's calls and session per consult and the container's memory and CPUs (the lead's calls under the
+   * owner's 2026-11-26 instruction, coding-team Answered 34, 35). Present exactly when its image says
+   * `"workspace": true`, checked at the launch (`checkMemberTask`); absent — the default — for every other recipe.
+   */
+  readonly memberTask?: FolderTask;
   /**
    * The decisions its agent may ask the decision model through the `decide` tool (docs/plans/decider-tool.md R10), by
    * name. Present exactly when `tools` names `decide`; absent — the default — for every other recipe.
@@ -173,9 +393,10 @@ export interface Recipe {
 
 /**
  * The least `messageTimeoutMs` of a recipe selecting `decide` (R10): a call's 30,000 ms bound (R8) plus extension-modules
- * R34's 125,000 ms for the turn around a tool call (TURN_OVERHEAD_MS, src/daemon/modules/launch.ts).
+ * R34's 4,445,000 ms for the turn around a tool call (TURN_OVERHEAD_MS, src/daemon/modules/launch.ts: two model calls
+ * at AGENT_CHAT_TIMEOUT_MS and the SDK's margin; 125,000 until film-crew decision 86 raised the call bound, 2026-11-18).
  */
-const DECIDE_MIN_MESSAGE_TIMEOUT_MS = 155_000;
+const DECIDE_MIN_MESSAGE_TIMEOUT_MS = 4_475_000;
 
 /** A recipe's `restart` (R10): at most `max` restarts begun in any `withinMs` ms. */
 export interface RestartPolicy {
@@ -209,13 +430,14 @@ interface RecipeDocument {
   readonly fullText: boolean;
 }
 
+/** An image the harness builds an agent from: images/<name>/ of the tree or of a pack, and its image.json. */
 export interface ImageDefinition {
   readonly name: string;
   /** images/<name>/, holding the Dockerfile. */
   readonly dir: string;
   /** Docker repository the harness builds it in, `asha-image-<name>`; each build is tagged by its source digest (`imageTag`). */
   readonly repository: string;
-  /** images/<name>/image.json: the tools the image implements (docs/plans/agent-tools.md R1). */
+  /** images/<name>/image.json: the tools the image implements (docs/plans/archive/agent-tools.md R1). */
   readonly manifest: ImageManifest;
 }
 
@@ -265,6 +487,11 @@ const ID = /^[a-z0-9][a-z0-9._-]*$/;
 const SHA1_HEX = /^[0-9a-f]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * A licence id, safe to show in a terminal and the portal (docs/plans/licence-agreement.md R8): matches "apache-2.0"
+ * and "LicenseRef-x.1+", not "MIT License", "-mit" or one of 65 characters.
+ */
+const LICENCE_ID = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/;
 const PICKLE = /\.(bin|pt|pth|pkl|ckpt)$/i;
 
 function isName(value: string): boolean {
@@ -306,16 +533,29 @@ function parseRecipeDecisions(
   return { decides, decisions };
 }
 
-/** `nestedCalls` and `restart`+`persist` cannot clash (part of `parseRecipe`). */
+/**
+ * A recipe's `answerSchema` (docs/plans/image-generation.md R34), or the problem: `{type: 'object', anyOf}`, each
+ * variant an object whose every property is a string and whose every required name is a property, so what the model
+ * fills can always be written as one line per field.
+ */
+function parseAnswerSchema(value: unknown, file: string): AnswerSchema {
+  const problem = answerSchemaProblem(value);
+  if (problem !== undefined) throw new DefinitionError(file, `answerSchema ${problem}`);
+  return value as AnswerSchema;
+}
+
+/** `nestedCalls`, `singleConsult`, `selfDelivery`, and `restart`+`persist` cannot clash (part of `parseRecipe`). */
 function checkRecipeFlags(
   file: string,
-  nestedCalls: unknown,
+  flags: { readonly nestedCalls: unknown; readonly singleConsult: unknown; readonly selfDelivery: unknown },
   restart: RestartPolicy | undefined,
   persist: readonly AgentAsset[],
 ): void {
-  // R33: only true; absent is the default, and false would be a second way to say it.
-  if (nestedCalls !== undefined && nestedCalls !== true)
-    throw new DefinitionError(file, `nestedCalls must be true when given, not ${JSON.stringify(nestedCalls)}`);
+  // R33: only true; absent is the default, and false would be a second way to say it. The same for each flag
+  // (selfDelivery: docs/plans/film-crew.md R3a).
+  for (const [name, value] of Object.entries(flags))
+    if (value !== undefined && value !== true)
+      throw new DefinitionError(file, `${name} must be true when given, not ${JSON.stringify(value)}`);
   // A persisted agent's re-sends are agent-persistence R9's: the two never meet (patterns-phase-3 R10).
   if (restart !== undefined && persist.length > 0)
     throw new DefinitionError(
@@ -329,12 +569,43 @@ function checkMessageTimeout(file: string, decides: boolean, messageTimeoutMs: n
   if (decides && messageTimeoutMs < DECIDE_MIN_MESSAGE_TIMEOUT_MS) {
     throw new DefinitionError(
       file,
-      `messageTimeoutMs ${String(messageTimeoutMs)} is under ${String(DECIDE_MIN_MESSAGE_TIMEOUT_MS)}: a recipe selecting ${DECIDE_TOOL_NAME} needs its 30,000 ms call bound plus 125,000 ms for the turn around it`,
+      `messageTimeoutMs ${String(messageTimeoutMs)} is under ${String(DECIDE_MIN_MESSAGE_TIMEOUT_MS)}: a recipe selecting ${DECIDE_TOOL_NAME} needs its 30,000 ms call bound plus 4,445,000 ms for the turn around it`,
     );
   }
 }
 
-export function parseRecipe(raw: unknown, file: string): Recipe {
+/** A recipe's optional assets, parsed and checked against each other (part of `parseRecipe`). */
+function recipeAssets(
+  o: Obj,
+  file: string,
+  id: string,
+  tools: readonly string[],
+): {
+  documents: RecipeDocument[];
+  persist: AgentAsset[];
+  restart: RestartPolicy | undefined;
+  launch: LaunchGrant | undefined;
+  granted: { datasets?: true };
+} {
+  const documents = o['documents'] === undefined ? [] : recipeDocuments(o['documents'], file);
+  const missing = FILE_TOOL_NAMES.filter((t) => !tools.includes(t));
+  if (documents.length > 0 && missing.length > 0) throw new DocumentsNeedFileTools(file, id, missing);
+  const persist = o['persist'] === undefined ? [] : persistList(o['persist'], file);
+  const restart = o['restart'] === undefined ? undefined : restartPolicy(o['restart'], file);
+  const launch = o['launch'] === undefined ? undefined : launchGrant(o['launch'], file);
+  if (o['noPass'] !== undefined && o['noPass'] !== true)
+    throw new DefinitionError(file, `noPass must be true when given, not ${JSON.stringify(o['noPass'])}`);
+  if (o['datasets'] !== undefined && o['datasets'] !== true)
+    throw new DefinitionError(file, `datasets must be true when given, not ${JSON.stringify(o['datasets'])}`);
+  return { documents, persist, restart, launch, granted: o['datasets'] === true ? { datasets: true } : {} };
+}
+
+/**
+ * A recipe file's contents, checked field by field and its defaults applied; throws DefinitionError naming `file`
+ * and the field at the first unknown, missing or malformed field. Only the file's own rules are checked here: that
+ * its id equals its file name, and that a recipe launched alone names no `launch`, are {@link Definitions.recipe}'s.
+ */
+export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
   const o = closedObject(
     raw,
     file,
@@ -345,6 +616,7 @@ export function parseRecipe(raw: unknown, file: string): Recipe {
       'description',
       'prompt',
       'model',
+      'modelLadder',
       'startupTimeoutMs',
       'messageTimeoutMs',
       'chat',
@@ -357,28 +629,61 @@ export function parseRecipe(raw: unknown, file: string): Recipe {
       'restart',
       'launch',
       'nestedCalls',
+      'singleConsult',
+      'selfDelivery',
+      'answerSchema',
+      'noPass',
+      'datasets',
+      'maxTokens',
+      'chatTimeoutMs',
+      'folderTask',
+      'memberTask',
       'decisions',
     ],
-    ['embeddingModel', 'documents', 'persist', 'modules', 'roots', 'restart', 'launch', 'nestedCalls', 'decisions'],
+    [
+      'model',
+      'modelLadder',
+      'embeddingModel',
+      'documents',
+      'persist',
+      'modules',
+      'roots',
+      'restart',
+      'launch',
+      'nestedCalls',
+      'singleConsult',
+      'selfDelivery',
+      'answerSchema',
+      'noPass',
+      'datasets',
+      'maxTokens',
+      'chatTimeoutMs',
+      'folderTask',
+      'memberTask',
+      'decisions',
+    ],
   );
   const tools = parseTools(o, file);
   const id = matching(o, file, 'id', ID);
-  const documents = o['documents'] === undefined ? [] : recipeDocuments(o['documents'], file);
-  const missing = FILE_TOOL_NAMES.filter((t) => !tools.includes(t));
-  if (documents.length > 0 && missing.length > 0) throw new DocumentsNeedFileTools(file, id, missing);
-  const persist = o['persist'] === undefined ? [] : persistList(o['persist'], file);
-  const restart = o['restart'] === undefined ? undefined : restartPolicy(o['restart'], file);
-  const launch = o['launch'] === undefined ? undefined : launchGrant(o['launch'], file);
-  checkRecipeFlags(file, o['nestedCalls'], restart, persist);
+  const { documents, persist, restart, launch, granted } = recipeAssets(o, file, id, tools);
+  checkRecipeFlags(
+    file,
+    { nestedCalls: o['nestedCalls'], singleConsult: o['singleConsult'], selfDelivery: o['selfDelivery'] },
+    restart,
+    persist,
+  );
   const { decides, decisions } = parseRecipeDecisions(o, file, tools);
   const messageTimeoutMs = positiveInt(o, file, 'messageTimeoutMs');
   checkMessageTimeout(file, decides, messageTimeoutMs);
+  const maxTokens = recipeMaxTokens(o['maxTokens'], file);
+  const chatTimeoutMs = recipeChatTimeout(o['chatTimeoutMs'], file);
+  const { folderTask, memberTask } = recipeTasks(o, file, messageTimeoutMs);
   return {
     id,
     image: matching(o, file, 'image', ID),
     description: str(o, file, 'description'),
     prompt: str(o, file, 'prompt'),
-    model: modelRef(o, file, 'model'),
+    ...recipeModel(o, file),
     startupTimeoutMs: positiveInt(o, file, 'startupTimeoutMs'),
     messageTimeoutMs,
     chat: chatSettings(o, file),
@@ -391,8 +696,58 @@ export function parseRecipe(raw: unknown, file: string): Recipe {
     ...(restart === undefined ? {} : { restart }),
     ...(launch === undefined ? {} : { launch }),
     ...(o['nestedCalls'] === true ? { nestedCalls: true as const } : {}),
+    ...(o['singleConsult'] === true ? { singleConsult: true as const } : {}),
+    ...(o['selfDelivery'] === true ? { selfDelivery: true as const } : {}),
+    ...(o['answerSchema'] === undefined ? {} : { answerSchema: parseAnswerSchema(o['answerSchema'], file) }),
+    ...(o['noPass'] === true ? { noPass: true as const } : {}),
+    ...granted,
+    ...(maxTokens === undefined ? {} : { maxTokens }),
+    ...(chatTimeoutMs === undefined ? {} : { chatTimeoutMs }),
+    ...(folderTask === undefined ? {} : { folderTask }),
+    ...(memberTask === undefined ? {} : { memberTask }),
     ...(decisions === undefined ? {} : { decisions }),
   };
+}
+
+/** A recipe's `model` or `modelLadder` (model-ladder R2): exactly one of the two. */
+function recipeModel(o: Obj, file: string): { model: string | null; modelLadder: string | null } {
+  const hasModel = o['model'] !== undefined;
+  const hasLadder = o['modelLadder'] !== undefined;
+  if (hasModel && hasLadder) throw new DefinitionError(file, 'names both model and modelLadder');
+  if (!hasModel && !hasLadder) throw new DefinitionError(file, 'names neither model nor modelLadder');
+  return hasModel
+    ? { model: modelRef(o, file, 'model'), modelLadder: null }
+    : { model: null, modelLadder: matching(o, file, 'modelLadder', ID) };
+}
+
+/** A recipe's `maxTokens` (R26(e)): absent, or an integer in 1..RECIPE_MAX_TOKENS_LIMIT — refused outside it, never clamped. */
+function recipeMaxTokens(raw: unknown, file: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0 || raw > RECIPE_MAX_TOKENS_LIMIT)
+    throw new DefinitionError(
+      file,
+      `maxTokens must be an integer in 1..${String(RECIPE_MAX_TOKENS_LIMIT)} when given, not ${JSON.stringify(raw)}`,
+    );
+  return raw;
+}
+
+/**
+ * A recipe's `chatTimeoutMs` (docs/plans/coding-agent.md R4): absent, or an integer in
+ * RECIPE_CHAT_TIMEOUT_MIN_MS..AGENT_CHAT_TIMEOUT_MS — refused outside it naming the field, never clamped.
+ */
+function recipeChatTimeout(raw: unknown, file: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < RECIPE_CHAT_TIMEOUT_MIN_MS ||
+    raw > AGENT_CHAT_TIMEOUT_MS
+  )
+    throw new DefinitionError(
+      file,
+      `chatTimeoutMs must be an integer in ${String(RECIPE_CHAT_TIMEOUT_MIN_MS)}..${String(AGENT_CHAT_TIMEOUT_MS)} when given, not ${JSON.stringify(raw)}`,
+    );
+  return raw;
 }
 
 /**
@@ -505,6 +860,7 @@ function persistList(raw: unknown, file: string): AgentAsset[] {
   return seen;
 }
 
+/** What {@link checkPersistence} checks: the recipe, its file, its image, and whether it is launched alone. */
 export interface CheckPersistenceProps {
   readonly recipe: Recipe;
   readonly recipeFile: string;
@@ -549,6 +905,228 @@ export function checkPersistence(props: CheckPersistenceProps): void {
 }
 
 /**
+ * The agent's own waits around one opencode session (R14): the copy-in request's 630,000 (COPY_IN_BOUND_MS and
+ * 30,000), the clone's 120,000, the record step's 240,000, the copy-out request's 870,000 (COPY_OUT_BOUND_MS and
+ * 30,000), two kills of 10,000 each and the models request's 10,000. A folder task's messageTimeoutMs is at least
+ * opencodeBoundMs plus this.
+ */
+export const FOLDER_TASK_FIXED_MS = 1_890_000;
+
+/** R14's ranges: a whole number, or for `cpus` any number, from `min` to `max`. */
+const FOLDER_TASK_RANGES = [
+  { key: 'callLimit', min: 1, max: 1000, whole: true },
+  { key: 'opencodeBoundMs', min: 60_000, max: 14_400_000, whole: true },
+  { key: 'memoryGiB', min: 2, max: 8, whole: true },
+  { key: 'cpus', min: 1, max: 4, whole: false },
+] as const;
+
+/**
+ * A coding team member's own waits around one opencode session (docs/plans/coding-team.md R27, R34): two kills of 10,000
+ * ms each and 10,000 ms to take and answer its file. A member task's messageTimeoutMs is at least opencodeBoundMs plus
+ * this.
+ */
+export const MEMBER_TASK_FIXED_MS = 30_000;
+
+/** One task key's rule: its name, the fixed waits its messageTimeoutMs covers, and what they are, cited. */
+interface TaskKey {
+  readonly key: 'folderTask' | 'memberTask';
+  readonly fixedMs: number;
+  readonly waits: string;
+}
+
+const FOLDER_TASK_KEY: TaskKey = {
+  key: 'folderTask',
+  fixedMs: FOLDER_TASK_FIXED_MS,
+  waits: "the agent's own waits around one opencode session (docs/plans/coding-agent.md R14)",
+};
+const MEMBER_TASK_KEY: TaskKey = {
+  key: 'memberTask',
+  fixedMs: MEMBER_TASK_FIXED_MS,
+  waits:
+    "the member's two kills of 10,000 ms and 10,000 ms to take and answer its file (docs/plans/coding-team.md R27, R34)",
+};
+
+/**
+ * A recipe's `folderTask` (coding-agent R14) and `memberTask` (coding-team R34): at most one of the two, each exactly
+ * its four keys in R14's ranges, and messageTimeoutMs at least its opencodeBoundMs and its fixed waits.
+ */
+function recipeTasks(
+  o: Obj,
+  file: string,
+  messageTimeoutMs: number,
+): { readonly folderTask?: FolderTask; readonly memberTask?: FolderTask } {
+  if (o['folderTask'] !== undefined && o['memberTask'] !== undefined)
+    throw new DefinitionError(
+      file,
+      "names both folderTask and memberTask: a folder task is the single coding agent's, a member task a coding team member's (docs/plans/coding-team.md R34)",
+    );
+  if (o['folderTask'] !== undefined)
+    return { folderTask: recipeTask(o['folderTask'], file, messageTimeoutMs, FOLDER_TASK_KEY) };
+  if (o['memberTask'] !== undefined)
+    return { memberTask: recipeTask(o['memberTask'], file, messageTimeoutMs, MEMBER_TASK_KEY) };
+  return {};
+}
+
+/** One task key (R14, R34): exactly its four keys, each in its range, and messageTimeoutMs at least the sum. */
+function recipeTask(raw: unknown, file: string, messageTimeoutMs: number, rule: TaskKey): FolderTask {
+  const { key: name } = rule;
+  const keys = FOLDER_TASK_RANGES.map((r) => r.key as string);
+  if (
+    typeof raw !== 'object' ||
+    raw === null ||
+    Array.isArray(raw) ||
+    Object.keys(raw).length !== keys.length ||
+    !keys.every((k) => k in raw)
+  )
+    throw new DefinitionError(file, `${name} must be exactly {callLimit, opencodeBoundMs, memoryGiB, cpus}`);
+  const o = raw as Record<string, unknown>;
+  for (const { key, min, max, whole } of FOLDER_TASK_RANGES) {
+    const value = o[key];
+    const ok =
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      (!whole || Number.isInteger(value)) &&
+      value >= min &&
+      value <= max;
+    if (!ok)
+      throw new DefinitionError(
+        file,
+        `${name}.${key} must be ${whole ? 'a whole number' : 'a number'} in ${String(min)}..${String(max)}, not ${JSON.stringify(value)}`,
+      );
+  }
+  const task = o as unknown as FolderTask;
+  if (messageTimeoutMs < task.opencodeBoundMs + rule.fixedMs)
+    throw new DefinitionError(
+      file,
+      `messageTimeoutMs ${String(messageTimeoutMs)} is under ${name}.opencodeBoundMs ${String(task.opencodeBoundMs)} + ${String(rule.fixedMs)}, ${rule.waits}`,
+    );
+  return {
+    callLimit: task.callLimit,
+    opencodeBoundMs: task.opencodeBoundMs,
+    memoryGiB: task.memoryGiB,
+    cpus: task.cpus,
+  };
+}
+
+/**
+ * docs/plans/coding-agent.md R14: `folderTask` is for a recipe whose image says `"folder": true` and declares
+ * `loopTools`, and required in one; coding-team's director, a folder image with no loop tools, carries none. Checked
+ * against its image before any container starts; throws DefinitionError naming the recipe file.
+ */
+export function checkFolderTask(props: {
+  readonly recipe: Pick<RecipeFields, 'folderTask'>;
+  readonly recipeFile: string;
+  readonly image: Pick<ImageDefinition, 'name' | 'manifest'>;
+}): void {
+  const { recipe, recipeFile, image } = props;
+  const loopFolder = image.manifest.folder === true && image.manifest.loopTools !== undefined;
+  if (recipe.folderTask !== undefined && !loopFolder)
+    throw new DefinitionError(
+      recipeFile,
+      `folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "${image.name}" does not (docs/plans/coding-agent.md R14)`,
+    );
+  if (recipe.folderTask === undefined && loopFolder)
+    throw new DefinitionError(
+      recipeFile,
+      `names no folderTask: its image "${image.name}" says "folder": true and declares loopTools (docs/plans/coding-agent.md R14)`,
+    );
+}
+
+/**
+ * docs/plans/coding-team.md R11, R34: a recipe whose image says `"workspace": true` runs only as a member of a team
+ * that declares `workspace` (`inWorkspaceTeam`: false for a recipe launched alone, by a team with none, or by a
+ * member's launch grant), and carries `memberTask`; `memberTask` is for such a recipe alone. Checked against its image
+ * before any container starts, after {@link checkFolderTask}, which refuses `folderTask` on such an image; throws
+ * DefinitionError naming the recipe file.
+ */
+export function checkMemberTask(props: {
+  readonly recipe: Pick<RecipeFields, 'memberTask'>;
+  readonly recipeFile: string;
+  readonly image: Pick<ImageDefinition, 'name' | 'manifest'>;
+  readonly inWorkspaceTeam: boolean;
+}): void {
+  const { recipe, recipeFile, image, inWorkspaceTeam } = props;
+  if (image.manifest.workspace !== true) {
+    if (recipe.memberTask !== undefined)
+      throw new DefinitionError(
+        recipeFile,
+        `memberTask is only for a recipe whose image says "workspace": true; image "${image.name}" does not (docs/plans/coding-team.md R34)`,
+      );
+    return;
+  }
+  if (!inWorkspaceTeam)
+    throw new DefinitionError(
+      recipeFile,
+      `its image "${image.name}" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/coding-team.md R11)`,
+    );
+  if (recipe.memberTask === undefined)
+    throw new DefinitionError(
+      recipeFile,
+      `names no memberTask: its image "${image.name}" says "workspace": true (docs/plans/coding-team.md R34)`,
+    );
+}
+
+/**
+ * docs/plans/model-training-team.md R20: `datasets: true` grants the two dataset routes to a scripted member alone, so a
+ * recipe names it only when its image says `"scripted": true`. Checked against its image before any container starts;
+ * throws DefinitionError naming the recipe file and the image.
+ */
+export function checkDatasets(props: {
+  readonly recipe: Pick<RecipeFields, 'datasets'>;
+  readonly recipeFile: string;
+  readonly image: Pick<ImageDefinition, 'name'> & { readonly manifest: Pick<ImageDefinition['manifest'], 'scripted'> };
+}): void {
+  const { recipe, recipeFile, image } = props;
+  if (recipe.datasets === true && image.manifest.scripted !== true)
+    throw new DefinitionError(
+      recipeFile,
+      `datasets is only for a recipe whose image says "scripted": true; image "${image.name}" does not: no model is offered the dataset routes (docs/plans/model-training-team.md R20)`,
+    );
+}
+
+/**
+ * coding-agent R14, coding-team R34: a folder or member task's memoryGiB and cpus fit the colima VM, as a pack
+ * environment's limits do (modules/launch.ts).
+ */
+export function checkFolderTaskFits(props: {
+  readonly recipe: Pick<RecipeFields, 'folderTask' | 'memberTask'>;
+  readonly recipeFile: string;
+  readonly vm: { readonly memoryGiB: number; readonly cpus: number };
+}): void {
+  const { recipe, recipeFile, vm } = props;
+  const [key, task, cite] =
+    recipe.memberTask === undefined
+      ? (['folderTask', recipe.folderTask, 'docs/plans/coding-agent.md R14'] as const)
+      : (['memberTask', recipe.memberTask, 'docs/plans/coding-team.md R34'] as const);
+  if (task === undefined) return;
+  if (task.memoryGiB > vm.memoryGiB || task.cpus > vm.cpus)
+    throw new DefinitionError(
+      recipeFile,
+      `${key} asks for memoryGiB ${String(task.memoryGiB)} and cpus ${String(task.cpus)}, over the colima VM's ${String(vm.memoryGiB)} GiB and ${String(vm.cpus)} CPUs (${cite})`,
+    );
+}
+
+/**
+ * docs/plans/coding-agent.md R4, as amended 2026-11-26 for the owner's record `model-ladder-call-timeout`, (a): a
+ * recipe whose image declares `loopTools` runs the image's own agent loop, whose model calls are bounded by silence and
+ * the output figure and by no clock on the whole call, so it names no `chatTimeoutMs`; one that does is refused rather
+ * than read past, nothing being left to read the value (PRINCIPLES §9).
+ * Checked against its image before any container starts; throws DefinitionError naming the recipe file and the field.
+ */
+export function checkChatTimeout(props: {
+  readonly recipe: Pick<RecipeFields, 'chatTimeoutMs'>;
+  readonly recipeFile: string;
+  readonly image: Pick<ImageDefinition, 'name' | 'manifest'>;
+}): void {
+  const { recipe, recipeFile, image } = props;
+  if (image.manifest.loopTools === undefined || recipe.chatTimeoutMs === undefined) return;
+  throw new DefinitionError(
+    recipeFile,
+    `names chatTimeoutMs ${String(recipe.chatTimeoutMs)}, but its image "${image.name}" declares loopTools, whose own loop's model calls are bounded by silence and the output figure, never by a clock on the whole call (docs/plans/coding-agent.md R4)`,
+  );
+}
+
+/**
  * A document's path: relative, inside the recipe's folder, each part a plain name that starts with a letter or
  * digit (so no `..`, no hidden file, no absolute path), ending in `.md`, at most 100 bytes (a tar entry's name,
  * as the documents reach the container).
@@ -578,31 +1156,35 @@ function recipeDocuments(raw: unknown, file: string): RecipeDocument[] {
 }
 
 /** The catalogue's kinds: models llama-server serves, and the decision model's two (docs/plans/decider-tool.md R1). */
-const CATALOGUE_KINDS = ['chat', 'embedding', 'decider', 'decider-base'] as const;
+const CATALOGUE_KINDS = ['chat', 'embedding', 'decider', 'decider-base', 'hosted'] as const;
 
 /** Each kind's own keys, beside the ones every entry has. */
 const KIND_KEYS: Readonly<Record<(typeof CATALOGUE_KINDS)[number], readonly string[]>> = {
-  chat: ['serve', 'chat', 'toolCallStart'],
+  chat: ['serve', 'chat', 'toolCallStart', 'mmproj', 'toolParameters', 'engine'],
   embedding: ['serve', 'embed'],
   decider: ['base'],
   'decider-base': [],
+  hosted: ['serve'],
 };
 
+/**
+ * A catalogue entry's contents, checked against its kind's keys and rules (the pin, the files and their hashes, the
+ * licence); throws DefinitionError naming `file` and the field at the first problem.
+ */
 export function parseCatalogueEntry(raw: unknown, file: string): CatalogueEntry {
   const kind = (raw as { kind?: unknown } | null)?.kind;
   if (!(CATALOGUE_KINDS as readonly unknown[]).includes(kind))
-    throw new DefinitionError(file, 'kind must be "chat", "embedding", "decider" or "decider-base"');
+    throw new DefinitionError(file, 'kind must be "chat", "embedding", "decider", "decider-base" or "hosted"');
   const known = kind as (typeof CATALOGUE_KINDS)[number];
-  const o = closedObject(raw, file, '', [
-    'kind',
-    'id',
-    'repo',
-    'revision',
-    'weights',
-    'files',
-    'license',
-    ...KIND_KEYS[known],
-  ]);
+  const o = closedObject(
+    raw,
+    file,
+    '',
+    ['kind', 'id', 'repo', 'revision', 'weights', 'files', 'license', ...KIND_KEYS[known]],
+    // R9: a projector is optional; only a chat entry that declares one serves images. So are toolParameters and an
+    // engine (docs/plans/model-builds.md R2).
+    KIND_KEYS[known].includes('mmproj') ? ['mmproj', 'toolParameters', 'engine'] : [],
+  );
   const filesRaw = o['files'];
   if (!Array.isArray(filesRaw) || filesRaw.length === 0) {
     throw new DefinitionError(file, 'files must be a non-empty array');
@@ -631,31 +1213,36 @@ export function parseCatalogueEntry(raw: unknown, file: string): CatalogueEntry 
   if (!paths.has(weights)) throw new DefinitionError(file, `weights "${weights}" is not listed in files`);
 
   const lo = closedObject(o['license'], file, 'license.', ['id', 'source', 'verified']);
+  const id = matching(o, file, 'id', ID);
+  const repo = str(o, file, 'repo');
+  const revision = matching(o, file, 'revision', SHA1_HEX);
   const base = {
-    id: matching(o, file, 'id', ID),
-    repo: str(o, file, 'repo'),
-    revision: matching(o, file, 'revision', SHA1_HEX),
+    id,
+    repo,
+    revision,
     weights,
     files,
     license: {
-      id: str(lo, file, 'id', 'license.'),
-      source: str(lo, file, 'source', 'license.'),
+      id: licenceId(lo, file),
+      source: licenceSource(lo, file, { repo, revision, paths }),
       verified: matching(lo, file, 'verified', DATE, 'license.'),
     },
   };
   if (known === 'decider') return { ...base, kind: known, base: matching(o, file, 'base', ID) };
   if (known === 'decider-base') return { ...base, kind: known };
-  if (known === 'chat') {
-    const so = closedObject(o['serve'], file, 'serve.', ['contextSize']);
-    return {
-      ...base,
-      kind: known,
-      serve: { contextSize: positiveInt(so, file, 'contextSize', 'serve.') },
-      chat: chatSettings(o, file),
-      toolCallStart: str(o, file, 'toolCallStart'),
-    };
+  if (known === 'hosted') {
+    const so = closedObject(o['serve'], file, 'serve.', ['env']);
+    return { ...base, kind: known, serve: { env: matching(so, file, 'env', ID, 'serve.') } };
   }
-  const so = closedObject(o['serve'], file, 'serve.', ['contextSize', 'pooling']);
+  if (known === 'chat') return chatEntry(o, file, base, paths);
+  const so = closedObject(
+    o['serve'],
+    file,
+    'serve.',
+    ['contextSize', 'pooling', 'residentPeakGiB'],
+    ['residentPeakGiB'],
+  );
+  const peak = residentPeak(so, file);
   const pooling = so['pooling'];
   if (pooling !== 'last' && pooling !== 'mean' && pooling !== 'cls')
     throw new DefinitionError(file, 'serve.pooling must be "last", "mean" or "cls"');
@@ -665,8 +1252,341 @@ export function parseCatalogueEntry(raw: unknown, file: string): CatalogueEntry 
   return {
     ...base,
     kind: known,
-    serve: { contextSize: positiveInt(so, file, 'contextSize', 'serve.'), pooling },
+    serve: {
+      contextSize: positiveInt(so, file, 'contextSize', 'serve.'),
+      pooling,
+      residentPeakGiB: peak,
+    },
     embed: { dimensions: positiveInt(eo, file, 'dimensions', 'embed.'), queryTemplate },
+  };
+}
+
+/** `license.id` (licence-agreement R8): LICENCE_ID, its value shown with every invisible character escaped. */
+function licenceId(lo: Obj, file: string): string {
+  const id = str(lo, file, 'id', 'license.');
+  if (!LICENCE_ID.test(id))
+    throw new DefinitionError(file, `license.id "${visible(id)}" does not match ${String(LICENCE_ID)}`);
+  return id;
+}
+
+/** The licence files a `license.source` may name, its fingerprint the sha256 `files` pins for it (licence-agreement R1). */
+const LICENCE_FILES: readonly string[] = ['LICENSE', 'LICENSE.md'];
+/** The model card a `license.source` names where the publisher ships no licence file: its fingerprint the revision (R1). */
+export const MODEL_CARD = 'README.md';
+
+/**
+ * `license.source` (licence-agreement R8): an `https:` URL with no control, invisible or direction-changing character,
+ * since the portal links it and the terminal prints it; and (R1) the model's own repository at its pinned revision,
+ * `https://huggingface.co/<repo>/blob/<revision>/` followed by a licence file `files` pins or the model card, so the
+ * link a user is shown is the document whose fingerprint they agree to (the step-2 code review's R1-DESIGN-001). Checked
+ * here, where every entry is parsed — the definitions, a module's install and the catalogue guards — so an entry with
+ * no fingerprint is refused where it is loaded, naming its file (R1-DESIGN-002).
+ */
+function licenceSource(
+  lo: Obj,
+  file: string,
+  entry: { readonly repo: string; readonly revision: string; readonly paths: ReadonlySet<string> },
+): string {
+  const source = str(lo, file, 'source', 'license.');
+  if (hasInvisible(source))
+    throw new DefinitionError(
+      file,
+      `license.source holds a control, invisible or direction-changing character (${invisibleIn(source).join(', ')})`,
+    );
+  if (!URL.canParse(source) || new URL(source).protocol !== 'https:')
+    throw new DefinitionError(file, `license.source "${source}" is not an https: URL`);
+  const at = `https://huggingface.co/${entry.repo}/blob/${entry.revision}/`;
+  const named = source.startsWith(at) ? source.slice(at.length) : undefined;
+  if (named === undefined || (named !== MODEL_CARD && !LICENCE_FILES.includes(named)))
+    throw new DefinitionError(
+      file,
+      `license.source "${source}" is not ${visible(at)} followed by ${LICENCE_FILES.join(', ')} or ${MODEL_CARD}: a licence is read from the model's own repository at its pinned revision (docs/plans/licence-agreement.md R1)`,
+    );
+  if (named !== MODEL_CARD && !entry.paths.has(named))
+    throw new DefinitionError(
+      file,
+      `license.source names ${named}, which files does not pin, so the licence has no fingerprint (docs/plans/licence-agreement.md R1)`,
+    );
+  return source;
+}
+
+/**
+ * A chat entry's `serve.audio` (docs/plans/film-crew.md R35): absent, or `true` beside an `mmproj`, since llama-server
+ * hears through the multimodal projector; anything else a DefinitionError naming the rule.
+ */
+function serveAudio(raw: unknown, mmproj: string | undefined, file: string): true | undefined {
+  if (raw === undefined) return undefined;
+  if (raw !== true)
+    throw new DefinitionError(
+      file,
+      'serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/film-crew.md R35)',
+    );
+  if (mmproj === undefined)
+    throw new DefinitionError(
+      file,
+      'serve.audio needs mmproj: llama-server hears through the multimodal projector (docs/plans/film-crew.md R35)',
+    );
+  return raw;
+}
+
+/**
+ * docs/plans/coding-agent.md R1: an entry is served at most at the window its GGUF states, and below it only for a
+ * stated reason — a measurement, a need, or the owner's record that set the smaller value (part of `chatEntry`).
+ */
+function checkTrainedContext(
+  file: string,
+  contextSize: number,
+  trainedContext: number | undefined,
+  contextReason: string | undefined,
+): void {
+  if (trainedContext === undefined) return;
+  if (contextSize > trainedContext)
+    throw new DefinitionError(
+      file,
+      `serve.contextSize ${String(contextSize)} is over serve.trainedContext ${String(trainedContext)}, the window its GGUF states (docs/plans/coding-agent.md R1)`,
+    );
+  if (contextSize < trainedContext && contextReason === undefined)
+    throw new DefinitionError(
+      file,
+      `serve.contextSize ${String(contextSize)} is below serve.trainedContext ${String(trainedContext)} and gives no serve.contextReason (docs/plans/coding-agent.md R1)`,
+    );
+}
+
+/**
+ * An engine id as an entry names one (docs/plans/model-builds.md R1): "llama-cpp-1.0.0" matches, "Llama" does not
+ * (https://regex101.com/?regex=%5E%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C63%7D%24&testString=llama-cpp-1.0.0%0ALlama).
+ */
+const ENGINE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * A whole number from 1 to 8,192, written as the server reads it: "2048" matches, "0" and "02" do not
+ * (https://regex101.com/?regex=%5E%5B1-9%5D%5Cd*%24&testString=2048%0A0%0A02).
+ */
+const WHOLE_NUMBER = /^[1-9]\d*$/;
+/** The largest batch a `--batch-size` or `--ubatch-size` may name (R12). */
+const BATCH_MAX = 8192;
+
+/**
+ * An `--override-tensor` value R12 admits: tensors kept on the CPU, "per_layer_token_embd.weight=CPU" matches,
+ * "x=GPU" does not (https://regex101.com/?regex=%5E%5BA-Za-z0-9_.*%5D%2B%3DCPU%24&testString=per_layer_token_embd.weight%3DCPU%0Ax%3DGPU).
+ */
+const OVERRIDE_TENSOR = /^[A-Za-z0-9_.*]+=CPU$/;
+
+/**
+ * The load-time flags a chat entry's `serve.args` may pass its engine's server (docs/plans/model-builds.md R12), each
+ * with the test its value must pass and the words that name its values. Nothing else: the harness owns every other
+ * flag, its listen address and its key among them.
+ */
+const SERVE_ARGS: Readonly<Record<string, { readonly ok: (value: string) => boolean; readonly values: string }>> = {
+  '--load-mode': { ok: (v) => ['auto', 'none', 'mmap', 'dio'].includes(v), values: 'auto, none, mmap or dio' },
+  '--lazy-mode': { ok: (v) => ['on', 'auto', 'off'].includes(v), values: 'on, auto or off' },
+  '--flash-attn': { ok: (v) => ['on', 'off', 'auto'].includes(v), values: 'on, off or auto' },
+  '--batch-size': { ok: batchSize, values: `a whole number from 1 to ${String(BATCH_MAX)}` },
+  '--ubatch-size': { ok: batchSize, values: `a whole number from 1 to ${String(BATCH_MAX)}` },
+  '--override-tensor': { ok: (v) => OVERRIDE_TENSOR.test(v), values: `a value matching ${String(OVERRIDE_TENSOR)}` },
+};
+
+/** A batch size R12 admits: a whole number from 1 to 8,192. */
+function batchSize(value: string): boolean {
+  return WHOLE_NUMBER.test(value) && Number(value) <= BATCH_MAX;
+}
+
+/**
+ * A chat entry's `serve.args` (docs/plans/model-builds.md R12): flag and value pairs, each flag one of SERVE_ARGS
+ * with a value in its set, none twice, and only on an entry with an engine. Throws naming the flag.
+ */
+function serveArgs(raw: unknown, engine: string | undefined, file: string): readonly string[] {
+  if (engine === undefined)
+    throw new DefinitionError(
+      file,
+      "serve.args needs engine: only an engine's server is given load flags (docs/plans/model-builds.md R12)",
+    );
+  if (!Array.isArray(raw) || raw.length % 2 !== 0 || !raw.every((a): a is string => typeof a === 'string'))
+    throw new DefinitionError(file, 'serve.args must be a list of flag and value pairs, each a string');
+  const args: readonly string[] = raw;
+  const flags = args.filter((_, i) => i % 2 === 0);
+  flags.forEach((flag, i) => {
+    const rule = Object.hasOwn(SERVE_ARGS, flag) ? SERVE_ARGS[flag] : undefined;
+    if (rule === undefined)
+      throw new DefinitionError(
+        file,
+        `serve.args names ${flag}, which is not one of ${Object.keys(SERVE_ARGS).join(', ')} (docs/plans/model-builds.md R12)`,
+      );
+    const value = present(args[i * 2 + 1], "the flag's value");
+    if (!rule.ok(value))
+      throw new DefinitionError(file, `serve.args gives ${flag} the value "${value}"; it takes ${rule.values} (R12)`);
+    if (flags.indexOf(flag) !== i) throw new DefinitionError(file, `serve.args gives ${flag} twice (R12)`);
+  });
+  return args;
+}
+
+/**
+ * A chat entry's engine and its `serve.args` (docs/plans/model-builds.md R2, R12, R14), each as a field to spread (`{}` when absent): the engine an id by R1's
+ * pattern, whose file the definitions check where the entry is loaded (its peak, required of every chat entry, R6); and args
+ * only beside one.
+ */
+function entryEngine(
+  o: Obj,
+  so: Obj,
+  file: string,
+): { readonly engine: { readonly engine?: string }; readonly args: { readonly args?: readonly string[] } } {
+  const engine = o['engine'] === undefined ? undefined : matching(o, file, 'engine', ENGINE_ID);
+  const args = so['args'] === undefined ? undefined : serveArgs(so['args'], engine, file);
+  return { engine: engine === undefined ? {} : { engine }, args: args === undefined ? {} : { args } };
+}
+
+/** The least and the most a chat entry's own start bound may be, in ms (docs/plans/model-builds.md R25). */
+const READY_TIMEOUT_MIN_MS = 120_000;
+const READY_TIMEOUT_MAX_MS = 1_800_000;
+/**
+ * The least and the most a chat entry's own first-chunk and idle bounds may be, in ms (R25). The most is
+ * model-ladder R25's ceiling, 2,220,000: nothing on the agent's path cuts a call before its own timeout, on headers or
+ * on silence (evals/probes/model-ladder-2026-11-26/opencode-waits/), and DeepSeek's first answer can take 17 minutes
+ * (the owner, record model-ladder-gemma-too-slow, answer d). Until 2026-11-26 it was 280,000, under a 300,000 ms cut
+ * that probe found does not exist; the lead's call applying the owner's answer, which the owner may overrule.
+ */
+const CHAT_BOUND_MIN_MS = 1_000;
+const CHAT_BOUND_MAX_MS = 2_220_000;
+
+/**
+ * A chat entry's own serving bounds (docs/plans/model-builds.md R25), each optional: `readyTimeoutMs` from 120,000 to
+ * 1,800,000, `firstChunkBoundMs` and `idleBoundMs` each from 1,000 to 2,220,000, all whole numbers. Throws naming the
+ * field.
+ */
+function entryBounds(
+  so: Obj,
+  file: string,
+): { readonly readyTimeoutMs?: number; readonly firstChunkBoundMs?: number; readonly idleBoundMs?: number } {
+  const bound = (key: string, min: number, max: number): { readonly [k: string]: number } => {
+    const v = so[key];
+    if (v === undefined) return {};
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max)
+      throw new DefinitionError(
+        file,
+        `serve.${key} must be a whole number of ms from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')} (docs/plans/model-builds.md R25)`,
+      );
+    return { [key]: v };
+  };
+  return {
+    ...bound('readyTimeoutMs', READY_TIMEOUT_MIN_MS, READY_TIMEOUT_MAX_MS),
+    ...bound('firstChunkBoundMs', CHAT_BOUND_MIN_MS, CHAT_BOUND_MAX_MS),
+    ...bound('idleBoundMs', CHAT_BOUND_MIN_MS, CHAT_BOUND_MAX_MS),
+  };
+}
+
+/**
+ * A chat entry's `serve.output` (docs/plans/model-ladder.md R28): `{tokens, stated, source, verified}`, `tokens` the
+ * smaller of `stated` (or `serve.trainedContext` when it is null) and the window less one, and nothing else. Throws
+ * naming the field.
+ */
+function outputFigure(
+  raw: unknown,
+  file: string,
+  contextSize: number,
+  trainedContext: number | undefined,
+): ChatOutputFigure {
+  const oo = closedObject(raw, file, 'serve.output.', ['tokens', 'stated', 'source', 'verified']);
+  const tokens = positiveInt(oo, file, 'tokens', 'serve.output.');
+  const stated = oo['stated'] === null ? null : positiveInt(oo, file, 'stated', 'serve.output.');
+  const source = str(oo, file, 'source', 'serve.output.');
+  const verified = matching(oo, file, 'verified', DATE, 'serve.output.');
+  if (tokens >= contextSize)
+    throw new DefinitionError(
+      file,
+      `serve.output.tokens ${String(tokens)} is not below serve.contextSize ${String(contextSize)}, which must hold the prompt as well (docs/plans/model-ladder.md R28)`,
+    );
+  if (stated === null && trainedContext === undefined)
+    throw new DefinitionError(
+      file,
+      'serve.output.stated is null and the entry gives no serve.trainedContext to take in its place (docs/plans/model-ladder.md R28)',
+    );
+  const limit = stated ?? (trainedContext as number);
+  const expected = Math.min(limit, contextSize - 1);
+  if (tokens !== expected)
+    throw new DefinitionError(
+      file,
+      `serve.output.tokens ${String(tokens)} is not ${String(expected)}, the smaller of ${stated === null ? 'serve.trainedContext' : 'serve.output.stated'} ${String(limit)} and serve.contextSize less one (docs/plans/model-ladder.md R28)`,
+    );
+  return { tokens, stated, source, verified };
+}
+
+/** A served entry's `serve.residentPeakGiB` (nonneural-3d-modeler R11, resource-scheduler R6): a positive number of GiB. */
+function residentPeak(so: Obj, file: string): number {
+  const peak = so['residentPeakGiB'];
+  if (peak === undefined)
+    throw new DefinitionError(
+      file,
+      'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+    );
+  if (typeof peak !== 'number' || !Number.isFinite(peak) || peak <= 0)
+    throw new DefinitionError(file, 'serve.residentPeakGiB must be a positive number of GiB');
+  return peak;
+}
+
+/** A chat entry (R9): its serve, sampling, tool-call start, and its optional projector, validated against `files`. */
+function chatEntry(
+  o: Obj,
+  file: string,
+  base: {
+    readonly id: string;
+    readonly repo: string;
+    readonly revision: string;
+    readonly weights: string;
+    readonly files: readonly { path: string; size: number; sha256: string }[];
+    readonly license: { readonly id: string; readonly source: string; readonly verified: string };
+  },
+  paths: ReadonlySet<string>,
+): ChatModelEntry {
+  const optionalServe = [
+    'trainedContext',
+    'contextReason',
+    'residentPeakGiB',
+    'audio',
+    'args',
+    'readyTimeoutMs',
+    'firstChunkBoundMs',
+    'idleBoundMs',
+    'output',
+  ];
+  const so = closedObject(o['serve'], file, 'serve.', ['contextSize', ...optionalServe], optionalServe);
+  const contextSize = positiveInt(so, file, 'contextSize', 'serve.');
+  const trainedContext =
+    so['trainedContext'] === undefined ? undefined : positiveInt(so, file, 'trainedContext', 'serve.');
+  const peak = residentPeak(so, file);
+  const { engine, args } = entryEngine(o, so, file);
+  const bounds = entryBounds(so, file);
+  // R9: a projector asks for an 8,192 context (the reviewer's 12 previews beside its text), so any other size
+  // must say why.
+  const mmproj = o['mmproj'] === undefined ? undefined : str(o, file, 'mmproj');
+  if (mmproj !== undefined && !paths.has(mmproj))
+    throw new DefinitionError(file, `mmproj "${mmproj}" is not listed in files`);
+  const contextReason = so['contextReason'] === undefined ? undefined : str(so, file, 'contextReason', 'serve.');
+  if (mmproj !== undefined && contextSize !== 8192 && contextReason === undefined)
+    throw new DefinitionError(
+      file,
+      `serve.contextSize ${String(contextSize)} with mmproj must be 8,192 or carry serve.contextReason (docs/plans/nonneural-3d-modeler.md R9)`,
+    );
+  checkTrainedContext(file, contextSize, trainedContext, contextReason);
+  const output = so['output'] === undefined ? undefined : outputFigure(so['output'], file, contextSize, trainedContext);
+  const audio = serveAudio(so['audio'], mmproj, file);
+  return {
+    ...base,
+    kind: 'chat',
+    serve: {
+      contextSize,
+      ...(trainedContext === undefined ? {} : { trainedContext }),
+      ...(contextReason === undefined ? {} : { contextReason }),
+      residentPeakGiB: peak,
+      ...(audio === undefined ? {} : { audio }),
+      ...args,
+      ...bounds,
+      ...(output === undefined ? {} : { output }),
+    },
+    ...engine,
+    chat: chatSettings(o, file),
+    toolCallStart: str(o, file, 'toolCallStart'),
+    ...(mmproj === undefined ? {} : { mmproj }),
+    ...(o['toolParameters'] === undefined ? {} : { toolParameters: flatOnly(o['toolParameters'], file) }),
   };
 }
 
@@ -674,10 +1594,37 @@ export function parseCatalogueEntry(raw: unknown, file: string): CatalogueEntry 
  * Per-request fields that change llama-server's prompt caching or slot choice (llama.cpp at the pinned
  * 7fe450e19, read 2026-09-28): `cache_prompt` and `n_cache_reuse` (tools/server/server-schema.cpp lines 31
  * and 67), `id_slot` (server-context.cpp line 4323, a request's own slot) and `message_delimiters` (line 4305,
- * where the prompt cache checkpoints). The server's cache arguments are the harness's (docs/plans/prompt-prefix.md
+ * where the prompt cache checkpoints). The server's cache arguments are the harness's (docs/plans/archive/prompt-prefix.md
  * R9), so no definition may set these per request.
  */
 const CACHING_FIELDS = ['cache_prompt', 'n_cache_reuse', 'id_slot', 'message_delimiters'] as const;
+
+/**
+ * The request fields the harness sets, which a `chat` block may not (the code review's R5-DESIGN-003): every field
+ * `chatRequestBody` writes — `model`, `messages`, `max_tokens`, `tools`, `tool_choice`, `stream`, `stream_options`,
+ * `return_progress` — and llama-server's other names for the generation bound, `n_predict` and
+ * `max_completion_tokens`: aliases of one field there, and a body's `n_predict` overwrites `max_tokens` (llama.cpp at
+ * `7fe450e19`, `tools/server/server-schema.cpp` and `server-common.cpp`, read 2026-11-03), so a `chat.n_predict`
+ * would lift the recipe's `maxTokens` bound.
+ */
+const HARNESS_FIELDS = [
+  'model',
+  'messages',
+  'max_tokens',
+  'n_predict',
+  'max_completion_tokens',
+  'tools',
+  'tool_choice',
+  'stream',
+  'stream_options',
+  'return_progress',
+] as const;
+
+/** A chat entry's `toolParameters`: `flat` is its one value. */
+function flatOnly(value: unknown, file: string): 'flat' {
+  if (value !== 'flat') throw new DefinitionError(file, 'toolParameters must be "flat" when present');
+  return value;
+}
 
 /** A `chat` block: sampling settings merged into chat requests. The harness owns the request's own fields. */
 function chatSettings(o: Obj, file: string): Record<string, unknown> {
@@ -685,7 +1632,7 @@ function chatSettings(o: Obj, file: string): Record<string, unknown> {
   if (typeof chat !== 'object' || chat === null || Array.isArray(chat)) {
     throw new DefinitionError(file, 'chat must be an object');
   }
-  for (const reserved of ['model', 'messages', 'max_tokens', 'stream']) {
+  for (const reserved of HARNESS_FIELDS) {
     if (reserved in chat) throw new DefinitionError(file, `chat.${reserved} is set by the harness, not the definition`);
   }
   for (const caching of CACHING_FIELDS) {
@@ -698,17 +1645,63 @@ function chatSettings(o: Obj, file: string): Record<string, unknown> {
   return chat as Record<string, unknown>;
 }
 
-/** Loads definitions from the repo's checked-in `images/`, `recipes/` and `catalogue/`. */
-export class Definitions {
-  constructor(private readonly root: string) {}
+/**
+ * The engines of the checkout or installation at `root` (docs/plans/model-builds.md R1, R3, R4): every
+ * `engines/<id>.json`, each parsed with its record read from the root; a root with no engines/ has none.
+ */
+export async function readEngines(root: string): Promise<ReadonlyMap<string, Engine>> {
+  const dir = join(root, 'engines');
+  const read = (path: string): string | undefined => {
+    try {
+      return readFileSync(join(root, path), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+  };
+  const found = new Map<string, Engine>();
+  for (const name of await listDir(dir)) {
+    if (!name.endsWith('.json')) continue;
+    const file = join(dir, name);
+    const engine = parseEngine(await readJson(file, () => new DefinitionError(file, 'does not exist')), file, read);
+    found.set(engine.id, engine);
+  }
+  return found;
+}
 
-  async image(name: string): Promise<ImageDefinition> {
-    if (!isName(name)) throw new UnknownImage(name);
-    const dir = join(this.root, 'images', name);
+/** Loads definitions from the repo's checked-in `images/`, `recipes` and `catalogue/`, and from each team pack's
+ * folder (docs/plans/nonneural-3d-modeler.md R3): the tree first, then every pack; a name in two roots fails naming both files. */
+export class Definitions {
+  /** The harness's engines, read once (docs/plans/model-builds.md R3). */
+  private enginesRead: Promise<ReadonlyMap<string, Engine>> | undefined;
+
+  constructor(
+    private readonly root: string,
+    private readonly packs: readonly PackRoot[] = [],
+  ) {}
+
+  /**
+   * The harness's engines (docs/plans/model-builds.md R1, R3, R4): every `engines/<id>.json` of this root — the checkout
+   * or installation the daemon runs from, never a folder an environment variable names — each parsed with its record
+   * and the analysis prompt read from this root, read once and kept. A file refused fails the call, naming it; a root
+   * with no engines/ has none.
+   */
+  async engines(): Promise<ReadonlyMap<string, Engine>> {
+    this.enginesRead ??= this.readEngines();
+    return this.enginesRead;
+  }
+
+  /** {@link engines}' one read. */
+  private async readEngines(): Promise<ReadonlyMap<string, Engine>> {
+    return readEngines(this.root);
+  }
+
+  private async imageAt(rootDir: string, name: string): Promise<ImageDefinition | undefined> {
+    const dir = join(rootDir, 'images', name);
     try {
       await access(join(dir, 'Dockerfile'));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UnknownImage(name);
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
     const manifestFile = join(dir, 'image.json');
@@ -720,19 +1713,92 @@ export class Definitions {
     return { name, dir, repository: `asha-image-${name}`, manifest: parseImageManifest(raw, manifestFile) };
   }
 
+  /**
+   * The image `name`, from images/<name>/ of the tree or of a pack; throws UnknownImage when no root has it or the
+   * name is no name, and DefinitionError naming both folders when two have it (3d-modeler R3).
+   */
+  async image(name: string): Promise<ImageDefinition> {
+    if (!isName(name)) throw new UnknownImage(name);
+    const found: ImageDefinition[] = [];
+    const tree = await this.imageAt(this.root, name);
+    if (tree !== undefined) found.push(tree);
+    for (const pack of this.packs) {
+      const inPack = await this.imageAt(pack.dir, name);
+      if (inPack !== undefined) found.push(inPack);
+    }
+    return this.oneOf(
+      found,
+      name,
+      'image',
+      (hit) => join(hit.dir, 'Dockerfile'),
+      () => new UnknownImage(name),
+    );
+  }
+
   /** recipes/: a recipe launched alone is read from here, and its documents are relative to it. */
   get recipesDir(): string {
     return join(this.root, 'recipes');
   }
 
-  /** teams/<name>/: the team file and every member's recipe, parsed and checked (collaborating-agents R5, R11). */
+  /** teams/<name>/: the team file and every member's recipe, parsed and checked (collaborating-agents R5, R11); a
+   * pack's team is read from the pack's own folder, which is shaped like one (3d-modeler R1, R3). */
   async team(name: string): Promise<Team> {
-    return loadTeam(join(this.root, 'teams'), name);
+    const found: Team[] = [];
+    try {
+      found.push(await loadTeam(join(this.root, 'teams'), name));
+    } catch (error) {
+      if (!(error instanceof UnknownTeam)) throw error;
+    }
+    found.push(...(await this.packTeams(name)));
+    // A team defined twice is that team's own problem, a TeamDefinitionError like any other it can have, so the
+    // catalogue lists it with its problem and everyRecipe leaves it out, as they do a team that does not parse (the
+    // code review's R5-DESIGN-004: a plain DefinitionError made both throw for every team and recipe).
+    return this.oneOf(
+      found,
+      name,
+      'team',
+      (t) => t.file,
+      () => new UnknownTeam(name),
+      (file, rule) => new TeamDefinitionError(file, null, rule),
+    );
+  }
+
+  /** Every pack whose id is the name, its team loaded from its own folder (helper of {@link team}). */
+  private async packTeams(name: string): Promise<Team[]> {
+    const found: Team[] = [];
+    for (const pack of this.packs) {
+      // Only the pack whose id is the name: parseTeam's id-equals-folder check is team id equals pack id (R3), so
+      // asking another pack's parent for this name could only find a sibling pack's file and double-count it.
+      if (pack.id !== name) continue;
+      found.push(await loadTeam(dirname(pack.dir), name));
+    }
+    return found;
+  }
+
+  /**
+   * The one hit across the roots, or the refusals: `notFound` when none, both files named when two (3d-modeler R3),
+   * as a DefinitionError or the error `twice` makes of the first file and the rule.
+   */
+  private oneOf<T>(
+    found: T[],
+    name: string,
+    what: string,
+    fileOf: (hit: T) => string,
+    notFound: () => Error,
+    twice: (file: string, rule: string) => Error = (file, rule) => new DefinitionError(file, rule),
+  ): T {
+    if (found.length === 0) throw notFound();
+    if (found.length > 1)
+      throw twice(
+        fileOf(present(found[0], 'the first hit')),
+        `${what} "${name}" is defined twice: ${fileOf(present(found[0], 'the first hit'))} and ${fileOf(present(found[1], 'the second hit'))} (3d-modeler R3)`,
+      );
+    return present(found[0], 'the one hit');
   }
 
   /** recipes/*.json, each with no team roots (part of `everyRecipe`); one that does not parse is left out. */
-  private async soloRecipes(): Promise<{ file: string; recipe: Recipe; teamRoots: readonly RootSpec[] }[]> {
-    const out: { file: string; recipe: Recipe; teamRoots: readonly RootSpec[] }[] = [];
+  private async soloRecipes(): Promise<{ file: string; recipe: ParsedRecipe; teamRoots: readonly RootSpec[] }[]> {
+    const out: { file: string; recipe: ParsedRecipe; teamRoots: readonly RootSpec[] }[] = [];
     for (const entry of await listDir(this.recipesDir)) {
       if (!entry.endsWith('.json')) continue;
       const name = entry.slice(0, -'.json'.length);
@@ -746,9 +1812,10 @@ export class Definitions {
   }
 
   /** Every team member's recipe, with its team's roots (part of `everyRecipe`); a team that does not parse is left out. */
-  private async teamRecipes(): Promise<{ file: string; recipe: Recipe; teamRoots: readonly RootSpec[] }[]> {
-    const out: { file: string; recipe: Recipe; teamRoots: readonly RootSpec[] }[] = [];
-    for (const entry of await listDir(join(this.root, 'teams'))) {
+  private async teamRecipes(): Promise<{ file: string; recipe: ParsedRecipe; teamRoots: readonly RootSpec[] }[]> {
+    const out: { file: string; recipe: ParsedRecipe; teamRoots: readonly RootSpec[] }[] = [];
+    const teams = [...(await listDir(join(this.root, 'teams'))), ...this.packs.map((p) => p.id)];
+    for (const entry of teams) {
       try {
         const team = await this.team(entry);
         for (const member of team.members)
@@ -766,7 +1833,7 @@ export class Definitions {
    * not parse is left out: it cannot launch, and its own launch fails, naming why.
    */
   async everyRecipe(): Promise<
-    readonly { readonly file: string; readonly recipe: Recipe; readonly teamRoots: readonly RootSpec[] }[]
+    readonly { readonly file: string; readonly recipe: ParsedRecipe; readonly teamRoots: readonly RootSpec[] }[]
   > {
     return [...(await this.soloRecipes()), ...(await this.teamRecipes())];
   }
@@ -783,7 +1850,7 @@ export class Definitions {
       if (fixture(id)) continue;
       try {
         const recipe = await this.recipe(id);
-        recipes.push({ id, description: recipe.description, model: recipe.model });
+        recipes.push({ id, description: recipe.description, model: recipe.model, modelLadder: recipe.modelLadder });
       } catch (error) {
         if (!(error instanceof DefinitionError || error instanceof UnknownRecipe)) throw error;
         recipes.push({ id, problem: relative(error.message) });
@@ -808,23 +1875,52 @@ export class Definitions {
     }
     for (const id of folders) {
       if (fixture(id)) continue;
-      try {
-        const team = await this.team(id);
-        teams.push({
-          id,
-          description: team.description,
-          members: team.members.map((m) => ({ name: m.name, recipe: m.recipe.id, description: m.recipe.description })),
-        });
-      } catch (error) {
-        if (!(error instanceof TeamDefinitionError || error instanceof UnknownTeam)) throw error;
-        teams.push({ id, problem: relative(error.message) });
-      }
+      teams.push(await this.catalogOneTeam(id, relative));
+    }
+    for (const pack of this.packs) {
+      // The suite pack is a test fixture like the tree's suite-* teams (3d-modeler R19): the portal never lists it.
+      if (fixture(pack.id) || pack.id.startsWith('suite_')) continue;
+      // A pack whose id a teams/ folder has is that team, listed once, with its problem: defined twice.
+      if (folders.includes(pack.id)) continue;
+      teams.push(await this.catalogOneTeam(pack.id, relative));
     }
     return teams;
   }
 
   /**
-   * What the portal lists as launchable (docs/plans/portal-scene-chat.md R13): each recipes/*.json and each folder of
+   * The team's members' names, in its order, as a launch would bring them online; or why it cannot be launched — no
+   * such team, or its definition refused — as the catalogue says it, its paths relative to this root (an agent
+   * workflow's listing, docs/plans/archive/workflows.md R2). Any other failure is thrown.
+   */
+  async teamMembers(id: string): Promise<readonly string[] | string> {
+    try {
+      return (await this.team(id)).members.map((m) => m.name);
+    } catch (error) {
+      if (!(error instanceof TeamDefinitionError || error instanceof UnknownTeam)) throw error;
+      return error.message.split(`${this.root}/`).join('');
+    }
+  }
+
+  /** One team as the portal lists it, or its own problem (helper of {@link catalogTeams}). */
+  private async catalogOneTeam(
+    id: string,
+    relative: (message: string) => string,
+  ): Promise<CatalogTeam | DefinitionProblem> {
+    try {
+      const team = await this.team(id);
+      return {
+        id,
+        description: team.description,
+        members: team.members.map((m) => ({ name: m.name, recipe: m.recipe.id, description: m.recipe.description })),
+      };
+    } catch (error) {
+      if (!(error instanceof TeamDefinitionError || error instanceof UnknownTeam)) throw error;
+      return { id, problem: relative(error.message) };
+    }
+  }
+
+  /**
+   * What the portal lists as launchable (docs/plans/archive/portal-scene-chat.md R13): each recipes/*.json and each folder of
    * teams/, sorted by id, test fixtures (`suite-*`, which a release leaves out) left out and a file in teams/ skipped. One
    * that does not parse is listed with its problem — the error's message, its paths relative to this root — never left
    * out; any other failure (an unreadable folder) is thrown.
@@ -837,7 +1933,12 @@ export class Definitions {
     return { recipes: recipes.toSorted(byKey('id')), teams: teams.toSorted(byKey('id')) };
   }
 
-  async recipe(name: string): Promise<Recipe> {
+  /**
+   * recipes/<name>.json, a recipe launched alone; throws UnknownRecipe when there is no such file or the name is no
+   * name, and DefinitionError when it does not parse, its id is not its file name, or it names a `launch` grant
+   * (patterns-phase-3 R29: only a team member may).
+   */
+  async recipe(name: string): Promise<ParsedRecipe> {
     if (!isName(name)) throw new UnknownRecipe(name);
     const file = join(this.recipesDir, `${name}.json`);
     const recipe = parseRecipe(await readJson(file, () => new UnknownRecipe(name)), file);
@@ -851,12 +1952,109 @@ export class Definitions {
     return recipe;
   }
 
-  async model(id: string): Promise<CatalogueEntry> {
-    const file = join(this.root, 'catalogue', `${id}.json`);
+  private async modelAt(
+    rootDir: string,
+    id: string,
+  ): Promise<{ readonly file: string; readonly entry: CatalogueEntry } | undefined> {
+    const file = join(rootDir, 'catalogue', `${id}.json`);
+    try {
+      await access(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
     const raw = await readJson(file, () => new DefinitionError(file, `catalogue entry "${id}" does not exist`));
     const entry = parseCatalogueEntry(raw, file);
     if (entry.id !== id) throw new DefinitionError(file, `id "${entry.id}" does not match its file name "${id}"`);
-    return entry;
+    // docs/plans/model-builds.md R2: an entry's engine, in the tree's catalogue or a pack's, is one the harness ships.
+    if (entry.kind === 'chat' && entry.engine !== undefined && !(await this.engines()).has(entry.engine))
+      throw new DefinitionError(
+        file,
+        `engine "${entry.engine}" is not a file of the harness's engines/ (${join(this.root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/model-builds.md R2)`,
+      );
+    return { file, entry };
+  }
+
+  /**
+   * The catalogue entry `id`, from catalogue/<id>.json of the tree or of a pack; throws DefinitionError when none
+   * has it, when it does not parse, or naming both files when two have it (3d-modeler R3).
+   */
+  async model(id: string): Promise<CatalogueEntry> {
+    const found: { readonly file: string; readonly entry: CatalogueEntry }[] = [];
+    const tree = await this.modelAt(this.root, id);
+    if (tree !== undefined) found.push(tree);
+    for (const pack of this.packs) {
+      const inPack = await this.modelAt(pack.dir, id);
+      if (inPack !== undefined) found.push(inPack);
+    }
+    return this.oneOf(
+      found,
+      id,
+      'catalogue entry',
+      (hit) => hit.file,
+      () => new DefinitionError(join(this.root, 'catalogue', `${id}.json`), `catalogue entry "${id}" does not exist`),
+    ).entry;
+  }
+
+  /** The pack whose folder holds `file`, or undefined for a file of the tree. */
+  /** The pack a team is read from (3d-modeler R1), by its team file; undefined for a team of the tree's teams/. */
+  packOfTeam(team: { readonly file: string }): PackRoot | undefined {
+    return this.packHolding(team.file);
+  }
+
+  private packHolding(file: string): PackRoot | undefined {
+    return this.packs.find((p) => file.startsWith(`${p.dir}/`));
+  }
+
+  /**
+   * The model ladder `id` a recipe names (docs/plans/model-ladder.md R1, R2, R3): `ladders/<id>.json` of the pack
+   * holding `recipeFile` first, then of the tree; its rungs' entries found from the ladder's root — a pack's own
+   * catalogue first, then the tree's — and each passed rung's record checked against the tree as loaded. Throws
+   * DefinitionError naming the file when none has it or it is refused.
+   */
+  async ladder(id: string, recipeFile?: string): Promise<ModelLadder> {
+    const pack = recipeFile === undefined ? undefined : this.packHolding(recipeFile);
+    // Only `<id>.json` is a ladder: the folder's README, or any other file, is never read as one.
+    if (!ID.test(id) || id.includes('/'))
+      throw new DefinitionError(
+        recipeFile ?? join(this.root, 'ladders'),
+        `modelLadder "${id}" does not match ${String(ID)}`,
+      );
+    const roots = pack === undefined ? [this.root] : [pack.dir, this.root];
+    for (const root of roots) {
+      const file = join(root, 'ladders', `${id}.json`);
+      if (
+        pack !== undefined &&
+        root === pack.dir &&
+        existsSync(file) &&
+        !Object.hasOwn(pack.manifest.files, `ladders/${id}.json`)
+      )
+        throw new DefinitionError(file, `pack ${pack.id}: ladder ${id} is not listed in its manifest's files`);
+      let raw: unknown;
+      try {
+        raw = await readJson(file, () => new UnknownLadderFile(file));
+      } catch (error) {
+        if (error instanceof UnknownLadderFile) continue;
+        throw error;
+      }
+      return loadLadder({
+        raw,
+        file,
+        name: id,
+        root,
+        entryOf: async (model) => (await this.entryFrom(root, model)) ?? undefined,
+      });
+    }
+    const inPack = pack === undefined ? '' : ` in pack ${pack.id} or`;
+    throw new DefinitionError(
+      recipeFile ?? join(this.root, 'ladders', `${id}.json`),
+      `model ladder "${id}" does not exist: no ladders/${id}.json${inPack} in the tree`,
+    );
+  }
+
+  /** A catalogue entry found from a ladder's root (R1): that root's own catalogue first, then the tree's. */
+  private async entryFrom(root: string, model: string): Promise<FoundEntry | undefined> {
+    return (await this.modelAt(root, model)) ?? (root === this.root ? undefined : await this.modelAt(this.root, model));
   }
 
   /** A catalogue entry that must be a chat model: a recipe's `model`. A decider entry is refused: llama-server never serves one. */
@@ -911,6 +2109,14 @@ export class Definitions {
   }
 }
 
+/** No ladders/<id>.json in one root: the next root is asked (helper of {@link Definitions.ladder}). */
+class UnknownLadderFile extends Error {
+  constructor(file: string) {
+    super(`${file} does not exist`);
+    this.name = 'UnknownLadderFile';
+  }
+}
+
 /** "an" before a kind that starts with a vowel ("an embedding model"), "a" before any other ("a decider model"). */
 function article(kind: string): string {
   return /^[aeiou]/.test(kind) ? 'an' : 'a';
@@ -944,7 +2150,7 @@ async function readJson(file: string, whenMissing: () => Error): Promise<unknown
 type Obj = Record<string, unknown>;
 
 /** An object with exactly these keys; those in `optional` may be absent. */
-function closedObject(
+export function closedObject(
   raw: unknown,
   file: string,
   prefix: string,
@@ -963,14 +2169,14 @@ function closedObject(
   return raw as Obj;
 }
 
-function str(o: Obj, file: string, key: string, prefix = ''): string {
+export function str(o: Obj, file: string, key: string, prefix = ''): string {
   const v = o[key];
   if (typeof v !== 'string' || v.length === 0)
     throw new DefinitionError(file, `${prefix}${key} must be a non-empty string`);
   return v;
 }
 
-function matching(o: Obj, file: string, key: string, pattern: RegExp, prefix = ''): string {
+export function matching(o: Obj, file: string, key: string, pattern: RegExp, prefix = ''): string {
   const v = str(o, file, key, prefix);
   if (!pattern.test(v)) throw new DefinitionError(file, `${prefix}${key} "${v}" does not match ${String(pattern)}`);
   return v;

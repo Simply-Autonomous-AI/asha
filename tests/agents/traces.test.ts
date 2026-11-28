@@ -1,4 +1,4 @@
-// Traces with real agents (docs/plans/otel-traces.md): one hello-world
+// Traces with real agents (docs/plans/archive/otel-traces.md): one hello-world
 // conversation in its container is one trace, linked parent to child across
 // the daemon and the agent (A3); both agent images build with no network
 // (A6); and staging the OpenTelemetry runtime files keeps a warm launch
@@ -6,7 +6,6 @@
 
 import { execFile, type ExecFileException } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +14,8 @@ import { stageAgentImage } from '../../src/daemon/images/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
 import { REPO, agentSuite, type AgentSuite } from './support.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 const CHANNEL = 'traces';
 let suite: AgentSuite;
@@ -55,13 +56,14 @@ function execCode(error: ExecFileException | null): number {
   return typeof error.code === 'number' ? error.code : -1;
 }
 
-function docker(args: readonly string[], timeoutMs: number): Promise<{ code: number; out: string }> {
+async function docker(args: readonly string[], timeoutMs: number): Promise<{ code: number; out: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve) =>
     execFile(
       'docker',
       [...args],
       {
-        env: { ...process.env, DOCKER_HOST: `unix://${homedir()}/.colima/default/docker.sock` },
+        env: { ...process.env, DOCKER_HOST: dockerHost },
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       },
@@ -165,7 +167,7 @@ describe('traces with a real agent', () => {
     expect([bare.status, withCredential.status]).toEqual([401, 401]);
   });
 
-  it.each(['hello-world', 'memory'])(
+  it.each(['default-image', 'memory'])(
     'builds the %s image from its staged context with no network (A6)',
     async (name) => {
       const base = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
@@ -227,7 +229,7 @@ describe('traces with a real agent', () => {
       launches.push(run.ms);
     }
     const staged = daemonLog()
-      .filter((r) => r['event'] === 'image.staged' && r['image'] === 'hello-world')
+      .filter((r) => r['event'] === 'image.staged' && r['image'] === 'default-image')
       .slice(-11);
     const staging = staged.map((r) => Number(r['ms']));
     // The host's 1-minute load average at each staging: a slow run on a busy machine is attributable (the 01f037a failure).

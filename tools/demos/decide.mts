@@ -1,6 +1,6 @@
 // The demo commands' decisions, as functions of their inputs (the code review's round 3 on demo-scene-refresh,
 // R3-COVERAGE-001, -002): which demos `npm run demos:record` records and in what order, which the combined video plays
-// and which of those are not yet promoted (docs/plans/demo-videos.md R1, R6; demo-scene-refresh R17), each part's
+// and which of those are not yet promoted (docs/plans/archive/demo-videos.md R1, R6; demo-scene-refresh R17), each part's
 // title card time (R13), and the two sidecars, every field named. The scripts (record.mts, reel.mts) read the files,
 // run the browser and ffmpeg, and write; what they decide is here, with its tests (tests/unit/demos-decide.test.ts).
 
@@ -34,18 +34,40 @@ export const ENDING_MS = pageMs(ENDING_PAGE.join(' '));
 /** The page's slug: `docs/patterns/p05-orchestrator-workers.md` → `p05-orchestrator-workers`. */
 export const slugOf = (page: string): string => page.slice('docs/patterns/'.length, -'.md'.length);
 
-/** The demos in the order the catalogue's table (docs/patterns/index.md, its text) lists their patterns. */
-export function catalogueOrder<D extends DemoEntry>(demos: readonly D[], catalogue: string): D[] {
-  const listed = [...catalogue.matchAll(/^\| (P\d+) \|/gm)].map((m) => present(m[1], "the catalogue row's pattern id"));
-  // Every demo checked, not only those a sort compares: one demo alone is compared with nothing.
-  const outside = demos.find((d) => !listed.includes(d.pattern));
-  if (outside !== undefined) throw new Error(`${outside.pattern} of demos.json is not in the catalogue's table`);
-  return [...demos].sort((a, b) => listed.indexOf(a.pattern) - listed.indexOf(b.pattern));
+/** The product-team demos (`D<n>`) the catalogue's "Product-team demos" section links, by their pages, in its order (3d-modeler R21). */
+function productTeamIds(catalogue: string): string[] {
+  const start = catalogue.indexOf('{#product-teams}');
+  if (start === -1) return [];
+  const end = catalogue.indexOf('\n## ', start);
+  const section = end === -1 ? catalogue.slice(start) : catalogue.slice(start, end);
+  const ids = [...section.matchAll(/\]\(d(\d{2})-[a-z0-9-]+\.md\)/g)].map(
+    (m) => `D${String(Number(present(m[1], "a product-team page's number")))}`,
+  );
+  return [...new Set(ids)];
 }
 
 /**
- * `argv`'s wanted patterns (`pNN`, any case) matched against `all`, in `all`'s order: every demo when none is named; a
- * problem naming the first argument that names no demo.
+ * The demos in the order the catalogue (docs/patterns/index.md, its text) lists them: the patterns as its table does,
+ * then the product-team demos as its "Product-team demos" section links their pages (3d-modeler R21).
+ */
+export function catalogueOrder<D extends DemoEntry>(demos: readonly D[], catalogue: string): D[] {
+  const listed = [...catalogue.matchAll(/^\| (P\d+) \|/gm)].map((m) => present(m[1], "the catalogue row's pattern id"));
+  const products = productTeamIds(catalogue);
+  // Every demo checked, not only those a sort compares: one demo alone is compared with nothing.
+  const outside = demos.find((d) => !listed.includes(d.pattern) && !products.includes(d.pattern));
+  if (outside !== undefined)
+    throw new Error(
+      outside.pattern.startsWith('D')
+        ? `${outside.pattern} of demos.json is not linked under the catalogue's product-team demos`
+        : `${outside.pattern} of demos.json is not in the catalogue's table`,
+    );
+  const order = [...listed, ...products];
+  return [...demos].sort((a, b) => order.indexOf(a.pattern) - order.indexOf(b.pattern));
+}
+
+/**
+ * `argv`'s wanted demos (`pNN`, or `dNN` for a product-team demo, any case) matched against `all`, in `all`'s order:
+ * every demo when none is named; a problem naming the first argument that names no demo.
  */
 export function selectWanted<D extends DemoEntry>(
   argv: readonly string[],
@@ -54,8 +76,8 @@ export function selectWanted<D extends DemoEntry>(
   const wanted = argv.map((a) => a.toLowerCase());
   const named = (d: D, w: string): boolean => slugOf(d.page).startsWith(`${w}-`);
   for (const w of wanted)
-    if (!/^p\d{2}$/.test(w) || !all.some((d) => named(d, w)))
-      return { problem: `${w} names no pattern demo: give pNN, such as p05` };
+    if (!/^[pd]\d{2}$/.test(w) || !all.some((d) => named(d, w)))
+      return { problem: `${w} names no demo: give pNN, such as p05, or dNN for a product-team demo` };
   return { demos: wanted.length === 0 ? [...all] : all.filter((d) => wanted.some((w) => named(d, w))) };
 }
 

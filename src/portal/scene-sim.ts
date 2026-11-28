@@ -1,4 +1,4 @@
-// The channel as a scene (docs/plans/portal.md R9; docs/plans/portal-scene-chat.md R1–R6, R5b, R5c): a pure simulation with
+// The channel as a scene (docs/plans/archive/portal.md R9; docs/plans/archive/portal-scene-chat.md R1–R6, R5b, R5c): a pure simulation with
 // no access to the page, unit-tested on its own; scene-draw.ts draws it. Adapted from the robot crew of the
 // SimplyAutonomous.AI website (its `site/sim.js`, by the same holder under the same licences), whose floor, dock,
 // wandering and bubbles it keeps — its backdrop and perspective gone since docs/plans/demo-scene-refresh.md, the whole
@@ -25,7 +25,7 @@ import {
 import type { WatchObserver } from '../shared/lines.js';
 import { present } from '../shared/assert-present.js';
 
-/** The scene's fixed numbers (docs/plans/portal-scene-chat.md, demo-scene-refresh.md): its sizes, times and rates. */
+/** The scene's fixed numbers (docs/plans/archive/portal-scene-chat.md, demo-scene-refresh.md): its sizes, times and rates. */
 export const SCENE = Object.freeze({
   /**
    * How many robots are drawn (docs/plans/demo-scene-refresh.md R5): the floor where a robot's feet may stand, divided
@@ -105,7 +105,6 @@ export interface SceneRobot {
   heading: -1 | 1;
   target: { x: number; y: number };
   readonly phase: number;
-  readonly shell: number;
   speech: Speech | null;
   /** ms left standing before it chooses a new target, after a step that would have entered another's space (R5c). */
   rest: number;
@@ -348,7 +347,6 @@ export class SceneSim implements WatchObserver {
   changes = 0;
   /** Simulated time, in ms. */
   time = 0;
-  private shells = 0;
 
   constructor(private readonly props: SceneSimProps) {
     this.layout(props.width, props.height);
@@ -639,6 +637,16 @@ export class SceneSim implements WatchObserver {
     lamp.lastDone = this.props.now();
     this.changes += 1;
   }
+
+  /**
+   * A tool call's start, progress and end: the chat's (portal-agent-activity R6; image-generation R25); the scene draws
+   * no tool call.
+   */
+  toolStarted(): void {}
+
+  toolProgress(): void {}
+
+  toolDone(): void {}
 
   /** The watch ended with an error: the scene stays as it was; the view says why. */
   error(): void {}
@@ -957,7 +965,6 @@ export class SceneSim implements WatchObserver {
       heading: this.props.rng() < 0.5 ? -1 : 1,
       target: this.floorPoint(),
       phase: this.props.rng() * Math.PI * 2,
-      shell: this.shells++ % 3,
       speech: null,
       rest: 0,
       crowded: 0,

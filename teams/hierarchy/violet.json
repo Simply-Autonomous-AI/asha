@@ -1,6 +1,6 @@
 {
   "id": "violet",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Knows one colour's number.",
   "prompt": "you know one colour's number.",
   "model": "pico-v2-q8_0",

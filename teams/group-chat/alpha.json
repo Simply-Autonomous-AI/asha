@@ -1,6 +1,6 @@
 {
   "id": "alpha",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Keeps the second digit of the vault code; adds lines to poems.",
   "prompt": "you keep the second digit of the vault code and add lines to poems.",
   "model": "qwen3-8b-q4_k_m",

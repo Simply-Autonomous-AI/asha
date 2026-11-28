@@ -16,16 +16,13 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  AgentTelemetry,
-  HarnessClient,
-  serveAgent,
-  type AgentProcess,
-  type DeliveryHandler,
-} from '../../src/agent-sdk/index.js';
+import { AgentTelemetry, HarnessClient, serveAgent, type DeliveryHandler } from '../../src/agent-sdk/index.js';
 import { EXIT, runCli, type CliContext } from '../../src/cli/commands.js';
-import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
+import { type RunningDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from '../helpers/agreed-daemon.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
+import { TURN_OVERHEAD_MS } from '../../src/daemon/modules/index.js';
 import { JsonLinesLogger, type Logger } from '../../src/daemon/log.js';
 import { present } from '../../src/shared/assert-present.js';
 import { canonicalJson } from '../../src/shared/jcs.js';
@@ -33,7 +30,7 @@ import { byNumber } from '../../src/shared/order.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
 import { loginNameToUserId, Routes } from '../../src/shared/protocol.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
-import { NAME, handleHelloWorld } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
 import {
   FIXTURE_RECIPE,
   FIXTURE_TOOL_CALL_START,
@@ -41,9 +38,13 @@ import {
   FakeRuntime,
   FakeStore,
   REAL_STATE,
+  FAKE_VM,
   TEST_LIFETIME,
+  asContainer,
+  assertNoAgentFailed,
   fixtureRoot,
   type FakeAttached,
+  REAL_PROCESSES,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { llamaChunks, scriptOf, sseText } from '../helpers/llama-stream.js';
@@ -80,7 +81,8 @@ const reply = (text: string) => ({
 
 /**
  * The model, scripted by the user's words: "CALL <tool> <json>" calls that tool once, then replies with the start of
- * its result; asha's message after an approved call is answered with a reply naming the approval; else Hello World.
+ * its result, and "CALL TWICE <tool> <json>" calls it twice in the one conversation, then replies with the start of the
+ * second's; asha's message after an approved call is answered with a reply naming the approval; else Hello World.
  */
 function scripted(request: ModelRequest): unknown {
   const conv = turns(request);
@@ -98,6 +100,13 @@ function scripted(request: ModelRequest): unknown {
     const approved = present(/approval ([0-9a-f]{16})/.exec(incoming), "incoming's approval id");
     return reply(`Told: ${present(approved[1], 'approval match group 1')}`);
   }
+  const twice = /CALL TWICE (\S+) (\{.*\})/.exec(incoming);
+  if (twice !== null && conv.filter((m) => m.role === 'tool').length < 2)
+    return {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ type: 'function', id: 't1', function: { name: twice[1], arguments: twice[2] } }],
+    };
   const call = /CALL (\S+) (\{.*\})/.exec(incoming);
   if (call !== null && last.role !== 'tool')
     return {
@@ -113,9 +122,29 @@ let model: Server;
 let modelRequests: { url: string; body: ModelRequest; at: number }[];
 let storeRequests: string[];
 
+/**
+ * Every in-process agent of the test, across its daemons: each agent's end, and each failure its loop ended in
+ * (asContainer) — never swallowed: afterEach takes the ones the test declared and asserts none is left.
+ */
+const agentsDone: Promise<unknown>[] = [];
+const agentFailures: unknown[] = [];
+let expectedAgentFailures: readonly string[] = [];
+
+/**
+ * Declares the failures a test causes on purpose, by message, in order. A container a test exits under its agent
+ * leaves that in-process agent connected until the daemon stops and cuts its stream (`terminated`) — after the test's
+ * body, so afterEach takes them, exactly, before it asserts that no other agent failed.
+ */
+function expectAgentFailures(messages: readonly string[]): void {
+  expectedAgentFailures = messages;
+}
+
 beforeEach(async () => {
   modelRequests = [];
   storeRequests = [];
+  agentsDone.length = 0;
+  agentFailures.length = 0;
+  expectedAgentFailures = [];
   model = createServer((req, res) => {
     let body = '';
     req.on('data', (c: Buffer) => (body += c.toString()));
@@ -158,20 +187,32 @@ interface Harness {
   cli(argv: string[], input?: CliContext['input']): Promise<{ code: number; out: string; err: string }>;
 }
 
+/**
+ * Polls `check` until it holds, failing past 3 s, naming `what` — under the test's own 5 s bound, so a wait whose
+ * condition never comes fails naming it and never runs on in the worker after its test (R11-RELIABILITY-002).
+ */
+async function until(what: string, check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 3_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`not within 3 s: ${what}`);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 let h: Harness | undefined;
 /** The module-scoped harness, asserted present: set by the start() of the enclosing it(). */
 const H = (): Harness => present(h, 'h');
 afterEach(async () => {
-  if (h !== undefined) {
-    await h.daemon.stop();
-    await Promise.all(h.agentsDone);
-  }
+  if (h !== undefined) await h.daemon.stop();
+  await Promise.all(agentsDone);
   h = undefined;
   model.closeAllConnections();
   await new Promise((resolve) => model.close(resolve));
+  const taken = agentFailures.splice(0, expectedAgentFailures.length);
+  expect(taken.map((e) => (e instanceof Error ? e.message : String(e)))).toEqual(expectedAgentFailures);
+  assertNoAgentFailed(agentFailures);
 });
 
-const NO_SIGNALS: AgentProcess = { onTerminate: () => () => undefined, exit: () => undefined };
 const NO_IMAGE_TOOLS = {
   manifest: { tools: [], answerTools: [], keepsMemory: false, eraseUser: false, stateSchema: null },
   handlers: {},
@@ -181,7 +222,7 @@ const NO_IMAGE_TOOLS = {
 const moduleRecipe = (id: string, modules: string[], over: Record<string, unknown> = {}) => ({
   ...FIXTURE_RECIPE,
   id,
-  messageTimeoutMs: 200_000,
+  messageTimeoutMs: 75_000 + TURN_OVERHEAD_MS,
   modules,
   ...over,
 });
@@ -232,7 +273,6 @@ async function start(
     };
   }
   const runtime = new FakeRuntime('127.0.0.1');
-  const agentsDone: Promise<unknown>[] = [];
   const tokens = new Map<string, string>();
   runtime.onStart = (spec: ContainerSpec) => {
     tokens.set(spec.name, present(spec.env['ASHA_AGENT_TOKEN'], "spec.env['ASHA_AGENT_TOKEN']"));
@@ -252,19 +292,25 @@ async function start(
       fetch: globalThis.fetch,
       telemetry,
     });
+    // The in-process "container" (asContainer): its loop's end exits it 0; a failure exits it 1 and is kept.
     agentsDone.push(
-      serveAgent({
-        client,
-        telemetry,
-        name: NAME,
-        handler: setup.handler ?? handleHelloWorld,
-        process: NO_SIGNALS,
-        imageTools: NO_IMAGE_TOOLS,
-        workspace: home,
-        channelSpace: null,
-        log: new RecordingAgentLog(),
-        drainMs: 5_000,
-      }).catch((e: unknown) => e),
+      asContainer(
+        serveAgent({
+          client,
+          telemetry,
+          name: NAME,
+          handler: setup.handler ?? handleHelloWorld,
+          process: runtime.processOf(spec.name),
+          imageTools: NO_IMAGE_TOOLS,
+          workspace: home,
+          channelSpace: null,
+          log: new RecordingAgentLog(),
+          drainMs: 5_000,
+        }),
+        runtime,
+        spec.name,
+        agentFailures,
+      ),
     );
   };
   const daemon = await startDaemon({
@@ -275,10 +321,12 @@ async function start(
     pid: process.pid,
     logger: daemonLogger,
     dependencies: {
+      ...REAL_PROCESSES,
       runtime,
       modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
       store: new FakeStore(),
       ...REAL_STATE,
+      ...FAKE_VM,
       fetch: globalThis.fetch,
     },
     heartbeatMs: 1_000,
@@ -309,6 +357,12 @@ async function start(
       spawnServer: () => Promise.reject(new Error('the daemon is already running')),
       kill: () => undefined,
       isAlive: () => true,
+      // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+      processRunning: () => {
+        throw new Error('processRunning not expected');
+      },
+      // The real clock, which these bounds have always read.
+      now: () => Date.now(),
       sleep: () => Promise.resolve(),
       // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
       processCommand: () => Promise.resolve(null),
@@ -797,12 +851,19 @@ describe('a metered module (R18b; A18)', () => {
       EXIT.ok,
     );
     expect((await x.cli(['--launch', 'recipe=searcher'])).code).toBe(EXIT.ok);
-    expect((await x.cli(['to=hewo-1', 'message=CALL fixture_search__search {"word":"a"}'])).out).toBe('RESULT "r"\n');
+    // One conversation, two calls of 0.5 USD each: the first is made; the second would take the conversation's spend
+    // to 1.0, past its 0.6 cap, and is refused before any vendor call (R11-DOCS-001).
+    const capped = await x.cli(['to=hewo-1', 'message=CALL TWICE fixture_search__search {"word":"a"}']);
+    expect(capped.out).toBe('RESULT {"error":"budget_exceeded"}\n');
+    expect(containersOf(x, 'fixture_search').flatMap((c) => c.requests())).toHaveLength(1);
+    expect(x.logger.entries.filter((e) => e.event === 'budget.exceeded').map((e) => [e.level, e.fields])).toEqual([
+      ['warn', { module: 'fixture_search', cap: 'conversation', limit: 0.6, spent: 0.5, reservation: 0.5 }],
+    ]);
+    // The cap is the conversation's: a new conversation's call is made.
     expect((await x.cli(['to=hewo-1', 'message=CALL fixture_search__search {"word":"b"}'])).out).toBe('RESULT "r"\n');
     const status = await x.cli(['--status']);
     expect(status.out).toContain('fixture_search spend 1/5 today, 1/5 this month (UTC), USD');
     expect(containersOf(x, 'fixture_search').flatMap((c) => c.requests())).toHaveLength(2);
-    expect(x.logger.events('warn')).not.toContain('budget.exceeded');
   });
 });
 
@@ -1235,23 +1296,11 @@ describe('approvals at the edges (R12 (c)–(e); A12)', () => {
     const controller = new AbortController();
     const response = await post(x, id, controller.signal);
     expect(response.status).toBe(200);
-    await new Promise<void>((resolve) => {
-      const wait = () => {
-        if (container.written.length > 0) resolve();
-        else setTimeout(wait, 5);
-      };
-      wait();
-    });
+    await until('the call written to the module container', () => container.written.length > 0);
     controller.abort();
     const before = modelRequests.length;
     release();
-    await new Promise<void>((resolve) => {
-      const wait = () => {
-        if (modelRequests.length > before) resolve();
-        else setTimeout(wait, 5);
-      };
-      wait();
-    });
+    await until("the agent's next model request", () => modelRequests.length > before);
     expect(
       String(
         present(
@@ -1266,6 +1315,8 @@ describe('approvals at the edges (R12 (c)–(e); A12)', () => {
   it('when the agent leaves while the call runs: nothing posted, module.approval_undelivered agent_gone, the stream error unknown_handle with the outcome', async () => {
     const { x, id } = await held(() => undefined);
     const container = present(containersOf(x, 'ledger')[0], "containersOf(x, 'ledger')[0]");
+    // The agent's container exits under it: its stream is cut when the daemon stops, the one failure this test causes.
+    expectAgentFailures(['terminated']);
     container.onLine = () => {
       // The agent's container exits while asha's call is in flight.
       queueMicrotask(() => {
@@ -1293,7 +1344,7 @@ describe('approvals at the edges (R12 (c)–(e); A12)', () => {
     expect(x.logger.entries.filter((e) => e.event === 'conversation.started')).toHaveLength(1);
   });
 
-  // docs/plans/portal-demo-stop.md R2: one channel's stop ends its approvals, and only its.
+  // docs/plans/archive/portal-demo-stop.md R2: one channel's stop ends its approvals, and only its.
   it("a channel's stop drops its agent's pending request and keeps another channel's, the module recording nothing", async () => {
     const { x, id } = await held(() => ({ ok: true, result: {} }));
     const launched = await x.cli(['--launch', 'recipe=payer', 'channel=other']);
@@ -1368,18 +1419,19 @@ describe('approvals at the edges (R12 (c)–(e); A12)', () => {
     const container = present(containersOf(x, 'ledger')[0], "containersOf(x, 'ledger')[0]");
     const response = await post(x, id);
     expect(response.status).toBe(200);
-    await new Promise<void>((resolve) => {
-      const wait = () => {
-        if (container.written.length > 0) resolve();
-        else setTimeout(wait, 5);
-      };
-      wait();
-    });
+    await until('the call written to the module container', () => container.written.length > 0);
     const conversations = x.logger.entries.filter((e) => e.event === 'conversation.started').length;
     await x.daemon.stop();
     await Promise.all(x.agentsDone);
     h = undefined;
-    await response.text().catch(() => undefined);
+    // The stop closed every connection (closeServer's closeAllConnections), so the approval's stream is cut, not ended:
+    // undici's TypeError, its cause the socket closed by the other side, its addresses and byte counts aside (what
+    // Node v22.13.1's fetch rejects with here, run 2026-10-24).
+    await expect(response.text()).rejects.toStrictEqual(
+      new TypeError('terminated', {
+        cause: expect.objectContaining({ name: 'SocketError', code: 'UND_ERR_SOCKET', message: 'other side closed' }),
+      }),
+    );
     // The stop's line names the call it abandoned (review of 2026-10-02, B-18).
     const stopLine = present(
       x.logger.entries.find(
@@ -1446,6 +1498,8 @@ describe('memory never leaves the machine, on a running channel (R25; A22)', () 
     const x = await start({ root: await memoryRoot(), modules: MODULES, secrets: SECRETS, recipes: RECIPES });
     expect((await x.cli(['--launch', 'recipe=rememberer', 'channel=lab'])).code).toBe(EXIT.ok);
     const memory = present(x.runtime.starts.at(-1), 'x.runtime.starts.at(-1)').name;
+    // The memory agent's container exits under it: the one failure this test causes.
+    expectAgentFailures(['terminated']);
     x.runtime.exit(memory, 0);
     const deadline = Date.now() + 5_000;
     while (
@@ -1472,6 +1526,7 @@ describe('memory never leaves the machine, on a running channel (R25; A22)', () 
       id: folder,
       description: 'A cloud team.',
       roots: [{ name: 'project', path: project, mode: 'read' }],
+      entry: 'scout',
       members: [{ name: 'scout', recipe: member }],
     });
     await mkdir(join(root, 'teams', 'cloudy-team'), { recursive: true });
@@ -1674,19 +1729,17 @@ describe('granted tools count against the tool limit (R9; A9)', () => {
 describe("a module container stops once, when its channel's last granting agent leaves (R34; A32)", () => {
   const removals = (x: Harness): string[] =>
     x.runtime.calls.filter((c) => c.startsWith('removeAttached asha-mod-fixture_tool-'));
-  /** Polls `check` until it holds, failing past 5 s: the release runs after the exit's handlers, not within them. */
-  const until = async (what: string, check: () => boolean): Promise<void> => {
-    const deadline = Date.now() + 5_000;
-    while (!check()) {
-      if (Date.now() > deadline) throw new Error(`not within 5 s: ${what}`);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-  };
   /** Each agent's exit, as the supervisor logs it, so a check that nothing was removed runs after the release would have. */
+  /** Runs every callback queued before it — immediates and zero-delay timers both — so a release queued late has run. */
+  const afterQueuedWork = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
   const exits = (x: Harness): number =>
     x.logger.entries.filter((e) => e.event === 'agent.exited_unexpectedly' || e.event === 'module.released').length;
 
-  it('for an unexpected exit, the first agent leaving stops nothing, the second stops it once, and a second exit stops nothing more', async () => {
+  // A container exits once, so a second exit of one agent is not a path the daemon has: the clause that drove one
+  // through the fake asserted nothing (its exited promise was already settled) and was dropped (code review
+  // R13-DESIGN-002). A hold released only once is the failed-start test's below: a second release of the failed
+  // agent's hold would stop the module the other agent still holds.
+  it('for an unexpected exit, the first agent leaving stops nothing, and the second stops it once', async () => {
     const x = await start({
       modules: [toolModuleManifest()],
       recipes: [moduleRecipe('looker', ['fixture_tool/lookup'])],
@@ -1697,6 +1750,8 @@ describe("a module container stops once, when its channel's last granting agent 
     const [firstOrNothing, secondOrNothing] = x.runtime.starts.map((s) => s.name);
     const first = present(firstOrNothing, 'first');
     const second = present(secondOrNothing, 'second');
+    // Both containers exit under their agents: the two failures this test causes.
+    expectAgentFailures(['terminated', 'terminated']);
     x.runtime.exit(first, 1);
     await until('the first exit logged', () => exits(x) >= 1);
     await new Promise((resolve) => setImmediate(resolve));
@@ -1706,8 +1761,6 @@ describe("a module container stops once, when its channel's last granting agent 
       'the module container removed',
       () => removals(x).length === 1 && x.logger.events().includes('module.released'),
     );
-    x.runtime.exit(second, 1);
-    await new Promise((resolve) => setImmediate(resolve));
     expect(removals(x)).toHaveLength(1);
     expect(x.runtime.calls.filter((c) => c.startsWith('removeNetwork asha-m-'))).toHaveLength(1);
   });
@@ -1723,9 +1776,17 @@ describe("a module container stops once, when its channel's last granting agent 
     await x.cli(['--launch', 'recipe=looker']);
     const failed = await x.cli(['--launch', 'recipe=hang-looker']);
     expect(failed.code).toBe(EXIT.failed);
+    // A second release of the failed agent's hold, queued behind the launch's answer, would stop the module the
+    // other agent holds: let it run before checking nothing was removed (code review R16-RELIABILITY-001).
+    await afterQueuedWork();
     expect(removals(x)).toEqual([]);
+    // The first agent's container exits under it: the one failure this test causes.
+    expectAgentFailures(['terminated']);
     x.runtime.exit(present(x.runtime.starts[0], 'x.runtime.starts[0]').name, 1);
     await until('the module container removed', () => removals(x).length === 1);
+    await afterQueuedWork();
+    expect(removals(x)).toHaveLength(1);
+    expect(x.logger.events().filter((e) => e === 'module.release_failed')).toEqual([]);
     expect(containersOf(x, 'fixture_tool')).toHaveLength(1);
   });
 
@@ -1745,6 +1806,7 @@ describe("a module container stops once, when its channel's last granting agent 
       JSON.stringify({
         id: 'mods',
         description: 'Two members granted one module.',
+        entry: 'lead',
         members: [
           { name: 'lead', recipe: 'lead.json' },
           { name: 'stuck', recipe: 'hang-stuck.json' },
@@ -1910,9 +1972,12 @@ describe("asha's result to a persisted agent whose record is full (R12 (d); A12 
     const postedBefore = x.logger.events().filter((e) => e === 'channel.posted').length;
     const approved = await x.cli(['--approve', `id=${id}`, '--yes']);
     expect(approved.code).toBe(EXIT.failed);
-    expect(approved.err).toContain(
-      `✗ pending_full: hewo-1 could not be given the result of approval ${id} (its record of unsaved deliveries is full); the call's outcome: ok`,
-    );
+    // Its last line, whole: the refusal's own detail — the record's size and bound, and why it is full (the owner's
+    // answer to persisted-pending-over-bound) — inside the approval's sentence.
+    expect(approved.err.split('\n').slice(-2)).toEqual([
+      `✗ pending_full: hewo-1 could not be given the result of approval ${id} (agent main/-/payer's record of unsaved deliveries is full: it holds 32 entries and 8612 bytes, and this delivery would take it past its bound of 32 entries and 4194304 bytes; its checkpoints are not failing, so its entries leave as it acknowledges their deliveries and their conversations finish); the call's outcome: ok`,
+      '',
+    ]);
     // The call itself went ahead, once; nothing was posted to the channel.
     expect(containersOf(x, 'ledger').flatMap((c) => c.requests())).toHaveLength(1);
     expect(x.logger.events().filter((e) => e === 'channel.posted')).toHaveLength(postedBefore);

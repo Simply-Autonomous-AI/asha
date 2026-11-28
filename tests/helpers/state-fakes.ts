@@ -1,15 +1,18 @@
-// A fault-injecting, call-recording filesystem for the state store (docs/plans/agent-persistence.md A3, A8): the
-// real filesystem underneath, every call recorded in order, and faults planted by path.
+// A fault-injecting, call-recording filesystem for the state store (docs/plans/archive/agent-persistence.md A3, A8): the
+// real filesystem underneath (or another, such as MemoryStateFs), every call recorded in order, and faults planted by
+// path.
 
 import { basename } from 'node:path';
 
-import { nodeStateFs, type StateFile, type StateFs } from '../../src/daemon/state/index.js';
+import { ReplacedNotSynced } from '../../src/daemon/private-file/index.js';
+import { nodeStateFs, type ByteRange, type StateFile, type StateFs } from '../../src/daemon/state/index.js';
 
 /** A planted fault: the call and the path it hits (matched by suffix), and — for writes — after how many bytes. */
 export type Fault =
   | { readonly op: 'write'; readonly path: string; readonly afterBytes: number }
   | {
-      readonly op: 'replace' | 'fsyncDir' | 'mkdirExclusive' | 'createFile' | 'sync' | 'remove';
+      // 'replaceUnsynced': the replace happens, then rejects as writePrivateFile does when its directory's sync fails.
+      readonly op: 'replace' | 'replaceUnsynced' | 'fsyncDir' | 'mkdirExclusive' | 'createFile' | 'sync' | 'remove';
       readonly path: string;
     };
 
@@ -89,6 +92,13 @@ export class MemoryStateFs implements StateFs {
     return Promise.resolve(this.files.get(path));
   }
 
+  /** The file's bytes, or those of `range` (both ends inclusive), in one chunk; a missing file fails, ENOENT. */
+  async *stream(path: string, range?: ByteRange): AsyncIterable<Uint8Array> {
+    const file = await this.readFile(path);
+    if (file === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+    yield range === undefined ? file : file.subarray(range.start, range.end + 1);
+  }
+
   list(path: string): Promise<{ name: string; kind: 'directory' | 'file' }[] | undefined> {
     if (!this.dirs.has(path)) return Promise.resolve(undefined);
     const prefix = path === '/' ? '/' : `${path}/`;
@@ -121,7 +131,11 @@ export class SpyFs implements StateFs {
   /** Called before each call runs, with its line: lets a test act at an exact point (a crash, a kill). */
   onCall: (line: string) => void = () => undefined;
 
-  constructor(private readonly root: string) {}
+  /** `under` is the filesystem each call goes on to: the real one by default, or MemoryStateFs for fake time alone. */
+  constructor(
+    private readonly root: string,
+    private readonly under: StateFs = nodeStateFs,
+  ) {}
 
   private rel(path: string): string {
     return path.startsWith(`${this.root}/`) ? path.slice(this.root.length + 1) : path;
@@ -145,18 +159,18 @@ export class SpyFs implements StateFs {
   async mkdirExclusive(path: string): Promise<void> {
     this.record('mkdirExclusive', path);
     this.check('mkdirExclusive', path);
-    await nodeStateFs.mkdirExclusive(path);
+    await this.under.mkdirExclusive(path);
   }
 
   async mkdirp(path: string): Promise<void> {
     this.record('mkdirp', path);
-    await nodeStateFs.mkdirp(path);
+    await this.under.mkdirp(path);
   }
 
   async createFile(path: string): Promise<StateFile> {
     this.record('create', path);
     this.check('createFile', path);
-    const file = await nodeStateFs.createFile(path);
+    const file = await this.under.createFile(path);
     const writeFault = this.faults.find(
       (f): f is Extract<Fault, { op: 'write' }> => f.op === 'write' && path.endsWith(f.path),
     );
@@ -187,31 +201,37 @@ export class SpyFs implements StateFs {
   async fsyncDir(path: string): Promise<void> {
     this.record('fsyncDir', path);
     this.check('fsyncDir', path);
-    await nodeStateFs.fsyncDir(path);
+    await this.under.fsyncDir(path);
   }
 
   async replaceFile(path: string, content: string): Promise<void> {
     this.record('replace', path);
     this.check('replace', path);
-    await nodeStateFs.replaceFile(path, content);
+    await this.under.replaceFile(path, content);
+    const unsynced = this.fault('replaceUnsynced', path);
+    if (unsynced !== undefined) throw new ReplacedNotSynced(path, { cause: new InjectedFault(unsynced) });
   }
 
   readFile(path: string): Promise<Buffer | undefined> {
-    return nodeStateFs.readFile(path);
+    return this.under.readFile(path);
+  }
+
+  stream(path: string, range?: ByteRange): AsyncIterable<Uint8Array> {
+    return this.under.stream(path, range);
   }
 
   list(path: string) {
-    return nodeStateFs.list(path);
+    return this.under.list(path);
   }
 
   size(path: string): Promise<number> {
-    return nodeStateFs.size(path);
+    return this.under.size(path);
   }
 
   async remove(path: string): Promise<void> {
     this.record('remove', path);
     this.check('remove', path);
-    await nodeStateFs.remove(path);
+    await this.under.remove(path);
   }
 
   /** The calls whose path's last part is `name`. */

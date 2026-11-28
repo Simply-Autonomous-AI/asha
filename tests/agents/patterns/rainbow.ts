@@ -1,9 +1,9 @@
-// The rainbow scenario's proof (docs/plans/collaborating-agents.md R7, R13, A6;
+// The rainbow scenario's proof (docs/plans/archive/collaborating-agents.md R7, R13, A6;
 // orchestration-patterns P4's p04-a): the checker of the team rainbow's request,
 // over the records of one run — its transcript, its conversation's daemon log
 // records and the team folder's files — held once, run by the agent-suite file
 // tests/agents/p04-fan-out.test.ts (the rainbow's suite, moved there by
-// docs/plans/patterns-phase-2.md R8) on its recorded run and by
+// docs/plans/archive/patterns-phase-2.md R8) on its recorded run and by
 // tests/unit/pattern-proofs.test.ts on the fixtures in fixtures/p04-a/, one per
 // mutation A6 lists and one per further claim, each of which must fail naming
 // its claim. Its bound is P4's page's `# bound:` line (docs/patterns/p04-fan-out.md):

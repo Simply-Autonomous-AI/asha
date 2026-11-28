@@ -56,6 +56,16 @@ export default defineConfig(
       // The addresses are the design: the egress proxy's private-range blocklist, colima's fixed host gateway
       // (HOST_GATEWAY, docs/architecture/index.md) and the TEST-NET resolver agents are given.
       'sonarjs/no-hardcoded-ip': 'off',
+      // A duplicate: SonarJS's S1874, "deprecated APIs should not be used", is enforced by strictTypeChecked's
+      // @typescript-eslint/no-deprecated, which stays on and reports every use this rule does. The owner's answer to
+      // record `lint-slow-rules`, (a), 2026-11-27 1:28 PM Central; the rule took about 10% of the lint's time (21 s of
+      // 209 s, ESLint's TIMING=12).
+      'sonarjs/deprecation': 'off',
+      // An AWS CDK and CloudFormation rule, and this repository has no CDK (AGENTS.md §2, §22). The owner's answer to
+      // record `lint-slow-rules`, (a), 2026-11-27 1:28 PM Central; the rule took about 7% of the lint's time (15 s of
+      // 209 s, TIMING=12). The other seventeen sonarjs/aws-* rules stay on, and a future CDK stack turns this one back
+      // on.
+      'sonarjs/aws-restricted-ip-admin-access': 'off',
     },
   },
 
@@ -70,6 +80,24 @@ export default defineConfig(
     // In the tests a /tmp path is a path inside an agent's container, or the suites' shared lock files, which live in
     // /tmp by design (rules/gate-and-tests.md).
     files: ['tests/**'],
+    rules: { 'sonarjs/publicly-writable-directories': 'off' },
+  },
+  {
+    // Code that runs only inside an agent's container, where its /tmp is the container's own: the owner's answer to
+    // record `coding-agent-task-folder`, 2026-11-26, "Linter rules should not apply to paths inside the agent
+    // container at all. Inside an agent's container it can read/write any files." Exactly the files that run only
+    // there: the coding image's task loop and the two coding images' own sources. The rest of the agent SDK and the
+    // other images' sources also run on the host (evals/, tools/film-crew/), so they keep the rule (the review of
+    // 33b2187c, R1-SECURITY-001); tests/unit/lint-format.test.ts proves no host code imports these.
+    files: ['src/agent-sdk/folder-task.ts', 'images/coding/src/**', 'images/suite-coding/src/**'],
+    rules: { 'sonarjs/publicly-writable-directories': 'off' },
+  },
+  {
+    // Host code that only writes a container's own paths into docker's argument list: the coding team's install
+    // stages give HOME=/tmp/home and npm's --logs-dir /tmp/npm-logs inside the stage's own 64 MiB /tmp, and never open
+    // either path itself. The owner's answer to record `coding-team-install-tmp-lint`, (a), 2026-11-27: "Exempt
+    // install.ts from the rule". Exactly this one file; a host /tmp path written in it is no longer caught.
+    files: ['src/daemon/workspace/install.ts'],
     rules: { 'sonarjs/publicly-writable-directories': 'off' },
   },
   {

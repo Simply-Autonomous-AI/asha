@@ -1,0 +1,28 @@
+{
+  "id": "llama-cpp-deepseek41-draft",
+  "repo": "ggml-org/llama.cpp",
+  "ref": "refs/pull/30817/head",
+  "commit": "b72050d03ae14bb3cb5138ecefab3f3f65157d31",
+  "cmake": ["-DGGML_METAL=ON", "-DGGML_NATIVE=ON"],
+  "license": {
+    "id": "MIT",
+    "source": "https://github.com/ggml-org/llama.cpp/blob/b72050d03ae14bb3cb5138ecefab3f3f65157d31/LICENSE",
+    "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+    "verified": "2026-11-27"
+  },
+  "analysis": {
+    "basis": "diff-review",
+    "base": { "tag": "v0.7.0", "commit": "620d2225cc436ab0b001e3200e590e3b286ef9ab" },
+    "diffSha256": "73258b307791f5533df99276ec8e9922644bf1cf9ba5960d2e5b975ee90daae6",
+    "files": 260,
+    "record": "engines/analyses/llama-cpp-deepseek41-draft.md",
+    "reviewed": "2026-11-27",
+    "verified": "2026-11-27",
+    "reviewer": {
+      "model": "claude-opus-5-5",
+      "promptSha256": "1c6edc90d6c75040f9b1881607f254f73f718d657caec3b83a627bc8ed0bb4cc"
+    },
+    "findings": { "high": 0, "medium": 1, "low": 2 },
+    "accepted": [{ "finding": "M1", "decision": "model-builds-engine-b-mirror", "date": "2026-11-27" }]
+  }
+}

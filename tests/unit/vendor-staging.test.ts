@@ -1,0 +1,383 @@
+// docs/plans/coding-agent.md R5, A5: an image's vendored files are downloaded into asha's download cache, checked by
+// their pinned sha256 (and npm's sha512 for an npm package) before docker build, and staged into the build context's
+// vendor/, so each sha256 enters the image's tag. A file that fails its check stops staging, naming it; a machine that
+// is not arm64 is refused, naming its architecture; an image vendoring files staged with no cache is refused.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { imageTag } from '../../src/daemon/container-runtime/index.js';
+import type { ImageDefinition } from '../../src/daemon/definitions/index.js';
+import { ImageSourceMissing, stageAgentImage } from '../../src/daemon/images/index.js';
+import { productionDependencies } from '../../src/daemon/compose.js';
+import {
+  VendorArchitectureRefused,
+  VendorDownloadFailed,
+  fetchDownloader,
+  VendorFileRefused,
+  VendorStagingUnwired,
+  type VendorStaging,
+} from '../../src/daemon/images/vendor.js';
+import { present } from '../../src/shared/assert-present.js';
+import { byCodeUnit } from '../../src/shared/order.js';
+import { harnessPaths } from '../../src/shared/paths.js';
+import { parseImageManifest, type VendorFile } from '../../src/shared/tools.js';
+import { RecordingLogger } from '../helpers/fakes.js';
+
+const ARCHIVE = Buffer.from('the opencode archive\n');
+const APK = Buffer.from('an apk package\n');
+const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
+const sha512 = (b: Buffer): string => createHash('sha512').update(b).digest('base64');
+const ARCHIVE_URL = 'https://registry.npmjs.org/opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-1.19.4.tgz';
+const APK_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/bash-5.3.9-r1.apk';
+
+const pin = (file: string, url: string, bytes: Buffer, npm: boolean): VendorFile => ({
+  name: file,
+  version: '1',
+  url,
+  sha256: sha256(bytes),
+  ...(npm ? { sha512: sha512(bytes) } : {}),
+  file,
+  licence: { id: 'MIT', source: 'https://example.invalid/LICENSE' },
+});
+
+const ARCHIVE_PIN = pin('opencode-linux-arm64-musl-1.19.4.tgz', ARCHIVE_URL, ARCHIVE, true);
+const APK_PIN = pin('bash-5.3.9-r1.apk', APK_URL, APK, false);
+
+async function write(root: string, path: string, content: string): Promise<void> {
+  await mkdir(dirname(join(root, path)), { recursive: true });
+  await writeFile(join(root, path), content);
+}
+
+describe('staging vendored files (coding-agent R5, A5)', () => {
+  let root: string;
+  let stagingParent: string;
+  let cacheDir: string;
+  /** What the fake downloader serves, by URL, and the URLs it was asked for. */
+  let served: Map<string, Buffer>;
+  let downloads: string[];
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'asha-vendor-root-'));
+    stagingParent = await mkdtemp(join(tmpdir(), 'asha-vendor-staging-'));
+    cacheDir = await mkdtemp(join(tmpdir(), 'asha-vendor-cache-'));
+    for (const [path, content] of Object.entries({
+      'dist/src/shared/a.js': 'export const a = 1;\n',
+      'dist/src/agent-sdk/b.js': 'export const b = 2;\n',
+      'dist/images/coding/src/main.js': 'console.log("coding");\n',
+      'images/coding/Dockerfile': 'FROM node:22-alpine\nCOPY app /app\n',
+      'images/coding/image.json': '{"tools": []}\n',
+      'dist/agent-packages/package.json': '{"name":"demo","dependencies":{}}',
+      'dist/agent-packages/package-lock.json': '{"lockfileVersion":3,"packages":{"":{"name":"demo"}}}',
+    }))
+      await write(root, path, content);
+    served = new Map([
+      [ARCHIVE_URL, ARCHIVE],
+      [APK_URL, APK],
+    ]);
+    downloads = [];
+  });
+
+  const staging = (architecture = 'aarch64'): VendorStaging => ({
+    cacheDir,
+    architecture,
+    download: async (url, dest) => {
+      downloads.push(url);
+      const bytes = served.get(url);
+      if (bytes === undefined) throw new Error(`404 for ${url}`);
+      await writeFile(dest, bytes);
+    },
+  });
+
+  const image = (vendor: VendorFile[]): ImageDefinition => ({
+    name: 'coding',
+    dir: join(root, 'images', 'coding'),
+    repository: 'asha-image-coding',
+    manifest: parseImageManifest({ tools: [], vendor }, 'images/coding/image.json'),
+  });
+
+  const stage = (vendor: VendorFile[], vendorStaging: VendorStaging | null = staging()) =>
+    stageAgentImage({
+      root,
+      image: image(vendor),
+      stagingParent,
+      ...(vendorStaging === null ? {} : { vendor: vendorStaging }),
+    });
+
+  it('downloads each file into the cache, checks it and stages it into vendor/; a second staging reads the cache', async () => {
+    const staged = await stage([ARCHIVE_PIN, APK_PIN]);
+    const vendorDir = join(staged.spec.contextDir, 'vendor');
+    expect((await readdir(vendorDir)).sort(byCodeUnit)).toEqual([
+      'bash-5.3.9-r1.apk',
+      'opencode-linux-arm64-musl-1.19.4.tgz',
+    ]);
+    expect(await readFile(join(vendorDir, APK_PIN.file))).toEqual(APK);
+    expect(await readFile(join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file))).toEqual(ARCHIVE);
+    expect(downloads).toEqual([ARCHIVE_URL, APK_URL]);
+    await staged.cleanup();
+    const again = await stage([ARCHIVE_PIN, APK_PIN]);
+    expect(downloads).toEqual([ARCHIVE_URL, APK_URL]);
+    expect(again.spec.sourceDigest).toBe(staged.spec.sourceDigest);
+    await again.cleanup();
+  });
+
+  it('refuses a cached opencode archive with one byte changed, naming the file, and leaves no context', async () => {
+    await mkdir(join(cacheDir, ARCHIVE_PIN.sha256), { recursive: true });
+    const changed = Buffer.from(ARCHIVE);
+    changed[0] = (present0(changed) + 1) % 256;
+    await writeFile(join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file), changed);
+    const error = await stage([ARCHIVE_PIN, APK_PIN]).catch((e: unknown) => e);
+    expect((error as Error).constructor).toBe(VendorFileRefused);
+    expect((error as VendorFileRefused).file).toBe('opencode-linux-arm64-musl-1.19.4.tgz');
+    expect((error as Error).message).toBe(
+      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the cached copy ${join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file)}: its sha256 is ${sha256(changed)}, not the pinned ${ARCHIVE_PIN.sha256}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+    );
+    expect(await readdir(stagingParent)).toEqual([]);
+  });
+
+  it('refuses a downloaded apk with one byte changed, naming the file, and keeps nothing of it in the cache', async () => {
+    const changed = Buffer.from(APK);
+    changed[0] = (present0(changed) + 1) % 256;
+    served.set(APK_URL, changed);
+    const error = await stage([APK_PIN]).catch((e: unknown) => e);
+    expect([(error as Error).constructor, (error as Error).message]).toEqual([
+      VendorFileRefused,
+      `vendored file bash-5.3.9-r1.apk: the download from ${APK_URL}: its sha256 is ${sha256(changed)}, not the pinned ${APK_PIN.sha256}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+    ]);
+    expect(await readdir(join(cacheDir, APK_PIN.sha256))).toEqual([]);
+    expect(await readdir(stagingParent)).toEqual([]);
+  });
+
+  it("refuses an npm archive whose sha512 is not npm's pinned value, naming the file", async () => {
+    const wrong = { ...ARCHIVE_PIN, sha512: sha512(APK) };
+    const error = await stage([wrong]).catch((e: unknown) => e);
+    expect([(error as Error).constructor, (error as Error).message]).toEqual([
+      VendorFileRefused,
+      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the download from ${ARCHIVE_URL}: its sha512 is ${sha512(ARCHIVE)}, not npm's pinned ${sha512(APK)}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+    ]);
+  });
+
+  it('refuses a failed download, naming the file', async () => {
+    served.delete(APK_URL);
+    const error = await stage([APK_PIN]).catch((e: unknown) => e);
+    expect([(error as Error).constructor, (error as Error).message]).toEqual([
+      VendorFileRefused,
+      `vendored file bash-5.3.9-r1.apk: its download from ${APK_URL} failed: 404 for ${APK_URL}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+    ]);
+  });
+
+  it('gives two pins differing only in a sha256 different image tags', async () => {
+    const other = Buffer.from('another apk package\n');
+    const a = await stage([APK_PIN]);
+    served.set(APK_URL, other);
+    const b = await stage([{ ...APK_PIN, sha256: sha256(other) }]);
+    expect(imageTag(a.spec)).not.toBe(imageTag(b.spec));
+    expect([
+      imageTag(a.spec).startsWith('asha-image-coding:'),
+      imageTag(b.spec).startsWith('asha-image-coding:'),
+    ]).toEqual([true, true]);
+    await a.cleanup();
+    await b.cleanup();
+  });
+
+  it.each(['x86_64', 'amd64'])('refuses staging on %s, naming the architecture, before any download', async (arch) => {
+    const error = await stage([APK_PIN], staging(arch)).catch((e: unknown) => e);
+    expect([(error as Error).constructor, (error as Error).message]).toEqual([
+      VendorArchitectureRefused,
+      `image "coding" vendors files pinned for arm64 alone, and this machine's architecture is ${arch} (docs/plans/coding-agent.md R5)`,
+    ]);
+    expect(downloads).toEqual([]);
+  });
+
+  it('stages on arm64 as macOS names it, too', async () => {
+    const staged = await stage([APK_PIN], staging('arm64'));
+    expect(await readdir(join(staged.spec.contextDir, 'vendor'))).toEqual(['bash-5.3.9-r1.apk']);
+    await staged.cleanup();
+  });
+
+  it('refuses an image that vendors files staged with no download cache; one that vendors none needs none', async () => {
+    const error = await stage([APK_PIN], null).catch((e: unknown) => e);
+    expect([(error as Error).constructor, (error as Error).message]).toEqual([
+      VendorStagingUnwired,
+      'image "coding" vendors files, and its staging was given no download cache and downloader (docs/plans/coding-agent.md R5)',
+    ]);
+    const plain = await stage([], null);
+    expect((await readdir(plain.spec.contextDir)).includes('vendor')).toBe(false);
+    await plain.cleanup();
+  });
+});
+
+/** A buffer's first byte, which these fixtures always have. */
+function present0(b: Buffer): number {
+  const first = b[0];
+  if (first === undefined) throw new Error('empty fixture');
+  return first;
+}
+
+describe("staging an image's own loop configuration (coding-agent R8)", () => {
+  it("copies an image's opencode.json to the context's root when it declares loopTools, and refuses one without it", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'asha-loop-root-'));
+    const stagingParent = await mkdtemp(join(tmpdir(), 'asha-loop-staging-'));
+    for (const [path, content] of Object.entries({
+      'dist/src/shared/a.js': '',
+      'dist/src/agent-sdk/b.js': '',
+      'dist/images/coding/src/main.js': '',
+      'images/coding/Dockerfile': 'FROM node:22-alpine\n',
+      'images/coding/image.json': '{}',
+      'dist/agent-packages/package.json': '{"name":"demo","dependencies":{}}',
+      'dist/agent-packages/package-lock.json': '{"lockfileVersion":3,"packages":{"":{"name":"demo"}}}',
+    }))
+      await write(root, path, content);
+    const image: ImageDefinition = {
+      name: 'coding',
+      dir: join(root, 'images', 'coding'),
+      repository: 'asha-image-coding',
+      manifest: parseImageManifest({ tools: [], loopTools: [{ name: 'read', class: 'files' }] }, 'image.json'),
+    };
+    const missing = await stageAgentImage({ root, image, stagingParent }).catch((e: unknown) => e);
+    expect([(missing as Error).constructor, (missing as Error).message]).toEqual([
+      ImageSourceMissing,
+      new ImageSourceMissing(join(root, 'images', 'coding', 'opencode.json')).message,
+    ]);
+    await write(root, 'images/coding/opencode.json', '{"autoupdate":false}\n');
+    const staged = await stageAgentImage({ root, image, stagingParent });
+    expect(await readFile(join(staged.spec.contextDir, 'opencode.json'), 'utf8')).toBe('{"autoupdate":false}\n');
+    await staged.cleanup();
+  });
+});
+
+describe("the daemon's download cache and downloader (coding-agent R5, the lead's call of 2026-11-26)", () => {
+  it("the composition root gives the cache beside the model store, under the home, and this machine's architecture", () => {
+    const home = join(tmpdir(), 'asha-vendor-home');
+    const vendor = productionDependencies(harnessPaths({ ASHA_HOME: home }), new RecordingLogger()).vendor;
+    expect([vendor?.cacheDir, vendor?.architecture, typeof vendor?.download]).toEqual([
+      join(home, 'vendor'),
+      process.arch,
+      'function',
+    ]);
+  });
+
+  /** A body of `chunks`; with `hang`, one that sends no more and errors only when `signal` aborts, as fetch's does. */
+  const bodyOf = (chunks: readonly Uint8Array[], hang?: AbortSignal): ReadableStream<Uint8Array> =>
+    new ReadableStream({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(c);
+        if (hang === undefined) controller.close();
+        else
+          hang.addEventListener('abort', () => {
+            controller.error(new Error('aborted'));
+          });
+      },
+    });
+
+  it('writes the answer to dest, following redirects', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-vendor-dl-'));
+    const calls: [string, RequestInit | undefined][] = [];
+    const download = fetchDownloader({
+      fetch: (url, init) => {
+        calls.push([url as string, init]);
+        return Promise.resolve(new Response(bodyOf([APK.subarray(0, 4), APK.subarray(4)])));
+      },
+      stallTimeoutMs: 1_000,
+      maxBytes: 1_000,
+    });
+    await download(APK_URL, join(dir, 'f'));
+    expect(await readFile(join(dir, 'f'))).toEqual(APK);
+    expect(calls.map(([url, init]) => [url, init?.redirect])).toEqual([[APK_URL, 'follow']]);
+  });
+
+  describe('its refusals, each naming the URL', () => {
+    let dir: string;
+    let n = 0;
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'asha-vendor-dl-'));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const download = (answer: (signal: AbortSignal) => Response | Promise<Response>, maxBytes = 1_000) => {
+      n += 1;
+      const dest = join(dir, `f-${String(n)}`);
+      const result = fetchDownloader({
+        fetch: async (_url, init) => answer(present(init?.signal ?? undefined, 'the signal')),
+        stallTimeoutMs: 50,
+        maxBytes,
+      })(APK_URL, dest).catch((e: unknown) => e);
+      return { dest, result };
+    };
+
+    it('an HTTP error', async () => {
+      const status = await download(() => new Response('gone', { status: 404 })).result;
+      expect([(status as Error).constructor, (status as Error).message]).toEqual([
+        VendorDownloadFailed,
+        `${APK_URL}: HTTP 404`,
+      ]);
+    });
+
+    it('a body past maxBytes, the file holding only what came before it', async () => {
+      // On a fake clock that never moves, so the stall bound cannot fire under load (the review of 8c265ff7, R1-REL-001).
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { dest, result } = download(() => new Response(bodyOf([APK, APK])), APK.length + 1);
+      expect(((await result) as Error).message).toBe(
+        `${APK_URL}: more than ${String(APK.length + 1)} bytes: stopped, nothing past it written`,
+      );
+      expect(await readFile(dest)).toEqual(APK);
+    });
+
+    it('a stall in the body, on a fake clock', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { result } = download((signal) => new Response(bodyOf([APK], signal)));
+      await vi.advanceTimersByTimeAsync(49);
+      let settled = false;
+      void result.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(((await result) as Error).message).toBe(`${APK_URL}: no bytes for 50 ms`);
+    });
+
+    it("a stall before the answer's head, on a fake clock", async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { result } = download(
+        (signal) =>
+          new Promise<Response>((_, reject) => {
+            signal.addEventListener('abort', () => {
+              reject(new Error('aborted'));
+            });
+          }),
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      expect(((await result) as Error).message).toBe(`${APK_URL}: no bytes for 50 ms`);
+    });
+  });
+});
+
+describe('the image modules under type stripping alone (npm run build, tools/agent-packages/build.mts)', () => {
+  // build.mts runs as `node --experimental-strip-types` and imports src/daemon/images/index.ts, so every module it
+  // reaches must be erasable syntax: a constructor parameter property made `npm run build` fail with
+  // ERR_INVALID_TYPESCRIPT_SYNTAX on 2026-11-26 (vendor.ts, b688c2bd) while typecheck and the unit suite passed.
+  it('loads src/daemon/images/index.ts with --experimental-strip-types and the demo tools resolve hook', () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--experimental-strip-types',
+        '--disable-warning=ExperimentalWarning',
+        '--import',
+        './tools/demos/register.mjs',
+        '--input-type=module',
+        '-e',
+        "await import('./src/daemon/images/index.ts');",
+      ],
+      { cwd: join(dirname(fileURLToPath(import.meta.url)), '..', '..'), encoding: 'utf8', timeout: 60_000 },
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+});

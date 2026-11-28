@@ -1,9 +1,18 @@
 // What every view shares: a block of lines laid out as the CLI prints them, and how a failure is shown in the view
-// where it happened and reported (docs/plans/portal.md R6). A view never shows a blank or stale state on a failure.
+// where it happened and reported (docs/plans/archive/portal.md R6). A view never shows a blank or stale state on a failure.
 
 import type { Out } from '../shared/lines.js';
+import type { ReturnedFile } from '../shared/protocol.js';
 import { present } from '../shared/assert-present.js';
-import { DaemonClient, PortalFailure, UNREACHABLE_LINE, detailOf, nameOf, type FailureReason } from './client.js';
+import {
+  DaemonClient,
+  PortalFailure,
+  UNREACHABLE_LINE,
+  detailOf,
+  nameOf,
+  type DownloadAnswer,
+  type FailureReason,
+} from './client.js';
 import { appendText, el } from './dom.js';
 
 /**
@@ -68,6 +77,39 @@ export async function showFailure(
   write(`✗ exception: ${name}: ${error instanceof Error ? error.message : String(error)}\n`);
   await report(client, 'exception', detailOf({ errorName: name }), write);
   return 'failed';
+}
+
+/**
+ * Downloads a returned file through the daemon (its size and sha256 checked) and hands the bytes to the browser as a
+ * save (docs/plans/archive/agent-files.md R12a; portal R8). True once saved; false after a refusal or failure has been written
+ * to `write` and reported (R6). `bytes` fetches it: the daemon's download, or a copy the caller kept (a workflow run's
+ * files, kept before its stop removed them).
+ */
+export async function saveReturnedFile(
+  doc: Document,
+  client: DaemonClient,
+  file: ReturnedFile,
+  write: (line: string) => void,
+  bytes: (file: ReturnedFile) => Promise<DownloadAnswer> = (f) => client.download(f),
+): Promise<boolean> {
+  try {
+    const got = await bytes(file);
+    if (!got.ok) {
+      write(`✗ file ${file.name}: ${got.rule}\n`);
+      if (got.report !== undefined) await report(client, got.report.reason, got.report.detail, write);
+      return false;
+    }
+    const url = URL.createObjectURL(got.blob);
+    const a = el(doc, 'a', { href: url, download: file.name });
+    doc.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch (error) {
+    await showFailure(client, error, write);
+    return false;
+  }
 }
 
 /** Reports a failure already shown (R6): once, never retried; a report that fails is shown, and not reported. */

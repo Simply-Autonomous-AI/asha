@@ -1,9 +1,9 @@
-// p20-b's checker on its first recorded run and one mutation per claim (docs/plans/agent-persistence.md A8,
+// p20-b's checker on its first recorded run and one mutation per claim (docs/plans/archive/agent-persistence.md A8,
 // "Long-running supervisor"; orchestration-patterns R13): each mutation fails exactly its claim, naming what it found.
 //
 // The passing record is recorded run 1 (tests/agents/p20-b/recorded-run-1.json, at 2d94dc1; its source
 // field says how each part was taken), rewritten for the member's move into teams/resume/ by to-resume.mts
-// (docs/plans/patterns-phase-5.md R13), checked against p20-b's bound as the demo test sets it.
+// (docs/plans/archive/patterns-phase-5.md R13), checked against p20-b's bound as the demo test sets it.
 
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -256,7 +256,7 @@ describe("p20-b's checker", () => {
   });
 });
 
-// p20-a's checker (docs/plans/patterns-phase-5.md R12, A3) on its first recorded run (tests/agents/p20-a/run-1.json, at
+// p20-a's checker (docs/plans/archive/patterns-phase-5.md R12, A3) on its first recorded run (tests/agents/p20-a/run-1.json, at
 // 56b92e0; its source field says how each part was taken) and one fixture per listed mutation and per clause: each fails
 // exactly its claim.
 describe("p20-a's checker", () => {

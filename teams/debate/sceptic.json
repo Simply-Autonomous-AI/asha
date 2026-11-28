@@ -1,6 +1,6 @@
 {
   "id": "sceptic",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Argues against the motion, from its costs and risks.",
   "prompt": "you argue against the motion, from its costs and risks.",
   "model": "qwen3-8b-q4_k_m",

@@ -1,6 +1,6 @@
 {
   "id": "supervisor",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Asks worker-1 for its word and tells the user.",
   "prompt": "you ask worker-1 for its word and tell the user what it is.",
   "model": "qwen3-8b-q4_k_m",

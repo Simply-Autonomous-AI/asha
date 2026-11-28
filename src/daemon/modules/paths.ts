@@ -8,6 +8,7 @@ import { posix, sep } from 'node:path';
 import { present } from '../../shared/assert-present.js';
 import { deniedBy } from '../../shared/credentials.js';
 import { NAME_PATTERN } from '../../shared/protocol.js';
+import { SPACE_NAME } from '../definitions/teams.js';
 import type { PathArgument } from './arguments.js';
 
 /** A folder a recipe or its team file names in `roots` (R30): the host path resolved (realpath) at the launch. */
@@ -21,6 +22,16 @@ export type ResolvedPath =
   | {
       readonly kind: 'channel';
       readonly name: string;
+      readonly rel: string;
+      readonly container: string;
+      readonly mode: 'read' | 'write';
+      readonly recursive: boolean;
+    }
+  | {
+      /** A team space (model-training-team R29): `space:<name>/<rel>`, which the command is given as `/spaces/<name>/<rel>`. */
+      readonly kind: 'space';
+      readonly name: string;
+      readonly space: string;
       readonly rel: string;
       readonly container: string;
       readonly mode: 'read' | 'write';
@@ -81,9 +92,36 @@ export function writeRefusal(path: string): string | undefined {
   return undefined;
 }
 
-/** A path argument as the command is given it and as it is checked: `..` and `.` removed, no trailing slash (B-22). */
+/** A team space path's prefix (model-training-team R29): `space:<name>/<relative path>`. */
+const SPACE_PREFIX = 'space:';
+
+/**
+ * A path argument as the command is given it and as it is checked: `..` and `.` removed, no trailing slash (B-22); a
+ * team space's `space:<name>/<rel>` as `/spaces/<name>/<rel>`, where the command finds it (model-training-team R29).
+ */
 export function normalPluginPath(value: string): string {
-  return withoutTrailingSlashes(posix.normalize(value)) || '/';
+  const absolute = value.startsWith(SPACE_PREFIX) ? `/spaces/${value.slice(SPACE_PREFIX.length)}` : value;
+  return withoutTrailingSlashes(posix.normalize(absolute)) || '/';
+}
+
+/**
+ * The space a `space:<name>/<rel>` value names (model-training-team R29), or undefined for any other value: the name
+ * up to its first `/`, as given. "space:eval/items.jsonl" names "eval"; "/channel/x" and "space:eval" none.
+ */
+function spaceNamed(value: string): string | undefined {
+  if (!value.startsWith(SPACE_PREFIX)) return undefined;
+  const rest = value.slice(SPACE_PREFIX.length);
+  const slash = rest.indexOf('/');
+  return slash <= 0 ? undefined : rest.slice(0, slash);
+}
+
+/** Why a `space:` value is malformed (R29): its name not a team space's, or no `/` after it; undefined for another value. */
+export function spacePathProblem(value: string): string | undefined {
+  if (!value.startsWith(SPACE_PREFIX)) return undefined;
+  const name = spaceNamed(value);
+  return name !== undefined && SPACE_NAME.test(name)
+    ? undefined
+    : "must be space:<name>/<path>, <name> a team space's: a-z first, then at most 15 of a-z, 0-9 and -";
 }
 
 /**
@@ -96,6 +134,20 @@ function resolvePathKind(
   parts: readonly string[],
   normal: string,
 ): ResolvedPath | { readonly problem: string } {
+  const space = spaceNamed(arg.value);
+  if (space !== undefined) {
+    // Only within the space it names: `..` may not take it into another space, or out of the spaces (R29).
+    if (parts[0] !== 'spaces' || parts[1] !== space) return { problem: `${normal} is outside space:${space}` };
+    return {
+      kind: 'space',
+      name: arg.name,
+      space,
+      rel: parts.slice(2).join('/'),
+      container: normal,
+      mode: arg.mode,
+      recursive: arg.recursive,
+    };
+  }
   if (parts[0] === 'channel')
     return {
       kind: 'channel',
@@ -154,7 +206,13 @@ export function resolvePluginPath(
   arg: PathArgument,
   roots: readonly AllowedRoot[],
   ashaHome: string,
-): ResolvedPath | { readonly problem: string } {
+  /** The team spaces the calling member is a member of (model-training-team R29); [] for none. */
+  spaces: readonly string[],
+): ResolvedPath | { readonly problem: string; readonly reason?: 'invalid_arguments' } {
+  // R29: a space's path is accepted only from a member of that space; from any other, invalid_arguments naming it.
+  const space = spaceNamed(arg.value);
+  if (space !== undefined && !spaces.includes(space))
+    return { problem: `names the space ${space}, and its caller is not a member of it`, reason: 'invalid_arguments' };
   const normal = normalPluginPath(arg.value);
   const parts = normal.split('/').filter((p) => p !== '');
   const resolved = resolvePathKind(arg, roots, parts, normal);

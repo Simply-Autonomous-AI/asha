@@ -1,4 +1,4 @@
-// globalSetup of the integration config (docs/plans/portal.md R2): compiles the portal's page with its own TypeScript
+// globalSetup of the integration config (docs/plans/archive/portal.md R2): compiles the portal's page with its own TypeScript
 // project into a folder unique to this run, so every integration test's daemon serves the page of the tree under
 // test — whatever `npm run build` last wrote to dist/ — and the gate's order (integration before build) holds. The
 // folder is removed when the run ends.

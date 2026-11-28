@@ -1,4 +1,4 @@
-// The scene's renderer (src/portal/scene-draw.ts; docs/plans/portal-scene-chat.md R1–R6, demo-scene-refresh R1, R3,
+// The scene's renderer (src/portal/scene-draw.ts; docs/plans/archive/portal-scene-chat.md R1–R6, demo-scene-refresh R1, R3,
 // R8), against a recording canvas context (tests/helpers/fake-canvas.ts) and a SceneSim in a known state: the colours
 // it reads and the one it lacks, the backing store's size, the floor as one fill of the whole canvas, each robot at one
 // scale with its label, the red ✕ on a failed robot alone, the users' figure, the badge, an arc, a box's colours, the
@@ -6,9 +6,11 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { AgentColours } from '../../src/portal/agent-colour.js';
 import { SceneRenderer } from '../../src/portal/scene-draw.js';
 import { SCENE, SceneSim, labelFont, robotTop } from '../../src/portal/scene-sim.js';
 import { present } from '../../src/shared/assert-present.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { observeWatchEvent } from '../../src/shared/lines.js';
 import { AGENT_FAILURE_STATUS, type ChannelMessage, type WatchEvent } from '../../src/shared/protocol.js';
 import { FakeCanvas, fakeWindow, recordingContext, type DrawCall } from '../helpers/fake-canvas.js';
@@ -16,9 +18,18 @@ import { FakeCanvas, fakeWindow, recordingContext, type DrawCall } from '../help
 /** portal.css's scene colours, each a distinct name, so a call's colour says which token it is. */
 const TOKENS = {
   '--scene-floor': 'floor',
-  '--scene-shell': 'shell-1',
-  '--scene-shell-2': 'shell-2',
-  '--scene-shell-3': 'shell-3',
+  '--agent-0': 'agent-0',
+  '--agent-1': 'agent-1',
+  '--agent-2': 'agent-2',
+  '--agent-3': 'agent-3',
+  '--agent-4': 'agent-4',
+  '--agent-5': 'agent-5',
+  '--agent-6': 'agent-6',
+  '--agent-7': 'agent-7',
+  '--agent-8': 'agent-8',
+  '--agent-9': 'agent-9',
+  '--agent-10': 'agent-10',
+  '--agent-11': 'agent-11',
   '--scene-visor': 'visor',
   '--scene-eyes': 'eyes',
   '--scene-tread': 'tread',
@@ -30,7 +41,10 @@ const TOKENS = {
   '--scene-failure': 'failure',
 } as const;
 
-/** A scene of `agents`, 694 × 420 CSS px, its renderer on a recording canvas, and a way to apply watch events. */
+/**
+ * A scene of `agents`, 694 × 420 CSS px, on channel `lab`, its renderer on a recording canvas coloured by an
+ * AgentColours seeded with the roster as the watch view seeds it, and a way to apply watch events.
+ */
 function rendered(agents: readonly string[] = ['a-1', 'b-1']) {
   const clock = { now: 0 };
   const sim = new SceneSim({
@@ -42,7 +56,11 @@ function rendered(agents: readonly string[] = ['a-1', 'b-1']) {
   });
   const { ctx, calls } = recordingContext();
   const canvas = new FakeCanvas(ctx, { width: 694, height: 420 });
-  const renderer = new SceneRenderer(canvas.asCanvas(), sim, fakeWindow(clock, TOKENS));
+  const colours = new AgentColours();
+  colours.seed('lab', agents);
+  const renderer = new SceneRenderer(canvas.asCanvas(), sim, fakeWindow(clock, TOKENS), (handle) =>
+    colours.of('lab', handle),
+  );
   const apply = (event: WatchEvent): void => {
     observeWatchEvent(event, sim);
   };
@@ -53,7 +71,7 @@ function rendered(agents: readonly string[] = ['a-1', 'b-1']) {
     renderer.draw(animate);
     return [...calls];
   };
-  return { sim, clock, canvas, renderer, apply, frame };
+  return { sim, clock, canvas, renderer, apply, frame, colours };
 }
 
 const message = (over: Partial<ChannelMessage> & Pick<ChannelMessage, 'from' | 'kind'>): WatchEvent => ({
@@ -85,6 +103,14 @@ const failure = (from: string): WatchEvent => ({
   },
 });
 
+/** Whether two recorded calls are the same, element by element. */
+const sameCall = (a: DrawCall, b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** The value property `name` was last set to in `calls`. */
+const lastSet = (calls: readonly DrawCall[], name: string): unknown =>
+  calls.findLast((c) => c[0] === '=' && c[1] === name)?.[2];
+
 /** Each index of `calls` where property `name` is set to `value`. */
 const setsAt = (calls: readonly DrawCall[], name: string, value: unknown): number[] =>
   calls.flatMap((c, i) => (c[0] === '=' && c[1] === name && c[2] === value ? [i] : []));
@@ -100,14 +126,27 @@ describe('the scene renderer (portal-scene-chat R1–R6; demo-scene-refresh R1, 
           new FakeCanvas(ctx, { width: 1, height: 1 }).asCanvas(),
           sim,
           fakeWindow({ now: 0 }, lacking),
+          () => 0,
         ),
     ).toThrow('portal.css defines no colour --scene-failure');
+    // The palette's twelve: the last one missing is named too.
+    const noTwelfth = Object.fromEntries(Object.entries(TOKENS).filter(([name]) => name !== '--agent-11'));
+    expect(
+      () =>
+        new SceneRenderer(
+          new FakeCanvas(ctx, { width: 1, height: 1 }).asCanvas(),
+          sim,
+          fakeWindow({ now: 0 }, noTwelfth),
+          () => 0,
+        ),
+    ).toThrow('portal.css defines no colour --agent-11');
     expect(
       () =>
         new SceneRenderer(
           new FakeCanvas(null, { width: 1, height: 1 }).asCanvas(),
           sim,
           fakeWindow({ now: 0 }, TOKENS),
+          () => 0,
         ),
     ).toThrow('the canvas has no 2D context');
   });
@@ -178,6 +217,31 @@ describe('the scene renderer (portal-scene-chat R1–R6; demo-scene-refresh R1, 
       expect(calls).toContainEqual(['fillText', robot.handle, robot.x, robot.y + 4 * s + 1]);
     }
     expect(setsAt(calls, 'font', labelFont(s))).toHaveLength(2);
+  });
+
+  it("fills each robot's body and strokes its arms in its member's chat colour: director-1 and director-2 alike, the analyst apart", () => {
+    const { frame, sim } = rendered(['director-1', 'director-2', 'writer-1', 'critic-1', 'analyst-1']);
+    const calls = frame();
+    const s = sim.scale();
+    const shells = sim
+      .drawn()
+      .map((robot) => {
+        const body = calls.findIndex((c) =>
+          sameCall(c, ['roundRect', robot.x - 13 * s, robotTop(sim, robot.y).top, 26 * s, 30 * s, 8 * s]),
+        );
+        // The arms, drawn next: the first stroke colour set after the body.
+        const arms = calls.slice(body).find((c) => c[0] === '=' && c[1] === 'strokeStyle')?.[2];
+        return [robot.handle, lastSet(calls.slice(0, body), 'fillStyle'), arms];
+      })
+      .sort(([a], [b]) => byCodeUnit(String(a), String(b)));
+    // The roster seeded in its members' code-unit order: analyst 0, critic 1, director 2, writer 3.
+    expect(shells).toEqual([
+      ['analyst-1', 'agent-0', 'agent-0'],
+      ['critic-1', 'agent-1', 'agent-1'],
+      ['director-1', 'agent-2', 'agent-2'],
+      ['director-2', 'agent-2', 'agent-2'],
+      ['writer-1', 'agent-3', 'agent-3'],
+    ]);
   });
 
   it('crosses a failed robot with a red ✕ from its antenna to its treads, and no other (R8)', () => {

@@ -1,0 +1,23 @@
+[
+  {
+    "distribution": "manifold3d",
+    "version": "3.5.4",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/elalish/manifold/blob/v3.5.4/LICENSE",
+    "read": "2026-10-25"
+  },
+  {
+    "distribution": "numpy",
+    "version": "2.5.4",
+    "licence": "BSD-3-Clause",
+    "url": "https://github.com/numpy/numpy/blob/v2.5.4/LICENSE.txt",
+    "read": "2026-10-25"
+  },
+  {
+    "distribution": "pillow",
+    "version": "13.0.0",
+    "licence": "HPND",
+    "url": "https://github.com/python-pillow/Pillow/blob/13.0.0/LICENSE",
+    "read": "2026-10-25"
+  }
+]

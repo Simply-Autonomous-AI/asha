@@ -1,6 +1,6 @@
 {
   "id": "worker-b",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Adds whole numbers.",
   "prompt": "you add whole numbers.",
   "model": "pico-v2-q8_0",

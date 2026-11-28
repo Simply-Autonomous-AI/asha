@@ -1,0 +1,109 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "control/C5-ping-first-no-guidance",
+  "control": true,
+  "change": {
+    "doc": ""
+  },
+  "passes": 0,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "pong-1",
+            "text": "Ping!"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "pong-1",
+                "text": "Ping!"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1694,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 4771,
+      "board": [],
+      "requestSha256": "728038af5172da61d9441206e136bb9c142545e375f6d2cdb9120de80b494920",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "pong-1",
+            "text": "Ping!"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "pong-1",
+                "text": "Ping!"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1694,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 627,
+      "board": [],
+      "requestSha256": "728038af5172da61d9441206e136bb9c142545e375f6d2cdb9120de80b494920",
+      "ok": false
+    },
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "pong-1",
+            "text": "Ping!"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "pong-1",
+                "text": "Ping!"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1694,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 627,
+      "board": [],
+      "requestSha256": "728038af5172da61d9441206e136bb9c142545e375f6d2cdb9120de80b494920",
+      "ok": false
+    }
+  ]
+}

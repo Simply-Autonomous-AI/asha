@@ -290,6 +290,6 @@
   ],
   "ms": 20000,
   "teamFiles": {
-    "lead-warm.json": "{\n  \"id\": \"lead-warm\",\n  \"image\": \"hello-world\",\n  \"description\": \"Leads red (4) and orange.\",\n  \"prompt\": \"you lead the warm-colour workers, red-1 and orange-1.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"lead-warm.md\",\n      \"fullText\": true\n    }\n  ],\n  \"nestedCalls\": true\n}\n"
+    "lead-warm.json": "{\n  \"id\": \"lead-warm\",\n  \"image\": \"default-image\",\n  \"description\": \"Leads red (4) and orange.\",\n  \"prompt\": \"you lead the warm-colour workers, red-1 and orange-1.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"lead-warm.md\",\n      \"fullText\": true\n    }\n  ],\n  \"nestedCalls\": true\n}\n"
   }
 }

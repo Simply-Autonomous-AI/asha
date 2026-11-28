@@ -1,4 +1,4 @@
-// insideGitTree (docs/plans/agent-persistence.md R2, shared with extension-modules R7 and R28): true when the path or
+// insideGitTree (docs/plans/archive/agent-persistence.md R2, shared with extension-modules R7 and R28): true when the path or
 // any directory above it, up to /, holds an entry named .git that is a directory or a file.
 
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';

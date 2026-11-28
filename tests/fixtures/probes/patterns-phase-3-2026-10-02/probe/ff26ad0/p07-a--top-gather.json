@@ -1,0 +1,101 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p07-a/top-gather",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "warm: 4, 7; cool: 3, 2"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "warm: 4, 7; cool: 3, 2"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1960,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 976,
+      "board": [],
+      "requestSha256": "f5cd359bcfe4e735728bebc45a6f626c5a1729744292c781c69ae2e4a5d5c047",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "warm: 4, 7; cool: 3, 2"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "warm: 4, 7; cool: 3, 2"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1960,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 720,
+      "board": [],
+      "requestSha256": "f5cd359bcfe4e735728bebc45a6f626c5a1729744292c781c69ae2e4a5d5c047",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "warm: 4, 7; cool: 3, 2"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "warm: 4, 7; cool: 3, 2"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1960,
+          "completionTokens": 31
+        }
+      ],
+      "ms": 724,
+      "board": [],
+      "requestSha256": "f5cd359bcfe4e735728bebc45a6f626c5a1729744292c781c69ae2e4a5d5c047",
+      "ok": true
+    }
+  ]
+}

@@ -19,7 +19,7 @@ agents at work.
 ## Why it exists
 
 **What it is for:** running and studying multi-agent patterns — delegation, routing, pipelines, debate, voting,
-blackboards, supervisors and more, 25 of them built and demonstrated — locally, with open-weight models, at no
+blackboards, supervisors and more, 25 patterns and one whole product team, Image Generation, built and demonstrated — locally, with open-weight models, at no
 recurring cost: nothing calls a hosted model or a paid service unless you install a module that does and enter its
 key.
 
@@ -48,7 +48,12 @@ pinned by revision and checked by sha256 before it is used.
 - The models the agents name, downloaded the first time one is needed: `pico-v2-q8_0` (9,028,871,552 bytes; the
   quickstart, and the sub-agents of 18 demo teams) and `qwen3-8b-q4_k_m` (5,027,783,488 bytes; the demos' routers and
   the rest); the memory agents' embedding model, `qwen3-embedding-0.6b-q8_0`, is 639,150,592 bytes more.
-- For the tests only: gitleaks 8.30.1 or later below 9 (`brew install gitleaks`) and Playwright's pinned browsers
+- Homebrew's Python 3.14 (`brew install python@3.14`): the daemon's start installs the Image Generation team's pack
+  with it, the first time building its venv and downloading its model, 35.2 GB; until then, only that team's
+  launch waits.
+- For the tests only: gitleaks 8.30.1 or later below 9 (`brew install gitleaks`), numpy and Pillow in Homebrew's
+  Python 3.14's own site-packages (`brew install numpy pillow`), a model cache already holding the Image Generation
+  pack (`./asha --install-module path=modules/image_generation --yes` fills it), and Playwright's pinned browsers
   (`npx playwright-core install --no-remove chromium-headless-shell firefox`).
 - **Tested on:** an Apple M4 Pro with 48 GiB of memory, macOS 26.5.2. No minimum memory, disk or macOS version has
   been measured.
@@ -65,8 +70,9 @@ downloaded from Hugging Face. The whole picture: [Architecture](./docs/architect
 
 [![Watch the pattern demos on YouTube: the video's title card, ASHA - Autonomous Simple Harness for Agents, Demo: Multi-Agent Orchestration Patterns, with a play button](assets/demo-video.jpg)](https://www.youtube.com/watch?v=4QG465Mp5Hw)
 
-*Twenty-four of the demos below in one video, 10 min 27 s (P25 is not in it):
-[watch it on YouTube](https://www.youtube.com/watch?v=4QG465Mp5Hw).*
+*Twenty-four of the demos below in one video, 11 min 32 s (P25 is not in it):
+[watch it on YouTube](https://www.youtube.com/watch?v=4QG465Mp5Hw). The video predates the removal of the
+Non-neural 3D Modeler team and still shows its demo, D1, last.*
 
 Every built pattern demo, as its page runs it: launch its team, then send its message. Each page explains the
 pattern, shows a real transcript and its recorded video, and says what limits it.
@@ -270,6 +276,7 @@ pattern, shows a real transcript and its recorded video, and says what limits it
   ./asha to=tasker-1 user=alice message="do task 4"
   ./asha --launch team=resume
   ```
+
 ## Known limits
 
 - **macOS on Apple silicon only.** Linux, Windows and CUDA are deferred plans.
@@ -281,7 +288,9 @@ pattern, shows a real transcript and its recorded video, and says what limits it
   and integration tests and the secret scan.
 - **The cloud modules are optional and have never been called live:** the reference modules for Amazon Bedrock and
   Tavily are tested against recorded and documented responses only.
-- **Agent containers share one colima VM** with anything else that uses it.
+- **Agent containers run in asha's own colima VM,** the profile `asha`, which mounts no folder of the host and is
+  checked for that at every launch; an escaped process is still root in that VM and can reach services listening on
+  the host's loopback.
 - **The docs are written for this repository's renderer:** on GitHub their callouts, fact boxes and heading ids show
   as raw Markdown. The rendered `.html` beside each page opens locally (`open docs/index.html`).
 
@@ -300,7 +309,10 @@ agreement, [CLA.md](./CLA.md). Report a vulnerability privately, as [SECURITY.md
 part follows the [code of conduct](./CODE_OF_CONDUCT.md).
 
 Using asha means agreeing to the [Terms of Service](./TERMS.md). asha keeps its data on your machine unless a tool
-call sends it elsewhere, and sends nothing to SimplyAutonomous.AI: the [Privacy Policy](./PRIVACY.md).
+call sends it elsewhere. It sends nothing to SimplyAutonomous.AI unless you opt in to Cloud Connect with
+`asha --login`. Then it sends only binding metadata (a public key, the computer's name, platform and asha version)
+and check-in metadata (version, build, uptime, platform, connection state and whether it was used in the last day),
+never conversation content, until `asha --logout`: the [Privacy Policy](./PRIVACY.md).
 
 ## Licence and model credits
 

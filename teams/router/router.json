@@ -1,6 +1,6 @@
 {
   "id": "router",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Routes each request to the one agent whose description covers it; never answers a request itself.",
   "prompt": "you route each request to the one agent whose description covers it; you never answer a request yourself.",
   "model": "qwen3-8b-q4_k_m",

@@ -1,4 +1,4 @@
-// The image prune at a real daemon start, on colima (docs/plans/debt-paydown-2.md R1, R2, A5; debt D27).
+// The image prune at a real daemon start, on colima (docs/plans/archive/debt-paydown-2.md R1, R2, A5; debt D27).
 //
 // The test builds throwaway versions of its own repositories (every name holds `prunetest-<pid>`, every image and
 // container carries the label below), dated in the past with SOURCE_DATE_EPOCH, starts a daemon of a fresh home with
@@ -24,11 +24,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { present } from '../../src/shared/assert-present.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
 const MODELS = process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models');
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 /** The agent images' pinned base, present on any Mac that has run an agent (images/*\/Dockerfile). */
 const BASE = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
 const ID = `prunetest-${String(process.pid)}`;
@@ -58,8 +59,8 @@ function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv, t
     );
   });
 }
-const docker = (args: readonly string[], timeoutMs = 120_000) =>
-  run('docker', args, { ...process.env, DOCKER_HOST }, timeoutMs);
+const docker = async (args: readonly string[], timeoutMs = 120_000) =>
+  run('docker', args, { ...process.env, DOCKER_HOST: await ashaDockerHost(new ExecCommandRunner()) }, timeoutMs);
 async function must(args: readonly string[], timeoutMs = 300_000): Promise<Run> {
   const r = await docker(args, timeoutMs);
   if (r.code !== 0) throw new Error(`docker ${args.join(' ')} exited ${String(r.code)}: ${r.stderr.trim()}`);

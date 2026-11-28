@@ -1,0 +1,107 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p18/pong-on-ping",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "ping-1",
+            "text": "pong"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "ping-1",
+                "text": "pong"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1766,
+          "completionTokens": 26
+        }
+      ],
+      "ms": 4693,
+      "board": [],
+      "requestSha256": "496fd5c6c23eb18ad385fe9b50dacf5effda478f86bb6f132b7643b69963f06c",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "ping-1",
+            "text": "pong"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "ping-1",
+                "text": "pong"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1766,
+          "completionTokens": 26
+        }
+      ],
+      "ms": 609,
+      "board": [],
+      "requestSha256": "496fd5c6c23eb18ad385fe9b50dacf5effda478f86bb6f132b7643b69963f06c",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "send_message",
+          "arguments": {
+            "to": "ping-1",
+            "text": "pong"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "send_message",
+              "arguments": {
+                "to": "ping-1",
+                "text": "pong"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1766,
+          "completionTokens": 26
+        }
+      ],
+      "ms": 607,
+      "board": [],
+      "requestSha256": "496fd5c6c23eb18ad385fe9b50dacf5effda478f86bb6f132b7643b69963f06c",
+      "ok": true
+    }
+  ]
+}

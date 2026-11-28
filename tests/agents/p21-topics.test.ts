@@ -1,4 +1,4 @@
-// P21 · Publish / subscribe: the demo of docs/patterns/p21-topics.md on the real model (docs/plans/patterns-phase-3.md
+// P21 · Publish / subscribe: the demo of docs/patterns/p21-topics.md on the real model (docs/plans/archive/patterns-phase-3.md
 // R2, R5). It runs the team's launch and each scenario's message exactly as the page's run-command block gives them —
 // each to a topic, topic= — and asserts each scenario only through its checker (tests/agents/patterns/phase-3.ts),
 // whose proof it records. The routing is the harness's: the members' subscriptions are their team.json topics.

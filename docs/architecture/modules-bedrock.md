@@ -38,7 +38,7 @@ The gateway's provider path ([`providerChat`](../../src/daemon/modules/provider.
 
 **Approved:** by the owner, 2026-09-27, cap $25 a month.
 
-The estimate the owner approved (record `live-vendor-cost-estimate`): 2,000 calls a month × (3,000 input + 500 output tokens) = 6 M input × $0.15 + 1 M output × $0.15 per million = $1.05 a month. The docs guard fails once the price was read more than 90 days before the day it runs: re-read the pricing page and update `prices.read`.
+The estimate the owner approved (record `live-vendor-cost-estimate`): 2,000 calls a month × (3,000 input + 500 output tokens) = 6 M input × $0.15 + 1 M output × $0.15 per million = $1.05 a month. The docs guard fails once the price was read more than 90 days before the date of `HEAD`'s commit (since 2026-11-05; before, the day it ran): re-read the pricing page and update `prices.read`.
 
 **The credential** (the planning agent's decision of 2026-09-27): a long-term Amazon Bedrock API key — a bearer token — expiring in at most 90 days, on an IAM user of its own whose policy allows only invoking the pinned model and reading its lifecycle, never the web site's deploy credential. AWS writes that "Long-term keys are for exploration only"; this module is a reference within a $25 cap, which is exploration, and the owner rotates the key before it expires. Creating it changes the AWS account, so it is done only with the owner's consent at that time, in one step that also creates the AWS Budget below and records the owner's acceptance of the model's third-party terms ([aws.amazon.com/legal/bedrock/third-party-models](https://aws.amazon.com/legal/bedrock/third-party-models/)). TODO: not done yet; record the key's IAM user, the budget, the terms' acceptance and each date here when it is.
 

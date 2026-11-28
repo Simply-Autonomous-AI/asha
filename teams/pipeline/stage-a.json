@@ -1,6 +1,6 @@
 {
   "id": "stage-a",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "First stage of the colour list.",
   "prompt": "you are the first stage of the colour list.",
   "model": "pico-v2-q8_0",

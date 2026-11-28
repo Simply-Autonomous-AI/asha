@@ -1,4 +1,4 @@
-// Publish / subscribe (docs/plans/patterns-phase-3.md R20–R22, A11): a team member's `topics` in team.json, checked at
+// Publish / subscribe (docs/plans/archive/patterns-phase-3.md R20–R22, A11): a team member's `topics` in team.json, checked at
 // load naming the file, the member and the rule; a user's message to a topic delivered to exactly the online members
 // subscribed to it, `to` null, so each agent frames it byte for byte as a message to everyone, `channel.posted`
 // logging the topic; a message with no topic reaching every member as before; a topic no online member takes refused
@@ -24,6 +24,7 @@ const FILE = '/r/teams/topics/team.json';
 const team = (topics: unknown) => ({
   id: 'topics',
   description: 'News desks.',
+  entry: 'weather-desk',
   members: [
     { name: 'weather-desk', recipe: 'weather-desk.json', topics },
     { name: 'front-page', recipe: 'front-page.json' },
@@ -69,7 +70,7 @@ describe("a member's topics in team.json (R20)", () => {
     const recipe = (id: string) =>
       JSON.stringify({
         id,
-        image: 'hello-world',
+        image: 'default-image',
         description: 'x',
         prompt: 'x',
         model: 'm',

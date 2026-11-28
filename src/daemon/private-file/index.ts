@@ -29,9 +29,45 @@ export class TemporaryNotRemoved extends Error {
 }
 
 /**
+ * A write whose rename succeeded but whose directory's sync then failed: `target` holds the new content, and only
+ * the rename's durability is in doubt. A caller that acts on whether the rename happened (the state store's pointer,
+ * agent-persistence R4) reads this, never a plain rejection, as "renamed". The sync's own error is the `cause`.
+ */
+export class ReplacedNotSynced extends Error {
+  constructor(
+    readonly target: string,
+    options: { readonly cause: unknown },
+  ) {
+    // Node's fs throws Errors only: the sync's is read as such.
+    super(`${target} was replaced, but syncing its directory failed: ${(options.cause as Error).message}`, options);
+    this.name = 'ReplacedNotSynced';
+  }
+}
+
+/** Syncs a file's directory after a rename into it, so the rename itself survives a crash (a directory, opened for reading, takes fsyncSync on darwin and linux). */
+function fsyncDir(dir: string): void {
+  const fd = openSync(dir, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The directory sync after a rename into it: its failure is ReplacedNotSynced, the target already replaced. */
+function syncAfterRename(target: string): void {
+  try {
+    fsyncDir(dirname(target));
+  } catch (error) {
+    throw new ReplacedNotSynced(target, { cause: error });
+  }
+}
+
+/**
  * Writes `content` to `target` as a new 0600 file: in full to a unique temporary beside it (opened `wx`), fsynced,
- * then renamed over it. A failure removes the temporary and rethrows the failure itself, or, when the removal fails
- * too, TemporaryNotRemoved carrying both.
+ * then renamed over it, the directory synced after the rename. A failure before the rename removes the temporary and
+ * rethrows the failure itself, or, when the removal fails too, TemporaryNotRemoved carrying both; a failure of the
+ * directory's sync after it is ReplacedNotSynced (the target already holds the new content, R2-DESIGN-040).
  */
 export async function writePrivateFile(target: string, content: string): Promise<void> {
   const temp = join(
@@ -57,11 +93,13 @@ export async function writePrivateFile(target: string, content: string): Promise
     }
     throw error;
   }
+  syncAfterRename(target);
 }
 
 /**
  * writePrivateFile, synchronously: for a write that nothing may interleave with, such as the stop's daemon.json, which
  * must say `stopping` before the control API answers 503 within the same turn of the event loop (debt-paydown R14).
+ * As the async form: wx, 0600, the file fsynced, atomic rename, the directory synced after it, no temp left.
  */
 export function writePrivateFileSync(target: string, content: string): void {
   const temp = join(
@@ -85,4 +123,5 @@ export function writePrivateFileSync(target: string, content: string): void {
     }
     throw error;
   }
+  syncAfterRename(target);
 }

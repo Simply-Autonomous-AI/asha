@@ -19,14 +19,16 @@ import type { ContainerRuntime, EnsuredImage } from '../container-runtime/index.
 import { ImageSourceMissing, contextDigest, hashDirectory, streamFile, type FileReader } from '../images/index.js';
 import type { Logger } from '../log.js';
 
-/** The harness's own images (R37). */
-export type HarnessImage = 'module-base' | 'egress-proxy' | 'plugin-base';
+/** The harness's own images (R37), and the Python environments' bases (3d-modeler R5), which run no compiled code. */
+export type HarnessImage = 'module-base' | 'egress-proxy' | 'plugin-base' | 'python-base-3.13' | 'python-base-3.14';
 
 /** The compiled code each harness image runs, under dist/src/, and the shared code it imports. */
 const HARNESS_CODE: Readonly<Record<HarnessImage, readonly string[]>> = {
   'module-base': ['module-runtime'],
   'egress-proxy': ['egress-proxy', 'shared'],
   'plugin-base': [],
+  'python-base-3.13': [],
+  'python-base-3.14': [],
 };
 
 /** An installed module: its manifest and its directory under ASHA_HOME/modules/. */
@@ -98,6 +100,10 @@ export class ModuleImages {
     const { manifest, dir } = installed;
     if (manifest.kind === 'CommandTool')
       throw new Error(`module(${manifest.id}): a command plugin is built by plugin()`);
+    if (manifest.kind === 'TeamPack')
+      throw new Error(
+        `module(${manifest.id}): a team pack has no module image: its commands run in its environments' images (docs/plans/nonneural-3d-modeler.md R4)`,
+      );
     const base = await this.harness('module-base');
     // The second line is part of the source digest: images staged before files were made readable (0600, unreadable
     // by the image's user) carry the same files, and must not be reused (2026-10-02).

@@ -1,0 +1,131 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p20-a/lead-after-launch",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "helper-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "helper-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1956,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 5645,
+      "board": [],
+      "requestSha256": "3f0b92b088a8f258d049e3596c798a99fb22b81f29ad1c1c94930f7305134342",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "helper-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "helper-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1956,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 782,
+      "board": [],
+      "requestSha256": "3f0b92b088a8f258d049e3596c798a99fb22b81f29ad1c1c94930f7305134342",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "helper-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "helper-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1956,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 803,
+      "board": [],
+      "requestSha256": "3f0b92b088a8f258d049e3596c798a99fb22b81f29ad1c1c94930f7305134342",
+      "ok": true
+    }
+  ]
+}

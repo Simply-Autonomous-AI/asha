@@ -1,6 +1,6 @@
 {
   "id": "aggregator",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Asks the voters and reports the majority.",
   "prompt": "you ask the voters and report the majority.",
   "model": "qwen3-8b-q4_k_m",

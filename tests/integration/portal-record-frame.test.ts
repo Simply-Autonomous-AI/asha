@@ -1,4 +1,4 @@
-// The recorder's frame on the real portal page (docs/plans/demo-videos.md R9, R2; A4), in Chromium only — the
+// The recorder's frame on the real portal page (docs/plans/archive/demo-videos.md R9, R2; A4), in Chromium only — the
 // recorder's browser. The page runs on the integration tier's daemon, watching a channel whose stream is crafted, with
 // the recorder's own frame installed before its first paint and its device metrics set as the recorder sets them. The
 // recorder's own sampler finds nothing but the title, the scene and the thread; the title names the demo; the scene

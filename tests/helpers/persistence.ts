@@ -1,4 +1,4 @@
-// A supervisor with persisted agents, for the model-free tests of docs/plans/agent-persistence.md: a fixture repo
+// A supervisor with persisted agents, for the model-free tests of docs/plans/archive/agent-persistence.md: a fixture repo
 // holding a recipe that persists memory and /workspace on an image declaring keepsMemory, eraseUser and a state
 // schema, and teams persisting their board; FakeRuntime as the containers, each "agent" driven by the test through
 // the supervisor's agent API; and the real state store, on a real or an in-memory filesystem. A "restart" is a new
@@ -9,9 +9,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ChannelFileSpaces } from '../../src/daemon/files/index.js';
-import { AgentSupervisor, type OnlineAgent, type OnlineSink, type TeamSink } from '../../src/daemon/agents/index.js';
+import {
+  AgentSupervisor,
+  type AgentSupervisorProps,
+  type OnlineAgent,
+  type OnlineSink,
+  type TeamSink,
+} from '../../src/daemon/agents/index.js';
 import { Channels, type Channel } from '../../src/daemon/channel/index.js';
 import { Definitions } from '../../src/daemon/definitions/index.js';
+import type { PackRoot } from '../../src/daemon/definitions/packs.js';
 import {
   StateStore,
   TAR_BLOCK,
@@ -20,6 +27,7 @@ import {
   tarFile,
   type StateFs,
 } from '../../src/daemon/state/index.js';
+import type { TranscriptArchive } from '../../src/daemon/transcripts/index.js';
 import { DaemonTracer } from '../../src/daemon/traces/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import type {
@@ -29,10 +37,27 @@ import type {
   Delivery,
   OnlinePhase,
   ResumedFrom,
+  SpaceBounds,
 } from '../../src/shared/protocol.js';
-import { FIXTURE_RECIPE, FakeModelServer, FakeRuntime, FakeStore, fixtureRoot } from './daemon-fakes.js';
-import { FakeFetch, MemoryUserLedger, RecordingLogger } from './fakes.js';
+import {
+  FIXTURE_RECIPE,
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  fakeVmAllocations,
+  fixtureRoot,
+} from './daemon-fakes.js';
+import {
+  FakeFetch,
+  FITS_EVERY_LAUNCH,
+  MemoryUserLedger,
+  NO_JOBS_TO_RESET,
+  RecordingLogger,
+  RecordingRunModels,
+} from './fakes.js';
+import { agreeToLicences } from './licences.js';
 import { testModules } from './modules.js';
+import type { InstalledModule } from '../../src/daemon/modules/index.js';
 
 /** The image a persisted memory recipe needs (R1, R12). */
 export const KEEPER_MANIFEST = { tools: [], keepsMemory: true, eraseUser: true, stateSchema: 1 };
@@ -81,6 +106,7 @@ export async function persistenceRoot(extra: Record<string, string> = {}): Promi
       id: 'pair',
       description: 'Two keepers.',
       persist: ['board'],
+      entry: 'ann',
       members: [
         { name: 'ann', recipe: 'ann.json' },
         { name: 'bea', recipe: 'bea.json' },
@@ -92,12 +118,14 @@ export async function persistenceRoot(extra: Record<string, string> = {}): Promi
       id: 'solo',
       description: 'One keeper.',
       persist: ['board'],
+      entry: 'kim',
       members: [{ name: 'kim', recipe: 'kim.json' }],
     }),
     'teams/solo/kim.json': member('kim', ['memory', 'workspace']),
     'teams/plain/team.json': JSON.stringify({
       id: 'plain',
       description: 'Nothing kept.',
+      entry: 'pat',
       members: [{ name: 'pat', recipe: 'pat.json' }],
     }),
     'teams/plain/pat.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'pat' }),
@@ -106,6 +134,7 @@ export async function persistenceRoot(extra: Record<string, string> = {}): Promi
       id: 'mixed',
       description: 'One keeper, one not.',
       persist: ['board'],
+      entry: 'lee',
       members: [
         { name: 'lee', recipe: 'lee.json' },
         { name: 'pat', recipe: 'pat.json' },
@@ -130,9 +159,15 @@ export interface Harness {
   readonly home: string;
   readonly logger: RecordingLogger;
   readonly runtime: FakeRuntime;
+  /** The model store, the model server and the fetch the supervisor was given: a test asserts what each was asked. */
+  readonly store: FakeStore;
+  readonly modelServer: FakeModelServer;
+  readonly fetch: FakeFetch;
   readonly state: StateStore;
+  /** The filesystem the state store runs on: a test reads back what it holds through it. */
+  readonly fs: StateFs;
   readonly supervisor: AgentSupervisor;
-  /** The channel file spaces over the fake runtime (docs/plans/agent-files.md). */
+  /** The channel file spaces over the fake runtime (docs/plans/archive/agent-files.md). */
   readonly files: ChannelFileSpaces;
   readonly channels: Channels;
   readonly main: Channel;
@@ -140,10 +175,17 @@ export interface Harness {
   readonly inbox: Map<string, Delivery[]>;
   /** Each container's token, by name. */
   readonly tokens: Map<string, string>;
-  /** Every sink report: phases, announcements (with resumed), resent conversations. */
+  /** Each `bounds` event a container's stream was sent, by container name, in order (docs/plans/film-crew.md R32). */
+  readonly boundsHeard: Map<string, SpaceBounds[]>;
+  /** Every report to `sink` and `teamSink`: members, phases, announcements (with resumed), resent conversations, launched. */
   readonly reports: string[];
   readonly sink: OnlineSink;
   readonly teamSink: TeamSink;
+  /**
+   * Sinks of one launch's own, reporting into their own list as `sink` and `teamSink` do into `reports`: what each of
+   * two launches in progress at once tells its client, whose reports the event loop would interleave in one list.
+   */
+  sinks(): LaunchSinks;
   /** Events of every conversation watched with watch(). */
   readonly events: ConversationEvent[];
   watch(conversation: string): void;
@@ -153,6 +195,34 @@ export interface Harness {
   ack(container: string, delivery: Delivery): void;
   /** A user's input, from an online user, on `channel` (main by default). */
   input(text: string, user?: string, to?: string): ConversationMessage;
+}
+
+/** A launch's sinks and what they were told, each report a line: see `Harness.sinks`. */
+interface LaunchSinks {
+  readonly reports: string[];
+  readonly sink: OnlineSink;
+  readonly teamSink: TeamSink;
+}
+
+/** Sinks that report into a list of their own: `member <name> <recipe>`, `phase <phase> <detail>`, `announced <handle>[ resumed <savedAt> <previous>]`, `resent <conversation> <savedAt>`, `launched <handle>`, `team launched <handles>`. */
+function recordingSinks(): LaunchSinks {
+  const reports: string[] = [];
+  const sink: OnlineSink = {
+    phase: (phase: OnlinePhase, detail: string) => reports.push(`phase ${phase} ${detail}`),
+    announced: (message: ChannelMessage, resumed?: ResumedFrom) => {
+      const resumedPart = resumed === undefined ? '' : ` resumed ${resumed.savedAt} ${resumed.previousHandle}`;
+      reports.push(`announced ${message.from}${resumedPart}`);
+    },
+    resent: (conversation: string, savedAt: string) => reports.push(`resent ${conversation} ${savedAt}`),
+  };
+  const teamSink: TeamSink = {
+    ...sink,
+    member: (name: string, recipe: string) => reports.push(`member ${name} ${recipe}`),
+    launched: (agent: OnlineAgent) => reports.push(`launched ${agent.handle}`),
+    teamLaunched: (agents: readonly OnlineAgent[]) =>
+      reports.push(`team launched ${agents.map((a) => a.handle).join(' ')}`),
+  };
+  return { reports, sink, teamSink };
 }
 
 export interface HarnessOptions {
@@ -169,14 +239,39 @@ export interface HarnessOptions {
   readonly autoConnect?: boolean;
   /** The file spaces' run id (a restart draws another, as the daemon does). */
   readonly runId?: string;
+  /** The channels' transcripts the state store lists, resets and erases (docs/plans/archive/inspectable-logs.md R6). */
+  readonly transcripts?: TranscriptArchive;
   /** The prefix of every id the channels mint (`id` by default): a restart's harness gives another, so two runs' ids differ, as the daemon's random ones do. */
   readonly idPrefix?: string;
+  /** Modules installed ahead of the run, beside the fixture tool (extension-modules): a recipe may grant them. */
+  readonly installed?: ReadonlyMap<string, InstalledModule>;
+  /**
+   * The folder the module host stages the harness's own images from (extension-modules R37), the fixture root holding
+   * them: a launch granted a module starts only with it. The home by default, which holds none.
+   */
+  readonly moduleRoot?: string;
+  /** The jobs a channel's or a whole reset removes (resource-scheduler R30); none by default. */
+  readonly jobs?: AgentSupervisorProps['jobs'];
+  /** The channels' run models a stop or a reset removes (model-training-team R33); a recorder by default. */
+  readonly runModels?: AgentSupervisorProps['runModels'];
+  /** A team's workspace volumes (docs/plans/coding-team.md R8): none wired by default, as before the team. */
+  readonly workspaces?: (runtime: FakeRuntime, logger: RecordingLogger) => AgentSupervisorProps['workspaces'];
+  /** The colima VM's memory and CPUs a launch's task is fitted to (docs/plans/coding-agent.md R14); 8 GiB and 4 CPUs by default, the most a task may ask. */
+  readonly vm?: { readonly memoryGiB: number; readonly cpus: number };
+  /** The folder gate a folder member's launch passes (docs/plans/coding-agent.md R10, R11): none by default. */
+  readonly folders?: NonNullable<AgentSupervisorProps['folders']>;
+  /** The packs the definitions resolve from (3d-modeler R1; coding-team R35's hosts); none unless given. */
+  readonly packs?: readonly PackRoot[];
+  /** A workspace team's install stops (coding-team R8, R36); none unless given. */
+  readonly installs?: NonNullable<AgentSupervisorProps['installs']>;
 }
 
 /** A supervisor with persisted agents; see the file's comment. */
 export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const root = options.root ?? (await persistenceRoot());
   const home = options.home ?? (await mkdtemp(join(tmpdir(), 'asha-persist-')));
+  // The home agrees to the tree's licences through the production writer (licence-agreement R7).
+  await agreeToLicences(home, root, options.installed);
   const logger = new RecordingLogger();
   const runtime = options.runtime ?? new FakeRuntime();
   const clock = options.clock ?? (() => new Date());
@@ -186,12 +281,14 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     newSpanId: () => (++n).toString(16).padStart(16, '0'),
     record: () => undefined,
   });
+  const fs = options.fs ?? nodeStateFs;
   const state = new StateStore({
     dir: join(home, 'state'),
-    fs: options.fs ?? nodeStateFs,
+    fs,
     logger,
     clock,
     insideGitTree: () => Promise.resolve(false),
+    ...(options.transcripts === undefined ? {} : { transcripts: options.transcripts }),
   });
   const files = new ChannelFileSpaces({
     runtime,
@@ -201,27 +298,41 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     clock,
     ownSecrets: () => [],
   });
+  const store = new FakeStore();
+  const modelServer = new FakeModelServer('http://127.0.0.1:9');
+  const fakeFetch = new FakeFetch(() => new Response('{}'));
   // Built before `channels` (which only needs it inside a callback fired well after this function returns) so it
   // can be a `const`, never reassigned, rather than a `let` declared ahead of its one assignment.
   const supervisor = new AgentSupervisor({
-    definitions: new Definitions(root),
-    store: new FakeStore(),
-    modelServer: new FakeModelServer('http://127.0.0.1:9'),
+    definitions: new Definitions(root, options.packs ?? []),
+    store,
+    modelServer,
     runtime,
     logger,
-    fetch: new FakeFetch(() => new Response('{}')).fetch,
+    fetch: fakeFetch.fetch,
     root,
     stagingDir: join(home, 'staging'),
     agentLogsDir: join(home, 'logs', 'agents'),
     daemonPort: () => 4321,
     chatTimeoutMs: 1_000,
+    resources: FITS_EVERY_LAUNCH,
+    jobs: options.jobs ?? NO_JOBS_TO_RESET,
+    runModels: options.runModels ?? new RecordingRunModels(),
+    ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces(runtime, logger) }),
+    ...(options.installs === undefined ? {} : { installs: options.installs }),
+    ...(options.folders === undefined ? {} : { folders: options.folders }),
     tracer,
     clock,
     state,
     daemonStartedAt: options.daemonStartedAt ?? new Date().toISOString(),
     files,
-    modules: testModules({ runtime, files, home, logger }),
+    modules: testModules({ runtime, files, home, logger, installed: options.installed, root: options.moduleRoot }),
     userHome: home,
+    vmResources: () => Promise.resolve(options.vm ?? { memoryGiB: 8, cpus: 4 }),
+    vmAllocations: () => Promise.resolve(fakeVmAllocations(options.vm?.memoryGiB ?? 8, options.vm?.cpus ?? 4)),
+    hwMemsizeBytes: () => 48 * 2 ** 30,
+    llamaServerVersion: () =>
+      Promise.resolve({ ok: true, line: 'version: 0.7.0 (build 1, commit 0)', version: [0, 7, 0] }),
     ashaHome: home,
   });
   let ids = 0;
@@ -237,7 +348,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   });
   const inbox = new Map<string, Delivery[]>();
   const tokens = new Map<string, string>();
-  const reports: string[] = [];
+  const boundsHeard = new Map<string, SpaceBounds[]>();
+  const { reports, sink, teamSink } = recordingSinks();
   const events: ConversationEvent[] = [];
   if (options.autoConnect !== false) {
     runtime.onStart = (spec) => {
@@ -245,44 +357,39 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
         const token = present(spec.env['ASHA_AGENT_TOKEN'], 'ASHA_AGENT_TOKEN env var');
         tokens.set(spec.name, token);
         inbox.set(spec.name, []);
-        supervisor.connect(token, options.base ?? 'keep', (d) =>
-          present(inbox.get(spec.name), `the inbox entry for ${spec.name}`).push(d),
+        boundsHeard.set(spec.name, []);
+        supervisor.connect(
+          token,
+          options.base ?? 'keep',
+          (d) => present(inbox.get(spec.name), `the inbox entry for ${spec.name}`).push(d),
+          (bounds) => present(boundsHeard.get(spec.name), `the bounds heard by ${spec.name}`).push(bounds),
         );
         supervisor.post(token, { kind: 'status', text: 'Hi' });
       });
     };
   }
   const main = channels.get('main');
-  const sink: OnlineSink = {
-    phase: (phase: OnlinePhase, detail: string) => reports.push(`phase ${phase} ${detail}`),
-    announced: (message: ChannelMessage, resumed?: ResumedFrom) => {
-      const resumedPart = resumed === undefined ? '' : ` resumed ${resumed.savedAt} ${resumed.previousHandle}`;
-      reports.push(`announced ${message.from}${resumedPart}`);
-    },
-    resent: (conversation: string, savedAt: string) => reports.push(`resent ${conversation} ${savedAt}`),
-  };
-  const teamSink: TeamSink = {
-    ...sink,
-    member: (name: string, recipe: string) => reports.push(`member ${name} ${recipe}`),
-    launched: (agent: OnlineAgent) => reports.push(`launched ${agent.handle}`),
-    teamLaunched: (agents: readonly OnlineAgent[]) =>
-      reports.push(`team launched ${agents.map((a) => a.handle).join(' ')}`),
-  };
   return {
     root,
     home,
     logger,
     runtime,
+    store,
+    modelServer,
+    fetch: fakeFetch,
     state,
+    fs,
     supervisor,
     files,
     channels,
     main,
     inbox,
     tokens,
+    boundsHeard,
     reports,
     sink,
     teamSink,
+    sinks: recordingSinks,
     events,
     watch: (conversation) => {
       main.watch(conversation, (e) => events.push(e));
@@ -298,23 +405,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   };
 }
 
-/**
- * Waits, in event-loop turns, until `check` passes, and fails with its last error after `ms` of real time: the
- * bound on a positive expectation over a real filesystem's writes, whatever the machine's load (setImmediate and
- * performance.now, which the fake-timer tests leave real).
- */
-export async function until(check: () => void | Promise<void>, ms = 10_000): Promise<void> {
-  const end = performance.now() + ms;
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (error) {
-      if (performance.now() > end) throw error;
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
+/** Waits until a check passes, bounded in real time: here for a real filesystem's writes (until.ts). */
+export { until } from './until.js';
 
 /**
  * Lets the work in flight finish: a real filesystem's writes and fsyncs, a fake agent's connect. Waits `ms` of real

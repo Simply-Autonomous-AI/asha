@@ -1,4 +1,4 @@
-// The role order the pinned Ministral 3 chat template enforces (docs/plans/prompt-prefix.md R6): it raises on a
+// The role order the pinned Ministral 3 chat template enforces (docs/plans/archive/prompt-prefix.md R6): it raises on a
 // system message after the first, and when user messages and assistant messages without tool calls do not
 // alternate. Read from the template in Ministral-3-8B-Instruct-2512-Q4_K_M.gguf's header, 2026-09-28.
 

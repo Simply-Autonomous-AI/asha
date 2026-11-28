@@ -1,4 +1,4 @@
-// A killed daemon's model servers are stopped at the next start (docs/plans/debt-paydown.md R12, R13, A10; debt D13).
+// A killed daemon's model servers are stopped at the next start (docs/plans/archive/debt-paydown.md R12, R13, A10; debt D13).
 // LlamaCppServer.reclaimOrphans with an injected runner (the `ps` table), signaller, liveness and clock: it selects
 // exactly the llama-server processes whose command names this home's absolute key file, signals nothing else,
 // SIGTERMs them at once, SIGKILLs survivors at 3,000 ms, gives up at 4,000 ms, and removes the key file.
@@ -52,6 +52,8 @@ async function setup(
   psResult?: CommandResult | Error | ((keyFile: string) => (CommandResult | Error)[]),
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'asha-orphans-'));
+  // This home's engines folder, its path holding a space, as a home's may (model-builds R11): `<ENG>` in a table.
+  const enginesDir = join(dir, 'a home', 'engines');
   const keyFile = join(dir, 'model-server.key');
   await writeFile(keyFile, 'stale\n');
   const answers =
@@ -59,7 +61,12 @@ async function setup(
       ? psResult(keyFile)
       : [
           psResult ??
-            ok(table.replaceAll('<KEY>', keyFile).replaceAll('<RELKEY>', join(basename(dir), 'model-server.key'))),
+            ok(
+              table
+                .replaceAll('<KEY>', keyFile)
+                .replaceAll('<ENG>', enginesDir)
+                .replaceAll('<RELKEY>', join(basename(dir), 'model-server.key')),
+            ),
         ];
   const runner = new FakeRunner().on(PS, ...answers);
   const logger = new RecordingLogger();
@@ -75,6 +82,13 @@ async function setup(
     writeKeyFile: writePrivateFile,
     orphans: processes,
     now: () => Date.now(),
+    engines: {
+      store: { locate: () => Promise.reject(new Error('the sweep locates nothing')) },
+      find: () => Promise.reject(new Error('the sweep finds nothing')),
+      launcher: new FakeLauncher(),
+      env: { HOME: dir, TMPDIR: dir },
+      dir: enginesDir,
+    },
   });
   return { server, runner, logger, processes, keyFile, dir };
 }
@@ -112,6 +126,35 @@ describe('LlamaCppServer.reclaimOrphans (debt-paydown R12, A10; D13)', () => {
       { level: 'warn', event: 'model_server.orphan_stopped', fields: { pid: 101, signal: 'SIGTERM', ms: 100 } },
     ]);
     expect(await exists(keyFile)).toBe(false);
+  });
+
+  it("selects an engine's llama-server under this home's engines folder, a space in its path, and nothing like it (model-builds R11)", async () => {
+    const table = [
+      '  301     1 <ENG>/llama-cpp-1.0.0-abcdef123456/bin/llama-server --model /m/a.gguf --api-key-file <KEY> --offline --no-ui',
+      // Another home's key file; a name that only begins llama-server; the folder's name without its slash; a shell.
+      '  302     1 <ENG>/llama-cpp-1.0.0-abcdef123456/bin/llama-server --model /m/a.gguf --api-key-file /elsewhere/model-server.key',
+      '  303     1 <ENG>/llama-cpp-1.0.0-abcdef123456/bin/llama-server-x --model /m/a.gguf --api-key-file <KEY>',
+      '  304     1 <ENG>x/bin/llama-server --model /m/a.gguf --api-key-file <KEY>',
+      '  305     1 <ENG>/x/bin/sh -c llama-server --model /m/a.gguf --api-key-file <KEY>',
+    ].join('\n');
+    const { server, processes } = await setup(table, { 301: { on: 'SIGTERM', afterMs: 50 } });
+    expect(await server.reclaimOrphans()).toBe(1);
+    expect(processes.signals).toEqual([{ pid: 301, signal: 'SIGTERM', at: 0 }]);
+  });
+
+  it("SIGKILLs an engine's server under this home's engines folder, a space in its path, that outlives SIGTERM: the listing again before SIGKILL knows it (model-builds R11)", async () => {
+    const table =
+      '  311     1 <ENG>/llama-cpp-1.0.0-abcdef123456/bin/llama-server --model /m/a.gguf --api-key-file <KEY>';
+    const { server, runner, processes, logger } = await setup(table, { 311: { on: 'SIGKILL', afterMs: 10 } });
+    expect(await server.reclaimOrphans()).toBe(1);
+    expect(runner.calls.map((c) => c.command)).toEqual(['ps', 'ps']);
+    expect(processes.signals).toEqual([
+      { pid: 311, signal: 'SIGTERM', at: 0 },
+      { pid: 311, signal: 'SIGKILL', at: 3_000 },
+    ]);
+    expect(logger.entries).toEqual([
+      { level: 'warn', event: 'model_server.orphan_stopped', fields: { pid: 311, signal: 'SIGKILL', ms: 3_100 } },
+    ]);
   });
 
   it('selects a key path at the end of the command too, and SIGTERMs every orphan at once before waiting', async () => {
@@ -245,5 +288,67 @@ describe('the model server key file is an absolute path (debt-paydown R13)', () 
     const paths = harnessPaths({ ASHA_HOME: 'rel/home' });
     expect(paths.modelServerKey).toBe(join(resolve('rel/home'), 'model-server.key'));
     expect(paths.modelServerKey.startsWith('/')).toBe(true);
+  });
+});
+
+describe("signalOrphans's signal refusals and the sweep's corners (the unit-tests review R1-COV-002)", () => {
+  it('a pid gone before the signal (ESRCH) is skipped in send and never logged; another errno rethrows', async () => {
+    // 900 dies ESRCH (already gone when the sweep signals it); 901 dies of the SIGTERM; 902's signal throws EIO —
+    // not ESRCH, not EPERM: a defect, rethrown.
+    const dies = { 901: { on: 'SIGTERM' as const, afterMs: 100 }, 902: { on: 'SIGTERM' as const, afterMs: 100 } };
+    const { server, logger, processes } = await setup(
+      [
+        '  900     1 llama-server --api-key-file <KEY> --jinja',
+        '  901     1 llama-server --api-key-file <KEY> --jinja',
+        '  902     1 llama-server --api-key-file <KEY> --jinja',
+      ].join('\n'),
+      dies,
+      (keyFile: string) => [
+        ok(
+          [
+            '  900     1 llama-server --api-key-file ' + keyFile + ' --jinja',
+            '  901     1 llama-server --api-key-file ' + keyFile + ' --jinja',
+            '  902     1 llama-server --api-key-file ' + keyFile + ' --jinja',
+          ].join('\n'),
+        ),
+      ],
+    );
+    // 900: the sweep's own process table says it is alive (never in dies), but kill says ESRCH. The table's own
+    // signal is bound first, so the patch is not late-bound onto itself.
+    const plain = processes.signal.bind(processes);
+    processes.signal = (pid: number, sig: NodeJS.Signals): void => {
+      if (pid === 900) throw Object.assign(new Error('kill ESRCH 900'), { code: 'ESRCH' });
+      if (pid === 902) throw Object.assign(new Error('kill EIO 902'), { code: 'EIO' });
+      plain(pid, sig);
+    };
+    await expect(server.reclaimOrphans()).rejects.toThrow('kill EIO 902');
+    expect(processes.signals.map((s) => s.signal)).toEqual(['SIGTERM']);
+    expect(logger.entries.map((e) => e.event)).toEqual([]);
+    // And with the defect gone: 900 skipped quietly, 901 ends at the first poll, nothing logged.
+    const again = await setup(
+      ['  900     1 llama-server --api-key-file <KEY>', '  901     1 llama-server --api-key-file <KEY>'].join('\n'),
+      { 901: { on: 'SIGTERM' as const, afterMs: 100 } },
+    );
+    const plainAgain = again.processes.signal.bind(again.processes);
+    again.processes.signal = (pid: number, sig: NodeJS.Signals): void => {
+      if (pid === 900) throw Object.assign(new Error('kill ESRCH 900'), { code: 'ESRCH' });
+      plainAgain(pid, sig);
+    };
+    // 900 is already gone: its zero-signal check says so too, which is how the next poll sees it ended.
+    const plainAlive = again.processes.isAlive.bind(again.processes);
+    again.processes.isAlive = (pid: number): boolean => (pid === 900 ? false : plainAlive(pid));
+    // 900 was sent nothing (its ESRCH was swallowed in send) and is credited by the first poll, not the signal;
+    // 901 ends as usual. Neither is a survivor.
+    expect(await again.server.reclaimOrphans()).toBe(2);
+    expect(again.processes.signals.map((s) => [s.pid, s.signal])).toEqual([[901, 'SIGTERM']]);
+    expect(again.logger.entries).toEqual([
+      { level: 'warn', event: 'model_server.orphan_stopped', fields: { pid: 900, signal: 'SIGTERM', ms: 100 } },
+      { level: 'warn', event: 'model_server.orphan_stopped', fields: { pid: 901, signal: 'SIGTERM', ms: 100 } },
+    ]);
+  });
+
+  it('ps printing a line that is not "pid ppid command" throws, naming the line', async () => {
+    const { server } = await setup('llama-server without pid and ppid\n', {});
+    await expect(server.reclaimOrphans()).rejects.toThrow('ps printed a line that is not "pid ppid command"');
   });
 });

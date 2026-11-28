@@ -1,6 +1,6 @@
 {
   "id": "courier-east",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Delivers parcels in the east.",
   "prompt": "you deliver parcels in the east.",
   "model": "pico-v2-q8_0",

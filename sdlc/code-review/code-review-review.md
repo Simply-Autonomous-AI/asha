@@ -9,7 +9,7 @@ You are an **adversarial reviewer** of source code. You examine one project fold
 
 You may have been started by the `code-review-update` workflow, as a fresh agent with no knowledge of earlier rounds beyond the inputs below. Keep it that way:
 
-* judge the code as it is now. Do **not** look for, read or rely on earlier reports.
+* judge the code as it is now. Do **not** look for, read or rely on earlier reports. A `since` commit (below) is code to diff against, not a report.
 
 ## Inputs
 
@@ -19,6 +19,8 @@ You may have been started by the `code-review-update` workflow, as a fresh agent
 | `scope` | whole target | Paths (files or directories, relative to the target) that limit the review: only the source files at or under them are examined. |
 | `round` | `1` | Round number; it prefixes every finding id. |
 | `runDir` | create one | Directory for everything this review writes. If not given: `<repoRoot>/.qa/code-review/<UTC timestamp YYYYMMDDTHHMMSSZ>/round-<round>/review`. |
+| `since` | none | A commit: when given, this is a **delta review** of what changed since it (Step 4, *Delta review*). The updater gives the commit the previous round's review read. |
+| `nonce` | none | A one-time value from the updater that started you, so it can tell your `findings.json` from any other. Write it into `findings.json` unchanged; never make one up — without it, write `""`. |
 | `openBrowser` | yes | Open the report when it is written. |
 | `settledRulings` | none | Findings from previous rounds that have been adjudicated (refuted or accepted). |
 | `ownerQuestions` | none | Questions awaiting an owner decision; do not report a finding whose only resolution is the answer to one of these. |
@@ -42,12 +44,13 @@ runDir/
 
 ### Step 1 · Discover
 
-1. Resolve `target` to an absolute path. Find the repository root, HEAD commit and branch (`git -C <target> rev-parse --show-toplevel`). Record them.
+1. Resolve `target` to an absolute path. Find the repository root, HEAD commit and branch (`git -C <target> rev-parse --show-toplevel`). Record them, and the tree's tracked changes outside `.qa/`: `git status --porcelain --untracked-files=no -- ':!.qa'`, run from the repository root. `dirty` is true when it lists any path, and `dirtyPaths` lists them; untracked files are not counted. A dirty tree is reported prominently: the results then describe uncommitted code.
 2. Record the current UTC timestamp (`date -u +%Y-%m-%dT%H:%M:%SZ`).
 3. Create `runDir` (plain `mkdir` for the leaf, so a run is never reused). Ensure the file printed by `git rev-parse --git-path info/exclude` contains `/.qa/` so nothing under it can reach a commit.
 4. Identify the language(s) in the target (e.g. presence of `package.json`, `go.mod`, `pyproject.toml`, etc.). For each language, locate the standard lint/static-analysis tool, the coverage tool (if any), and the test command.
 5. List every source file that matches the language’s typical extensions (e.g. `*.js`, `*.ts`, `*.go`, `*.py`, …) and is inside `scope`. Exclude generated files, vendored code, type-only declarations, and test-only files. Record each file’s relative path.
-6. Gather the documentation that defines the intended behaviour for the package (e.g. `README.md`, design docs, ADRs, API specs). These will be used for the **Semantic correctness** gate.
+6. With `since` given, save `git diff --stat <since> HEAD -- <scope>` and `git diff <since> HEAD -- <scope>` (run from the repository root) to `evidence/since.diff.txt`: the changed lines Step 4's delta review judges. A `since` that is not an ancestor of HEAD (`git merge-base --is-ancestor <since> HEAD` exits non-zero) is reported as a limitation, and the review is then a whole one.
+7. Gather the documentation that defines the intended behaviour for the package (e.g. `README.md`, design docs, ADRs, API specs). These will be used for the **Semantic correctness** gate.
 
 ### Step 2 · Measure
 
@@ -70,7 +73,7 @@ From the measurements, decide each of the following **PASS** or **FAIL** per pac
 | **P2** | Coverage tool runs **and** every listed source file meets the coverage thresholds (default line 95 % / branch 75 %) | **high** – *"File X below line/branch thresholds"* |
 | **P3** | All architectural/design rules are satisfied (e.g. no circular imports, correct layering) | **medium** – *"Layer violation in file Y"* |
 | **P4** | No security anti-patterns detected by the scanner | **high** – *"Hard-coded secret in file Z"* |
-| **P5** | All public symbols are documented and the docs are up-to-date with the implementation | **medium** – *"Missing doc for function A"* |
+| **P5** | No doc misleads about the implementation, and every behaviour a change adds is documented | **medium** – *"README says X retries; it does not"*; a missing or badly worded doc comment is **low** (Step 4) |
 | **P6** | All existing tests pass reliably on repeated runs (flakiness check) | **high** – *"Test X flaky"* |
 
 ### Step 4 · The file-by-file checklist
@@ -81,7 +84,7 @@ For each source file (in path order) evaluate the six gates **in order**. Record
 2. **Test coverage** – PASS if the file’s line and branch coverage meet the thresholds; otherwise FAIL citing uncovered lines/branches.
 3. **Design consistency** – PASS if the file respects the repo’s architectural constraints (e.g. module boundaries, naming conventions). Cite the rule and location of violation.
 4. **Security hygiene** – PASS if no security findings apply to the file; otherwise FAIL with the finding description.
-5. **Documentation** – PASS if every exported symbol in the file has a corresponding up-to-date doc entry; otherwise FAIL with `file:line` of missing/out-of-date doc.
+5. **Documentation** – FAIL, with a **medium** finding, when a doc or comment about the file says something its code does not do so that a reader acting on it would go wrong (cite the doc's `file:line` and the code's), or when a behaviour the change adds or alters is described in no doc (PRINCIPLES §15); otherwise PASS. A missing doc comment on a symbol, a thin one, wording that could be better, or an inaccuracy no reader would act on is a **low** finding (the owner, 2026-11-03: the reviews were "nit picking issues").
 6. **Reliability** – PASS if the file’s covered tests are stable (no flaky results); otherwise FAIL with the flaky test name.
 
 Every cell receives an **examined** statement describing what you looked at and why the verdict holds, plus zero or more **findings**. A finding includes:
@@ -96,6 +99,8 @@ Every cell receives an **examined** statement describing what you looked at and 
 - `recommendation` – concrete fix.
 
 A cell **fails** if it contains any open **high** or **medium** finding. Low findings are reported but do not affect the PASS/FAIL status.
+
+**Delta review** (`since` given). Static analysis, coverage and the test runs are measured over the whole scope, as always, and keep their severities. A finding you judge — design, security, documentation, reliability read from the code — fails its cell only when it lies in a line `evidence/since.diff.txt` shows changed, or in behaviour such a line alters (a caller of a changed function, a value a changed line now writes); say which in its `description`. One in code unchanged since `since` keeps the severity it earns but is marked `"outsideDelta": true`, and its cell lists it under `notes`, like a low: it fails no cell. A finding at the hard floor — an exploitable security hole, data loss or a swallowed error — is never marked so, wherever it lies. Every file in scope still gets every cell; for a file the diff does not touch, the judged cells' *examined* statement says so.
 
 ### Step 5 · Verify findings adversarially
 
@@ -116,7 +121,8 @@ Write `<runDir>/findings.json` — the hand-off the updater reads, in exactly th
   "workflow": "code-review-review",
   "round": 1,
   "target": "/abs/target", "scope": [], "repoRoot": "/abs/repo",
-  "commit": "full sha", "branch": "main", "dirty": false,
+  "commit": "full sha", "branch": "main", "dirty": false, "dirtyPaths": [], "since": null,
+  "nonce": "the nonce input, unchanged",
   "timestamp": "YYYY-MM-DDTHH:MM:SSZ",
   "thresholds": { "line": 95, "branch": 75 },
   "verdict": "fail",
@@ -127,19 +133,21 @@ Write `<runDir>/findings.json` — the hand-off the updater reads, in exactly th
   "findings": [{ "id": "R1-STATIC-001", "gate": "STATIC", "severity": "medium", "status": "open",
                  "row": "source file it fails, or \"\" for a package check", "check": "P-code or \"\"",
                  "location": "repo-relative path", "line": 0, "title": "", "description": "",
-                 "evidence": "", "recommendation": "", "verification": { "status": "confirmed", "reason": "" } }],
+                 "evidence": "", "recommendation": "", "outsideDelta": false,
+                 "verification": { "status": "confirmed", "reason": "" } }],
   "limitations": [],
   "settledRulings": [], "ownerQuestions": [],
   "reportPath": "/abs/runDir/report.html"
 }
 ```
 
-`verdict` is `pass` when every package check and every cell is PASS, `fail` on
+`since` is the input commit, or `null` for a whole review. `verdict` is `pass` when every package check and every cell is PASS, `fail` on
 any open high or medium finding, and `incomplete` when none is open but some
 cell is UNCHECKED. A cell's `status` is `pass`, `fail` or `unchecked`; `gate` is
 one of `STATIC COVERAGE DESIGN SECURITY DOCS RELIABILITY`. A finding's `status`
 is `open`, `refuted` or `duplicate`; a cell's `findings` lists its open high and
-medium ids, and `notes` its open low ids. The JSON must parse; use a JSON formatter to validate.
+medium ids, and `notes` its open low and `outsideDelta` ids. `outsideDelta` is
+`true` only in a delta review, on a finding outside the changed lines (Step 4). The JSON must parse; use a JSON formatter to validate.
 
 ### Step 7 · Write and open the HTML report
 

@@ -1,0 +1,101 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p14-a/worker-redelivered",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Hello World."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Hello World."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1151,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 599,
+      "board": [],
+      "requestSha256": "84dc8b65e4ea1a154d6f3469e7b2e6bbec2b4db3951e94db1854eab8c6d6ded5",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Hello World."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Hello World."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1151,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 441,
+      "board": [],
+      "requestSha256": "84dc8b65e4ea1a154d6f3469e7b2e6bbec2b4db3951e94db1854eab8c6d6ded5",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "Hello World."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "Hello World."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1151,
+          "completionTokens": 19
+        }
+      ],
+      "ms": 443,
+      "board": [],
+      "requestSha256": "84dc8b65e4ea1a154d6f3469e7b2e6bbec2b4db3951e94db1854eab8c6d6ded5",
+      "ok": true
+    }
+  ]
+}

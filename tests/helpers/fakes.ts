@@ -1,9 +1,13 @@
 // Test doubles for the daemon's seams. Each records every interaction so tests
 // can assert exactly what was called, with which arguments, in which order.
 
+import { EventEmitter } from 'node:events';
 import { appendFileSync } from 'node:fs';
+import { PassThrough, Writable } from 'node:stream';
 
 import type { LogFields, Logger } from '../../src/daemon/log.js';
+import type { Admission } from '../../src/daemon/resources/index.js';
+import type { RunModelCaller, RunModelService } from '../../src/daemon/run-models/service.js';
 import { present } from '../../src/shared/assert-present.js';
 import {
   CommandNotFound,
@@ -27,6 +31,19 @@ export interface LogEntry {
   readonly level: 'info' | 'warn' | 'error';
   readonly event: string;
   readonly fields: LogFields;
+}
+
+/**
+ * A random source that answers each call with the next of `values` and fails the test when it is asked for another
+ * count of bytes than the value holds (two hex digits a byte) or for more draws than it was given.
+ */
+export function drawing(...values: string[]): (bytes: number) => string {
+  const queue = [...values];
+  return (bytes) => {
+    const next = queue.shift();
+    if (next?.length !== bytes * 2) throw new Error(`no ${String(bytes)}-byte draw left`);
+    return next;
+  };
 }
 
 export class RecordingLogger implements Logger {
@@ -64,6 +81,12 @@ export class FakeRunner implements CommandRunner {
 
   on(prefix: string, ...results: Scripted[]): this {
     this.script.push([prefix, results]);
+    return this;
+  }
+
+  /** As `on`, but ahead of every prefix scripted so far: an answer a broader prefix, scripted earlier, would otherwise take. */
+  first(prefix: string, ...results: Scripted[]): this {
+    this.script.unshift([prefix, results]);
     return this;
   }
 
@@ -406,6 +429,63 @@ export class FakeInteractive implements InteractiveLauncher {
   }
 }
 
+/**
+ * A child process as node:child_process's `spawn` returns one, standing in for it under a test's `vi.mock`: the test
+ * writes and ends its output streams and emits its 'error' and 'close' itself, and every signal sent it is recorded.
+ */
+export class FakeChildProcess extends EventEmitter {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly pid = 4_321;
+  readonly exitCode: number | null = null;
+  readonly signalCode: NodeJS.Signals | null = null;
+  readonly signals: NodeJS.Signals[] = [];
+
+  kill(signal: NodeJS.Signals): boolean {
+    this.signals.push(signal);
+    return true;
+  }
+}
+
+/**
+ * A file write stream as node:fs's `createWriteStream` returns one, standing in for it under a test's `vi.mock`: each
+ * write is recorded, and its end is held — no 'finish', no 'close' — until the test calls `finish`; `fail` fails it as
+ * a full disk would ('error', then 'close').
+ */
+export class HeldWriteStream extends Writable {
+  readonly written: string[] = [];
+  private held: (() => void) | undefined;
+
+  constructor() {
+    super({
+      write: (chunk: Buffer, _encoding, callback) => {
+        this.written.push(chunk.toString('utf8'));
+        callback();
+      },
+      final: (callback) => {
+        this.held = () => {
+          callback();
+        };
+      },
+    });
+  }
+
+  /** Whether its end has been asked for, and is held. */
+  get ending(): boolean {
+    return this.held !== undefined;
+  }
+
+  /** Lets the held end through: 'finish', then 'close'. */
+  finish(): void {
+    present(this.held, 'an end held by HeldWriteStream')();
+  }
+
+  fail(error: Error): void {
+    this.destroy(error);
+  }
+}
+
 /** A fetch that answers from a handler and records every request. */
 export class FakeFetch {
   readonly requests: { url: string; init: RequestInit | undefined }[] = [];
@@ -446,7 +526,11 @@ export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-/** An in-memory user ledger: the same contract as FileUserLedger, without the file. */
+/**
+ * An in-memory user ledger: FileUserLedger's numbering, without the file and without its RangeError for a number
+ * outside 1 to Number.MAX_SAFE_INTEGER, which no test reaches through it — claimUser refuses such an ID first (rule 5
+ * of userIdProblem), and nothing issues 2^53 numbers. The bound's tests use FileUserLedger.
+ */
 export class MemoryUserLedger {
   readonly highest = new Map<string, number>();
   issue(channel: string): number {
@@ -503,7 +587,10 @@ export class RecordingAgentLog {
   }
 }
 
-/** CliContext's input and interrupt for a command that is not --interactive: reading input fails the test. */
+/**
+ * CliContext's input, interrupt and path check for a command that is not --interactive: reading input, or checking a
+ * session's command word against the file system, fails the test.
+ */
 export const NOT_INTERACTIVE = {
   input: {
     lines: {
@@ -516,9 +603,11 @@ export const NOT_INTERACTIVE = {
   // Never resolves: no Ctrl-C arrives.
   interrupt: () => new Promise<void>(() => undefined),
   terminal: { stdout: false, stderr: false },
+  pathExists: (): Promise<boolean> =>
+    Promise.reject(new Error("a session's command word checked by a command that is not --interactive")),
 } as const;
 
-/** A CLI context's portal opener for a command that is not --portal (docs/plans/portal.md R1): any use is a defect. */
+/** A CLI context's portal opener for a command that is not --portal (docs/plans/archive/portal.md R1): any use is a defect. */
 export const NO_PORTAL = {
   portal: {
     writeFile: (): Promise<void> =>
@@ -527,4 +616,71 @@ export const NO_PORTAL = {
       throw new Error('a browser opened by a command that is not --portal');
     },
   },
+} as const;
+
+/**
+ * A scheduler that admits every request and whose holders do nothing (docs/plans/resource-scheduler.md R6), for a test
+ * whose subject is not the admission: what a server takes as its `scheduler`, and the start time its holders keep.
+ */
+export const ADMIT_ALL = {
+  admit: (): Promise<Admission> =>
+    Promise.resolve({
+      ok: true,
+      holder: {
+        setProcess: () => undefined,
+        resize: () => Promise.reject(new Error('ADMIT_ALL resizes nothing')),
+        inUse: () => undefined,
+        touch: () => undefined,
+        stopping: () => undefined,
+        release: () => undefined,
+      },
+    }),
+  startedAtOf: (): Promise<string> => Promise.resolve('Wed Nov 25 17:06:02 2026'),
+} as const;
+
+/**
+ * A scheduler that fits every launch's question and holds nothing (docs/plans/resource-scheduler.md R9), for a test
+ * whose subject is not the launch's question: what the supervisor takes as its `resources`.
+ */
+/** A supervisor's jobs with none to remove at a reset (resource-scheduler R30). */
+export const NO_JOBS_TO_RESET = {
+  reset: (): Promise<{ readonly ok: true; readonly removed: readonly [] }> =>
+    Promise.resolve({ ok: true, removed: [] }),
+} as const;
+
+/** The channels' run models as the supervisor removes them (model-training-team R33): each removal recorded, `*` for all. */
+export class RecordingRunModels {
+  readonly removed: string[] = [];
+  /** What `served` answers, by run model name, for any caller this filter admits; none by default. */
+  readonly serving = new Map<string, ReturnType<RunModelService['served']>>();
+  admits: (caller: RunModelCaller) => boolean = () => true;
+  /** Each `served` question, as `<channel> <member> <model>`. */
+  readonly asked: string[] = [];
+
+  served(caller: RunModelCaller, model: string): ReturnType<RunModelService['served']> {
+    this.asked.push(`${caller.channel} ${String(caller.member)} ${model}`);
+    return this.admits(caller) ? this.serving.get(model) : undefined;
+  }
+
+  /** Runs at each removal, before it is answered: what a test reads of the supervisor at that moment. */
+  onRemove: (channel: string) => void = () => undefined;
+
+  removeChannel(channel: string): Promise<void> {
+    this.onRemove(channel);
+    this.removed.push(channel);
+    return Promise.resolve();
+  }
+
+  removeAll(): Promise<void> {
+    this.removed.push('*');
+    return Promise.resolve();
+  }
+}
+
+export const FITS_EVERY_LAUNCH = {
+  check: (): Promise<{ readonly ok: true }> => Promise.resolve({ ok: true }),
+  holding: (): boolean => false,
+  heldGiB: (): number => 0,
+  // R2's figure for every launch: more than any test's rung, so a rung's fitsNow is never the free memory's.
+  free: (): Promise<{ readonly freeGiB: number }> => Promise.resolve({ freeGiB: 1024 }),
 } as const;

@@ -1,5 +1,5 @@
 // The harness side of an agent's model call: one OpenAI-compatible chat
-// completion against the model server, streamed (docs/plans/model-streaming.md).
+// completion against the model server, streamed (docs/plans/archive/model-streaming.md).
 // Expected failures — a bound passed, a refused connection, a non-2xx answer, a
 // stream short of complete, a required tool call cut off by the token limit —
 // come back as data (PRINCIPLES §11).
@@ -12,6 +12,7 @@ import type {
   EmbedResponse,
   ModelFailureReason,
   ToolCall,
+  ToolDefinition,
 } from '../../shared/protocol.js';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -19,26 +20,39 @@ import { withTimeout } from '../../shared/abort.js';
 import { present } from '../../shared/assert-present.js';
 import type { EmbeddingModelEntry } from '../definitions/index.js';
 import type { ModelEndpoint } from '../model-server/index.js';
+import { TarParser, type TarFormatFailure, type TarHeader } from '../state/index.js';
+import type { CopyOutcome } from '../container-runtime/index.js';
+import { SOUND_MAX_BYTES, wavProblem } from './wav.js';
 
 /**
  * The bounds of a streamed chat call, by inactivity, never by wall clock (model-streaming R2): the first chunk — a
  * `prompt_progress` chunk counts — must come within the queue bound of sending the request (the call waiting for a
- * slot and its prompt), and every later chunk within the idle bound of the one before. R2's rule, over every
- * recorded measurement (docs/plans/model-streaming.md, amendment 8): twice the largest value of its kind, rounded up
- * to a whole second. The idle bound's largest gap is the plan reviewer's capture 5 (11 s, other servers sharing the
- * GPU; stated in the plan, no committed record, kept because it only widens the bound); A9's two runs saw 5,531 and
- * 5,411 ms (evals/probes/model-streaming-2026-09-29/measure.json). The queue
- * bound's largest first chunk is A9's 32,670 ms (eleven calls on four slots), so the rule gives 66,000 ms, capped at
- * AGENT_CHAT_TIMEOUT_MS less 5,000 ms: for an agent's call the daemon's bound then fires before the SDK's and names
- * the cause. (A caller with no SDK bound — the routing eval — sends one call at a time, and never queues.)
+ * slot and its prompt), and every later chunk within the idle bound of the one before. The rule, over every recorded
+ * measurement: three times the largest value of its kind, rounded up to a whole second (the owner, 2026-11-18,
+ * docs/plans/film-crew.md decision 86: "Just add 2x-3x buffer on top of whatever is observed, for agent timeouts.";
+ * twice it, model-streaming amendment 8, until then). The idle bound's largest gap is the plan reviewer's capture 5
+ * (11 s, other servers sharing the GPU; stated in the plan, no committed record, kept because it only widens the bound);
+ * A9's two runs saw 5,531 and 5,411 ms (evals/probes/model-streaming-2026-09-29/measure.json). The queue bound's largest
+ * first chunk is the 27B's on the shared studio, 33,920 ms to a call's first output (a call the old 60 s bound cut;
+ * evals/probes/first-call-timeouts-2026-11-18/records/video-review/daemon.jsonl), beside A9's 32,670 ms (eleven calls on
+ * four slots). Both stay below AGENT_CHAT_TIMEOUT_MS less 5,000 ms, so for an agent's call the daemon's bound fires
+ * before the SDK's and names the cause. (A caller with no SDK bound — the routing eval — sends one call at a time, and
+ * never queues.) They were 55,000 and 22,000 ms until 2026-11-18.
  */
-export const CHAT_QUEUE_BOUND_MS = 55_000;
-export const CHAT_IDLE_BOUND_MS = 22_000;
+export const CHAT_QUEUE_BOUND_MS = 102_000;
+export const CHAT_IDLE_BOUND_MS = 33_000;
 
 /** One piece of model output, as it is parsed from the stream: thinking, reply text, or a tool call's arguments. */
 export type ModelDelta =
   | { readonly part: 'thinking' | 'text'; readonly text: string }
   | { readonly part: 'tool_args'; readonly index: number; readonly name: string; readonly text: string };
+
+/**
+ * What `AgentSupervisor.chatCall` tells its caller of one call, in order (docs/plans/openai-compatible-endpoint.md
+ * R20): `begin` once every check has passed and before the model call begins; `progress` for each prompt-reading
+ * progress chunk; and each piece of output as it is parsed.
+ */
+export type CallOutput = ModelDelta | { readonly part: 'begin' } | { readonly part: 'progress' };
 
 export interface ChatCompletionProps {
   readonly fetch: typeof fetch;
@@ -53,7 +67,27 @@ export interface ChatCompletionProps {
    * settings turn thinking on, since with it the model does not think (model-streaming R9).
    */
   readonly toolCallStart: string;
+  /**
+   * The catalogue's `toolParameters`: `flat` sends each tool's root-`anyOf` parameters as one object
+   * ({@link flatToolParameters}), the only form llama.cpp's grammar for a template that tags each argument admits.
+   * Absent: the tools as the request wrote them.
+   */
+  readonly toolParameters?: 'flat';
   readonly request: ChatRequest;
+  /** Whether the model's catalogue entry pins an `mmproj` (docs/plans/nonneural-3d-modeler.md R9, R10): images need one. */
+  readonly hasMmproj: boolean;
+  /** Whether the model's catalogue entry names `serve.audio` (docs/plans/film-crew.md R35): sounds need it. */
+  readonly hasAudio: boolean;
+  /**
+   * One channel file as a tar stream, the channel space's own read (`readForPlugin`, under the channel's lock):
+   * what `images` and `audio` read each path through, the tar reader's entry rules refusing a link or a climb (R10,
+   * film-crew R35). Absent only where no channel space exists — a request with either is then a harness defect.
+   */
+  readonly readChannelFile?: (
+    rel: string,
+    onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
+    signal: AbortSignal,
+  ) => Promise<CopyOutcome>;
   /**
    * Aborted when the agent that made the call has exited: nobody will read the answer, so the call
    * ends at once as `unavailable` with an `abandoned:` detail. Absent — the routing eval, the probes —
@@ -68,11 +102,43 @@ export interface ChatCompletionProps {
   /** Receives each piece of output as it is parsed (R1, R4). Absent: nothing is sent, and the result is the same. */
   readonly onDelta?: (delta: ModelDelta) => void;
   /**
+   * Called once for each `prompt_progress` chunk, in stream order with `onDelta`'s pieces: the model is reading the
+   * prompt. The OpenAI-compatible route writes a keep-alive for it (docs/plans/openai-compatible-endpoint.md R20). A
+   * throw from it is a harness defect, as `onDelta`'s is. Absent: nothing is told, and the result is the same.
+   */
+  readonly onProgress?: () => void;
+  /**
+   * Called once with the stream's `finish_reason` when, and only when, the answer is ok: what the OpenAI-compatible
+   * route answers as its `finish_reason` (docs/plans/openai-compatible-endpoint.md R12). A callback, not a field of
+   * ChatCompletion, so that type, and the `model.chat` record spread from its stats, stay as they are. Absent: nobody
+   * is told.
+   */
+  readonly onFinishReason?: (finishReason: string) => void;
+  /**
+   * Called once with the stream's `finish_reason` whenever its finish chunk was read, the answer ok or failed after
+   * it: the channel's transcript records a failed call's as well (docs/plans/archive/inspectable-logs.md R2). Absent: nobody
+   * is told.
+   */
+  readonly onStreamFinishReason?: (finishReason: string) => void;
+  /**
    * How long the call had already waited, before this request, for its model's server to start
-   * (docs/plans/idle-shutdown.md R2): the queue bound counts from the call's start, so that for an agent's call the
+   * (docs/plans/archive/idle-shutdown.md R2): the queue bound counts from the call's start, so that for an agent's call the
    * daemon's bound still fires before the SDK's and names the cause. Default 0.
    */
   readonly waitedMs?: number;
+  /**
+   * The model's catalogue entry's own bound to the first chunk, in place of CHAT_QUEUE_BOUND_MS
+   * (docs/plans/model-builds.md R25), counted from the call's start as that one is. Default CHAT_QUEUE_BOUND_MS.
+   */
+  readonly firstChunkBoundMs?: number;
+  /** The entry's own bound between chunks, in place of CHAT_IDLE_BOUND_MS (R25). Default CHAT_IDLE_BOUND_MS. */
+  readonly idleBoundMs?: number;
+  /**
+   * A run model's measurement call (docs/plans/model-training-team.md R37): its server parses no tool call
+   * (`--skip-chat-parsing`), so its reply is text alone, never interpreted here, and a chunk carrying a tool-call
+   * fragment makes the stream unusable, `bad_response`. Absent: a chat model's call, as before.
+   */
+  readonly rawReplies?: true;
 }
 
 /**
@@ -241,8 +307,12 @@ class StreamReader {
   constructor(
     private readonly started: number,
     private readonly onDelta: ((delta: ModelDelta) => void) | undefined,
+    /** Called for each `prompt_progress` chunk (openai-compatible-endpoint R20). */
+    private readonly onProgress: (() => void) | undefined,
     /** Called on every `data:` line: the activity the queue and idle bounds measure (R2). A comment is not a chunk. */
     private readonly onChunk: () => void,
+    /** A run model's stream: a tool-call fragment is unusable (R37). */
+    private readonly rawReplies = false,
   ) {}
 
   push(bytes: Uint8Array): void {
@@ -290,13 +360,17 @@ class StreamReader {
   }
 
   private chunk(chunk: object): void {
+    // Every JSON chunk received counts (ChatStats, R8), the server's report of an error included.
+    this.chunks += 1;
     if ('error' in chunk)
       throw new StreamUnusable(
         'upstream_error',
         `the stream reported an error: ${JSON.stringify(chunk).slice(0, 500)}`,
       );
-    this.chunks += 1;
-    if ('prompt_progress' in chunk) return;
+    if ('prompt_progress' in chunk) {
+      this.progress();
+      return;
+    }
     const choices = (chunk as { choices?: unknown }).choices;
     if (!Array.isArray(choices))
       throw new StreamUnusable(
@@ -319,7 +393,14 @@ class StreamReader {
     const delta = choice?.delta ?? {};
     if (typeof delta.reasoning_content === 'string') this.output({ part: 'thinking', text: delta.reasoning_content });
     if (typeof delta.content === 'string') this.output({ part: 'text', text: delta.content });
-    if (delta.tool_calls != null) this.applyToolCalls(delta.tool_calls);
+    if (delta.tool_calls != null) {
+      if (this.rawReplies)
+        throw new StreamUnusable(
+          'bad_response',
+          `a run model's server parses no tool call, and this chunk carries one: ${JSON.stringify(chunk).slice(0, 200)}`,
+        );
+      this.applyToolCalls(delta.tool_calls);
+    }
     this.applyFinishReason(choice?.finish_reason);
   }
 
@@ -380,6 +461,15 @@ class StreamReader {
     }
   }
 
+  /** A progress chunk told to the caller; its throw a harness defect, as the delta sink's is (PRINCIPLES §11). */
+  private progress(): void {
+    try {
+      this.onProgress?.();
+    } catch (error) {
+      throw new DeltaSinkFailed(error);
+    }
+  }
+
   private output(delta: ModelDelta): void {
     if (delta.part === 'tool_args')
       present(this.calls[delta.index], `this.calls[${String(delta.index)}]`).arguments += delta.text;
@@ -437,11 +527,14 @@ class StreamReader {
   }
 }
 
-/** The detail of a call whose queue bound passed, `waitedMs` of it spent waiting for its model's server to start. */
-function queueBoundPassed(waitedMs: number): string {
+/**
+ * The detail of a call whose queue bound, `boundMs`, passed, `waitedMs` of it spent waiting for its model's server to
+ * start.
+ */
+function queueBoundPassed(boundMs: number, waitedMs: number): string {
   return waitedMs === 0
-    ? `no chunk within the queue bound of ${String(CHAT_QUEUE_BOUND_MS)} ms after the request was sent`
-    : `no chunk within the queue bound of ${String(CHAT_QUEUE_BOUND_MS)} ms after the call began, ${String(waitedMs)} ms of it waiting for its model's server to start`;
+    ? `no chunk within the queue bound of ${String(boundMs)} ms after the request was sent`
+    : `no chunk within the queue bound of ${String(boundMs)} ms after the call began, ${String(waitedMs)} ms of it waiting for its model's server to start`;
 }
 
 /**
@@ -450,18 +543,22 @@ function queueBoundPassed(waitedMs: number): string {
  * are counted toward this function's own cognitive-complexity budget, not chatCompletion's (sonarjs/cognitive-complexity).
  */
 function interruptedReason(
-  props: Pick<ChatCompletionProps, 'abandon' | 'requestClosed' | 'waitedMs'>,
+  props: Pick<ChatCompletionProps, 'abandon' | 'requestClosed' | 'waitedMs' | 'firstChunkBoundMs' | 'idleBoundMs'>,
   passed: 'queue' | 'idle' | undefined,
   error: unknown,
   midBody: boolean,
 ): { readonly reason: ModelFailureReason; readonly detail: string } {
   if (props.abandon?.aborted === true) return { reason: 'unavailable', detail: ABANDONED };
   if (props.requestClosed?.aborted === true) return { reason: 'timeout', detail: REQUEST_CLOSED };
-  if (passed === 'queue') return { reason: 'timeout', detail: queueBoundPassed(props.waitedMs ?? 0) };
+  if (passed === 'queue')
+    return {
+      reason: 'timeout',
+      detail: queueBoundPassed(props.firstChunkBoundMs ?? CHAT_QUEUE_BOUND_MS, props.waitedMs ?? 0),
+    };
   if (passed === 'idle')
     return {
       reason: 'timeout',
-      detail: `no chunk within the idle bound of ${String(CHAT_IDLE_BOUND_MS)} ms after the previous chunk`,
+      detail: `no chunk within the idle bound of ${String(props.idleBoundMs ?? CHAT_IDLE_BOUND_MS)} ms after the previous chunk`,
     };
   const message = error instanceof Error ? error.message : String(error);
   return { reason: 'unavailable', detail: midBody ? `the response body was cut off: ${message}` : message };
@@ -505,23 +602,309 @@ function bodyReadFailed(
   return undefined;
 }
 
-export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCompletion> {
-  const thinking = thinkingOn(props.chatDefaults);
-  const prefill = props.request.requireToolCall === true && !thinking;
-  const body = {
+/** A refusal's stats: nothing streamed (the chat's own, agents/index.ts, is not exported from there). */
+const NO_STATS: ChatStats = { ttfcMs: null, chunks: 0, promptTokens: null, completionTokens: null, cachedTokens: null };
+
+/** The most bytes of one image (docs/plans/nonneural-3d-modeler.md R10): a 512×512 PNG preview is under 300,000. */
+const IMAGE_MAX_BYTES = 1_000_000;
+/** A PNG's magic (89 50 4E 47) and a JPEG's (FF D8 FF): the only image formats the gateway embeds (R10). */
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+
+/** Why an `images` or `audio` path was refused: `invalid_arguments`, the detail naming the rule (R10, film-crew R35). */
+class MediaInvalid extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'MediaInvalid';
+  }
+}
+
+/**
+ * What one kind of channel file a call carries must be (R10, film-crew R35): its noun in a refusal, its byte bound and
+ * why that bound, and what is wrong with its bytes, if anything.
+ */
+interface MediaKind {
+  readonly noun: string;
+  readonly maxBytes: number;
+  readonly why: string;
+  readonly problem: (bytes: Buffer) => string | undefined;
+}
+
+/** An image (R10): a PNG or a JPEG of at most IMAGE_MAX_BYTES. */
+const IMAGE: MediaKind = {
+  noun: 'an image',
+  maxBytes: IMAGE_MAX_BYTES,
+  why: 'a 512×512 preview is under 300,000',
+  problem: (bytes) =>
+    !bytes.subarray(0, 4).equals(PNG_MAGIC) && !bytes.subarray(0, 3).equals(JPEG_MAGIC)
+      ? "its first bytes are neither a PNG's (89 50 4E 47) nor a JPEG's (FF D8 FF)"
+      : undefined,
+};
+
+/** A sound (film-crew R35): a WAV of at most SOUND_MAX_BYTES and 60 s, by `wavProblem`. */
+const SOUND: MediaKind = {
+  noun: 'a sound',
+  maxBytes: SOUND_MAX_BYTES,
+  why: 'a 60 s listening piece of 16 kHz mono 16-bit is 1,920,044',
+  problem: wavProblem,
+};
+
+/**
+ * One `images` or `audio` path read from the channel space through the tar reader (docs/plans/nonneural-3d-modeler.md
+ * R10, film-crew R35): the space's own read under its lock — never a link, never outside `/channel`, the path rule and
+ * the entry rules seeing to that — then the entry a regular file of at most `kind.maxBytes` whose bytes `kind` admits.
+ * Every refusal is a MediaInvalid, naming the path and the rule.
+ */
+async function readMedia(
+  kind: MediaKind,
+  rel: string,
+  read: NonNullable<ChatCompletionProps['readChannelFile']>,
+  signal: AbortSignal,
+): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let failure: TarFormatFailure | undefined;
+  const over = `over ${String(kind.maxBytes)} bytes: ${kind.why}`;
+  /** The entry rules a file must pass: a regular file of at most `kind.maxBytes` (R10). */
+  const entryProblem = (header: TarHeader): TarFormatFailure | undefined => {
+    if (header.type === '5') return { entry: header.name, detail: `a folder: ${kind.noun} is a regular file` };
+    if (header.type !== '0' && header.type !== '\0') {
+      const kinds: Record<string, string> = { '1': 'a hard link', '2': 'a symbolic link' };
+      return {
+        entry: header.name,
+        detail: `${kinds[header.type] ?? 'a special file'}: ${kind.noun} is a regular file`,
+      };
+    }
+    if (header.size > kind.maxBytes) return { entry: header.name, detail: over };
+    parts.length = 0;
+    return undefined;
+  };
+  const parser = new TarParser({
+    entry: (header) => Promise.resolve(entryProblem(header)),
+    data: (chunk) => {
+      parts.push(chunk);
+      return Promise.resolve();
+    },
+    entryEnd: () => Promise.resolve(undefined),
+    end: () => Promise.resolve(),
+  });
+  const outcome = await read(
+    rel,
+    async (chunk) => {
+      failure = await parser.push(chunk);
+      return failure === undefined ? 'more' : 'stop';
+    },
+    signal,
+  );
+  if (!outcome.ok) throw new MediaInvalid(`${rel}: ${outcome.detail}`);
+  if (failure === undefined) failure = parser.finish();
+  if (failure !== undefined) throw new MediaInvalid(`${failure.entry}: ${failure.detail}`);
+  const bytes = Buffer.concat(parts);
+  if (bytes.length === 0) throw new MediaInvalid(`${rel}: the channel space holds no file there`);
+  if (bytes.length > kind.maxBytes) throw new MediaInvalid(`${rel}: ${over}`);
+  const problem = kind.problem(bytes);
+  if (problem !== undefined) throw new MediaInvalid(`${rel}: ${problem}`);
+  return bytes;
+}
+
+/** The images embedded in the last user message (R10), as OpenAI content parts. */
+async function imageParts(
+  images: readonly string[],
+  read: NonNullable<ChatCompletionProps['readChannelFile']>,
+  signal: AbortSignal,
+): Promise<unknown[]> {
+  return Promise.all(
+    images.map(async (path) => {
+      const rel = path.slice('/channel/'.length);
+      const bytes = await readMedia(IMAGE, rel, read, signal);
+      const kind = bytes.subarray(0, 4).equals(PNG_MAGIC) ? 'png' : 'jpeg';
+      return { type: 'image_url', image_url: { url: `data:image/${kind};base64,${bytes.toString('base64')}` } };
+    }),
+  );
+}
+
+/**
+ * The sounds embedded in the last user message (film-crew R35), as OpenAI `input_audio` parts: the WAV's bytes as raw
+ * base64 in `data`, and `format: "wav"`. llama-server at the studio's build 11669 (`620d2225c`) reads `data` (or
+ * `url`) as raw base64 or a `data:audio/…` URI and decodes it with miniaudio, ignoring `format`
+ * (`tools/server/server-common.cpp`, `oaicompat_content_load_media`, and `tools/server/README.md`, read at that commit
+ * 2026-11-19); `format` is sent because OpenAI's schema requires it.
+ */
+async function audioParts(
+  audio: readonly string[],
+  read: NonNullable<ChatCompletionProps['readChannelFile']>,
+  signal: AbortSignal,
+): Promise<unknown[]> {
+  return Promise.all(
+    audio.map(async (path) => {
+      const bytes = await readMedia(SOUND, path.slice('/channel/'.length), read, signal);
+      return { type: 'input_audio', input_audio: { data: bytes.toString('base64'), format: 'wav' } };
+    }),
+  );
+}
+
+/**
+ * A request carrying what its model cannot take, refused as data before anything is read: images for a model without
+ * an mmproj (docs/plans/nonneural-3d-modeler.md R10), sound for one whose entry has no `serve.audio` (film-crew R35).
+ */
+function mediaUnsupported(props: ChatCompletionProps): ChatCompletion | undefined {
+  const { images, audio } = props.request;
+  if (images !== undefined && !props.hasMmproj)
+    return {
+      response: {
+        ok: false,
+        reason: 'images_unsupported',
+        detail: `the request carries ${String(images.length)} image(s), and ${props.endpoint.model}'s catalogue entry pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+      },
+      stats: NO_STATS,
+    };
+  if (audio !== undefined && !props.hasAudio)
+    return {
+      response: {
+        ok: false,
+        reason: 'audio_unsupported',
+        detail: `the request carries ${String(audio.length)} sound(s), and ${props.endpoint.model}'s catalogue entry has no serve.audio (docs/plans/film-crew.md R35)`,
+      },
+      stats: NO_STATS,
+    };
+  return undefined;
+}
+
+/**
+ * The request's messages with the images, then the sounds, embedded in the last user turn (R10, film-crew R35); a
+ * refusal returned as data.
+ */
+async function messagesWithMedia(props: ChatCompletionProps): Promise<unknown[] | ChatCompletion> {
+  const messages = props.request.messages.map(toOpenAi);
+  const read = present(props.readChannelFile, "the channel space's read");
+  const signal = props.abandon ?? new AbortController().signal;
+  // R10, R35: each file refused as data — invalid_arguments naming the rule — never an exception past the gateway.
+  let parts: unknown[];
+  try {
+    parts = [
+      ...(await imageParts(props.request.images ?? [], read, signal)),
+      ...(await audioParts(props.request.audio ?? [], read, signal)),
+    ];
+  } catch (error) {
+    if (!(error instanceof MediaInvalid)) throw error;
+    return { response: { ok: false, reason: 'invalid_arguments', detail: error.message }, stats: NO_STATS };
+  }
+  // The files ride the turn's last USER turn — after a look_at or listen_to round the last message is the tool's
+  // result, and the user turn the call rode sits behind the assistant's call and the result (the s9 runs found the old
+  // last-message invariant false on the real flow).
+  const lastUser = props.request.messages.map((m) => (m as { role?: unknown }).role === 'user').lastIndexOf(true);
+  const user = lastUser < 0 ? undefined : props.request.messages[lastUser];
+  const text = present(
+    user?.role === 'user' ? user.content : undefined,
+    'a user turn (the SDK sends look_at and listen_to inside one)',
+  );
+  messages[lastUser] = { role: 'user', content: [{ type: 'text', text }, ...parts] };
+  return messages;
+}
+
+/** A tool with its parameters flattened ({@link flatToolParameters}); the same tool when there is nothing to flatten. */
+function flatTool(tool: ToolDefinition): ToolDefinition {
+  const parameters = flatToolParameters(tool.function.parameters);
+  return parameters === tool.function.parameters ? tool : { ...tool, function: { ...tool.function, parameters } };
+}
+
+/**
+ * Parameters whose root is `{anyOf: [object variants]}` (a recipe's `answerSchema`, docs/plans/image-generation.md R34)
+ * as one object: every variant's properties in the order first named, a property the variants give alike kept as it
+ * is, one they give with different `enum`s and nothing else different given their union, any other difference an
+ * `anyOf` of its distinct schemas; `required` the properties every variant requires. llama.cpp builds the grammar of a
+ * template that tags each argument (Qwen3.5's `<parameter=…>`) from a root object's `properties` alone — a root
+ * `anyOf` reads as no argument at all, and the model then repeats an empty call (the Qwen3-Coder handler in
+ * common/parsers/qwen3-coder.cpp, through `foreach_parameter` in common/parsers/parsers.cpp, and common/json-schema.cpp,
+ * at 620d2225c; the review eval's first run on qwen3.8-27b-q8_0, 2026-11-15). The variant rules the flat object loses
+ * are checked again in the agent: the SDK's `decide` corrects a reply that fits no variant (`answerProblem`), and the
+ * video generator's readers still refuse one. Anything else is returned unchanged, the same object.
+ */
+export function flatToolParameters(parameters: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const variants = parameters['anyOf'];
+  if (!Array.isArray(variants) || variants.length === 0 || Object.hasOwn(parameters, 'properties')) return parameters;
+  const objects = variants.map((v: unknown) =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined,
+  );
+  const shaped = objects.map((v) => {
+    const properties = v?.['properties'];
+    const required = v?.['required'] ?? [];
+    return typeof properties === 'object' &&
+      properties !== null &&
+      !Array.isArray(properties) &&
+      Array.isArray(required)
+      ? { properties: properties as Record<string, unknown>, required: required as unknown[] }
+      : undefined;
+  });
+  if (shaped.some((v) => v === undefined)) return parameters;
+  const all = shaped as { properties: Record<string, unknown>; required: unknown[] }[];
+  const names = [...new Set(all.flatMap((v) => Object.keys(v.properties)))];
+  const properties = Object.fromEntries(
+    names.map((name) => [
+      name,
+      mergedProperty(all.flatMap((v) => (Object.hasOwn(v.properties, name) ? [v.properties[name]] : []))),
+    ]),
+  );
+  const required = names.filter((name) => all.every((v) => v.required.includes(name)));
+  return { type: 'object', properties, required };
+}
+
+/** One property as the variants give it: alike, kept; differing only in `enum`, their union; else an `anyOf`. */
+function mergedProperty(schemas: readonly unknown[]): unknown {
+  const distinct = [...new Map(schemas.map((x) => [JSON.stringify(x), x])).values()];
+  if (distinct.length === 1) return distinct[0];
+  const records = distinct.map((x) =>
+    typeof x === 'object' && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : undefined,
+  );
+  const enums = records.map((r) => r?.['enum']);
+  const withoutEnum = (r: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(r).filter(([key]) => key !== 'enum'));
+  const rests = records.map((r) => (r === undefined ? undefined : JSON.stringify(withoutEnum(r))));
+  if (enums.every(Array.isArray) && rests.every((r) => r !== undefined && r === rests[0])) {
+    const first = present(records[0], 'a variant schema with an enum');
+    return { ...withoutEnum(first), enum: [...new Set(enums.flatMap((e) => e as unknown[]))] };
+  }
+  return { anyOf: distinct };
+}
+
+/** The chat request body (R1, R2b): the defaults, the messages, the harness's own fields. */
+function chatRequestBody(
+  props: ChatCompletionProps,
+  messages: readonly unknown[],
+  prefill: boolean,
+): Record<string, unknown> {
+  return {
     ...props.chatDefaults,
     model: props.endpoint.model,
-    messages: [
-      ...props.request.messages.map(toOpenAi),
-      ...(prefill ? [{ role: 'assistant', content: props.toolCallStart }] : []),
-    ],
+    messages: [...messages, ...(prefill ? [{ role: 'assistant', content: props.toolCallStart }] : [])],
     max_tokens: props.request.maxTokens,
-    ...(props.request.tools === undefined ? {} : { tools: props.request.tools }),
+    ...(props.request.tools === undefined
+      ? {}
+      : { tools: props.toolParameters === 'flat' ? props.request.tools.map(flatTool) : props.request.tools }),
     ...(props.request.requireToolCall === true ? { tool_choice: 'required' } : {}),
     stream: true,
     stream_options: { include_usage: true },
     return_progress: true,
   };
+}
+
+export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCompletion> {
+  const thinking = thinkingOn(props.chatDefaults);
+  const prefill = props.request.requireToolCall === true && !thinking;
+  // R10, film-crew R35: images need a model whose catalogue entry pins an mmproj, sounds one that names serve.audio;
+  // the refusal is data, before anything is read.
+  const unsupported = mediaUnsupported(props);
+  if (unsupported !== undefined) return unsupported;
+  // R10, R35: a request with images or sounds reads its files first — each refusal data — the plain path staying
+  // synchronous to its fetch, as every bound the caller arms assumes.
+  let messages: unknown[];
+  if (props.request.images === undefined && props.request.audio === undefined) {
+    messages = props.request.messages.map(toOpenAi);
+  } else {
+    const withMedia = await messagesWithMedia(props);
+    if (!Array.isArray(withMedia)) return withMedia;
+    messages = withMedia;
+  }
+  const body = chatRequestBody(props, messages, prefill);
   const started = Date.now();
   // Ends the model server's request: when a bound passes, and — in the finally — whenever the call ends.
   const ended = new AbortController();
@@ -533,7 +916,10 @@ export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCo
         ended.abort(new Error(`the ${which} bound passed`));
       },
       // The queue bound counts from the call's start: what it waited for its model's server comes off it (idle-shutdown R2).
-      which === 'queue' ? Math.max(0, CHAT_QUEUE_BOUND_MS - (props.waitedMs ?? 0)) : CHAT_IDLE_BOUND_MS,
+      // An entry's own bounds take their place (model-builds R25).
+      which === 'queue'
+        ? Math.max(0, (props.firstChunkBoundMs ?? CHAT_QUEUE_BOUND_MS) - (props.waitedMs ?? 0))
+        : (props.idleBoundMs ?? CHAT_IDLE_BOUND_MS),
     );
   let timer = arm('queue');
   const signal = AbortSignal.any([
@@ -542,10 +928,16 @@ export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCo
     ...(props.requestClosed === undefined ? [] : [props.requestClosed]),
   ]);
   // Each chunk must come within the idle bound of the last: armed at the first, re-armed at every one.
-  const reader = new StreamReader(started, props.onDelta, () => {
-    clearTimeout(timer);
-    timer = arm('idle');
-  });
+  const reader = new StreamReader(
+    started,
+    props.onDelta,
+    props.onProgress,
+    () => {
+      clearTimeout(timer);
+      timer = arm('idle');
+    },
+    props.rawReplies === true,
+  );
   const result = (response: ChatResponse): ChatCompletion => ({ response, stats: reader.stats() });
   const failed = (reason: ModelFailureReason, detail: string): ChatCompletion => result({ ok: false, reason, detail });
   const interrupted = (error: unknown, midBody: boolean): ChatCompletion => {
@@ -573,6 +965,9 @@ export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCo
         timer = arm('idle');
       });
     } catch (error) {
+      // A stream can fail after its finish chunk (a chunk after it, a second usage chunk, the idle bound while
+      // waiting for [DONE]): the transcript still records the finish reason it read (inspectable-logs R2).
+      tellFinishReason(props, reader.finishReason, false);
       return bodyReadFailed(error, failed) ?? interrupted(error, true);
     }
     if (!response.ok)
@@ -580,12 +975,24 @@ export async function chatCompletion(props: ChatCompletionProps): Promise<ChatCo
         'upstream_error',
         `HTTP ${String(response.status)}: ${Buffer.concat(errorBody).toString('utf8').slice(0, 500)}`,
       );
-    return result(assemble(props.request, thinking, reader));
+    const answer = assemble(props.request, thinking, reader);
+    tellFinishReason(props, reader.finishReason, answer.ok);
+    return result(answer);
   } finally {
     clearTimeout(timer);
     // Whatever ended the call, the model server's request ends with it, freeing its slot (R2).
     ended.abort(new Error('the call ended'));
   }
+}
+
+/**
+ * The stream's finish reason, to whoever asked: `onStreamFinishReason` whenever the finish chunk was read, the answer
+ * ok or not (inspectable-logs R2); `onFinishReason` for an ok answer alone (openai-compatible-endpoint R12).
+ */
+function tellFinishReason(props: ChatCompletionProps, finishReason: string | null, ok: boolean): void {
+  if (finishReason !== null) props.onStreamFinishReason?.(finishReason);
+  // An ok answer had its chunk with a finish_reason: assemble refuses a stream without one.
+  if (ok) props.onFinishReason?.(present(finishReason, 'the finish reason of an ok answer'));
 }
 
 /**
@@ -618,7 +1025,7 @@ export interface StoreIdlePromptsProps {
 /**
  * Puts the prompts of a chat model server's idle slots into its host prompt store (`--cache-ram`), so that the next
  * request to land on an empty slot restores the shared prefix from there instead of computing it again (debt D44,
- * docs/plans/prompt-prefix.md, amendment 2). llama.cpp 0.5.0 saves idle slots to the store only when a task starts
+ * docs/plans/archive/prompt-prefix.md, amendment 2). llama.cpp 0.5.0 saves idle slots to the store only when a task starts
  * (`--cache-idle-slots`), and a request goes to the idle slot whose prompt shares the longest prefix with it (above
  * 10 % of the request), else the least recently used: with one prompt prefix per recipe, one agent after another all
  * take the same slot, which is never idle when a task starts, so the store stays empty. The first time two of them

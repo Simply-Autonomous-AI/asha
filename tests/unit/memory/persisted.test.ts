@@ -1,4 +1,4 @@
-// The memory image's side of persistence (docs/plans/agent-persistence.md R12, R15, R16; A10, A15, A16): its
+// The memory image's side of persistence (docs/plans/archive/agent-persistence.md R12, R15, R16; A10, A15, A16): its
 // erase mode deletes exactly one user's scope folder, parsing no memory file, and prints exactly one line; its
 // persisted /memory is validated at start; a MemoryStore.write that fails rejects with its own error (or, when it
 // cannot remove its temporary either, with MemoryWriteCleanupFailed carrying both) and leaves only what that
@@ -401,7 +401,7 @@ describe('the erase mode (R16; A16)', () => {
   });
 
   // R16's 0 and 0, "when it held nothing of that user", is also a scope folder that is there but holds no regular file
-  // (docs/plans/agent-persistence.md). A scope's first write that fails leaves its folder so, empty (below, "a scope's
+  // (docs/plans/archive/agent-persistence.md). A scope's first write that fails leaves its folder so, empty (below, "a scope's
   // first write that fails …"), and validation at start passes it, so a checkpoint can save it; a folder holding only a
   // link or an empty folder is one validation refuses, so erasing that user is its remedy. Either way the erase finds
   // the folder, counts no file in it, and deletes it whole: exit 0, never a failure, and never the folder left behind.
@@ -969,7 +969,7 @@ describe('a persisted /memory at start (R12; A10)', () => {
   );
 
   it('refuses a document that is not JSON nested deeper than a call stack goes, naming it and where it breaks, never with a stack overflow', async () => {
-    // R12 (docs/plans/agent-persistence.md): the start fails naming the first invalid file. JSON.parse refuses a million
+    // R12 (docs/plans/archive/agent-persistence.md): the start fails naming the first invalid file. JSON.parse refuses a million
     // "[" with a SyntaxError, "Unexpected end of JSON input" (Node 22.13.1, read 2026-10-10), so the text ends too soon
     // and the position is its length. invalid() requires a MemoryFileInvalid, so a RangeError fails it.
     const root = await tempRoot();
@@ -1055,7 +1055,7 @@ describe('a persisted /memory at start (R12; A10)', () => {
     expect(vi.mocked(parseDoc)).not.toHaveBeenCalled();
   });
 
-  // R12 (docs/plans/agent-persistence.md): every persisted file is validated at start, or the launch fails, loudly
+  // R12 (docs/plans/archive/agent-persistence.md): every persisted file is validated at start, or the launch fails, loudly
   // (images/memory/src/main.ts: "a file it cannot read ends the launch, loudly"). So a step inside a scope folder that
   // fails — listing the folder, removing a temporary in it, reading a document in it — rejects with that very error,
   // unchanged: never a folder passed over, a temporary counted as removed that is still there, or the counts so far

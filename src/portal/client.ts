@@ -1,4 +1,4 @@
-// The page's one client of the daemon (docs/plans/portal.md R6, R7, R18): every request the page makes goes through
+// The page's one client of the daemon (docs/plans/archive/portal.md R6, R7, R18): every request the page makes goes through
 // here, with the credential, bounded by the CLI's own constants, and every failure it meets is turned into what the
 // view shows and, where R6 says so, a report to the daemon. No other page module calls fetch.
 //

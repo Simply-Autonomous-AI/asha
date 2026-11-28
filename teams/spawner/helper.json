@@ -1,6 +1,6 @@
 {
   "id": "helper",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Holds a word.",
   "prompt": "you hold a word.",
   "model": "qwen3-8b-q4_k_m",

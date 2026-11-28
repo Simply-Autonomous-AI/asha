@@ -7,14 +7,17 @@
 // last leaves. A command plugin's calls run as one-shots on that network (plugins.ts).
 //
 // Every failure reaches its caller as data with a reason from a closed set, and is logged through the facade:
-// `module.failed` (error), `module.stderr` and `module.record` (a module's own lines, its secrets redacted),
-// `egress.connection`, `egress.refused` and `egress.handle_failed` (the proxy's records).
+// `module.failed` (error) — once for each call the host ends, naming its agent, and once for a (module, channel)'s own
+// failure (its container's, its restarts spent) or the proxy's, naming no agent (R35) — `module.stderr` and
+// `module.record` (a module's own lines, its secrets redacted), `egress.connection`, `egress.refused` and
+// `egress.handle_failed` (the proxy's records).
 
 import { createHash } from 'node:crypto';
 
 import { present } from '../../shared/assert-present.js';
+import { reservedModuleIdProblem } from '../../shared/modules.js';
 import { MODEL_FAILURE_REASONS } from '../../shared/protocol.js';
-import { DECIDER_ONLY_REASONS, TOOL_FAILURE_REASONS } from '../../shared/tools.js';
+import { MODULE_TOOL_FAILURE_REASONS } from '../../shared/tools.js';
 import type { AttachedContainer, ContainerRuntime } from '../container-runtime/index.js';
 import type { Logger } from '../log.js';
 import type { SecretStore } from '../secrets/index.js';
@@ -35,6 +38,8 @@ export const PROVIDER_IDLE_MS = 22_000;
 const PROXY_ORDER_MS = 10_000;
 /** The alias every module network gives the proxy: what HTTPS_PROXY names in the module base (R6 (b)). */
 const PROXY_ALIAS = 'asha-egress';
+/** The proxy as a fetch container names it (coding-team R36): its alias on the network, at egress-proxy's PROXY_PORT. */
+const FETCH_PROXY_URL = `http://${PROXY_ALIAS}:3128`;
 
 /** A module could not be made ready for a launch: the launch fails `module_unavailable` (R6 (a), R7, R34). */
 export class ModuleUnavailable extends Error {
@@ -51,14 +56,12 @@ export class ModuleUnavailable extends Error {
 export type SetTimer = (callback: () => void, ms: number) => () => void;
 
 /** The reasons a module tool may answer with: every tool failure reason but the decision model's own (decider-tool R11). */
-const MODULE_TOOL_REASONS: ReadonlySet<string> = new Set<string>(
-  TOOL_FAILURE_REASONS.filter((r) => !DECIDER_ONLY_REASONS.includes(r)),
-);
+const MODULE_TOOL_REASONS: ReadonlySet<string> = new Set<string>(MODULE_TOOL_FAILURE_REASONS);
 
-/** A module call's outcome (R8, R34): its result, or a reason from TOOL_FAILURE_REASONS (or, for a provider, ModelFailureReason). */
+/** A module call's outcome (R8, R34): its result, or a reason from TOOL_FAILURE_REASONS (or, for a provider, ModelFailureReason). `logged` marks a failure the host (or the plugin runner) has already logged `module.failed` for — or a call the daemon's stop ended once its reclaim began, the stop's and not a failure — so the supervisor does not log it a second time (the s1 review's R1-DESIGN-010). */
 export type CallOutcome =
   | { readonly ok: true; readonly result: unknown; readonly usage?: unknown }
-  | { readonly ok: false; readonly reason: string; readonly detail: string };
+  | { readonly ok: false; readonly reason: string; readonly detail: string; readonly logged?: true };
 
 export interface ModuleHostProps {
   readonly runtime: ContainerRuntime;
@@ -74,6 +77,8 @@ export interface ModuleHostProps {
 
 /** One call in flight in a module's container. */
 interface Pending {
+  /** The calling agent's handle, named in the line that logs this call's end (R35). */
+  readonly agent: string;
   readonly module: string;
   readonly tool: string;
   readonly consequential: boolean;
@@ -102,8 +107,22 @@ interface Slot {
   readonly network: string;
   agents: number;
   ready: Promise<void> | undefined;
+  /**
+   * The proxy connected to this network, and its address there, from the moment it is connected until it is
+   * disconnected: a failed listen and the teardown disconnect a live proxy whenever it is set, or the network could
+   * never be removed (the cleanup review R2-DESIGN-008), and a listen to the same proxy reuses the connection, which
+   * Docker would refuse to make twice. A proxy that exited takes its connections with its container.
+   */
+  connected: { readonly egress: Egress; readonly address: string } | undefined;
   /** The proxy's address on this network, once it listens there. */
   listening: string | undefined;
+  /**
+   * A command plugin's listen set up again after the proxy restarted (pluginSlot), while it is in flight: every call
+   * that finds no listener awaits this one, so the proxy is connected once — Docker refuses a second connection — and
+   * the teardown waits it out before it reads the listener and the connection (the pluginSlot race, found by the
+   * cleanup review's round-2 fixer of this file).
+   */
+  relistening: Promise<void> | undefined;
   secrets: Readonly<Record<string, string>>;
   image: string | undefined;
   running: Running | undefined;
@@ -111,6 +130,15 @@ interface Slot {
   /** When each restart (after the first start) happened, for R34's budget. */
   readonly restarts: number[];
   exhausted: boolean;
+}
+
+/** A coding team run's fetch network (docs/plans/coding-team.md R36, R37): its name, and the proxy on it once it is. */
+interface Fetch {
+  readonly run: string;
+  readonly network: string;
+  made: boolean;
+  connected: { readonly egress: Egress; readonly address: string } | undefined;
+  listening: string | undefined;
 }
 
 interface Egress {
@@ -144,7 +172,15 @@ export class ModuleHost {
   /** Each (module, channel) whose container and network are being removed, by its key. */
   private readonly tearingDown = new Map<string, Promise<void>>();
   private readonly slots = new Map<string, Slot>();
+  /** Each coding team run's open fetch network (coding-team R36, R37), by its run. */
+  private readonly fetches = new Map<string, Fetch>();
+  /** The daemon is stopping (stop()): nothing is released one by one, the reclaim removes everything. */
   private closing = false;
+  /**
+   * The stop's reclaim has begun (reclaimBegins()): from here a module container's or the proxy's exit is its removal,
+   * not a failure. Until then — the stop's drain included — each is a failure, logged with its cause.
+   */
+  private reclaiming = false;
 
   constructor(private readonly props: ModuleHostProps) {}
 
@@ -210,7 +246,9 @@ export class ModuleHost {
         network: this.networkOf(module, channel),
         agents: 0,
         ready: undefined,
+        connected: undefined,
         listening: undefined,
+        relistening: undefined,
         secrets: {},
         image: undefined,
         running: undefined,
@@ -235,6 +273,10 @@ export class ModuleHost {
   private async prepare(slot: Slot): Promise<void> {
     const { manifest } = slot.installed;
     await this.engineOk();
+    // A reserved id's secrets are the harness's own (Cloud Connect's key and token): never handed to a module, even
+    // one whose manifest got past the parser's refusal.
+    const reserved = reservedModuleIdProblem(manifest.id);
+    if (reserved !== undefined) throw new ModuleUnavailable(manifest.id, reserved);
     const stored = await this.props.secrets.get(manifest.id);
     const missing = manifest.secrets.filter((name) => stored[name] === undefined);
     if (missing.length > 0)
@@ -263,21 +305,53 @@ export class ModuleHost {
     if (manifest.kind !== 'CommandTool') await this.start(slot);
   }
 
-  /** The proxy's listener on the slot's network, its module's hosts its list (R6 (c)). */
+  /**
+   * The proxy's listener on the slot's network, its module's hosts its list (R6 (c)). The connection is recorded the
+   * moment it is made, and a listen the proxy does not answer `listening` disconnects it again before it throws, so the
+   * teardown can remove the network and the next listen can connect anew (the cleanup review R2-DESIGN-008).
+   */
   private async listen(slot: Slot, egress: Egress): Promise<void> {
-    const address = await this.props.runtime.connectNetwork(slot.network, egress.container, PROXY_ALIAS);
+    const connected =
+      slot.connected?.egress === egress
+        ? slot.connected
+        : { egress, address: await this.props.runtime.connectNetwork(slot.network, egress.container, PROXY_ALIAS) };
+    slot.connected = connected;
+    const { address } = connected;
     const answer = await this.order(egress, address, {
       op: 'listen',
       address,
       module: slot.installed.manifest.id,
       hosts: slot.installed.manifest.hosts,
     });
-    if (answer.op !== 'listening')
+    if (answer.op !== 'listening') {
+      await this.disconnectUnheard(slot, egress);
       throw new ModuleUnavailable(
         slot.installed.manifest.id,
         `the egress proxy did not listen on ${slot.network}: ${answer.detail ?? answer.op}`,
       );
+    }
     slot.listening = address;
+  }
+
+  /**
+   * After a listen not answered `listening`: the proxy disconnected from the slot's network. A failure to is logged —
+   * the listen's own failure is what its caller gets — and the connection kept, for the next listen to reuse and the
+   * teardown to disconnect.
+   */
+  private async disconnectUnheard(slot: Slot, egress: Egress): Promise<void> {
+    try {
+      await this.props.runtime.disconnectNetwork(slot.network, egress.container);
+      slot.connected = undefined;
+    } catch (error) {
+      this.props.logger.error('module.failed', {
+        module: slot.installed.manifest.id,
+        channel: slot.channel,
+        reason: 'module_unavailable',
+        error: new Error(`the egress proxy did not listen on ${slot.network}, and could not be disconnected from it`, {
+          cause: error,
+        }),
+      });
+    }
   }
 
   /** One order to the proxy, answered within PROXY_ORDER_MS. */
@@ -474,7 +548,7 @@ export class ModuleHost {
     egress.dead = true;
     for (const waiting of egress.orders.values()) waiting({ op: 'failed', detail: 'the proxy has exited' });
     egress.orders.clear();
-    if (this.closing || egress.abandoned) return;
+    if (this.reclaiming || egress.abandoned) return;
     this.props.logger.error('module.failed', {
       module: 'egress-proxy',
       reason: 'module_unavailable',
@@ -574,6 +648,24 @@ export class ModuleHost {
     if (typeof parsed !== 'object' || parsed === null || typeof (parsed as Record<string, unknown>)['id'] !== 'string')
       return 'it wrote a line that is not an answer {id, …}';
     const message = parsed as { id: string } & Record<string, unknown>;
+    // Redaction runs in the settle below, of the module's own secrets; `redactValue` throws a RangeError on a value
+    // nested deeper than its bound — a legal ≤1 MiB line, so it is this module's misbehaviour, not the daemon's
+    // (R34). The RangeError escaping this listener would take the daemon down, so the whole settle is one failure.
+    try {
+      return this.settleAnswer(slot, running, message);
+    } catch (error) {
+      if (error instanceof RangeError) return "it answered with a value nested deeper than redaction's bound";
+      throw error;
+    }
+  }
+
+  /** Settles the pending call the answer names, with its redacted result or reason. Extracted so the redaction
+   * failure above is handled once for every shape of answer. */
+  private settleAnswer(
+    slot: Slot,
+    running: Running,
+    message: { id: string } & Record<string, unknown>,
+  ): string | undefined {
     const id = message.id;
     const pending = running.pending.get(id);
     if (pending === undefined) {
@@ -584,21 +676,27 @@ export class ModuleHost {
       return `it answered a call it was never given (${id.slice(0, 40)})`;
     }
     if ('delta' in message) {
-      if (pending.onDelta === undefined) return "it streamed a delta for a call that is not a provider's";
+      if (pending.onDelta === undefined)
+        return "it streamed a delta for a call that does not stream: only a provider's chat does";
       pending.onChunk?.();
-      pending.onDelta(redactValue(message['delta'], Object.values(slot.secrets)));
+      // A nesting past redactValue's bound fails this call below, like any other misbehaviour (R34).
+      const delta = redactValue(message['delta'], Object.values(slot.secrets));
+      pending.onDelta(delta);
       return undefined;
     }
     const ok = message['ok'];
     if (ok === true) {
+      // What a module answers is redacted of its own secrets before anything logs it or a model reads it (R35; B-13):
+      // its usage too, which the live check keeps whole in its record (the cleanup review R2-SECURITY-003). Redacted
+      // while the call is still in flight: a value nested past redaction's bound throws here, and the call this line
+      // answered must still be pending for failed() to end it with the module, module_unavailable (R34; the cleanup
+      // review R2-SEM-018: it was taken out first, so it was left to its own bound and ended timeout).
+      const secrets = Object.values(slot.secrets);
+      const result = redactValue(message['result'], secrets);
+      const usage = message['usage'] === undefined ? {} : { usage: redactValue(message['usage'], secrets) };
       running.pending.delete(id);
       pending.onChunk?.();
-      // What a module answers is redacted of its own secrets before anything logs it or a model reads it (R35; B-13).
-      pending.settle({
-        ok: true,
-        result: redactValue(message['result'], Object.values(slot.secrets)),
-        ...(message['usage'] === undefined ? {} : { usage: message['usage'] }),
-      });
+      pending.settle({ ok: true, result, ...usage });
       return undefined;
     }
     if (ok === false && typeof message['reason'] === 'string' && pending.reasons.has(message['reason'])) {
@@ -628,44 +726,58 @@ export class ModuleHost {
     this.failed(slot, running, detail);
   }
 
-  /** Every call in flight ends `module_unavailable` — a consequential one `unknown_outcome` (R12 (c)) — logged; the next call starts a new container. */
+  /**
+   * The container's failure is one `module.failed` naming the (module, channel), its container and the cause, but no
+   * agent: it serves every granting agent of its channel (R35; it was `module.container_failed`, which the documented
+   * query never found, until the cleanup review R2-DOCS-014). Every call in flight then ends `module_unavailable` — a
+   * consequential one `unknown_outcome` (R12 (c)) — each logged naming its agent; the next call starts a new container.
+   * Once the stop's reclaim has begun, the exit is its removal: the calls end 'the daemon stopped', and nothing is
+   * logged of the container. During the stop's drain before it, a failure is logged with its cause like any other (the
+   * s2 review's R1-DESIGN-052: it was reported 'the daemon stopped', its cause dropped).
+   */
   private failed(slot: Slot, running: Running, detail: string): void {
     if (running.dead) return;
     running.dead = true;
     if (slot.running === running) slot.running = undefined;
-    if (this.closing) {
+    if (this.reclaiming) {
       for (const pending of running.pending.values())
         pending.settle({
           ok: false,
           reason: pending.consequential ? 'unknown_outcome' : 'module_unavailable',
           detail: 'the daemon stopped',
+          logged: true,
         });
       running.pending.clear();
       return;
     }
     const module = slot.installed.manifest.id;
-    this.props.logger.error('module.container_failed', {
+    this.props.logger.error('module.failed', {
       module,
       channel: slot.channel,
       container: running.name,
+      reason: 'module_unavailable',
       error: new Error(`module ${module} on ${slot.channel}: ${detail}`),
     });
     for (const [id, pending] of running.pending) {
       const reason = pending.consequential ? 'unknown_outcome' : 'module_unavailable';
       this.props.logger.error('module.failed', {
+        agent: pending.agent,
+        channel: slot.channel,
         module,
         tool: pending.tool,
-        channel: slot.channel,
         reason,
         error: new Error(detail),
       });
       running.ended.add(id);
-      pending.settle({ ok: false, reason, detail });
+      pending.settle({ ok: false, reason, detail, logged: true });
     }
     running.pending.clear();
   }
 
-  /** The slot's container, restarted when it has failed, within R34's budget; undefined once the budget is spent. */
+  /**
+   * The slot's container, restarted when it has failed, within R34's budget; undefined once the budget is spent — its
+   * spending logged once, as the (module, channel)'s own failure, and each call refused after it by send().
+   */
   private async container(slot: Slot): Promise<Running | undefined> {
     if (slot.running !== undefined && !slot.running.dead) return slot.running;
     if (slot.exhausted) return undefined;
@@ -699,9 +811,12 @@ export class ModuleHost {
   /**
    * One call to a ToolModule's tool (R8, R34): written as a request line, answered by its id within `timeoutMs` —
    * `timeout`, or `unknown_outcome` for a consequential call (R13). `abandon` aborting (its agent gone) ends a call that
-   * is not consequential at once, `module.failed` `abandoned`; a consequential one runs on, for its audit (R34).
+   * is not consequential at once, `module.failed` `abandoned`; a consequential one runs on, for its audit (R34). Every
+   * line the host logs of the call names `agent` (R35).
    */
   call(request: {
+    /** The calling agent's handle. */
+    readonly agent: string;
     readonly module: string;
     readonly channel: string;
     readonly tool: string;
@@ -718,14 +833,18 @@ export class ModuleHost {
 
   /**
    * A provider's chat or embed (R19, R34): bounded by PROVIDER_QUEUE_MS to its first chunk — a delta or the answer —
-   * and PROVIDER_IDLE_MS between chunks; each delta handed to `onDelta`.
+   * and PROVIDER_IDLE_MS between chunks; each delta handed to `onDelta`. Only a chat streams (R34): a call given no
+   * `onDelta` — an embed, a lifecycle — fails the module on a delta, as any line that is not a valid answer does.
+   * Every line the host logs of the call names `agent` (R35).
    */
   provider(request: {
+    /** The calling agent's handle. */
+    readonly agent: string;
     readonly module: string;
     readonly channel: string;
     readonly tool: 'chat' | 'embed' | 'lifecycle';
     readonly arguments: unknown;
-    readonly onDelta: (delta: unknown) => void;
+    readonly onDelta?: (delta: unknown) => void;
     readonly abandon: AbortSignal;
   }): Promise<CallOutcome> {
     return this.send({
@@ -737,8 +856,14 @@ export class ModuleHost {
     });
   }
 
+  /**
+   * One call made: each the host ends — its container not restarted, its restarts spent, its bound, its agent gone, its
+   * request unwritten — logged here once, `module.failed` naming its agent (the cleanup review R2-DESIGN-006,
+   * R2-DESIGN-007: two of them were marked logged with no line, and none named the agent), and marked `logged`.
+   */
   private async send(request: {
     readonly kind: 'tool' | 'provider';
+    readonly agent: string;
     readonly module: string;
     readonly channel: string;
     readonly tool: string;
@@ -750,31 +875,37 @@ export class ModuleHost {
     readonly reasons: ReadonlySet<string>;
     readonly onDelta?: (delta: unknown) => void;
   }): Promise<CallOutcome> {
-    const unavailable = (detail: string): CallOutcome => ({
+    const unavailable = (logged: boolean, detail: string): CallOutcome => ({
       ok: false,
       reason: request.kind === 'provider' ? 'unavailable' : 'module_unavailable',
       detail,
+      ...(logged ? { logged: true } : {}),
     });
+    const logFailed = (reason: string, error: unknown): void => {
+      this.props.logger.error('module.failed', {
+        agent: request.agent,
+        channel: request.channel,
+        module: request.module,
+        tool: request.tool,
+        reason,
+        error,
+      });
+    };
     const slot = this.slots.get(`${request.module}\0${request.channel}`);
     if (slot === undefined || slot.agents === 0)
-      return unavailable(`module ${request.module} is not running on channel ${request.channel}`);
+      return unavailable(false, `module ${request.module} is not running on channel ${request.channel}`);
     let running: Running | undefined;
     try {
       running = await this.container(slot);
     } catch (error) {
-      this.props.logger.error('module.failed', {
-        module: request.module,
-        tool: request.tool,
-        channel: request.channel,
-        reason: 'module_unavailable',
-        error,
-      });
-      return unavailable((error as Error).message);
+      logFailed('module_unavailable', error);
+      return unavailable(true, (error as Error).message);
     }
-    if (running === undefined)
-      return unavailable(
-        `module ${request.module} was restarted ${String(MAX_RESTARTS)} times in ${String(RESTART_WINDOW_MS / 60_000)} minutes; launch its agents again`,
-      );
+    if (running === undefined) {
+      const spent = `module ${request.module} was restarted ${String(MAX_RESTARTS)} times in ${String(RESTART_WINDOW_MS / 60_000)} minutes; launch its agents again`;
+      logFailed('module_unavailable', new Error(spent));
+      return unavailable(true, spent);
+    }
     const id = this.props.newId();
     const line = `${JSON.stringify({ id, tool: request.tool, arguments: request.arguments, ...(request.idempotencyKey === undefined ? {} : { idempotencyKey: request.idempotencyKey }) })}\n`;
     const live = running;
@@ -801,34 +932,24 @@ export class ModuleHost {
           live.pending.delete(id);
           live.ended.add(id);
           const reason = request.consequential ? 'unknown_outcome' : 'timeout';
-          this.props.logger.error('module.failed', {
-            module: request.module,
-            tool: request.tool,
-            channel: request.channel,
-            reason,
-            error: new Error(why),
-          });
-          settle({ ok: false, reason, detail: why });
+          logFailed(reason, new Error(why));
+          settle({ ok: false, reason, detail: why, logged: true });
         }, ms);
       };
       const onAbandon = (): void => {
         if (request.consequential || state.settled) return;
         live.pending.delete(id);
         live.ended.add(id);
-        this.props.logger.error('module.failed', {
-          module: request.module,
-          tool: request.tool,
-          channel: request.channel,
-          reason: 'abandoned',
-          error: new Error('its agent left while the call was in flight'),
-        });
+        logFailed('abandoned', new Error('its agent left while the call was in flight'));
         settle({
           ok: false,
           reason: request.kind === 'provider' ? 'unavailable' : 'module_unavailable',
           detail: 'abandoned',
+          logged: true,
         });
       };
       live.pending.set(id, {
+        agent: request.agent,
         module: request.module,
         tool: request.tool,
         consequential: request.consequential,
@@ -853,11 +974,9 @@ export class ModuleHost {
       else request.abandon.addEventListener('abort', onAbandon, { once: true });
       if (!state.settled && !live.attached.write(line)) {
         live.pending.delete(id);
-        settle({
-          ok: false,
-          reason: request.consequential ? 'unknown_outcome' : 'module_unavailable',
-          detail: 'its container had exited',
-        });
+        const reason = request.consequential ? 'unknown_outcome' : 'module_unavailable';
+        logFailed(reason, new Error('its container had exited'));
+        settle({ ok: false, reason, detail: 'its container had exited', logged: true });
       }
     });
   }
@@ -871,9 +990,24 @@ export class ModuleHost {
   > {
     const slot = this.slots.get(`${module}\0${channel}`);
     if (slot === undefined || slot.agents === 0 || slot.image === undefined) return undefined;
-    if (slot.listening === undefined) await this.listen(slot, await this.ensureEgress());
+    if (slot.listening === undefined) await this.relisten(slot);
     await this.props.runtime.verifyEgressRules(`ashae${this.props.homeId}`);
     return { network: slot.network, image: slot.image, secrets: slot.secrets };
+  }
+
+  /**
+   * The slot's listener set up again, once however many calls ask at the same time: the one in flight is shared, and
+   * forgotten when it ends, so a call after a failed one tries anew (helper of {@link pluginSlot}).
+   */
+  private relisten(slot: Slot): Promise<void> {
+    slot.relistening ??= (async () => {
+      try {
+        await this.listen(slot, await this.ensureEgress());
+      } finally {
+        slot.relistening = undefined;
+      }
+    })();
+    return slot.relistening;
   }
 
   /**
@@ -901,7 +1035,15 @@ export class ModuleHost {
   private async tearDown(slot: Slot): Promise<void> {
     const module = slot.installed.manifest.id;
     try {
+      // A failed setup is reported to every acquire that awaited it (acquire's catch): here it is only waited out. So is
+      // a restart in flight — a listen, then a container run — so that what it makes is removed below, never left
+      // running on a released slot (the cleanup review R2-DESIGN-009); its failure is the calls' that awaited it, which
+      // send() logs. Those calls awaited it before this did, so each is in flight by the time this goes on. A command
+      // plugin's listen set up again is waited out too, so the listener and the connection it makes are closed and
+      // disconnected below (the pluginSlot race, found by the R2 host fixer); its failure is its calls'.
       await slot.ready?.catch(() => undefined);
+      await slot.starting?.catch(() => undefined);
+      await slot.relistening?.catch(() => undefined);
       const running = slot.running;
       if (running !== undefined) {
         slot.running = undefined;
@@ -909,9 +1051,10 @@ export class ModuleHost {
         for (const [id, pending] of running.pending) {
           running.ended.add(id);
           this.props.logger.error('module.failed', {
+            agent: pending.agent,
+            channel: slot.channel,
             module,
             tool: pending.tool,
-            channel: slot.channel,
             reason: 'abandoned',
             error: new Error('its last agent left while the call was in flight'),
           });
@@ -919,26 +1062,138 @@ export class ModuleHost {
             ok: false,
             reason: pending.consequential ? 'unknown_outcome' : 'module_unavailable',
             detail: 'abandoned: the container was stopped',
+            logged: true,
           });
         }
         running.pending.clear();
         await running.attached.remove();
       }
+      // A failed proxy setup is logged by ensureEgress and thrown to its acquire: here it means no listener to close.
       const egress = this.egress === undefined ? undefined : await this.egress.catch(() => undefined);
+      let closed = true;
       if (slot.listening !== undefined && egress !== undefined && !egress.dead) {
-        await this.order(egress, slot.listening, { op: 'close', address: slot.listening });
-        await this.props.runtime.disconnectNetwork(slot.network, egress.container);
+        const answer = await this.order(egress, slot.listening, { op: 'close', address: slot.listening });
+        // Unanswered or refused, the proxy keeps a listener for a network removed below: a failed release, logged at
+        // once, and the rest of the teardown still run (the s2 review's R1-DESIGN-056: the answer was ignored).
+        if (answer.op !== 'closed') {
+          closed = false;
+          this.props.logger.error('module.release_failed', {
+            module,
+            channel: slot.channel,
+            error: new Error(
+              `the egress proxy did not close its listener on ${slot.network}: ${answer.detail ?? answer.op}`,
+            ),
+          });
+        }
+      }
+      // A live proxy still connected — after a listen it refused too — is disconnected, or the network could not be
+      // removed (the cleanup review R2-DESIGN-008: only a listening one was).
+      const connected = slot.connected;
+      if (connected !== undefined && !connected.egress.dead) {
+        await this.props.runtime.disconnectNetwork(slot.network, connected.egress.container);
+        slot.connected = undefined;
       }
       await this.props.runtime.removeNetwork(slot.network);
-      this.props.logger.info('module.released', { module, channel: slot.channel });
+      if (closed) this.props.logger.info('module.released', { module, channel: slot.channel });
     } catch (error) {
       // Left behind, every object carries the home's label: the next reclaim removes it (R5).
       this.props.logger.error('module.release_failed', { module, channel: slot.channel, error });
     }
   }
 
+  /**
+   * A coding team run's fetch network (docs/plans/coding-team.md R36, R37), for its install's fetch container: made,
+   * named and fenced exactly as a module's is — the engine checked, an internal network on an `asham` bridge, the
+   * proxy connected and listening there with the pack's `hosts` alone, the egress rejects verified — and the proxy's
+   * URL for HTTPS_PROXY. A failure removes what it made before it throws; a second open of one run is refused.
+   */
+  async openFetch(
+    run: string,
+    hosts: readonly string[],
+  ): Promise<{ readonly network: string; readonly proxy: string }> {
+    if (this.fetches.has(run)) throw new Error(`the fetch network of run ${run} is open already`);
+    const fetch: Fetch = {
+      run,
+      network: `asha-fetch-${this.props.homeId}-${run}`.slice(0, 120),
+      made: false,
+      connected: undefined,
+      listening: undefined,
+    };
+    this.fetches.set(run, fetch);
+    try {
+      await this.engineOk();
+      const egress = await this.ensureEgress();
+      await this.props.runtime.createNetwork({
+        name: fetch.network,
+        internal: true,
+        // No module id is empty, so no module's (module, channel) key is the run's.
+        bridge: this.bridgeOf('', run),
+        labels: { 'asha.run': run, 'asha.role': 'install-fetch' },
+      });
+      fetch.made = true;
+      const address = await this.props.runtime.connectNetwork(fetch.network, egress.container, PROXY_ALIAS);
+      fetch.connected = { egress, address };
+      const answer = await this.order(egress, address, { op: 'listen', address, module: `install-${run}`, hosts });
+      if (answer.op !== 'listening')
+        throw new Error(`the egress proxy did not listen on ${fetch.network}: ${answer.detail ?? answer.op}`);
+      fetch.listening = address;
+      await this.props.runtime.verifyEgressRules(`ashae${this.props.homeId}`);
+    } catch (error) {
+      await this.closeFetch(run).catch(() => undefined);
+      throw error;
+    }
+    return { network: fetch.network, proxy: FETCH_PROXY_URL };
+  }
+
+  /**
+   * The run's fetch network closed (R36, R8): the proxy's listener closed, the proxy disconnected, the network removed.
+   * A run with none open does nothing. A step that fails is logged `workspace.fetch_close_failed` and thrown, after
+   * the rest are tried; the network carries the home's label, so the reclaim removes what is left.
+   */
+  async closeFetch(run: string): Promise<void> {
+    const fetch = this.fetches.get(run);
+    if (fetch === undefined) return;
+    this.fetches.delete(run);
+    const failures: Error[] = [];
+    const step = async (work: () => Promise<void>): Promise<void> => {
+      try {
+        await work();
+      } catch (error) {
+        failures.push(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    const connected = fetch.connected;
+    if (connected !== undefined && !connected.egress.dead) {
+      if (fetch.listening !== undefined) {
+        const address = fetch.listening;
+        await step(async () => {
+          const answer = await this.order(connected.egress, address, { op: 'close', address });
+          if (answer.op !== 'closed')
+            throw new Error(
+              `the egress proxy did not close its listener on ${fetch.network}: ${answer.detail ?? answer.op}`,
+            );
+        });
+      }
+      await step(() => this.props.runtime.disconnectNetwork(fetch.network, connected.egress.container));
+    }
+    if (fetch.made) await step(() => this.props.runtime.removeNetwork(fetch.network));
+    const [first] = failures;
+    if (first === undefined) return;
+    this.props.logger.error('workspace.fetch_close_failed', { run, network: fetch.network, error: first });
+    throw first;
+  }
+
   /** The daemon is stopping (R34): nothing more is released one by one; calls in flight end with their containers. */
   stop(): void {
     this.closing = true;
+  }
+
+  /**
+   * The daemon's stop is about to run the reclaim, which removes every module container and the proxy (R34; called by
+   * stopDaemon just before it): from here their exits are that removal, and a call still in flight ends 'the daemon
+   * stopped'.
+   */
+  reclaimBegins(): void {
+    this.reclaiming = true;
   }
 }

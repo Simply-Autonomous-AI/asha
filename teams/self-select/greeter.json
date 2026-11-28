@@ -1,6 +1,6 @@
 {
   "id": "greeter",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Says words it is asked to say, and nothing else.",
   "prompt": "you say words you are asked to say, and nothing else.",
   "model": "pico-v2-q8_0",

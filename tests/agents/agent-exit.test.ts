@@ -1,4 +1,4 @@
-// A failed agent leaves its channel within seconds (docs/plans/debt-paydown.md R17, A14; debt D25): the test-only
+// A failed agent leaves its channel within seconds (docs/plans/archive/debt-paydown.md R17, A14; debt D25): the test-only
 // scripted image images/suite-files, which makes no model call, throws from its handler on `fail <text>`; its main runs
 // serveAgent through exitOnFailure, so the process exits 1 at once: its channel stream closes, which takes it off the
 // channel ("channel stream closed"), and the container's exit follows, logged agent.exited_unexpectedly with code 1.
@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await suite.finish();
-}, 120_000);
+});
 
 describe('a failed agent exits (debt-paydown R17; D25)', () => {
   it('an agent whose handler throws exits 1 and leaves the channel within 10,000 ms of the post; the command exits 1', async (ctx) => {

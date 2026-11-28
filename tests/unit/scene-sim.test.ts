@@ -1,4 +1,4 @@
-// The channel's scene as a simulation, with no page (docs/plans/portal.md R9, A10; docs/plans/portal-scene-chat.md
+// The channel's scene as a simulation, with no page (docs/plans/archive/portal.md R9, A10; docs/plans/archive/portal-scene-chat.md
 // R1–R6, R5b, R5c, A1–A5, A21): robots per agent in join order, the crew's size by width and its badge, arcs per
 // message, a speech bubble holding what each sender said, work bubbles and collecting cards, each robot's lamp from the
 // model's deltas and the telemetry, the boxes' layout inside the canvas, each robot's personal space, and nothing
@@ -101,6 +101,8 @@ const telemetry = (inFlight: Record<string, number>): TelemetryResponse => ({
     handle,
     recipe: 'r',
     team: null,
+    teamEntry: null,
+    entry: false,
     model: 'm',
     deliveries: 0,
     modelCalls: 0,

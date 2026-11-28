@@ -1,10 +1,10 @@
 // The phase-2 scenarios' checkers (docs/plans/orchestration-patterns.md
-// #demos-phase-2; docs/plans/patterns-phase-2.md R3): each scenario's
+// #demos-phase-2; docs/plans/archive/patterns-phase-2.md R3): each scenario's
 // assertions, exactly as its subsection lists them (as amended there), once.
 // The agent-suite files call them on their recorded runs;
 // tests/unit/pattern-proofs.test.ts runs them on the committed fixtures, one
 // per listed mutation and one breaking every other claim. Every phase-2 demo
-// is built on calls (docs/plans/agent-calls.md): a call's questions, answers
+// is built on calls (docs/plans/archive/agent-calls.md): a call's questions, answers
 // and gather are read with callsOf (record.ts), which pairs the transcript's
 // text with the daemon log's call id and role.
 

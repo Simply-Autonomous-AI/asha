@@ -1,6 +1,7 @@
 # The AWS CLI v2 as a command plugin (docs/plans/extension-modules.md R27, R28; docs/architecture/modules-aws-cli.md).
-# Built only by the opt-in live check, never by the gate, from the release archive the user downloads and names with
-# archive= (checked against module.json's sha256 for the VM's architecture); the build reaches no network.
+# Built only by the opt-in live check, never by the gate, from the release archive the user downloads and names in
+# the install's archive argument (checked against module.json's sha256 for the VM's architecture); the build reaches
+# no network. No comment line here reads as `# <word>=`, which the installer refuses as a parser directive.
 ARG ASHA_PLUGIN_BASE
 FROM ${ASHA_PLUGIN_BASE}
 ARG ASHA_ARCHIVE

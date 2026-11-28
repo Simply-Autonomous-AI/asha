@@ -1,6 +1,6 @@
 {
   "id": "delegator",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Uses another agent as a tool and answers the user itself.",
   "prompt": "you use another agent as a tool and answer the user yourself.",
   "model": "qwen3-8b-q4_k_m",

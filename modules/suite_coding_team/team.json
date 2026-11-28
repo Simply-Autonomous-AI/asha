@@ -1,0 +1,61 @@
+{
+  "id": "suite_coding_team",
+  "description": "The coding team's twin for its agent suite (docs/plans/coding-team.md R29): the same seven members, modes, director image and protocol, every model member on images/suite-coding-team-member/, whose opencode is a script that makes no model call. Test-only.",
+  "entry": "director",
+  "workspace": {
+    "path": "/repo"
+  },
+  "allowance": {
+    "base": {
+      "posts": 108,
+      "bytes": 0,
+      "entries": 0,
+      "returned": 0
+    },
+    "units": {
+      "run": {
+        "posts": 0,
+        "bytes": 0,
+        "entries": 0,
+        "returned": 0
+      }
+    }
+  },
+  "members": [
+    {
+      "name": "director",
+      "recipe": "director.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "analyst",
+      "recipe": "analyst.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "tester",
+      "recipe": "tester.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "coder",
+      "recipe": "coder.json",
+      "workspace": "read-write"
+    },
+    {
+      "name": "code-reviewer",
+      "recipe": "code-reviewer.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "test-reviewer",
+      "recipe": "test-reviewer.json",
+      "workspace": "read-only"
+    },
+    {
+      "name": "skeptic",
+      "recipe": "skeptic.json",
+      "workspace": "read-only"
+    }
+  ]
+}

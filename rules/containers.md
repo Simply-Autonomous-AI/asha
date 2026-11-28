@@ -11,7 +11,8 @@ colima) and §2 (§11).
   image names the exact tag the agent ran (`agent.starting` `tag`, or
   `docker inspect` of its container), never a bare `asha-image-<name>`.
 - **Agents never reach a model server directly.** Every model call goes through
-  the harness (`/agent/v1/model/chat`), authenticated by the run's token. This
+  the harness (`/agent/v1/model/chat`, or its OpenAI-compatible form
+  `/agent/v1/chat/completions`), authenticated by the run's token. This
   is the seam where routing, limits, logging and — later — the channel live.
   It is enforced, not only a convention: every `llama-server` requires a key
   only the daemon holds, and an agent container can reach no host port but
@@ -23,15 +24,31 @@ colima) and §2 (§11).
   `--verbose` (the owner's answer of 2026-09-27, record `auto-start-announcement`;
   corrected 2026-09-28: this said "unless `--quiet` is given", and before
   2026-09-27 "every time"; `--quiet` is gone, since asha is quiet by default).
-- **A recipe is the whole agent.** It names exactly one image and one model,
-  and its bounds. The command line never names an image.
+- **A recipe is the whole agent.** It names exactly one image, and
+  one model or one model ladder (docs/plans/model-ladder.md R13), and its bounds. The command line never names an image.
 - **Every `docker` command an agent runs by hand** — a probe, a cleanup, an
-  inspection — names colima explicitly (`DOCKER_HOST=unix://$HOME/.colima/default/docker.sock docker …`
-  or `docker --context colima …`), and never changes the CLI's current context:
-  on the owner's Mac that context is Docker Desktop, so a bare `docker …`
-  starts it *(2026-10-01: an agent's leftover probe work started Docker
-  Desktop's helper; the owner asked why)*. The colima VM may be shared with
-  other projects on this Mac: touch only what you created, labelled, and never
-  stop colima.
+  inspection — names asha's own VM explicitly (`docker --context colima-asha …`,
+  or `DOCKER_HOST=$(colima status --profile asha --json | jq -r .docker_socket) docker …`),
+  and never changes the CLI's current context. That VM is asha's and mounts no
+  folder of this machine; the `default` profile and every other are someone
+  else's: never run a command against them. Touch only what you created and
+  labelled, and never stop colima, asha's VM included *(2026-10-01: an agent's
+  leftover probe work started Docker Desktop's helper, the owner's Mac's current
+  context, so a bare `docker …` is never run; 2026-11-26, docs/plans/asha-vm.md
+  R13: asha's own VM replaced colima's shared one)*.
+- **One recorded exception, for exactly these two commands and no others**
+  *(the owner, 2026-11-27 7:48 AM Central, decision record
+  `asha-vm-rule-conflict-vm-delete-default-read`, option (a); the commands had
+  been run on the studio on the night of 2026-11-26 to 27 before it was
+  written, and the record makes them right after the fact)*. docs/plans/asha-vm.md's criteria
+  need two commands the bullet above forbids, and an agent may run them to run
+  those criteria's checks, and for nothing else: (1)
+  `colima delete --profile asha --force`, which deletes asha's own VM, the
+  profile `asha`, so that asha's first create can be tested (A5); and (2) the
+  read-only listing of the containers asha's homes left in the `default` VM,
+  `docker --context colima ps -a --filter label=asha.home` with `--format` or
+  `-q`, to show that none was made during a run (A22, A23). Every other command
+  against `default` or any other profile stays forbidden, `colima stop` and
+  `restart` included, and no other profile is ever deleted.
 - **Errors (§11).** The daemon's logging facade is `src/daemon/log.ts`; every
   failure goes through it. The 3am query is in docs/architecture/index.html#logs.

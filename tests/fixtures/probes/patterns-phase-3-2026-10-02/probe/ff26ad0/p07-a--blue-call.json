@@ -1,0 +1,101 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p07-a/blue-call",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "3"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "3"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1104,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 2965,
+      "board": [],
+      "requestSha256": "bd3065aa1d5d2880cd50302961c2449eddb9d78efa8142a79d0ba9fc0194a1e3",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "3"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "3"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1104,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 392,
+      "board": [],
+      "requestSha256": "bd3065aa1d5d2880cd50302961c2449eddb9d78efa8142a79d0ba9fc0194a1e3",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "3"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "3"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1104,
+          "completionTokens": 17
+        }
+      ],
+      "ms": 391,
+      "board": [],
+      "requestSha256": "bd3065aa1d5d2880cd50302961c2449eddb9d78efa8142a79d0ba9fc0194a1e3",
+      "ok": true
+    }
+  ]
+}

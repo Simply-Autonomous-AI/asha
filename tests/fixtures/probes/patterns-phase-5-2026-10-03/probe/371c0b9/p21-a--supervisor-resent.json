@@ -1,0 +1,140 @@
+{
+  "commit": "371c0b9a78bbe853dc79eeb3ec58caba50f0b073",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p21-a/supervisor-resent",
+  "control": false,
+  "doc": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "worker-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "worker-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1887,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 914,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": null,
+      "requestSha256": "6bf1fcfa6b8c9feaaa3eab6c4dc99313c7a21f5072c0434ad0891e500cfe2a3c",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "worker-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "worker-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1887,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 768,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": null,
+      "requestSha256": "6bf1fcfa6b8c9feaaa3eab6c4dc99313c7a21f5072c0434ad0891e500cfe2a3c",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "consult",
+          "arguments": {
+            "requests": [
+              {
+                "to": "worker-1",
+                "text": "What is your word?"
+              }
+            ]
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "consult",
+              "arguments": {
+                "requests": [
+                  {
+                    "to": "worker-1",
+                    "text": "What is your word?"
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1887,
+          "completionTokens": 33
+        }
+      ],
+      "ms": 761,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": null,
+      "requestSha256": "6bf1fcfa6b8c9feaaa3eab6c4dc99313c7a21f5072c0434ad0891e500cfe2a3c",
+      "ok": true
+    }
+  ]
+}

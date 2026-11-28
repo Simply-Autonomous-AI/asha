@@ -1,5 +1,5 @@
-// The lines `--status`, `--list-state` and `--reset-state` print (docs/plans/agent-persistence.md R5, R16;
-// extension-modules R21), one implementation for the CLI and the portal's page (docs/plans/portal.md R8, R15).
+// The lines `--status`, `--list-state` and `--reset-state` print (docs/plans/archive/agent-persistence.md R5, R16;
+// extension-modules R21), one implementation for the CLI and the portal's page (docs/plans/archive/portal.md R8, R15).
 // Browser-safe: it imports only modules that import nothing.
 
 import { EXIT, errorLine, type Out } from './lines.js';
@@ -41,7 +41,7 @@ export function listLines(listed: StateListResponse): string[] {
   ];
 }
 
-/** The listing narrowed to what a selector names, and, for an erase, to saved memory alone. */
+/** The listing narrowed to what a selector names, and, for an erase, to saved memory and transcripts alone. */
 export function narrowed(listed: StateListResponse, selector: StateSelector, memoryOnly: boolean): StateListResponse {
   const named = (kind: 'agent' | 'channel', identity: string): boolean => {
     if ('all' in selector) return true;
@@ -52,9 +52,10 @@ export function narrowed(listed: StateListResponse, selector: StateSelector, mem
       (selector.name === undefined || (name === selector.name && team === (selector.team ?? '-')))
     );
   };
-  const assets = listed.assets.filter(
-    (a) => named(a.kind, a.identity) && (!memoryOnly || (a.kind === 'agent' && a.asset === 'memory')),
-  );
+  // An erase removes saved memory and the user's lines of a channel's transcript (docs/plans/archive/inspectable-logs.md R6 (c)).
+  const erased = (a: StateListResponse['assets'][number]): boolean =>
+    (a.kind === 'agent' && a.asset === 'memory') || (a.kind === 'channel' && a.asset === 'transcript');
+  const assets = listed.assets.filter((a) => named(a.kind, a.identity) && (!memoryOnly || erased(a)));
   const pending = memoryOnly ? [] : listed.pending.filter((p) => named('agent', p.identity));
   return {
     assets,
@@ -133,6 +134,11 @@ export class ErasePrinter {
       case 'kept':
         out.stdout(
           `kept ${event.kind} ${event.identity} ${event.asset}: shared by every user of the channel, not erased\n`,
+        );
+        return undefined;
+      case 'transcript_erased':
+        out.stdout(
+          `erased user ${user} from channel ${event.channel} transcript (${String(event.lines)} lines, ${String(event.bytes)} bytes)\n`,
         );
         return undefined;
       case 'erase_done':

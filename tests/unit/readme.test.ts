@@ -118,9 +118,12 @@ describe('the README (oss-release R18–R21; A15–A17)', () => {
     };
     const seconds = Math.round(reel.durationMs / 1000);
     expect(reel.parts).toHaveLength(24); // "Twenty-four": a new reel changes this line and the caption's word together
+    // The hosted cut predates D1's removal, whose part left the sidecar by hand (nonneural-3d-modeler-removal R5, the
+    // wording of record demo-reel-after-modeler-removal's option b): its length is still the hosted cut's.
     expect(caption).toBe(
       `*Twenty-four of the demos below in one video, ${String(Math.floor(seconds / 60))} min ${String(seconds % 60)} s ` +
-        `(${reel.leftOut.join(', ')} is not in it): [watch it on YouTube](${video}).*`,
+        `(${reel.leftOut.join(', ')} is not in it): [watch it on YouTube](${video}). The video predates the removal ` +
+        'of the Non-neural 3D Modeler team and still shows its demo, D1, last.*',
     );
     const why = section(README, 'Why it exists');
     for (const phrase of [
@@ -141,7 +144,9 @@ describe('the README (oss-release R18–R21; A15–A17)', () => {
       'full gate needs a Mac with its GPU,** about 45 minutes',
       'continuous integration runs only the checks that need neither',
       'cloud modules are optional and have never been called live',
-      'share one colima VM** with anything else that uses it',
+      // oss-release R19 as amended 2026-11-27 (asha-vm step 7): asha's own VM, and what an escape still reaches.
+      "run in asha's own colima VM,** the profile `asha`, which mounts no folder of the host",
+      "still root in that VM and can reach services listening on the host's loopback",
       'callouts, fact boxes and heading ids show as raw Markdown',
     ])
       expect(limits, phrase).toContain(phrase);

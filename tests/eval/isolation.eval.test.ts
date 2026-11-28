@@ -1,4 +1,4 @@
-// The eval of container confinement and secrets (docs/plans/control-api-auth.md
+// The eval of container confinement and secrets (docs/plans/archive/control-api-auth.md
 // A6, A10, A14), end to end through ./asha on colima's `default` profile: two
 // daemons on two fresh homes (sharing the model cache), each with a memory
 // agent — so each serves the chat and the embedding model — started at once.
@@ -29,10 +29,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
+import { ASHA_VM_PROFILE } from '../../src/daemon/container-runtime/vm.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 const MODELS = process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models');
 /** A home id no daemon has: its rule must survive every other home's changes. */
 const MADE_UP = 'f00dface';
@@ -85,17 +87,23 @@ function run(
   });
 }
 
-const asha = (home: Home, args: string[], timeoutMs: number) => run(ASHA, args, { env: home.env, timeoutMs });
-const docker = (args: string[], input?: string) =>
+/**
+ * Every run agrees as a user's command line can (licence-agreement R7): each home's first launch is refused, prints the
+ * agreement, posts it with `how: "flag"` and is repeated; on a command that launches nothing the flag changes nothing.
+ */
+const ACCEPT_ALL_LICENSES = '--accept-all-licenses';
+const asha = (home: Home, args: string[], timeoutMs: number) =>
+  run(ASHA, [ACCEPT_ALL_LICENSES, ...args], { env: home.env, timeoutMs });
+const docker = async (args: string[], input?: string) =>
   run('docker', args, {
-    env: { ...process.env, DOCKER_HOST },
+    env: { ...process.env, DOCKER_HOST: await ashaDockerHost(new ExecCommandRunner()) },
     timeoutMs: 120_000,
     ...(input === undefined ? {} : { input }),
   });
 
-/** A command as root in the colima VM; fails the test on a non-zero exit. */
+/** A command as root in asha's colima VM; fails the test on a non-zero exit. */
 async function vm(command: string): Promise<string> {
-  const result = await run('colima', ['ssh', '--profile', 'default', '--', 'sudo', 'sh', '-c', command], {
+  const result = await run('colima', ['ssh', '--profile', ASHA_VM_PROFILE, '--', 'sudo', 'sh', '-c', command], {
     timeoutMs: 30_000,
   });
   if (result.code !== 0) throw new Error(`colima ssh: ${command}: exit ${String(result.code)}\n${result.stderr}`);

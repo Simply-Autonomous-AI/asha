@@ -1,6 +1,6 @@
 {
   "id": "planner",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Plans, runs each step through the agent that does it, and re-plans a stalled step.",
   "prompt": "you plan, run each step through the agent that does it, and re-plan a step that stalls.",
   "model": "qwen3-8b-q4_k_m",

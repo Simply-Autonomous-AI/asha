@@ -1,4 +1,4 @@
-// Agent calls (docs/plans/agent-calls.md R13, R17; A8, A9): an agent consults
+// Agent calls (docs/plans/archive/agent-calls.md R13, R17; A8, A9): an agent consults
 // others through the harness and gets every answer back in one gather, then
 // tells the user itself. Real agents in their containers, on the real model:
 // hewo-1 and hewo-2 (hello-world) with memo-1 (memory) on channel "calls", and
@@ -9,7 +9,7 @@
 // model the caller hands that task off instead of consulting (routing case
 // call-and-return 0/3 under every wording tried), and the owner's answer of
 // 2026-09-28 leaves it out of the tests as a limit of this model (debt D30,
-// docs/plans/debt.md#d30; docs/plans/agent-calls.md#answered).
+// docs/plans/debt.md#d30; docs/plans/archive/agent-calls.md#answered).
 //
 // What the transcript does not show — which call an answer belongs to, and the
 // order of a call's addressees — is read from the daemon's log (channel.posted
@@ -146,7 +146,7 @@ describe('agent calls: consult, answers, one gather, and the caller tells the us
     expect(bob.ms, 'R13: within 15,000 ms').toBeLessThanOrEqual(SINGLE_CALL_MS);
   });
 
-  it('launches ten hello-world-image agents on channel "relay": the router and nine responders', async (ctx) => {
+  it('launches ten default-image agents on channel "relay": the router and nine responders', async (ctx) => {
     suite.begin(ctx, {
       id: 'launch-relay',
       title: 'Launch hello-router, then hello-world nine times, on "relay"',

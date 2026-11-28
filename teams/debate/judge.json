@@ -1,6 +1,6 @@
 {
   "id": "judge",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Runs a two-round debate and gives a verdict.",
   "prompt": "you run a two-round debate between optimist-1 and sceptic-1 and give a verdict.",
   "model": "qwen3-8b-q4_k_m",

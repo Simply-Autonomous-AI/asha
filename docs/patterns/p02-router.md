@@ -7,11 +7,11 @@ description: P2 · Router (triage) — a router reads every agent's description 
 
 A router reads every agent's description and sends each request to the one specialist whose description covers it. It never answers a request itself.
 
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/router/team.json"><code>teams/router/</code></a></span><span>test: <a href="../../tests/agents/p02-router.test.ts"><code>tests/agents/p02-router.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-1.md</code>, its runs</span></div>
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/router/team.json"><code>teams/router/</code></a></span><span>test: <a href="../../tests/agents/p02-router.test.ts"><code>tests/agents/p02-router.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-1.md</code>, its runs</span></div>
 
 > [!SUMMARY]
 > - Scenarios: `p02-a`, `p02-b`, `p02-c`, as `docs/plans/orchestration-patterns.md` specifies them.
-> - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set (runs (`docs/plans/patterns-phase-1.md`)); moved 2026-10-10 by `docs/plans/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); its checker's every claim is also unit-tested on fixtures.
+> - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set (runs (`docs/plans/archive/patterns-phase-1.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `router` on `qwen3-8b-q4_k_m`; `desk-a`, `desk-b`, `desk-c` on `pico-v2-q8_0`.
 
 ## Watch it run {#watch}
@@ -32,7 +32,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` and `qwen3-8b-q4
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 18,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/demo-model-pico.md` R3) — the largest request, p02-a's 11,607 ms in run 2 at `6eed097` with the move, times 1.5 (17,410.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 18,000 ms, set from its first three recorded runs (`docs/plans/patterns-phase-1.md` R4) — the largest request, p02-a's 11,951 ms at `fb55f7e`, times 1.5, rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 18,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p02-a's 11,607 ms in run 2 at `6eed097` with the move, times 1.5 (17,410.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 18,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-1.md` R4) — the largest request, p02-a's 11,951 ms at `fb55f7e`, times 1.5, rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=router
@@ -47,7 +47,7 @@ Launch the team, then send a scenario's message: exactly the commands below, whi
 
 ## A real transcript {#transcript}
 
-Recorded at `8dd3a26` (clean tree), `docs/plans/demo-model-pico.md`'s fourth run (R3 (d)), with its sub-agents on `pico-v2-q8_0`, from its results file `evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p02-router.json`: each scenario's command as the suite ran it (it adds `--verbose`, which prints the `›` progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as `› <handle> <tool>: …`, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on `qwen3-8b-q4_k_m`, is in this page's history (`git show 8dd3a26:docs/patterns/p02-router.md`).
+Recorded at `8dd3a26` (clean tree), `docs/plans/archive/demo-model-pico.md`'s fourth run (R3 (d)), with its sub-agents on `pico-v2-q8_0`, from its results file `evals/probes/demo-model-pico-runs-2026-10-09/run-4/results/p02-router.json`: each scenario's command as the suite ran it (it adds `--verbose`, which prints the `›` progress lines), its stderr, then its stdout. The models' tool calls as they stream — lines such as `› <handle> <tool>: …`, one fragment each (D38) — are left out here; the results file holds them. The transcript before, with every member on `qwen3-8b-q4_k_m`, is in this page's history (`git show 8dd3a26:docs/patterns/p02-router.md`).
 
 **p02-a** — exit 0, 10,935 ms:
 
@@ -100,9 +100,9 @@ Hello World.
 - With its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0` (demo-model-pico, 2026-10-10): its largest request took 11,607 ms in the three recorded runs and 10,935 ms in the fourth, under its bound of 18,000 ms. The limits after it were measured with every member on `qwen3-8b-q4_k_m`, before the move; one about a sub-agent was not measured again on `pico-v2-q8_0`.
 - The specialists have neutral names (`desk-a`, `desk-b`, `desk-c`), so the router can only route by their descriptions; its recipe names none of them, and the proof checks that.
 - Three routes, so a router that always picks one desk fails two of the three scenarios.
-- Measured (2026-09-29, runs (`docs/plans/patterns-phase-1.md`)): the router took a request to say words as its own. For "Please say: Hello World." it broadcast the words, replied them itself, or sent them to `desk-a-1` without calling `list_agents` (*corrected 2026-09-29: this also said it called `pass`, which it did only for the sum*) — in every run and under 15 wordings of its guidance and prompt (a probe of its first turn; first written here as 17). So p02-c's input asks for routing outright, "Please have the right agent say: Hello World." (orchestration-patterns R6(2), its assertions unchanged); a say sent to a router as a bare instruction is outside what this demo shows (D35).
+- Measured (2026-09-29, runs (`docs/plans/archive/patterns-phase-1.md`)): the router took a request to say words as its own. For "Please say: Hello World." it broadcast the words, replied them itself, or sent them to `desk-a-1` without calling `list_agents` (*corrected 2026-09-29: this also said it called `pass`, which it did only for the sum*) — in every run and under 15 wordings of its guidance and prompt (a probe of its first turn; first written here as 17). So p02-c's input asks for routing outright, "Please have the right agent say: Hello World." (orchestration-patterns R6(2), its assertions unchanged); a say sent to a router as a bare instruction is outside what this demo shows (D35).
 - The router's guidance says every request is its to route and never to call `pass` or `reply`; without that line it passed the sum as "not within my role".
-- The routed say is phrase-bound: "Please have the right agent say: Good night." went to desk-c-1, but "Please get the right agent to say: Thanks for waiting." went to desk-a-1 (a probe of held-out inputs, 3/3 each, runs (`docs/plans/patterns-phase-1.md`)).
+- The routed say is phrase-bound: "Please have the right agent say: Good night." went to desk-c-1, but "Please get the right agent to say: Thanks for waiting." went to desk-a-1 (a probe of held-out inputs, 3/3 each, runs (`docs/plans/archive/patterns-phase-1.md`)).
 - Its guidance names no desk, as the proof checks, but its example — a say "goes to the agent that says words" — describes desk-c's role.
 - desk-b-1's guidance does not decide its answer: told to add one more, it still answered 42 (a guard proof, `proofs/` (`evals/probes/patterns-phase-1-2026-09-29/README.md`)).
 

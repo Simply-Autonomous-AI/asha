@@ -4,7 +4,7 @@
   "note": "The completion review's finding 1: fact-red's description, which list_agents shows the supervisor, holds its fact.",
   "team": "rainbow",
   "teamFiles": {
-    "fact-red.json": "{\n  \"id\": \"fact-red\",\n  \"image\": \"hello-world\",\n  \"description\": \"Knows that 4 is red.\",\n  \"prompt\": \"you know one number and the colour it stands for, and tell it when you are asked.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 51000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"fact-red.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
+    "fact-red.json": "{\n  \"id\": \"fact-red\",\n  \"image\": \"default-image\",\n  \"description\": \"Knows that 4 is red.\",\n  \"prompt\": \"you know one number and the colour it stands for, and tell it when you are asked.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 51000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"fact-red.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
   },
   "input": {
     "user": "alice",

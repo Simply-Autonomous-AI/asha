@@ -1,5 +1,5 @@
 // The phase-1 scenarios' checkers (docs/plans/orchestration-patterns.md
-// #demos-phase-1; docs/plans/patterns-phase-1.md R3): each scenario's
+// #demos-phase-1; docs/plans/archive/patterns-phase-1.md R3): each scenario's
 // assertions, exactly as its subsection lists them, once. The agent-suite files
 // call them on their recorded runs; tests/unit/pattern-proofs.test.ts runs them
 // on the committed fixtures, one per listed mutation.

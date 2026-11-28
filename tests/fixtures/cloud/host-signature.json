@@ -1,0 +1,116 @@
+{
+  "description": "The Cloud Connect host request signature (web plan R10, R40). TEST ONLY: the Ed25519 key pair below was generated once for this file and signs nothing else; never use it for a real host. The path is the raw path exactly as received, percent-encoding not decoded. Each case gives the request, the exact canonical string and its UTF-8 bytes as hex, the base64url (unpadded) Ed25519 signature, and the result the cloud must give at nowSeconds. Ed25519 is deterministic, so every signature is reproducible from the key and the canonical bytes. A byte copy lives in the harness repository; both repositories pin this file's SHA-256.",
+  "algorithm": "Ed25519",
+  "maxSkewSeconds": 300,
+  "testOnlyKeyPair": {
+    "publicKey": "c93trnxcYDWG0D5Ure1ReZWNI2KTxGJj3Cl8MyeVjzk"
+  },
+  "cases": [
+    {
+      "name": "POST with a JSON body",
+      "method": "POST",
+      "path": "/hosts/checkin",
+      "rawQuery": "",
+      "body": "{\"version\":\"1.4.0\",\"build\":\"abc1234\",\"uptime\":3600,\"platform\":\"darwin\",\"state\":\"idle\",\"usedInLast24h\":true}",
+      "timestamp": "1790000000",
+      "nowSeconds": 1790000000,
+      "canonical": "POST\n/hosts/checkin\ne6d98ae99d43a86b3d77c69cb41d95a81028fe9a45ad858dc310c144f4cb7aee\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f636865636b696e0a653664393861653939643433613836623364373763363963623431643935613831303238666539613435616438353864633331306331343466346362376165650a31373930303030303030",
+      "signature": "NN6r7GYbVV3W-Rd0uIeIkkKs9oDhNb9aUS9hBFh6R3e_xQDbJo_kEr0KdZgT-odMUp2QpsvJmX7VHiUfyGiSDg",
+      "expected": {
+        "result": "valid"
+      }
+    },
+    {
+      "name": "POST with an empty body",
+      "method": "POST",
+      "path": "/hosts/unbind",
+      "rawQuery": "",
+      "body": "",
+      "timestamp": "1790000000",
+      "nowSeconds": 1790000012,
+      "canonical": "POST\n/hosts/unbind\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f756e62696e640a653362306334343239386663316331343961666266346338393936666239323432376165343165343634396239333463613439353939316237383532623835350a31373930303030303030",
+      "signature": "EiaIu9ZF2-1cwxP7-QKJYQQ4vzKJvS80Vs_HLC0fYXSPvCjoCUdfb2vByRmlig82_fD4eWPCgqKK95mNr-EeDQ",
+      "expected": {
+        "result": "valid"
+      }
+    },
+    {
+      "name": "a path with a query string",
+      "method": "POST",
+      "path": "/hosts/bind/poll",
+      "rawQuery": "attempt=2&probe=a%20b",
+      "body": "{\"deviceCode\":\"x\"}",
+      "timestamp": "1790000000",
+      "nowSeconds": 1789999701,
+      "canonical": "POST\n/hosts/bind/poll?attempt=2&probe=a%20b\n3be2187ba7a1ed66d55b59a67ade9765fad3d7a0b02b8536495b8e20bf6ed03e\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f62696e642f706f6c6c3f617474656d70743d322670726f62653d61253230620a336265323138376261376131656436366435356235396136376164653937363566616433643761306230326238353336343935623865323062663665643033650a31373930303030303030",
+      "signature": "W4CryYVQWKb1avn-3hPR12L04nn0gMJ2DrYcwPHq0Z9aCteb9M27wmvY0PZ09FhvApKNyQgy0urjSJ1sqmoeBQ",
+      "expected": {
+        "result": "valid"
+      }
+    },
+    {
+      "name": "a percent-encoded path, signed exactly as received and never decoded",
+      "method": "PATCH",
+      "path": "/hosts/AAAAAAAAAAAAAAAAAAAAAA%2Fcaf%C3%A9",
+      "rawQuery": "",
+      "body": "{\"name\":\"lab mac\"}",
+      "timestamp": "1790000000",
+      "nowSeconds": 1790000000,
+      "canonical": "PATCH\n/hosts/AAAAAAAAAAAAAAAAAAAAAA%2Fcaf%C3%A9\ne15c9ac4e4a18fee65b57629b6fed58625974adc80e173fe0cb082c9ff4049a2\n1790000000",
+      "canonicalHex": "50415443480a2f686f7374732f414141414141414141414141414141414141414141412532466361662543332541390a653135633961633465346131386665653635623537363239623666656435383632353937346164633830653137336665306362303832633966663430343961320a31373930303030303030",
+      "signature": "IeB0je8x0Qi3TMO_59P1hQvXQKTSJGku8rsZRkZSFDW4EavZWP--Y3wOPDH2fgWx6IngSnKJiwyW70W6_juECA",
+      "expected": {
+        "result": "valid"
+      }
+    },
+    {
+      "name": "a timestamp 301 seconds behind the server",
+      "method": "POST",
+      "path": "/hosts/checkin",
+      "rawQuery": "",
+      "body": "{}",
+      "timestamp": "1790000000",
+      "nowSeconds": 1790000301,
+      "canonical": "POST\n/hosts/checkin\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f636865636b696e0a343431333666613335356233363738613131343661643136663765383634396539346662346663323166653737653833313063303630663631636161666638610a31373930303030303030",
+      "signature": "63gw5emNL1e2wdDuzq1-8XrEKO8OhlBLsLUdGNoVRsphfOw5HgHkx74U_wSeeab29bffOF-BvcAqD3EK8zNnAg",
+      "expected": {
+        "result": "clock_skew",
+        "serverTime": "2026-09-21T14:18:21.000Z"
+      }
+    },
+    {
+      "name": "a timestamp exactly 300 seconds ahead of the server",
+      "method": "POST",
+      "path": "/hosts/checkin",
+      "rawQuery": "",
+      "body": "{}",
+      "timestamp": "1790000000",
+      "nowSeconds": 1789999700,
+      "canonical": "POST\n/hosts/checkin\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f636865636b696e0a343431333666613335356233363738613131343661643136663765383634396539346662346663323166653737653833313063303630663631636161666638610a31373930303030303030",
+      "signature": "63gw5emNL1e2wdDuzq1-8XrEKO8OhlBLsLUdGNoVRsphfOw5HgHkx74U_wSeeab29bffOF-BvcAqD3EK8zNnAg",
+      "expected": {
+        "result": "valid"
+      }
+    },
+    {
+      "name": "the signature of another request",
+      "method": "POST",
+      "path": "/hosts/unbind",
+      "rawQuery": "",
+      "body": "",
+      "timestamp": "1790000000",
+      "nowSeconds": 1790000012,
+      "canonical": "POST\n/hosts/unbind\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n1790000000",
+      "canonicalHex": "504f53540a2f686f7374732f756e62696e640a653362306334343239386663316331343961666266346338393936666239323432376165343165343634396239333463613439353939316237383532623835350a31373930303030303030",
+      "signature": "NN6r7GYbVV3W-Rd0uIeIkkKs9oDhNb9aUS9hBFh6R3e_xQDbJo_kEr0KdZgT-odMUp2QpsvJmX7VHiUfyGiSDg",
+      "expected": {
+        "result": "bad_signature"
+      }
+    }
+  ]
+}

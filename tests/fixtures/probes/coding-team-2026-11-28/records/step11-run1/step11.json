@@ -1,0 +1,130 @@
+{
+  "floor": {
+    "callLimit": 40,
+    "opencodeBoundMs": 660000,
+    "memoryGiB": 2,
+    "cpus": 3
+  },
+  "runs": [
+    {
+      "n": 1,
+      "launchMs": 32291,
+      "wallMs": 163918,
+      "consults": 2,
+      "result": "not accepted: analyst failed twice",
+      "sessions": [
+        {
+          "run": 1,
+          "member": "analyst",
+          "ms": 82045,
+          "calls": 40,
+          "exit": 1,
+          "promptTokens": 8742,
+          "answerTokens": 2516,
+          "refusedForLength": false,
+          "refusedCallLimit": true,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        },
+        {
+          "run": 1,
+          "member": "analyst",
+          "ms": 81230,
+          "calls": 9,
+          "exit": 0,
+          "promptTokens": 7505,
+          "answerTokens": 3018,
+          "refusedForLength": false,
+          "refusedCallLimit": false,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "launchMs": 14521,
+      "wallMs": 164958,
+      "consults": 2,
+      "result": "not accepted: analyst failed twice",
+      "sessions": [
+        {
+          "run": 2,
+          "member": "analyst",
+          "ms": 82725,
+          "calls": 40,
+          "exit": 1,
+          "promptTokens": 8742,
+          "answerTokens": 2516,
+          "refusedForLength": false,
+          "refusedCallLimit": true,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        },
+        {
+          "run": 2,
+          "member": "analyst",
+          "ms": 81655,
+          "calls": 9,
+          "exit": 0,
+          "promptTokens": 7505,
+          "answerTokens": 3018,
+          "refusedForLength": false,
+          "refusedCallLimit": false,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "launchMs": 13937,
+      "wallMs": 164611,
+      "consults": 2,
+      "result": "not accepted: analyst failed twice",
+      "sessions": [
+        {
+          "run": 3,
+          "member": "analyst",
+          "ms": 82544,
+          "calls": 40,
+          "exit": 1,
+          "promptTokens": 8742,
+          "answerTokens": 2516,
+          "refusedForLength": false,
+          "refusedCallLimit": true,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        },
+        {
+          "run": 3,
+          "member": "analyst",
+          "ms": 81482,
+          "calls": 9,
+          "exit": 0,
+          "promptTokens": 7505,
+          "answerTokens": 3018,
+          "refusedForLength": false,
+          "refusedCallLimit": false,
+          "compacted": false,
+          "pastBound": false,
+          "answered": false
+        }
+      ]
+    }
+  ],
+  "figures": {
+    "callLimit": 120,
+    "opencodeBoundMs": 660000,
+    "messageTimeoutMs": 690000
+  },
+  "outcomes": [
+    "memberTask again",
+    "restate the answer file"
+  ]
+}

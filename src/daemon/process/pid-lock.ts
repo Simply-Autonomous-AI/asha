@@ -245,15 +245,20 @@ async function releasePidLock(fs: PidLockFs, file: string, pid: number): Promise
   await fs.unlink(file);
 }
 
+/** Whether `process.kill(pid, 0)`'s error says the pid is live: EPERM means live but another user's, ESRCH gone. */
+export function liveOf(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === 'ESRCH') return false;
+  // EPERM: the process exists but belongs to another user.
+  if (code === 'EPERM') return true;
+  throw error;
+}
+
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') return false;
-    // EPERM: the process exists but belongs to another user.
-    if (code === 'EPERM') return true;
-    throw error;
+    return liveOf(error);
   }
 }

@@ -30,7 +30,7 @@ principles; AGENTS.md names only the few every task applies, as pointers here.
 | 15 | [Documentation is part of the change](principles/15-documentation-is-part-of-the-change.md) | The doc describing a change is true again in the same commit. |
 | 16 | [Sessions](principles/16-sessions.md) | Resume the conversation before reconstructing it; never commit transcripts. |
 | 17 | [Documentation](principles/17-documentation.md) | `docs/` is indexed, hierarchical Markdown rendered to committed HTML, guarded in the gate. |
-| 18 | [Adversarial review](principles/18-adversarial-review.md) | Every change gets a review by a fresh agent, never a person: code by the `sdlc/` loops, anything else in one round. |
+| 18 | [Adversarial review](principles/18-adversarial-review.md) | Every change gets a review by a fresh agent, never a person: code in one short `sdlc/` round now, its long loop when the system owner runs it; anything else in one round. |
 | 19 | [Plans](principles/19-plans.md) | Future work is a testable spec in `docs/plans/`, ready before it is built, done with evidence. |
 | 20 | [Technical debt](principles/20-technical-debt.md) | A shortcut is allowed only if registered in `docs/plans/debt.md` in the same commit. |
 | 21 | [Automated assurance](principles/21-automated-assurance.md) | Every escaped defect adds the earliest check that would have caught it; amend, don't append. |

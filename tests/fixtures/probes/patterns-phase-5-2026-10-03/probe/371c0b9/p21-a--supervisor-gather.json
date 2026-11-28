@@ -1,0 +1,110 @@
+{
+  "commit": "371c0b9a78bbe853dc79eeb3ec58caba50f0b073",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p21-a/supervisor-gather",
+  "control": false,
+  "doc": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "worker-1's word is marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "worker-1's word is marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1901,
+          "completionTokens": 25
+        }
+      ],
+      "ms": 745,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": "worker-1's word is marigold",
+      "requestSha256": "df7b0b89939c45b6d5ddd652d325a85063ec37caef70ebd08a5510c6ceac3284",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "worker-1's word is marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "worker-1's word is marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1901,
+          "completionTokens": 25
+        }
+      ],
+      "ms": 581,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": "worker-1's word is marigold",
+      "requestSha256": "df7b0b89939c45b6d5ddd652d325a85063ec37caef70ebd08a5510c6ceac3284",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "worker-1's word is marigold"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "worker-1's word is marigold"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1901,
+          "completionTokens": 25
+        }
+      ],
+      "ms": 581,
+      "files": {
+        "tasks.json": null
+      },
+      "reply": "worker-1's word is marigold",
+      "requestSha256": "df7b0b89939c45b6d5ddd652d325a85063ec37caef70ebd08a5510c6ceac3284",
+      "ok": true
+    }
+  ]
+}

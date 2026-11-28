@@ -1,4 +1,4 @@
-// Each online agent's telemetry for the portal (docs/plans/portal.md R10): counted in memory from the daemon's own
+// Each online agent's telemetry for the portal (docs/plans/archive/portal.md R10): counted in memory from the daemon's own
 // spans as they are written to the trace file — never an agent's spans, which an agent writes and could inflate —
 // per (channel, handle), from the agent's first recorded span; an agent's entry is dropped when it leaves its
 // channel. No file is read. The tap costs one map update per daemon span written, with no I/O and no await.
@@ -36,6 +36,10 @@ export interface TelemetryAgent {
   readonly recipe: string;
   /** The team it was launched with; null for a recipe launched alone (portal-scene-chat R7). */
   readonly team: string | null;
+  /** Its team's declared entry, a member's name or `everyone`; null alone (team-default-recipient R2). */
+  readonly teamEntry: string | null;
+  /** It is its team's entry member (R2). */
+  readonly entry: boolean;
   readonly model: string;
 }
 
@@ -89,6 +93,8 @@ export class Telemetry {
         handle: agent.handle,
         recipe: agent.recipe,
         team: agent.team,
+        teamEntry: agent.teamEntry,
+        entry: agent.entry,
         model: agent.model,
         deliveries: entry?.deliveries ?? 0,
         modelCalls: entry?.modelCalls ?? 0,

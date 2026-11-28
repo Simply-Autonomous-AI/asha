@@ -1,4 +1,4 @@
-// The control API's streams as server-sent events (docs/plans/model-streaming.md R5): the one wire format of
+// The control API's streams as server-sent events (docs/plans/archive/model-streaming.md R5): the one wire format of
 // `POST /v1/conversations`, `POST /v1/agents` and `GET /v1/channel`, written by the daemon and read by the CLI.
 // Each event is `event: <type>`, `data: <one-line JSON>` and a blank line, and carries no `id:` (a dropped stream
 // is not resumed). The heartbeat is a comment line. The agents' own channel stream stays NDJSON (R5).
@@ -88,7 +88,7 @@ export class SseDecoder {
 /**
  * The daemon's events from an SSE response body, parsed; `onChunk` is called on every read, heartbeats included, so
  * the caller's inactivity bound restarts. An event that breaks the format throws SseProtocolError: a defect, not data.
- * Read with the stream's reader, which Node's fetch and every browser give a page (docs/plans/portal.md R15).
+ * Read with the stream's reader, which Node's fetch and every browser give a page (docs/plans/archive/portal.md R15).
  */
 export async function* sseEvents(body: ReadableStream<Uint8Array>, onChunk: () => void): AsyncGenerator {
   const decoder = new TextDecoder();

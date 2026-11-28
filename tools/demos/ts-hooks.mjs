@@ -1,4 +1,4 @@
-// A resolve hook, first written for the demo tools (docs/plans/demo-videos.md R1, R6) and now also registered by
+// A resolve hook, first written for the demo tools (docs/plans/archive/demo-videos.md R1, R6) and now also registered by
 // tools/agent-packages/build.mts and tools/release/pack.mts (each importing src/daemon/images/index.ts from its .ts
 // source) and by the "decisions" script (--import, since tools/decision-queue/server.mts imports src/shared/order.ts
 // at its own top level): every one of them runs with Node's own TypeScript support and imports the repo's
@@ -14,7 +14,7 @@ const SOURCES = [
   ['.mjs', '.mts'],
 ];
 
-export async function resolve(specifier, context, nextResolve) {
+export function resolve(specifier, context, nextResolve) {
   if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL?.startsWith('file:')) {
     for (const [compiled, source] of SOURCES) {
       if (!specifier.endsWith(compiled)) continue;

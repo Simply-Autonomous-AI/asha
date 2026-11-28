@@ -1,4 +1,4 @@
-// The daemon's lifetime watch (docs/plans/idle-shutdown.md R1, R3, R6; A1, A3, A6) on a manual schedule and a clock the
+// The daemon's lifetime watch (docs/plans/archive/idle-shutdown.md R1, R3, R6; A1, A3, A6) on a manual schedule and a clock the
 // test moves: the model check, the idle stop — one fixture per clause of R3 — and the watched process.
 
 import { describe, expect, it } from 'vitest';

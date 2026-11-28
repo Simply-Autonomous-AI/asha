@@ -1,0 +1,40 @@
+{
+  "kind": "chat",
+  "id": "qwen3-vl-8b-instruct-q4_k_m",
+  "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+  "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
+  "weights": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+  "files": [
+    {
+      "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+      "size": 5027784800,
+      "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2"
+    },
+    {
+      "path": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf",
+      "size": 752289728,
+      "sha256": "c6ba85508d82f42590e6eb77d5340369ab6fecf107a7561d809523d8aa5f3bfd"
+    },
+    {
+      "path": "README.md",
+      "size": 7851,
+      "sha256": "6017026aa3f34f73ecff79aba398fd2c797baa99804e2e16f8b2ee2818a84078"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/blob/f982a07559d4a2f6c8744d840bf6fccab30eea96/README.md",
+    "verified": "2026-10-25"
+  },
+  "serve": {
+    "contextSize": 8192,
+    "trainedContext": 262144,
+    "contextReason": "Served at 8,192 tokens a slot, as every chat entry is, by the owner's record model-server-memory.",
+    "residentPeakGiB": 19
+  },
+  "mmproj": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf",
+  "chat": {
+    "temperature": 0
+  },
+  "toolCallStart": "<tool_call>\n"
+}

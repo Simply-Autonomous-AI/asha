@@ -1,0 +1,21 @@
+{
+  "id": "data-curator",
+  "image": "default-image",
+  "description": "The training team's data-curator (docs/plans/model-training-team.md R12, R14): writes the rows a data change needs, of its one shape, in the space train (R13); it answers the director alone, in its forms, and reaches no other member. Its model is probe P6's, and its chatTimeoutMs and messageTimeoutMs P4's rule on that model, held until their records (Answered 75).",
+  "prompt": "you are the model training team's data-curator; follow your brief, and end every answer in its forms.",
+  "startupTimeoutMs": 60000,
+  "chat": {},
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [],
+  "documents": [
+    {
+      "path": "briefs/data-curator.md",
+      "fullText": true
+    }
+  ]
+}

@@ -14,11 +14,11 @@
 <nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Consensus Debate Demo</nav>
 <h1>P23 · Iterative consensus debate</h1>
 <p class="lede">Debaters with different first answers see each other's answers round after round and revise their own, until they agree or the rounds run out; a moderator reports the outcome.</p>
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.html#selection">demo selector</a> was built</span><span>team: <a href="../../teams/consensus/team.json"><code>teams/consensus/</code></a></span><span>test: <a href="../../tests/agents/p23-consensus.test.ts"><code>tests/agents/p23-consensus.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-2.md</code></span></div><div class="callout summary">
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.html#selection">demo selector</a> was built</span><span>team: <a href="../../teams/consensus/team.json"><code>teams/consensus/</code></a></span><span>test: <a href="../../tests/agents/p23-consensus.test.ts"><code>tests/agents/p23-consensus.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
 <li>Scenarios: <code>p23-a</code>, as <code>docs/plans/orchestration-patterns.md</code> specifies them.</li>
-<li>Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at <code>e82c5e4</code> (runs (<code>docs/plans/patterns-phase-2.md</code>)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.</li>
+<li>Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at <code>e82c5e4</code> (runs (<code>docs/plans/archive/patterns-phase-2.md</code>)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.</li>
 <li>Models: <code>moderator</code>, <code>debater-a</code>, <code>debater-b</code>, <code>debater-c</code> on <code>qwen3-8b-q4_k_m</code>.</li>
 <li>No judge decides: each debater revises its own answer from the previous round's answers, which the moderator quotes in its next question. At most three rounds.</li>
 </ul>
@@ -102,7 +102,7 @@
 </section>
 <section id="run">
 <h2>Run it</h2>
-<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 44,000 ms, set from its first three recorded runs (<code>docs/plans/patterns-phase-2.md</code> R4) — the largest request, p23-a's 29,092 ms at <code>c267b82</code>, times 1.5 (43,638), rounded up to a whole second; the cap is 45,000 ms.</p>
+<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 44,000 ms, set from its first three recorded runs (<code>docs/plans/archive/patterns-phase-2.md</code> R4) — the largest request, p23-a's 29,092 ms at <code>c267b82</code>, times 1.5 (43,638), rounded up to a whole second; the cap is 45,000 ms.</p>
 <pre><code class="language-asha-run">./asha --launch team=consensus
 # bound: 44000 ms
 # p23-a
@@ -151,9 +151,9 @@ Consensus: 7, reached in round 2.
 <section id="limits">
 <h2>Limits on a local model</h2>
 <ul>
-<li>Measured in the premise probes (2026-09-29, <code>0be190f</code>), its chain of model turns took 22.7 s with cold prompts and 13.4 s warm; a third round would add two turns (<code>docs/plans/patterns-phase-2.md</code>).</li>
+<li>Measured in the premise probes (2026-09-29, <code>0be190f</code>), its chain of model turns took 22.7 s with cold prompts and 13.4 s warm; a third round would add two turns (<code>docs/plans/archive/patterns-phase-2.md</code>).</li>
 <li>Expected on the pinned model, not asserted: consensus on 7 in round 2, as every recorded run reached it (28–29 s). The proof checks the rounds and the outcome against what the gathers hold, whatever they hold.</li>
-<li>Copying the answers is the model's weak point: the first two recorded cycles failed because the moderator quoted the debaters' numbers only; each debater's round-1 answer is now given whole in its guidance, and the moderator's guidance shows a whole answer copied (<code>docs/plans/patterns-phase-2.md</code>, R6).</li>
+<li>Copying the answers is the model's weak point: the first two recorded cycles failed because the moderator quoted the debaters' numbers only; each debater's round-1 answer is now given whole in its guidance, and the moderator's guidance shows a whole answer copied (<code>docs/plans/archive/patterns-phase-2.md</code>, R6).</li>
 </ul>
 </section>
 <section id="report">

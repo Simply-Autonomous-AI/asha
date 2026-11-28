@@ -1,0 +1,11 @@
+{
+  "id": "coding",
+  "description": "The coding team's models, best first.",
+  "eval": "evals/coding-team",
+  "evalRuns": 15,
+  "minContextSize": 114688,
+  "rungs": [
+    { "model": "gpt-oss-120b-mxfp4", "passed": null },
+    { "model": "gemma-4-12b-it-q8_0", "passed": null }
+  ]
+}

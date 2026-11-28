@@ -1,4 +1,4 @@
-// Agent tools on the real models (docs/plans/agent-tools.md A3, A9, A10, A12,
+// Agent tools on the real models (docs/plans/archive/agent-tools.md A3, A9, A10, A12,
 // A14, A17): real hello-world agents in their containers — one on Pico-V2
 // (hello-world), one on Qwen3 8B (hello-router) — using the common file tools
 // through ./asha, the daemon and the pinned models. Nothing is faked. Ministral
@@ -7,7 +7,6 @@
 
 import { execFile } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,8 +14,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { agentSuite, containerOf, outputs, type AgentSuite } from './support.js';
+import { ashaDockerHost } from '../helpers/asha-vm.js';
+import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
-const DOCKER_HOST = `unix://${homedir()}/.colima/default/docker.sock`;
 const PICO = 'pico-v2-q8_0';
 const QWEN = 'qwen3-8b-q4_k_m';
 /** Both recipes' bound on one delivery (recipes/hello-world.json, recipes/hello-router.json). */
@@ -24,12 +24,16 @@ const MESSAGE_TIMEOUT_MS = 60_000;
 /** The most model calls one turn can make (R3): 6 tool rounds, 2 answered list_agents rounds, 2 corrections, the final one. */
 const MAX_CALLS_PER_TURN = 11;
 
-function run(command: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function run(
+  command: string,
+  args: readonly string[],
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const dockerHost = await ashaDockerHost(new ExecCommandRunner());
   return new Promise((resolve, reject) => {
     execFile(
       command,
       [...args],
-      { env: { ...process.env, DOCKER_HOST }, timeout: 60_000, killSignal: 'SIGKILL' },
+      { env: { ...process.env, DOCKER_HOST: dockerHost }, timeout: 60_000, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         if (error && error.killed) {
           reject(new Error(`${command} ${args.join(' ')} exceeded 60 s\n${stderr}`));
@@ -119,7 +123,7 @@ describe('agent tools on the real models', () => {
       // write_file, then read_file, then the reply — whether the model makes the write and the read in one response
       // (as Ministral 3 did, the model here until 2026-10-14) or in two (Qwen3) — each later call with the tool results in context,
       // accepted by the chat template. Corrected 2026-09-29 from "at least three calls", which stood in for this and
-      // failed a turn that did all of it in two (docs/plans/agent-tools.md, correction 9).
+      // failed a turn that did all of it in two (docs/plans/archive/agent-tools.md, correction 9).
       const called = chats.map((c) => c['toolCalls'] as string[]);
       expect(
         called.flat().filter((name) => name !== 'list_agents'),

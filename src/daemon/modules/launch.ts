@@ -5,6 +5,7 @@
 // an image that keeps memory is never cloud-granted, and never shares a root with a cloud-granted recipe. Every refusal
 // is a ModuleRefused, the launch's `module_refused`, naming what it refuses.
 
+import { isHostPack } from './auto-install.js';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
@@ -20,6 +21,8 @@ import {
   type ProviderModel,
 } from '../../shared/modules.js';
 import { moduleToolWireName, type ToolParameters } from '../../shared/tools.js';
+import type { VmResources } from '../container-runtime/index.js';
+import { envRepository, installedEnvDigest, installedLockSha256 } from '../python/env-image.js';
 import {
   MODULE_GRANT,
   PROVIDER_MODEL_REF,
@@ -71,7 +74,7 @@ export interface LaunchModules {
   readonly grants: readonly ModuleGrant[];
   /** By wire name, in the recipe's `modules` order. */
   readonly tools: ReadonlyMap<string, GrantedTool>;
-  /** The modules whose containers or networks the launch acquires, each once. */
+  /** The modules whose containers or networks the launch acquires, each once; never a team pack, which has none. */
   readonly acquire: readonly string[];
   /** R25: a cloud module granted, or a hosted model used. */
   readonly cloudGranted: boolean;
@@ -90,6 +93,27 @@ export interface ModuleChecksProps {
   readonly meter: (module: string) => 'enabled' | 'disabled' | 'unavailable';
   readonly ashaHome: string;
   readonly home: string;
+  /** Whether the image `<repository>:<digest hex>` exists (docs/plans/nonneural-3d-modeler.md R4): a pack environment's. */
+  readonly imagePresent: (repository: string, digest: string) => Promise<boolean>;
+  /** The colima VM's memory and CPUs, read once per daemon start (3d-modeler R6): what a pack environment's limits must fit. */
+  readonly vmResources: () => Promise<VmResources>;
+  /** Whether this home's bundle of a host environment exists in its venv (3d-modeler R7; host-pack-auto-install R10). */
+  readonly hostBundlePresent: (lockSha256: string, pack: string, env: string) => Promise<boolean>;
+  /** The command that installs a module (host-pack-auto-install R5): its tree folder when the repository ships it. */
+  readonly installCommand: (id: string) => string;
+  /** A tree module's failure at the boot's latest install of it (R5 there), undefined when none. */
+  readonly installFailure: (id: string) => Error | undefined;
+  /**
+   * The error a pack's checked load refused it with at this daemon's start (docs/plans/model-builds.md R27,
+   * loadCheckedPackRoots), undefined for any other module: such a pack is no grantable module.
+   */
+  readonly loadRefusal: (id: string) => Error | undefined;
+}
+
+/** The boot's failure of a module, as a refusal carries it (host-pack-auto-install R5): '' when there was none. */
+function failureText(props: ModuleChecksProps, module: string): string {
+  const failure = props.installFailure(module);
+  return failure === undefined ? '' : ` — its install at the daemon's start failed: ${failure.message}`;
 }
 
 /** Throws ModuleRefused, after `what`, unless the metered module is enabled and the meter's file parses (R18b). */
@@ -199,9 +223,22 @@ function resolveGrant(props: ModuleChecksProps, recipe: Recipe, recipeFile: stri
   );
   const module = present(matched[1], `${grant}'s module name (capture group 1)`);
   const toolName = present(matched[2], `${grant}'s tool name (capture group 2)`);
+  const refused = props.loadRefusal(module);
+  if (refused !== undefined)
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and pack ${module} was refused when the daemon loaded it, so none of its tools is granted: ${refused.message}`,
+    );
   const installed = props.installed.get(module);
   if (installed === undefined)
-    throw new ModuleRefused(`${recipeFile}: it grants ${grant}, and module ${module} is not installed`);
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and module ${module} is not installed${failureText(props, module)}: ${props.installCommand(module)} installs it (docs/plans/host-pack-auto-install.md R5)`,
+    );
+  // A host pack whose latest install failed is not used as it stands, an earlier copy or not: its venv, bundle or
+  // models may be what failed (R5, R7 there).
+  if (isHostPack(installed.manifest) && props.installFailure(module) !== undefined)
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and module ${module} is not ready${failureText(props, module)}: ${props.installCommand(module)} installs it again (docs/plans/host-pack-auto-install.md R5)`,
+    );
   if (installed.manifest.kind === 'ModelProvider')
     throw new ModuleRefused(
       `${recipeFile}: it grants ${grant}, and ${module} is a ModelProvider: a recipe uses one by naming its model (R29)`,
@@ -209,8 +246,13 @@ function resolveGrant(props: ModuleChecksProps, recipe: Recipe, recipeFile: stri
   const offered = offeredTools(installed.manifest).find((t) => t.name === toolName);
   if (offered === undefined)
     throw new ModuleRefused(`${recipeFile}: it grants ${grant}, and module ${module} declares no tool ${toolName}`);
-  // R34: a turn using the tool — two model calls at their bound, the tool's bound and the SDK's margin — fits the message bound.
-  if (offered.timeoutMs + TURN_OVERHEAD_MS > recipe.messageTimeoutMs)
+  // R34: a turn using the tool — two model calls at their bound, the tool's bound and the SDK's margin — fits the message
+  // bound. A job command is never used in a turn: its timeoutMs is the job's own, up to 72 h (resource-scheduler R14),
+  // and a call of it is refused (R16), so the rule does not apply to it.
+  const isJob =
+    installed.manifest.kind === 'TeamPack' &&
+    installed.manifest.commands.some((c) => c.name === toolName && c.job !== undefined);
+  if (!isJob && offered.timeoutMs + TURN_OVERHEAD_MS > recipe.messageTimeoutMs)
     throw new ModuleRefused(
       `${recipeFile}: it grants ${grant}, whose timeoutMs ${String(offered.timeoutMs)} + ${String(TURN_OVERHEAD_MS)} ms (two model calls and the SDK's margin) is over its messageTimeoutMs ${String(recipe.messageTimeoutMs)}: a turn using it would be stopped (R34)`,
     );
@@ -262,15 +304,77 @@ async function resolveRoots(
     if (roots.some((r) => r.name === spec.name))
       throw new ModuleRefused(`${recipeFile}: root ${spec.name} is named by both the recipe and its team file`);
     const host = await resolveRootPath(spec.path, props.home);
+    // ASHA_HOME is realpath'd here too, as home is (the s2 review's R1-SECURITY-016): rootRefusal's contract
+    // compares them with the realpath'd root, and a symlinked ASHA_HOME spelled differently from a root inside
+    // it must not read as outside.
     const refusal = rootRefusal(
       { name: spec.name, path: host, mode: spec.mode },
-      { home: await realpath(props.home), ashaHome: resolve(props.ashaHome) },
+      { home: await realpath(props.home), ashaHome: await realpath(props.ashaHome) },
     );
     if (refusal !== undefined)
       throw new ModuleRefused(`${recipeFile}: root ${spec.name} (${spec.path}) is refused: ${refusal}`);
     roots.push({ name: spec.name, host, mode: spec.mode });
   }
   return roots;
+}
+
+/**
+ * R4: a granted pack command's environment must have the image the installer built — `asha-env-<pack>-<env>:<digest>`, the
+ * digest over the pack's own lock and `checks/` — else the launch is refused naming the environment and the install
+ * command. A `host` environment's check is its venv (R7), which the host executor's part of the plan adds.
+ */
+async function checkPackEnvImage(
+  props: ModuleChecksProps,
+  recipeFile: string,
+  grant: string,
+  tool: GrantedTool,
+): Promise<void> {
+  const manifest = tool.installed.manifest;
+  if (manifest.kind !== 'TeamPack') return;
+  const declared = manifest.commands.find((c) => c.name === tool.tool);
+  const env = manifest.python.find((e) => e.id === declared?.env);
+  if (env === undefined) return;
+  if (env.mode === 'host') {
+    // R7, R10: this home's bundle in the environment's venv at <models>/python-<12 hex of the lock's sha256>, present,
+    // else the refusal.
+    let lockSha256: string;
+    try {
+      lockSha256 = await installedLockSha256(tool.installed.dir, env.lock);
+    } catch (error) {
+      throw new ModuleRefused(
+        `${recipeFile}: it grants ${grant}, and pack ${manifest.id}'s lock does not read: ${(error as Error).message}`,
+      );
+    }
+    if (!(await props.hostBundlePresent(lockSha256, manifest.id, env.id)))
+      throw new ModuleRefused(
+        `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no venv or no bundle for this home${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds them (docs/plans/host-pack-auto-install.md R5, R10)`,
+      );
+    return;
+  }
+  // R6: the environment's declared limits must fit the colima VM's memory and CPUs, named with the refusal's values.
+  const vm = await props.vmResources();
+  // The parser fills a container environment's limits, its 1 GiB / 1 CPU default included (shared/modules.ts): one
+  // missing here is a defect, said loudly, never a second copy of that default (the code review's R5-DESIGN-006).
+  const limits = present(
+    env.limits,
+    `environment ${env.id} of pack ${manifest.id}'s limits (a container environment's)`,
+  );
+  if (limits.memoryGiB > vm.memoryGiB || limits.cpus > vm.cpus)
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} asks for ${String(limits.memoryGiB)} GiB and ${String(limits.cpus)} CPUs, over the colima VM's ${String(vm.memoryGiB)} GiB and ${String(vm.cpus)} CPUs (docs/plans/nonneural-3d-modeler.md R6)`,
+    );
+  let digest: string;
+  try {
+    digest = await installedEnvDigest(tool.installed.dir, env.lock);
+  } catch (error) {
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and pack ${manifest.id}'s lock does not read: ${(error as Error).message}`,
+    );
+  }
+  if (!(await props.imagePresent(envRepository(manifest.id, env.id), digest)))
+    throw new ModuleRefused(
+      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no built image${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds it (docs/plans/nonneural-3d-modeler.md R4)`,
+    );
 }
 
 /** Every check of a launch's modules (R9, R18b, R18c, R19, R25, R29, R30, R34). */
@@ -288,9 +392,12 @@ export async function checkLaunchModules(
   const cloud = new Set<string>();
   for (const grant of recipe.modules) {
     const resolved = resolveGrant(props, recipe, recipeFile, grant);
+    await checkPackEnvImage(props, recipeFile, grant, resolved.tool);
     tools.set(resolved.wire, resolved.tool);
     grants.push(resolved.grant);
-    acquire.add(resolved.tool.module);
+    // A team pack has no module container, network or proxy to acquire: each of its calls runs in its environment's
+    // image on --network none, or on its host server (docs/plans/nonneural-3d-modeler.md R4–R7; plugins.ts).
+    if (resolved.tool.installed.manifest.kind !== 'TeamPack') acquire.add(resolved.tool.module);
     if (resolved.cloud) cloud.add(resolved.tool.module);
   }
   const chat = recipe.model.includes('/') ? providerModel(props, recipe.model, 'chat', recipe, recipeFile) : undefined;
@@ -324,8 +431,17 @@ export async function checkLaunchModules(
   };
 }
 
-/** Whether a recipe is cloud-granted (R25), from the recipe and the installed manifests alone; the one function deciding it. */
-export function isCloudGrantedRecipe(recipe: Recipe, installed: ReadonlyMap<string, InstalledModule>): boolean {
+/**
+ * Whether a recipe is cloud-granted (R25), from the recipe and the installed manifests alone: for the other recipes
+ * R25's shared-root comparison weighs against a launch (agents/index.ts). The launch itself takes its own answer from
+ * {@link checkLaunchModules}' resolved grants — `cloudGranted`, which every launch-time R25 check reads — asking the
+ * same two questions of the same manifests: a granted module that lists a host, or a provider's model named as the
+ * recipe's `model` or `embeddingModel`.
+ */
+export function isCloudGrantedRecipe(
+  recipe: Pick<Recipe, 'modules' | 'embeddingModel'> & { readonly model: string | null },
+  installed: ReadonlyMap<string, InstalledModule>,
+): boolean {
   const viaModule = recipe.modules.some((grant) => {
     const module = MODULE_GRANT.exec(grant)?.[1];
     const m = module === undefined ? undefined : installed.get(module);

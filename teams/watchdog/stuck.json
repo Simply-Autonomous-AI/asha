@@ -1,6 +1,6 @@
 {
   "id": "stuck",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "A worker that stalls by design.",
   "prompt": "you are a worker that stalls by design.",
   "model": "pico-v2-q8_0",

@@ -1,4 +1,4 @@
-// Traces: one trace per conversation (docs/plans/otel-traces.md). The daemon
+// Traces: one trace per conversation (docs/plans/archive/otel-traces.md). The daemon
 // records two kinds of span in the same form — its own (asha.conversation,
 // asha.delivery, asha.call, asha.chat, asha.embed) and the ones agents send over
 // OTLP/HTTP JSON (delivery, chat, embed, post) — as one JSON line each in
@@ -33,7 +33,7 @@ type SpanKind = 'conversation' | 'delivery' | 'call' | 'model_call' | 'post';
 const KIND: Readonly<Record<SpanName, SpanKind>> = {
   'asha.conversation': 'conversation',
   'asha.delivery': 'delivery',
-  /** A call, from its consult until its gather is delivered or it closes (docs/plans/agent-calls.md R12). */
+  /** A call, from its consult until its gather is delivered or it closes (docs/plans/archive/agent-calls.md R12). */
   'asha.call': 'call',
   'asha.chat': 'model_call',
   'asha.embed': 'model_call',

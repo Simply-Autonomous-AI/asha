@@ -33,7 +33,7 @@ function section(title: string, items: readonly Scored[], budget: number, perIte
   return lines.length === 0 ? '' : `## ${title}\n${lines.join('\n')}`;
 }
 
-/** The memory section for the agent's per-agent block, at the start of the incoming message (docs/plans/prompt-prefix.md R7); empty when nothing was recalled. */
+/** The memory section for the agent's per-agent block, at the start of the incoming message (docs/plans/archive/prompt-prefix.md R7); empty when nothing was recalled. */
 export function assemble(recalled: Recalled, budget: Budget): string {
   const { shares } = budget;
   if (shares.episodes + shares.facts + shares.procedures > 1)

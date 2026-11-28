@@ -1,4 +1,4 @@
-// The gate's demo selector (docs/plans/demo-selector.md; orchestration-patterns
+// The gate's demo selector (docs/plans/archive/demo-selector.md; orchestration-patterns
 // R11(b)–(e)): before the agent suite runs, it works out from git which pattern
 // demos the change since the last green gate touches, and writes
 // tests/agents/results/selection.json: three repeats for a touched demo, one for
@@ -22,10 +22,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { ContainerRuntimeError, parseDockerSocket } from '../../src/daemon/container-runtime/index.js';
-import { loadTeam, parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
+import { ladderRungModels, loadTeam, parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
 import { treeDigest } from '../../src/daemon/model-store/index.js';
 import {
   CommandNotFound,
@@ -36,7 +36,7 @@ import {
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { VersionUnreadable, versionLine } from '../routing/record.js';
-import { readManifest, type Demo } from './manifest.js';
+import { demoSuites, readManifest, teamFolder, type Demo } from './manifest.js';
 
 /**
  * The results paths (orchestration-patterns R11(c)): a change under either touches no demo, and neither makes a run's
@@ -65,7 +65,7 @@ export interface Fingerprint {
   readonly models: Readonly<Record<string, string>>;
 }
 
-/** One demo's line of the selection. */
+/** One suite's line of the selection: a demo with two suites has two lines, the same but for the suite (3d-modeler R21). */
 interface DemoSelection {
   readonly pattern: string;
   readonly suite: string;
@@ -168,22 +168,71 @@ async function headCommit(runner: CommandRunner, root: string): Promise<string> 
 
 // ---- which demo a path touches (R1, R3) ----
 
-/** Whether `path` is one of the demo's own paths: its team folder, its page, render and diagrams, its suite. */
+/**
+ * What a product-team demo owns beyond its team pack, page and suites (docs/plans/nonneural-3d-modeler.md R21): the code only its
+ * team runs. An entry ending in `/` is a folder, a `*` in its last name standing for any characters but `/`; any other
+ * entry is one file. A path one of them names repeats that demo alone, and is no longer shared. No demo has a row since
+ * D1's left with its demo (docs/plans/nonneural-3d-modeler-removal.md R8); the next product-team demo's row goes here.
+ */
+const PRODUCT_OWN_PATHS: Readonly<Record<string, readonly string[]>> = {};
+
+const productOwnPaths = (demo: Demo): readonly string[] => PRODUCT_OWN_PATHS[demo.pattern] ?? [];
+
+/**
+ * Of a product-team demo's own paths, those every daemon runs as well: `compose.ts` imports `src/daemon/python/` on
+ * every start, and every start parses each tree pack's `module.json`. A change there repeats the demo as its own and
+ * stays shared for every other demo (code review cr2, round 5: owned outright, such a change marked every pattern demo
+ * untouched). No demo has a row since D1's left with its demo (docs/plans/nonneural-3d-modeler-removal.md R8).
+ */
+const PRODUCT_SHARED_OWN_PATHS: Readonly<Record<string, readonly string[]>> = {};
+
+/** Whether `path` is one of a demo's own paths that every daemon also runs, so shared all the same. */
+const isSharedOwnPath = (demos: readonly Demo[], path: string): boolean =>
+  demos.some((demo) => (PRODUCT_SHARED_OWN_PATHS[demo.pattern] ?? []).some((entry) => ownsPath(entry, path)));
+
+/** A folder entry's parent (empty, or ending in `/`) and its last name as a pattern, `*` any characters but `/`. */
+function splitFolder(entry: string): { readonly parent: string; readonly name: RegExp } {
+  const folder = entry.slice(0, -1);
+  const at = folder.lastIndexOf('/');
+  const name = folder
+    .slice(at + 1)
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]*');
+  return { parent: folder.slice(0, at + 1), name: new RegExp(`^${name}$`) };
+}
+
+/** Whether `path` is the file, or a file under the folder, an own-path entry names. */
+function ownsPath(entry: string, path: string): boolean {
+  if (!entry.endsWith('/')) return path === entry;
+  const { parent, name } = splitFolder(entry);
+  if (!path.startsWith(parent)) return false;
+  const rest = path.slice(parent.length);
+  const slash = rest.indexOf('/');
+  return slash > 0 && name.test(rest.slice(0, slash));
+}
+
+/** Whether `path` is one of the demo's own paths: its team folder, its page, render and diagrams, its suites, and a product team's R21 paths. */
 function isOwnPath(demo: Demo, path: string): boolean {
   const slug = demo.page.slice(0, -'.md'.length);
   return (
-    path.startsWith(`teams/${demo.team}/`) ||
+    path.startsWith(`${teamFolder(demo)}/`) ||
     path === demo.page ||
     path === `${slug}.html` ||
     path === `${slug}.svg` ||
     (path.startsWith(`${slug}-`) && path.endsWith('.svg')) ||
-    path === demo.suite
+    demoSuites(demo).includes(path) ||
+    productOwnPaths(demo).some((entry) => ownsPath(entry, path))
   );
 }
 
+/** The demo's line for each of its suites, the same but for the suite. */
+const linesOf = (demo: Demo, repeats: 1 | 3, reason: string): DemoSelection[] =>
+  demoSuites(demo).map((suite) => ({ pattern: demo.pattern, suite, repeats, reason }));
+
 /**
  * Whether `path` touches no demo: under a results path, under docs/ but not docs/patterns/, or a demo's video or its
- * sidecar under docs/patterns/videos/ (docs/plans/demo-videos.md R11): a recording is the demo's output, not its input.
+ * sidecar under docs/patterns/videos/ (docs/plans/archive/demo-videos.md R11): a recording is the demo's output, not its input.
  */
 function touchesNoDemo(path: string): boolean {
   if (RESULTS_PATHS.some((prefix) => path.startsWith(prefix))) return true;
@@ -194,13 +243,14 @@ function touchesNoDemo(path: string): boolean {
 /** Each demo's repeat count and reason for these changed files (R3, R4, R8): own before shared. */
 function classify(demos: readonly Demo[], changed: readonly string[]): DemoSelection[] {
   const sorted = [...changed].sort(byCodeUnit);
-  const shared = sorted.filter((path) => !touchesNoDemo(path) && !demos.some((demo) => isOwnPath(demo, path)));
-  return demos.map((demo) => {
+  const shared = sorted.filter(
+    (path) => !touchesNoDemo(path) && (isSharedOwnPath(demos, path) || !demos.some((demo) => isOwnPath(demo, path))),
+  );
+  return demos.flatMap((demo) => {
     const own = sorted.find((path) => isOwnPath(demo, path));
-    if (own !== undefined) return { pattern: demo.pattern, suite: demo.suite, repeats: 3, reason: `own: ${own}` };
-    if (shared[0] !== undefined)
-      return { pattern: demo.pattern, suite: demo.suite, repeats: 3, reason: `shared: ${shared[0]}` };
-    return { pattern: demo.pattern, suite: demo.suite, repeats: 1, reason: 'untouched' };
+    if (own !== undefined) return linesOf(demo, 3, `own: ${own}`);
+    if (shared[0] !== undefined) return linesOf(demo, 3, `shared: ${shared[0]}`);
+    return linesOf(demo, 1, 'untouched');
   });
 }
 
@@ -211,7 +261,22 @@ function classify(demos: readonly Demo[], changed: readonly string[]): DemoSelec
  * only by the committed .gitignore files), and every tracked file git flags so a diff cannot see it (skip-worktree,
  * assume-unchanged, unmerged): sorted, each once. Every listing's exit status is checked.
  */
-async function changedFiles(runner: CommandRunner, root: string, base: string): Promise<string[]> {
+/** A product team's own-path entry as a git pathspec: a folder with a `*` as a glob over everything under it. */
+const pathspecOf = (entry: string): string => (entry.includes('*') ? `:(glob)${entry}**` : entry);
+
+/** Where the product teams' own paths live beyond the pattern demos' folders (R21): each pack, then each R21 entry, once. */
+function productListing(demos: readonly Demo[]): string[] {
+  const product = demos.filter((demo) => demo.pattern.startsWith('D'));
+  const specs = product.flatMap((demo) => [`${teamFolder(demo)}/`, ...productOwnPaths(demo).map(pathspecOf)]);
+  return [...new Set(specs)];
+}
+
+async function changedFiles(
+  runner: CommandRunner,
+  root: string,
+  base: string,
+  demos: readonly Demo[],
+): Promise<string[]> {
   const committed = nulList((await git(runner, root, ['diff', '--name-only', '--no-renames', '-z', base])).stdout);
   const uncommitted = nulList((await git(runner, root, ['diff', '--name-only', '--no-renames', '-z', 'HEAD'])).stdout);
   const untracked = nulList(
@@ -231,6 +296,7 @@ async function changedFiles(runner: CommandRunner, root: string, base: string): 
         'teams/',
         'docs/patterns/',
         'tests/agents/',
+        ...productListing(demos),
       ])
     ).stdout,
   );
@@ -260,24 +326,47 @@ const TEAM_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 const THROUGH_A_LINK = "a change reached through a link is reported under its target's path";
 
 /**
+ * The folders and files on disk a product team's own-path entry names, in code-unit order: none when the tree does
+ * not hold it (nothing there to repeat the demo for).
+ */
+function onDisk(root: string, entry: string): { readonly folders: string[]; readonly files: string[] } {
+  if (!entry.endsWith('/')) return { folders: [], files: existsSync(join(root, entry)) ? [entry] : [] };
+  const { parent, name } = splitFolder(entry);
+  if (!existsSync(join(root, parent))) return { folders: [], files: [] };
+  const folders = readdirSync(join(root, parent))
+    .filter((n) => name.test(n))
+    .map((n) => `${parent}${n}`)
+    .sort(byCodeUnit);
+  return { folders, files: [] };
+}
+
+/**
  * Fails the step, naming the path, when a demo's team name is not a plain folder name, when its team folder, page or
- * suite does not resolve to itself (it, or a folder above it, is a link), or when its team folder holds a link.
+ * suites — or a product team's own paths (R21) — do not resolve to themselves (it, or a folder above it, is a link),
+ * or when one of those folders holds a link.
  */
 function refuseLinks(root: string, demos: readonly Demo[]): void {
   const real = realpathSync(root);
   for (const demo of demos) {
     if (!TEAM_NAME.test(demo.team))
       throw new SelectionFailed(`${demo.pattern}: team "${demo.team}" is not a plain folder name`);
-    const folder = `teams/${demo.team}`;
-    if (!lstatSync(join(root, folder)).isDirectory())
-      throw new SelectionFailed(`${demo.pattern}: ${folder} is not a real directory; ${THROUGH_A_LINK}`);
-    for (const path of [folder, demo.page, demo.suite]) {
-      if (realpathSync(join(root, path)) !== join(real, path))
-        throw new SelectionFailed(`${demo.pattern}: ${path} is reached through a symlink; ${THROUGH_A_LINK}`);
-    }
-    const link = symlinksUnder(root, folder).sort(byCodeUnit)[0];
-    if (link !== undefined) throw new SelectionFailed(`${demo.pattern}: ${link} is a symlink; ${THROUGH_A_LINK}`);
+    refuseDemoLinks(root, real, demo);
   }
+}
+
+/** One demo's part of `refuseLinks`: its own folders real directories holding no link, and its paths reached directly. */
+function refuseDemoLinks(root: string, real: string, demo: Demo): void {
+  const fail = (what: string): never => {
+    throw new SelectionFailed(`${demo.pattern}: ${what}; ${THROUGH_A_LINK}`);
+  };
+  const own = productOwnPaths(demo).map((entry) => onDisk(root, entry));
+  const folders = [teamFolder(demo), ...own.flatMap((o) => o.folders)];
+  for (const folder of folders)
+    if (!lstatSync(join(root, folder)).isDirectory()) fail(`${folder} is not a real directory`);
+  for (const path of [...folders, demo.page, ...demoSuites(demo), ...own.flatMap((o) => o.files)])
+    if (realpathSync(join(root, path)) !== join(real, path)) fail(`${path} is reached through a symlink`);
+  const link = folders.flatMap((folder) => symlinksUnder(root, folder).sort(byCodeUnit))[0];
+  if (link !== undefined) fail(`${link} is a symlink`);
 }
 
 /** Fails the step when git's work tree is not `root` (an inherited GIT_DIR or GIT_WORK_TREE would point it elsewhere). */
@@ -520,13 +609,21 @@ function readNpmInstall(root: string): string {
   }
 }
 
-/** Every model id (and embedding model id, when set) the demos' teams' recipes name. */
+/**
+ * Every model id (and embedding model id, when set) the demos' teams' recipes name: a product team's from its pack (R21),
+ * every rung for a member naming a model ladder (model-ladder R12).
+ */
 async function modelIdsForDemos(root: string, demos: readonly Demo[]): Promise<Set<string>> {
   const ids = new Set<string>();
   for (const demo of demos) {
-    const team = await loadTeam(join(root, 'teams'), demo.team);
+    const team = await loadTeam(join(root, dirname(teamFolder(demo))), demo.team);
     for (const member of team.members) {
-      ids.add(member.recipe.model);
+      // A laddered member may run any rung of its ladder (model-ladder R12): every rung's model is listed.
+      const models =
+        member.recipe.modelLadder === null
+          ? [present(member.recipe.model, "a fixed member's model")]
+          : await ladderRungModels([team.dir, root], member.recipe.modelLadder);
+      for (const id of models) ids.add(id);
       if (member.recipe.embeddingModel !== null) ids.add(member.recipe.embeddingModel);
     }
   }
@@ -543,6 +640,19 @@ function fingerprintModels(root: string, modelsDir: string, ids: ReadonlySet<str
     models[id] = existsSync(join(modelsDir, dir)) ? dir : 'absent';
   }
   return models;
+}
+
+/**
+ * Each local model a demo's team names, by catalogue id, sorted, with whether the shared model cache holds it: the
+ * fingerprint's own listing, so `tools/demos/record.mts`'s preflight and sidecar never differ from it (model-ladder R12).
+ */
+export async function demoModels(
+  root: string,
+  demo: Demo,
+  modelsDir: string,
+): Promise<{ readonly id: string; readonly cached: boolean }[]> {
+  const models = fingerprintModels(root, modelsDir, await modelIdsForDemos(root, [demo]));
+  return Object.entries(models).map(([id, dir]) => ({ id, cached: dir !== 'absent' }));
 }
 
 /**
@@ -594,7 +704,7 @@ export async function computeSelection(props: SelectProps): Promise<SelectionRec
       baseReason: 'full',
       baseDetail: null,
       changed: null,
-      demos: demos.map((d) => ({ pattern: d.pattern, suite: d.suite, repeats: 3, reason: 'full' })),
+      demos: demos.flatMap((d) => linesOf(d, 3, 'full')),
     };
   }
   const base = await readBase(props.runner, props.root, commit, () => props.fingerprint(demos));
@@ -607,10 +717,10 @@ export async function computeSelection(props: SelectProps): Promise<SelectionRec
       baseReason: reason,
       baseDetail: base.detail,
       changed: null,
-      demos: demos.map((d) => ({ pattern: d.pattern, suite: d.suite, repeats: 3, reason })),
+      demos: demos.flatMap((d) => linesOf(d, 3, reason)),
     };
   }
-  const changed = await changedFiles(props.runner, props.root, base.base);
+  const changed = await changedFiles(props.runner, props.root, base.base, demos);
   return {
     commit,
     mode: 'check',
@@ -631,7 +741,8 @@ function resultsStem(suite: string): string {
 
 /**
  * Deletes the `.r2.json` and `.r3.json` of every demo selected once, then writes the record to a name unique to this
- * run and renames it into place (PRINCIPLES §13); a failed write or rename removes the temporary file and throws.
+ * run and renames it into place (PRINCIPLES §13); a failed write or rename removes the temporary file and throws,
+ * naming the removal's failure too when it fails.
  */
 function writeSelection(root: string, record: SelectionRecord, files: FileOps): void {
   const dir = join(root, 'tests', 'agents', 'results');
@@ -644,8 +755,17 @@ function writeSelection(root: string, record: SelectionRecord, files: FileOps): 
     files.write(temporary, `${JSON.stringify(record, null, 2)}\n`);
     files.rename(temporary, join(root, SELECTION));
   } catch (error) {
-    files.remove(temporary);
-    throw new SelectionFailed(`writing ${SELECTION} failed: ${(error as Error).message}`, { cause: error });
+    const failed = `writing ${SELECTION} failed: ${(error as Error).message}`;
+    // A cleanup that fails too is named beside the cause, never in its place (R3-RELIABILITY-008).
+    try {
+      files.remove(temporary);
+    } catch (cleanup) {
+      throw new SelectionFailed(
+        `${failed}; removing its temporary file ${temporary} failed too: ${(cleanup as Error).message}`,
+        { cause: new AggregateError([error, cleanup]) },
+      );
+    }
+    throw new SelectionFailed(failed, { cause: error });
   }
 }
 

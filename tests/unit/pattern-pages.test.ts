@@ -1,5 +1,5 @@
 // The pattern pages (docs/plans/orchestration-patterns.md R3, A1, A13;
-// docs/plans/patterns-phase-1.md R6, A5): every docs/patterns/pNN-<slug>.md
+// docs/plans/archive/patterns-phase-1.md R6, A5): every docs/patterns/pNN-<slug>.md
 // holds exactly one run-command block — the team's launch, the bound, and each
 // scenario's message, every one sent as the demos' user — whose team exists; its
 // agent-suite file reads its commands from the page and holds no copy of them;
@@ -8,11 +8,11 @@
 // pattern-pages-plan.test.ts, which stays with the plans in the internal
 // repository (docs/plans/oss-release.md R2, R12).
 
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { isControl, launchedTeam, messageOf, parseRunBlock, type RunBlock } from '../../evals/patterns/run-block.js';
 import { byCodeUnit } from '../../src/shared/order.js';
@@ -174,13 +174,37 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
   );
 
   describe('each check fails naming the page', () => {
-    /** A copy of the repo's files the checks read, with one page or suite edited. */
+    const copies: string[] = [];
+    afterEach(() => {
+      for (const root of copies.splice(0)) rmSync(root, { recursive: true, force: true });
+    });
+    /**
+     * A copy of the repo's files the checks read, with one page or suite edited; removed after its test. Not the
+     * demo videos (docs/patterns/videos/, about 53 MB, which no check reads), nor the suites' results: each test's
+     * copy was 58 MB, and it timed out under load (debt D83's F1).
+     */
     function copy(): string {
       const root = mkdtempSync(join(tmpdir(), 'asha-pages-'));
+      copies.push(root);
+      const videos = join(ROOT, 'docs/patterns/videos');
       for (const dir of ['docs/patterns', 'teams', 'tests/agents'])
-        cpSync(join(ROOT, dir), join(root, dir), { recursive: true, filter: (src) => !src.includes('/results') });
+        cpSync(join(ROOT, dir), join(root, dir), {
+          recursive: true,
+          filter: (src) => !src.includes('/results') && src !== videos,
+        });
       return root;
     }
+
+    it("copies every pattern file the checks read, and not the demo videos, which none reads (debt D83's F1)", () => {
+      const root = copy();
+      const listed = (dir: string): string[] => readdirSync(dir).toSorted(byCodeUnit);
+      expect(listed(join(root, 'docs/patterns'))).toEqual(
+        listed(join(ROOT, 'docs/patterns')).filter((name) => name !== 'videos'),
+      );
+      expect(existsSync(join(ROOT, 'docs/patterns/videos'))).toBe(true);
+      expect(listed(join(root, 'teams'))).toEqual(listed(join(ROOT, 'teams')));
+      expect(pages.map((slug) => pageProblems(root, slug))).toEqual(pages.map(() => []));
+    });
     const edit = (root: string, file: string, from: string | RegExp, to: string) => {
       const text = readFileSync(join(root, file), 'utf8');
       const next = text.replace(from, to);
@@ -188,76 +212,125 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
       writeFileSync(join(root, file), next);
     };
     const PAGE = 'docs/patterns/p01-delegation.md';
-    /** The fixture's slug for a fault injected into `file`: its own page's, else p01-delegation's. */
-    function slugFor(file: string): string {
-      if (file.includes('p22')) return 'p22-escalation';
-      if (file.includes('p15')) return 'p15-approval';
-      return 'p01-delegation';
-    }
+    const P01_SUITE = 'tests/agents/p01-delegation.test.ts';
+    /** What a problem of p01-delegation's page says, as pageProblems names it. */
+    const p01 = (what: string): string => `${PAGE}: ${what}`;
+    /** One edit of `file` in the copy, as a fault row's change. */
+    const editing =
+      (file: string, from: string | RegExp, to: string) =>
+      (root: string): void => {
+        edit(root, file, from, to);
+      };
 
+    // Each row: the fault, the page checked, the change to the copy, and every problem pageProblems then finds, in its
+    // order (the cleanup review's R2-ASR-059, R2-SEM-120).
     it.each([
-      ['the block removed', PAGE, /```asha-run[\s\S]*?```\n/, '', 'holds 0 run-command blocks'],
-      ['a team that does not exist', PAGE, 'team=delegation', 'team=nobody', 'teams/nobody/team.json does not exist'],
+      [
+        'the block removed',
+        'p01-delegation',
+        editing(PAGE, /```asha-run[\s\S]*?```\n/, ''),
+        [p01('holds 0 run-command blocks (```asha-run); a pattern page holds exactly one')],
+      ],
+      [
+        'a team that does not exist',
+        'p01-delegation',
+        editing(PAGE, 'team=delegation', 'team=nobody'),
+        [
+          p01('its run-command block names team=nobody, and teams/nobody/team.json does not exist'),
+          p01('no link to ../../teams/nobody/team.json'),
+        ],
+      ],
       [
         'the suite holding its own copy of the message',
-        'tests/agents/p01-delegation.test.ts',
-        'const block = readRunBlock(',
-        "const copy = 'Please ask greeter-1 to say Hello World.';\nconst block = readRunBlock(",
-        "holds its own copy of p01-a's message",
+        'p01-delegation',
+        editing(
+          P01_SUITE,
+          'const block = readRunBlock(',
+          "const copy = 'Please ask greeter-1 to say Hello World.';\nconst block = readRunBlock(",
+        ),
+        [p01(`${P01_SUITE} holds its own copy of p01-a's message`)],
       ],
       [
         'the suite holding its own copy of a short message, as a literal',
-        'tests/agents/p15-approval.test.ts',
-        'const block = readRunBlock(',
-        "const copy = 'yes';\nconst block = readRunBlock(",
-        "holds its own copy of p15-a's message",
+        'p15-approval',
+        editing(
+          'tests/agents/p15-approval.test.ts',
+          'const block = readRunBlock(',
+          "const copy = 'yes';\nconst block = readRunBlock(",
+        ),
+        ["docs/patterns/p15-approval.md: tests/agents/p15-approval.test.ts holds its own copy of p15-a's message"],
       ],
       [
         'the suite not reading the page',
-        'tests/agents/p01-delegation.test.ts',
-        "readRunBlock('docs/patterns/p01-delegation.md'",
-        "readRunBlock('docs/patterns/p02-router.md'",
-        'does not read its commands from the page',
+        'p01-delegation',
+        editing(P01_SUITE, `readRunBlock('${PAGE}'`, "readRunBlock('docs/patterns/p02-router.md'"),
+        [p01(`${P01_SUITE} does not read its commands from the page (readRunBlock('${PAGE}', …))`)],
+      ],
+      [
+        'the suite file removed',
+        'p01-delegation',
+        (root: string): void => {
+          rmSync(join(root, P01_SUITE));
+        },
+        [p01(`its agent-suite file ${P01_SUITE} does not exist`)],
       ],
       [
         'a later command not sent as alice',
-        PAGE,
-        /(\n# p01-a\n.*\n)```/,
-        '$1./asha user=bob conversation=@previous message="Hi."\n```',
-        "p01-a's command 2 does not send as user=alice",
+        'p01-delegation',
+        editing(PAGE, /(\n# p01-a\n.*\n)```/, '$1./asha user=bob conversation=@previous message="Hi."\n```'),
+        [p01("p01-a's command 2 does not send as user=alice ([demos] conventions)")],
       ],
       [
         'a scenario relaunching a team that does not exist (patterns-phase-5 R8)',
-        PAGE,
-        /(\n# p01-a\n.*\n)```/,
-        '$1./asha --stop\n./asha --launch team=nobody\n```',
-        'teams/nobody/team.json does not exist',
+        'p01-delegation',
+        editing(PAGE, /(\n# p01-a\n.*\n)```/, '$1./asha --stop\n./asha --launch team=nobody\n```'),
+        [p01('its run-command block names team=nobody, and teams/nobody/team.json does not exist')],
       ],
       [
         "the suite holding its own copy of a scenario's relaunch",
-        'tests/agents/p01-delegation.test.ts',
-        'const block = readRunBlock(',
-        "const copy = 'team=delegation';\nconst block = readRunBlock(",
-        'holds its own copy of the launch of team=delegation',
+        'p01-delegation',
+        editing(
+          P01_SUITE,
+          'const block = readRunBlock(',
+          "const copy = 'team=delegation';\nconst block = readRunBlock(",
+        ),
+        [p01(`${P01_SUITE} holds its own copy of the launch of team=delegation`)],
       ],
-      ['a section removed', PAGE, '{#limits}', '{#caveats}', 'no section {#limits}'],
-      ['the diagram removed', PAGE, /!\[[^\]]*\]\(p01-delegation\.svg\)/, 'No diagram.', 'no SVG diagram in {#flow}'],
+      ['a section removed', 'p01-delegation', editing(PAGE, '{#limits}', '{#caveats}'), [p01('no section {#limits}')]],
+      [
+        'the diagram removed',
+        'p01-delegation',
+        editing(PAGE, /!\[[^\]]*\]\(p01-delegation\.svg\)/, 'No diagram.'),
+        [p01('no SVG diagram in {#flow}')],
+      ],
+      [
+        'the diagram naming a file that does not exist',
+        'p01-delegation',
+        editing(PAGE, '(p01-delegation.svg)', '(p01-missing.svg)'),
+        [p01('its diagram p01-missing.svg does not exist')],
+      ],
+      [
+        "the team's link removed, from the facts and the team section",
+        'p01-delegation',
+        editing(PAGE, /\.\.\/\.\.\/teams\/delegation\/team\.json/g, '../../teams/delegation/'),
+        [p01('no link to ../../teams/delegation/team.json')],
+      ],
+      [
+        "the suite's link removed",
+        'p01-delegation',
+        editing(PAGE, /\.\.\/\.\.\/tests\/agents\/p01-delegation\.test\.ts/g, '../../tests/agents/'),
+        [p01(`no link to ../../${P01_SUITE}`)],
+      ],
       [
         'the report link removed',
-        PAGE,
-        '(../testing/agent-tests.html#pattern-p01)',
-        '(../testing/agent-tests.html)',
-        'no link to ../testing/agent-tests.html#pattern-p01',
+        'p01-delegation',
+        editing(PAGE, '(../testing/agent-tests.html#pattern-p01)', '(../testing/agent-tests.html)'),
+        [p01('no link to ../testing/agent-tests.html#pattern-p01')],
       ],
-    ])('%s', (_, file, from, to, message) => {
+    ])('%s', (_, slug, change, problems) => {
       const root = copy();
-      edit(root, file, from, to);
-      const slug = slugFor(file);
-      const problems = pageProblems(root, slug);
-      expect(
-        problems.some((p) => p.includes(message) && p.includes(`docs/patterns/${slug}.md`)),
-        JSON.stringify(problems),
-      ).toBe(true);
+      change(root);
+      expect(pageProblems(root, slug)).toEqual(problems);
     });
 
     it("a scenario's --stop and --launch team=<team> are held to no message rule: no user=alice, no copy (patterns-phase-5 R8)", () => {
@@ -277,6 +350,23 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
       expect(pageProblems(root, 'p01-delegation')).toEqual([
         'docs/patterns/p01-delegation.md: the catalogue marks it built, and its transcript is still a TODO',
       ]);
+    });
+
+    it('a pattern the catalogue does not mark built may keep a TODO transcript until its first recorded run (patterns-phase-1 R6)', () => {
+      const root = copy();
+      edit(
+        root,
+        'docs/patterns/p01-delegation.md',
+        /(\{#transcript\}\n)[\s\S]*?(\n## )/,
+        '$1\nTODO: the transcript.\n$2',
+      );
+      edit(
+        root,
+        'docs/patterns/index.md',
+        /^(\| P1 \|.*\| )<span class="badge built">built<\/span> at `f64eadf` \|$/m,
+        '$1planned |',
+      );
+      expect(pageProblems(root, 'p01-delegation')).toEqual([]);
     });
   });
 });

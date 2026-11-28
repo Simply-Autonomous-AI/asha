@@ -69,13 +69,18 @@ The server listens on `127.0.0.1` only. Every command is in the [command line in
    2. [Models](architecture/models.md) — pins, download and verification, serving, the gateway
    3. [Recipes and configuration](architecture/recipes.md) — recipe, image and catalogue specifications
    4. [Agent memory](architecture/memory.md) — the four memory tiers of the `memory` recipe
-   5. [Extending asha](architecture/extending.md) — adding a recipe, team, image, model or adapter
+   5. [Transcripts](architecture/transcripts.md) — each channel's full text, model exchanges and module calls, redacted, capped, kept 14 days
+   6. [Extending asha](architecture/extending.md) — adding a recipe, team, image, model or adapter
 5. [Pattern demos](patterns/index.md) — the 26 multi-agent patterns, 25 built as a team to run, a test and a page; each one's status
-6. [Quality controls](quality/index.md) — static analysis, the gate, guards, review
-7. [Testing](testing/index.md) — the suites, what each covers, latest results
+6. The film crew (`docs/film-crew/index.md`, not in the public release) — the video team's seventeen demo rungs, the test lanes and ceilings, the one-rung review loop, and the status page
+   1. The demo ladder (`docs/film-crew/ladder.md`) — every rung's length, source, choices, bar and ceiling, and the debt it starts with
+   2. Film crew status (`docs/film-crew/status.md`) — every rung and agent with its state and next action (generated)
+7. [Quality controls](quality/index.md) — static analysis, the gate, guards, review
+8. [Testing](testing/index.md) — the suites, what each covers, latest results
    1. [Agent test report](testing/agent-tests.html) — each agent-suite test's transcript (generated)
-8. [Deployments](deployments/index.md) — the ephemeral on-premises server, and the persistent-server plans
-9. Plans (`docs/plans/index.md`) — all future work as specifications with a status
+9. [Deployments](deployments/index.md) — the ephemeral on-premises server, and the persistent-server plans
+10. [Research notes](research/index.md) — the measurements and desk research behind a model choice or a quality measure
+11. Plans (`docs/plans/index.md`) — all future work as specifications with a status
    1. Plan template (`docs/plans/template.md`) — the sections every plan must have
    2. Debt register (`docs/plans/debt.md`) — known shortcuts and defects, and the plans that pay them off
 

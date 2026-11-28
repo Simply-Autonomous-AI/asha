@@ -1,4 +1,4 @@
-// The state view (docs/plans/portal.md R8): `--list-state`'s lines and total, from `GET /v1/state`; and
+// The state view (docs/plans/archive/portal.md R8): `--list-state`'s lines and total, from `GET /v1/state`; and
 // `--reset-state`, through `POST /v1/state/reset`: a reset of everything or of a channel, and an erase of one user
 // without `name=`, first list what goes and wait for the user to type `reset`, as the CLI asks without `--yes`; with
 // `user=` the erase streams each identity's outcome as the CLI prints it. Every line is the CLI's own

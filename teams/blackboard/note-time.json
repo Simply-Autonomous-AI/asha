@@ -1,6 +1,6 @@
 {
   "id": "note-time",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Knows the meeting's time.",
   "prompt": "you know the time of the meeting, and you add it to the notice on the blackboard.",
   "model": "pico-v2-q8_0",

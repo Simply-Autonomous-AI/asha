@@ -1,10 +1,9 @@
 // The module commands (docs/plans/extension-modules.md R4, R24, R26, R28, R36): `--install-module`,
 // `--uninstall-module` and `--set-secret`. Install and uninstall run in the CLI alone, never beside a daemon of the
 // home — refused while one answers — holding daemon.lock, so no daemon starts meanwhile and none ever sees the modules
-// directory change. `--set-secret` reads the value from standard input (never an argument or the environment),
-// writes the store itself, never over HTTP, and prints only the name and the value's length.
+// directory change. `--set-secret` reads the value, one line, from standard input (never an argument or the
+// environment), writes the store itself, never over HTTP, and prints only the name and the value's length.
 
-import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { present } from '../shared/assert-present.js';
@@ -15,13 +14,23 @@ import {
   removeModuleDirectory,
   installSummary,
 } from '../daemon/modules/install.js';
+import { lstat, readFile } from 'node:fs/promises';
+
+import { JsonLinesLogger } from '../daemon/log.js';
+import { ensureTreeModules } from '../daemon/modules/auto-install.js';
+import { interpreterPresent, packRuntime } from '../daemon/modules/pack-runtime.js';
+import { machineMemory, type MachineMemory } from '../daemon/modules/ladder.js';
+import { freshVmAllocations } from '../daemon/container-runtime/index.js';
+import type { DaemonDependencies } from '../daemon/compose.js';
 import { ModuleImages } from '../daemon/modules/images.js';
-import { LockHeld, acquirePidLock } from '../daemon/process/index.js';
+import { LockHeld, acquirePidLock, ExecCommandRunner } from '../daemon/process/index.js';
 import { FileSecretStore, SecretsInsideGitTree } from '../daemon/secrets/index.js';
 import { streamFile } from '../daemon/images/index.js';
 import {
   MANIFEST_FILE,
+  ManifestInvalid,
   MODULE_ID_PATTERN,
+  reservedModuleIdProblem,
   SECRET_NAME_PATTERN,
   parseModuleManifest,
   type ModuleManifest,
@@ -37,7 +46,7 @@ import {
   type Ctx,
   type FoundDaemon,
 } from './commands.js';
-import { readFile } from 'node:fs/promises';
+import { readAnswer } from './interactive.js';
 import { enableRefusal, Meter, requestSha256, type ApprovalRequest, type Caps } from '../daemon/modules/index.js';
 import { writePrivateFile } from '../daemon/private-file/index.js';
 import { Routes, type ApprovedCall, type ConversationEvent } from '../shared/protocol.js';
@@ -57,11 +66,25 @@ function parsedModuleArgsOk(values: Map<string, string>, flags: Set<string>): Pa
   return { values, flags };
 }
 
-/** `key=value` arguments of `keys`, each at most once, and the flags of `flags`; an error string when malformed. */
-function parseModuleArgs(argv: readonly string[], keys: readonly string[], flags: readonly string[]): ParsedModuleArgs {
+/** How parseModuleArgs names an argument it does not recognize: `arg` itself, or its 1-based `position` alone. */
+type NameUnrecognized = (arg: string, position: number) => string;
+
+/** Every module command's but `--set-secret`'s: the argument's own text. */
+const showUnrecognized: NameUnrecognized = (arg) => `unrecognized argument: ${arg}`;
+
+/**
+ * `key=value` arguments of `keys`, each at most once, and the flags of `flags`; an error string when malformed, an
+ * unrecognized argument named by `unrecognized`.
+ */
+function parseModuleArgs(
+  argv: readonly string[],
+  keys: readonly string[],
+  flags: readonly string[],
+  unrecognized: NameUnrecognized = showUnrecognized,
+): ParsedModuleArgs {
   const values = new Map<string, string>();
   const set = new Set<string>();
-  for (const arg of argv) {
+  for (const [index, arg] of argv.entries()) {
     if (flags.includes(arg)) {
       if (set.has(arg)) return parseModuleArgsProblem(`${arg} given twice`);
       set.add(arg);
@@ -69,7 +92,7 @@ function parseModuleArgs(argv: readonly string[], keys: readonly string[], flags
     }
     const eq = arg.indexOf('=');
     const key = eq > 0 ? arg.slice(0, eq) : '';
-    if (!keys.includes(key)) return parseModuleArgsProblem(`unrecognized argument: ${arg}`);
+    if (!keys.includes(key)) return parseModuleArgsProblem(unrecognized(arg, index + 1));
     const value = arg.slice(eq + 1);
     if (value === '') return parseModuleArgsProblem(`${key}= is empty`);
     if (values.has(key)) return parseModuleArgsProblem(`${key}= given twice`);
@@ -79,7 +102,7 @@ function parseModuleArgs(argv: readonly string[], keys: readonly string[], flags
 }
 
 /** The line a command refused for a running daemon prints (R4, R36). */
-export const DAEMON_RUNNING = '✗ a daemon is running for this home; stop it first: asha --stop\n';
+const DAEMON_RUNNING = '✗ a daemon is running for this home; stop it first: asha --stop\n';
 
 /**
  * Runs `work` holding daemon.lock, once no daemon of the home answers (R4, R36): a daemon that answers refuses it with
@@ -117,16 +140,18 @@ async function offlineOnly(
   }
 }
 
-/** Asks on a terminal for the exact word `yes`; off one, `--yes` alone confirms (R4). */
-async function confirm(ctx: Ctx, question: string, yes: boolean): Promise<boolean> {
+/**
+ * Asks on a terminal for the exact word `yes`; off one, `--yes` alone confirms (R4). One line is read, and the input
+ * closed after it (readAnswer). An interrupt (`ctx.signal`) ends the read: no.
+ */
+export async function confirm(ctx: Ctx, question: string, yes: boolean): Promise<boolean> {
   if (yes) return true;
   if (!ctx.input.isTerminal) {
     ctx.stderr('✗ not at a terminal: add --yes to confirm\n');
     return false;
   }
   ctx.stderr(question);
-  const typed = await ctx.input.lines[Symbol.asyncIterator]().next();
-  return typed.done !== true && typed.value === 'yes';
+  return (await readAnswer(ctx.input, ctx.signal)) === 'yes';
 }
 
 /** `asha --install-module path=<dir> [archive=<file>] [--yes]` (R1, R4, R26, R28). */
@@ -142,11 +167,13 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
   const archive = parsed.values.get('archive');
   const yes = parsed.flags.has('--yes');
   return offlineOnly(ctx, async (paths, logger) => {
-    const runtime = ctx.dependencies(paths, logger).runtime;
+    const dependencies = ctx.dependencies(paths, logger);
+    const runtime = dependencies.runtime;
     try {
       const installed = await installModule({
         source,
         archive,
+        root: ctx.root,
         home: paths.home,
         modulesDir: paths.modulesDir,
         logger,
@@ -154,6 +181,21 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
         insideGitTree,
         beforeStaging: () => Promise.resolve(undefined),
         readArchive: readHandle,
+        // A team pack's Python environments (docs/plans/nonneural-3d-modeler.md R2 (c)): the wheels downloaded by hash on the
+        // host, the environment image built --network=none through the runtime, the download and the build skipped
+        // when colima holds the tag.
+        packRuntime: packRuntime(
+          ctx,
+          {
+            runtime,
+            runner: new ExecCommandRunner(),
+            fetch: dependencies.fetch,
+            interpreterPresent,
+            machine: runningMachine(dependencies),
+          },
+          paths,
+          logger,
+        ),
         io: {
           progress: ctx.progress,
           warn: ctx.stderr,
@@ -163,18 +205,21 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
           },
         },
       });
-      // The image, built once at install from the installed directory (R5, R28), offline.
-      ctx.progress(`› container_runtime: ${await runtime.ensureRunning()}\n`);
-      const images = new ModuleImages({
-        runtime,
-        root: ctx.root,
-        stagingDir: paths.stagingDir,
-        logger,
-        read: streamFile,
-      });
-      const image =
-        installed.manifest.kind === 'CommandTool' ? await images.plugin(installed) : await images.module(installed);
-      ctx.progress(`› image: ${image.tag} ${image.status}\n`);
+      // The image, built once at install from the installed directory (R5, R28), offline. A team pack has none: its
+      // environments' images and venvs, built above, are what its commands run in (docs/plans/nonneural-3d-modeler.md R4–R7).
+      if (installed.manifest.kind !== 'TeamPack') {
+        ctx.progress(`› container_runtime: ${await runtime.ensureRunning()}\n`);
+        const images = new ModuleImages({
+          runtime,
+          root: ctx.root,
+          stagingDir: paths.stagingDir,
+          logger,
+          read: streamFile,
+        });
+        const image =
+          installed.manifest.kind === 'CommandTool' ? await images.plugin(installed) : await images.module(installed);
+        ctx.progress(`› image: ${image.tag} ${image.status}\n`);
+      }
       ctx.stdout(
         `${installed.upgraded ? 'upgraded' : 'installed'} ${installed.manifest.id} ${installed.manifest.version}\n`,
       );
@@ -189,6 +234,91 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
   });
 }
 
+/**
+ * The machine's memory and colima's allocation, as a pack's install reads them for its ladder (image-generation R6):
+ * colima ensured running first, through the runtime's own ensureRunning, and the VM read once (host-pack-auto-install
+ * R15) — an install never reads a stopped VM.
+ */
+function runningMachine(dependencies: DaemonDependencies): () => Promise<MachineMemory> {
+  return machineMemory({
+    hwMemsizeBytes: dependencies.hwMemsizeBytes,
+    vmAllocations: freshVmAllocations(dependencies.runtime, dependencies.vmAllocations, () => Date.now()),
+  });
+}
+
+/**
+ * The repository tree's own modules, installed before a daemon of this home starts (extension-modules R4 as
+ * amended; the owner's direction of 2026-10-28: running asha is simple — a team's launch never needs a manual
+ * `--install-module` first). The CLI's own install pipeline, under daemon.lock, only while no daemon of the home
+ * answers: no daemon ever sees the modules directory change, and the daemon that starts afterwards loads what was
+ * staged. A daemon that already answers, or one starting beside this call, makes it a no-op — the starter then
+ * loads the modules as they are.
+ */
+export async function ensureTreeModulesBeforeStart(ctx: Ctx): Promise<void> {
+  // No lookup of its own: its caller has just established that no daemon answers (or is becoming one). The lock
+  // alone guards the race — whoever holds it is starting a daemon that will load the modules as they then are.
+  const paths = harnessPaths(ctx.env);
+  await ensureHome(paths);
+  // The ensure's log lines — a stale lock's clear, an install's events — belong in the daemon's log file alone:
+  // the CLI's own logger echoes everything to stderr, and a suite asserting a command's exact stderr would see the
+  // ensure's bookkeeping (the daemon's boot clears the same stale lock into serverLog, never a command's stderr).
+  const logger = new JsonLinesLogger({
+    file: join(paths.logsDir, 'daemon.jsonl'),
+    echo: () => undefined,
+    clock: () => new Date(),
+  });
+  let release: () => Promise<void>;
+  try {
+    release = await acquirePidLock({ file: paths.daemonLock, pid: ctx.pid, isAlive: ctx.isAlive, logger });
+  } catch (error) {
+    if (error instanceof LockHeld) return; // a daemon is starting: it loads the modules as they are
+    throw error;
+  }
+  try {
+    const { failed } = await ensureTreeModules({
+      root: ctx.root,
+      paths,
+      logger,
+      io: {
+        progress: (line) => {
+          ctx.progress(line);
+        },
+        warn: (line) => {
+          ctx.stderr(line);
+        },
+      },
+      vm: () => ctx.dependencies(paths, logger).runtime,
+      packRuntime: () => {
+        const dependencies = ctx.dependencies(paths, logger);
+        return packRuntime(
+          ctx,
+          {
+            runtime: dependencies.runtime,
+            runner: new ExecCommandRunner(),
+            fetch: dependencies.fetch,
+            interpreterPresent,
+            machine: runningMachine(dependencies),
+          },
+          paths,
+          logger,
+        );
+      },
+      // The host packs are the daemon's boot's to install, in its second stage: a command that starts the daemon never
+      // waits for a venv build or a 35 GB download (host-pack-auto-install R2).
+      which: 'others',
+    });
+    // Each module failed on its own (R1 there); the auto-start fails as before, naming every one.
+    if (failed.length > 0) {
+      const lines = failed.map((f) => '  ' + f.id + ': ' + f.error.message);
+      throw new Error(`the repository's modules could not all be installed:\n${lines.join('\n')}`, {
+        cause: failed[0]?.error,
+      });
+    }
+  } finally {
+    await release();
+  }
+}
+
 /** `asha --uninstall-module id=<id> [--yes]` (R4): the module's directory and its secrets removed. */
 export async function uninstallCommand(ctx: Ctx, argv: readonly string[]): Promise<number> {
   const parsed = parseModuleArgs(argv, ['id'], ['--yes']);
@@ -199,24 +329,20 @@ export async function uninstallCommand(ctx: Ctx, argv: readonly string[]): Promi
     );
     return EXIT.usage;
   }
+  const reserved = reservedModuleIdProblem(id);
+  if (reserved !== undefined) {
+    ctx.stderr(`✗ --uninstall-module id=${id}: ${reserved}; asha --logout removes a binding\n`);
+    return EXIT.usage;
+  }
   return offlineOnly(ctx, async (paths, logger) => {
-    let manifest: ModuleManifest;
-    try {
-      manifest = parseModuleManifest(
-        JSON.parse(await readFile(join(paths.modulesDir, id, MANIFEST_FILE), 'utf8')),
-        MANIFEST_FILE,
-        id,
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        ctx.stderr(`✗ no module ${id} is installed\n`);
-        return EXIT.failed;
-      }
-      throw error;
+    const summary = await uninstallSummary(paths, id);
+    if (summary === undefined) {
+      ctx.stderr(`✗ no module ${id} is installed\n`);
+      return EXIT.failed;
     }
     const store = secretStore(ctx, paths, logger);
     const names = await store.names(id);
-    ctx.stdout(installSummary(manifest));
+    ctx.stdout(summary);
     ctx.stdout(`  its stored secrets, removed with it: ${names.length === 0 ? 'none' : names.join(', ')}\n`);
     if (!(await confirm(ctx, 'Uninstall this module? Type yes to uninstall: ', parsed.flags.has('--yes')))) {
       ctx.stderr(`✗ module ${id} was not uninstalled: not confirmed\n`);
@@ -237,6 +363,35 @@ export async function uninstallCommand(ctx: Ctx, argv: readonly string[]): Promi
   });
 }
 
+/**
+ * What uninstallCommand shows before it asks: the module's summary; or, when the modules directory holds `id` but its
+ * module.json is missing or is not a manifest this asha accepts — which stops the daemon's start as well
+ * (loadInstalledModules) — the id and the reason, escaped as ManifestInvalid escapes it, so the module can still be
+ * removed (the cleanup review's R2-DESIGN-025: the failure propagated and nothing was removed, so only a removal by
+ * hand, which left the module's secrets, let the daemon start). Undefined when the modules directory holds no `id`.
+ */
+async function uninstallSummary(paths: HarnessPaths, id: string): Promise<string | undefined> {
+  try {
+    await lstat(join(paths.modulesDir, id));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return undefined;
+  }
+  let manifest: ModuleManifest | undefined;
+  try {
+    manifest = await readModuleManifest(paths, id);
+  } catch (error) {
+    if (!(error instanceof ManifestInvalid)) throw error;
+    return unreadSummary(id, error.message);
+  }
+  return manifest === undefined ? unreadSummary(id, `it holds no ${MANIFEST_FILE}`) : installSummary(manifest);
+}
+
+/** uninstallSummary's lines for a module whose manifest cannot be read: its id, and why (already escaped). */
+function unreadSummary(id: string, why: string): string {
+  return `module ${id} (its ${MANIFEST_FILE} cannot be read, so only its id is shown)\n  why:     ${why}\n`;
+}
+
 function secretStore(ctx: Ctx, paths: HarnessPaths, logger: ReturnType<Ctx['createLogger']>): FileSecretStore {
   return new FileSecretStore({
     home: paths.home,
@@ -248,25 +403,35 @@ function secretStore(ctx: Ctx, paths: HarnessPaths, logger: ReturnType<Ctx['crea
   });
 }
 
-/** The module's manifest, read from its directory; undefined if none is installed by that id (ENOENT only). */
+/**
+ * The module's manifest, read from its directory; undefined if none is installed by that id (ENOENT only). One that
+ * does not read as JSON fails as ManifestInvalid, named and escaped as the daemon's start names it (B-27): JSON's own
+ * message quotes the file, and was printed raw, so a module.json holding terminal escapes wrote them to the terminal
+ * (the modules-install fix's leftovers).
+ */
 async function readModuleManifest(paths: HarnessPaths, id: string): Promise<ModuleManifest | undefined> {
+  let text: string;
   try {
-    return parseModuleManifest(
-      JSON.parse(await readFile(join(paths.modulesDir, id, MANIFEST_FILE), 'utf8')),
-      MANIFEST_FILE,
-      id,
-    );
+    text = await readFile(join(paths.modulesDir, id, MANIFEST_FILE), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return undefined;
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new ManifestInvalid(id, MANIFEST_FILE, `does not read as JSON (${(error as SyntaxError).message})`);
+  }
+  return parseModuleManifest(raw, MANIFEST_FILE, id);
 }
 
-/** setSecretCommand's home check: makes it if missing, since the first secret for a home can precede any other step. */
-async function ensureHomeExists(paths: HarnessPaths, error: unknown): Promise<void> {
-  if ((error as NodeJS.ErrnoException).code === 'ENOENT') await ensureHome(paths);
-  else throw error;
-}
+/**
+ * setSecretCommand's naming of an argument that is not module= or name=: by its position alone, since it may be the
+ * secret pasted as an argument (the cleanup review's R2-SECURITY-008: it was printed back on stderr).
+ */
+const unshownArgument: NameUnrecognized = (_arg, position) =>
+  `argument ${String(position)} is not module= or name=; it is not shown, since it may be the secret`;
 
 /** setSecretCommand's module= and name= check, printed itself: {module, name} once both are given and valid. */
 function setSecretArgs(
@@ -287,13 +452,43 @@ function setSecretArgs(
     );
     return undefined;
   }
+  const reserved = reservedModuleIdProblem(module);
+  if (reserved !== undefined) {
+    ctx.stderr(`✗ --set-secret module=${module}: ${reserved}; asha --login stores a binding's key and token\n`);
+    return undefined;
+  }
   return { module, name };
 }
 
+/** secretFromInput's result: the value, or what standard input held instead. */
+type SecretInput = { readonly value: string } | { readonly refused: string };
+
 /**
- * `asha --set-secret module=<id> name=<NAME>` (R7, R24): the value read from standard input — its first line — never
- * from an argument or the environment; refused at a terminal, where it would be shown as typed. Written to the store
- * by this command, never sent to the daemon; prints only the name and the value's length.
+ * setSecretCommand's value: the one line standard input holds, without its line ending; refused when that line is
+ * empty or a later line holds anything — blank lines after it are ignored. A secret is one line: a module's output is
+ * redacted line by line, so a line from the middle of a longer value would pass unredacted (the cleanup review's
+ * R2-DESIGN-026: the first line was stored and the rest dropped unread, exit 0). The input is read to its end, or
+ * released at the first such line.
+ */
+async function secretFromInput(ctx: Ctx): Promise<SecretInput> {
+  const lines = ctx.input.lines[Symbol.asyncIterator]();
+  try {
+    const first = await lines.next();
+    if (first.done === true) return { refused: 'no value' };
+    for (let next = await lines.next(); next.done !== true; next = await lines.next())
+      if (next.value.replace(/\r$/, '') !== '')
+        return { refused: 'more than one line, and a secret is one line: nothing was stored' };
+    const value = first.value.replace(/\r$/, '');
+    return value === '' ? { refused: 'no value' } : { value };
+  } finally {
+    await lines.return?.();
+  }
+}
+
+/**
+ * `asha --set-secret module=<id> name=<NAME>` (R7, R24): the value read from standard input — one line — never from
+ * an argument or the environment; refused at a terminal, where it would be shown as typed. Written to the store by
+ * this command, never sent to the daemon; prints only the name and the value's length.
  */
 export async function setSecretCommand(ctx: Ctx, argv: readonly string[]): Promise<number> {
   if (argv.some((a) => a.startsWith('value='))) {
@@ -302,7 +497,7 @@ export async function setSecretCommand(ctx: Ctx, argv: readonly string[]): Promi
     );
     return EXIT.usage;
   }
-  const parsed = parseModuleArgs(argv, ['module', 'name'], []);
+  const parsed = parseModuleArgs(argv, ['module', 'name'], [], unshownArgument);
   const args = setSecretArgs(ctx, parsed);
   if (args === undefined) return EXIT.usage;
   const { module, name } = args;
@@ -324,13 +519,13 @@ export async function setSecretCommand(ctx: Ctx, argv: readonly string[]): Promi
     );
     return EXIT.failed;
   }
-  const first = await ctx.input.lines[Symbol.asyncIterator]().next();
-  const value = first.done === true ? '' : first.value.replace(/\r$/, '');
-  if (value === '') {
-    ctx.stderr('✗ standard input held no value\n');
+  const input = await secretFromInput(ctx);
+  if ('refused' in input) {
+    ctx.stderr(`✗ standard input held ${input.refused}\n`);
     return EXIT.failed;
   }
-  await access(paths.home).catch((error: unknown) => ensureHomeExists(paths, error));
+  const value = input.value;
+  // ASHA_HOME exists: the manifest just read is inside it (harnessPaths' modulesDir).
   try {
     await secretStore(ctx, paths, ctx.createLogger(paths)).set(module, name, value);
   } catch (error) {
@@ -358,6 +553,19 @@ async function refusalBody(response: Response): Promise<{ readonly error?: unkno
 
 /** Bound on one short request to the daemon (the approval's read, the opt-in). */
 const REQUEST_MS = 10_000;
+
+/**
+ * A short request's signal: aborted after REQUEST_MS with AbortSignal.timeout's own TimeoutError, by a plain timer —
+ * unref'd, so it never keeps the CLI alive — which a test's fake timers can drive, so the bound is tested (the unit-test
+ * review's R2-SEM-024).
+ */
+function requestSignal(): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => {
+    controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+  }, REQUEST_MS).unref();
+  return controller.signal;
+}
 
 /** parseCaps' error, typed as its result (see messageArgsProblem in commands.ts on why every return must go through one). */
 function capsProblem(message: string): Record<string, number> | string {
@@ -425,7 +633,12 @@ async function enableOffline(ctx: Ctx, id: string, typed: Caps): Promise<number>
       ctx.stderr(`✗ ${refusal.reason}: ${refusal.detail}\n`);
       return EXIT.failed;
     }
-    const meter = new Meter({ file: paths.meteringFile, logger, now: () => new Date(), write: writePrivateFile });
+    const meter = new Meter({
+      file: paths.meteringFile,
+      logger,
+      now: () => new Date(ctx.now()),
+      write: writePrivateFile,
+    });
     await meter.load([id]);
     await meter.enable(id, typed);
     ctx.stdout(
@@ -457,7 +670,7 @@ export async function enableCommand(ctx: Ctx, argv: readonly string[]): Promise<
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${found.credential}` },
       body: JSON.stringify({ id, ...typed }),
-      signal: AbortSignal.timeout(REQUEST_MS),
+      signal: requestSignal(),
     });
     return enableThroughDaemon(ctx, response, id, typed);
   }
@@ -558,7 +771,10 @@ async function readApprovalRequest(
   return { ok: true, request, sha256 };
 }
 
-/** approveCommand's confirmation (R12 (b)): the exact word `yes` typed at a terminal, or `--yes` off one. */
+/**
+ * approveCommand's confirmation (R12 (b)): the exact word `yes` typed at a terminal — one line read, and the input
+ * closed after it (readAnswer); an interrupt ends the read, not approved — or `--yes` off one.
+ */
 async function confirmApproval(
   ctx: Ctx,
   yes: boolean,
@@ -566,8 +782,7 @@ async function confirmApproval(
 ): Promise<number | undefined> {
   if (ctx.input.isTerminal) {
     ctx.stderr('Approve this call? Type yes to approve: ');
-    const typed = await ctx.input.lines[Symbol.asyncIterator]().next();
-    if (typed.done === true || typed.value !== 'yes') return refuse('not approved');
+    if ((await readAnswer(ctx.input, ctx.signal)) !== 'yes') return refuse('not approved');
     return undefined;
   }
   if (!yes) return refuse('not approved: not at a terminal, and --yes was not given');
@@ -689,7 +904,7 @@ export async function approveCommand(ctx: Ctx, argv: readonly string[]): Promise
   const connection = await connectForApproval(ctx, id, refuse);
   if (!connection.ok) return connection.exitCode;
   const { found, url, headers } = connection;
-  const read = await ctx.fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_MS) });
+  const read = await ctx.fetch(url, { headers, signal: requestSignal() });
   const parsedRead = await readApprovalRequest(ctx, read, shownId, refuse);
   if (!parsedRead.ok) return parsedRead.exitCode;
   const { request, sha256 } = parsedRead;

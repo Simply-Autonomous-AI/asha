@@ -1,6 +1,6 @@
 // P4 · Fan-out / fan-in: the demo of docs/patterns/p04-fan-out.md on the real model
-// (docs/plans/patterns-phase-2.md R2, R8; the rainbow team of
-// docs/plans/collaborating-agents.md R7, R9, R13, A6, moved here from
+// (docs/plans/archive/patterns-phase-2.md R2, R8; the rainbow team of
+// docs/plans/archive/collaborating-agents.md R7, R9, R13, A6, moved here from
 // tests/agents/rainbow.test.ts). It runs the team's launch and p04-a's message
 // exactly as the page's run-command block gives them, and asserts the scenario
 // only through its checker (tests/agents/patterns/rainbow.ts), whose proof —

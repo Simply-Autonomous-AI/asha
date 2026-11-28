@@ -1,6 +1,6 @@
 {
   "id": "manager",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Chooses who speaks next.",
   "prompt": "you choose who speaks next in a group chat, one participant at a time.",
   "model": "qwen3-8b-q4_k_m",

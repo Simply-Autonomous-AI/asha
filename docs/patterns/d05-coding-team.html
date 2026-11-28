@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Generated from docs/patterns/d05-coding-team.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coding Team Demo</title>
+<meta name="description" content="D5 · The coding team on a git repository — you set the team's folder, launch it on the coding ladder's rung, and send one task; the director copies the repository into asha's VM, the analyst profiles it, the tester writes a failing test, the coder makes it pass, two reviewers and the skeptic review the change in up to three rounds, and the result fast-forwards your branch. Its team, how to run it, its message flow and its tests.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="patterns">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">Pattern Demos</a> / Coding Team Demo</nav>
+<h1>D5 · The coding team</h1>
+<p class="lede"><strong>This page demos a product team, not a catalogue pattern</strong>: <a href="../architecture/modules-coding-team.html">the coding team</a> of <a href="../../modules/coding_team/team.json"><code>modules/coding_team/</code></a> — a scripted director and six model members, the analyst, tester, coder, code reviewer, test reviewer and skeptic — changing a real git repository in asha's own VM, on the model the <code>coding</code> ladder chooses for the machine. Nothing is staged: the profile is the analyst's, the test the tester's, the change the coder's, every finding a reviewer's and every verdict the skeptic's; the director's commands of record decide what passes.</p>
+<div class="facts"><span>written 2026-11-27</span><span>status: <span class="badge progress">in progress</span> — the page and its studio file; not yet runnable: the pack's ladder, `ladders/coding.json`, is not in the tree, so its manifest is still `module.pending.json` (`docs/plans/coding-team.md` R22, R31, step 12)</span><span>studio only: <code>npm run eval:studio -- d05</code></span><span>team: <a href="../../modules/coding_team/team.json"><code>modules/coding_team/</code></a></span><span>tests: <a href="../../tests/agents/d05-coding-team.studio.test.ts"><code>tests/agents/d05-coding-team.studio.test.ts</code></a> (this page, on the studio)</span><span>plan: <code>docs/plans/coding-team.md</code> (R28, R30, R31; A31)</span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Set-up: <code>./asha --set-folder team=coding_team path=…</code> names the repository the team may change; a launch with no folder set is refused, naming <code>--set-folder</code>.</li>
+<li>Scenario: <code>d05-a</code> — &quot;Make sum([]) return 0 instead of NaN.&quot;, on the demo repository <code>tally</code> (the pack's <code>checks/demo-repo/</code>, made a fresh repository with one commit).</li>
+<li>Members: <code>director-1</code> runs the protocol as code and makes no model call; <code>analyst-1</code>, <code>tester-1</code>, <code>coder-1</code>, <code>code-reviewer-1</code>, <code>test-reviewer-1</code> and <code>skeptic-1</code> each answer one consult at a time in one headless opencode session.</li>
+<li>Model: every member on the <code>coding</code> ladder's rung that fits the machine and has passed the team's eval, <a href="../../evals/coding-team/eval.json"><code>evals/coding-team/</code></a>; the launch says which on its <code>› model_ladder:</code> line. With no rung passed it chooses none.</li>
+<li>The result comes back as a bundle and fast-forwards your branch only when every check passes; otherwise it is kept beside the run's record, and your repository is left as it was.</li>
+</ul>
+</div>
+</header>
+<section id="flow">
+<h2>How the messages flow</h2>
+<p>You send the task to the director. The director copies your repository in as a bundle — never mounting your folder — and asks one member at a time:</p>
+<ol>
+<li><strong>The profile</strong> (the analyst): the repository's commands of record — its test command, <code>node --test</code> here, and its coverage command — its source and test folders, and its rule files, <code>AGENTS.md</code> among them, checked by the director against its schema.</li>
+<li><strong>The test</strong> (the tester): a test for the task inside the test folders, which the director runs and keeps only if it fails on the base.</li>
+<li><strong>The change</strong> (the coder): the code changed until the test command passes, never a test; the director commits it.</li>
+<li><strong>The review</strong> (the code reviewer, the test reviewer and the skeptic): each review answers its six gates for every file the run changed, the skeptic confirms or refutes each finding, and the coder and tester fix what is confirmed, in up to three rounds.</li>
+<li><strong>The result</strong> (the director): the commits as a bundle; the daemon checks it and fast-forwards your branch, or keeps it with the reason.</li>
+</ol>
+<p>The reply's first line is the result — <code>accepted: converged</code>, <code>accepted: …</code> with what is listed, or <code>not accepted: …</code> with why — then the commits, what was done with them (<code>Fast-forwarded the branch from … to … (2 commits).</code>), the findings listed, and the run's report under <code>ASHA_HOME/coding-team-runs/</code>.</p>
+<p><span class="todo">TODO: the recorded run, its video and its sidecar, once the first studio run of this page is reviewed (</span><code>docs/plans/coding-team.md</code> R31; the ladder first, <code>ladders/coding.json</code>).</p>
+</section>
+<section id="run">
+<h2>Run it</h2>
+<p>On a machine whose launch the <code>coding</code> ladder admits, set the team's folder to your repository, then launch the team and send it the task: exactly the commands below, which the demo's studio file reads from this page and runs, the set-up's <code>path=</code> given the fresh demo repository it makes.</p>
+<pre><code>./asha --set-folder team=coding_team path=/path/to/your/repository
+</code></pre>
+<p>The launch prints the ladder's choice on stderr before anything else, a line such as <code>› model_ladder: coding: &lt;model&gt; (rung 1 of 1, … GiB of … GiB)</code>. The <code># bound</code> line is the most the studio file's one task may take: the director's own bound, 28,800,000 ms (8 h), and the 120,000 ms the CLI waits beyond it, 28,920,000 ms.</p>
+<pre><code class="language-asha-run">./asha --launch team=coding_team
+# bound: 28920000 ms
+# d05-a
+./asha to=director-1 user=alice message=&quot;Make sum([]) return 0 instead of NaN.&quot;
+</code></pre>
+<p>The task's command returns when the director replies. <code>./asha --unset-folder team=coding_team</code> removes the folder setting afterwards.</p>
+</section>
+<section id="tests">
+<h2>Its tests</h2>
+<ul>
+<li><strong>On the studio:</strong> <code>tests/agents/d05-coding-team.studio.test.ts</code> runs this page's commands exactly, through <code>./asha</code> on the real daemon (<code>npm run eval:studio -- d05</code>): it makes a fresh demo repository, runs the set-up with its path, the launch and the task; it asserts the launch's <code>› model_ladder:</code> line names a rung of the ladder that has passed, the reply's first line is <code>accepted: …</code>, and the branch was fast-forwarded to the tip the reply names. It refuses to start, naming why, until <code>ladders/coding.json</code> and the pack's <code>module.json</code> exist and a rung has passed.</li>
+<li><strong>The eval:</strong> <code>tests/agents/coding-team-eval.studio.test.ts</code> runs the team's five tasks three times each on a rung, and qualifies it at 15 of 15 (<code>docs/plans/coding-team.md</code> R30).</li>
+<li><strong>Unit:</strong> the eval's scoring and the runners' refusals in <code>tests/unit/coding-team-eval.test.ts</code>; the page in the portal's demo list in <code>demos-route.test.ts</code>.</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/patterns/d05-coding-team.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

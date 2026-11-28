@@ -1,22 +1,47 @@
 // The `asha` commands. Everything the process touches — output, environment,
-// fetch, the daemon starter, spawning, signals, the clock — is injected, so
-// each command's exit code and output are unit-testable.
+// fetch, the daemon starter, spawning, signals, the process table, the file
+// system a session's command word is checked against, the clock its polls read
+// — is injected, so each command's exit code and output are unit-testable. The
+// streams' silence bounds are the global timers, which the tests fake.
 
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DaemonDependencies, RunningDaemon, StartDaemonProps } from '../daemon/compose.js';
-import { DAEMON_IDLE_EXIT_MS, MODEL_IDLE_UNLOAD_MS, processRunning, type LifetimeOptions } from '../daemon/lifetime.js';
+import { DAEMON_IDLE_EXIT_MS, MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../daemon/lifetime.js';
 import type { Logger } from '../daemon/log.js';
 import { portalFolders } from '../daemon/portal/index.js';
 import { timerSchedule } from '../daemon/refusal-log/index.js';
 import { withTimeout } from '../shared/abort.js';
 import { present } from '../shared/assert-present.js';
 import { harnessPaths, type HarnessPaths } from '../shared/paths.js';
+import {
+  isWorkflow,
+  workflowChannel,
+  workflowInstallingLine,
+  workflowStaysLine,
+  type WorkflowsResponse,
+} from '../shared/workflow.js';
 import type { OpenAttachment } from './attach.js';
+import { idleAbort, type IdleAbort } from './idle-abort.js';
 import { interactive, type CliInput, type InteractiveSession } from './interactive.js';
+import { LicencesRefused, withLicences, type AskYes } from './licences.js';
 import { listState, resetState } from './state.js';
-import { approveCommand, enableCommand, installCommand, setSecretCommand, uninstallCommand } from './modules.js';
+import { transcriptCommand } from './transcript.js';
+import { setDataFolderCommand, setFolderCommand, unsetDataFolderCommand, unsetFolderCommand } from './folders.js';
+import { cancelJobCommand, resourcesCommand } from './jobs.js';
+import { setTenantCommand, unsetTenantCommand } from './tenants.js';
+import { createVmCommand } from './vm.js';
+import { cloudCommand, loginCommand, logoutCommand } from './login.js';
+import {
+  approveCommand,
+  enableCommand,
+  ensureTreeModulesBeforeStart,
+  installCommand,
+  setSecretCommand,
+  uninstallCommand,
+} from './modules.js';
 import {
   pathContext,
   prepareSpace,
@@ -43,8 +68,12 @@ import {
   type ChannelStopEvent,
   type LaunchEvent,
   type ReturnedFile,
+  type TelemetryResponse,
   type WatchEvent,
+  rungsProblem,
+  type LaunchRungs,
 } from '../shared/protocol.js';
+import { defaultRecipient, EVERYONE, type RecipientCandidate } from '../shared/recipient.js';
 import { SSE_CONTENT_TYPE, sseEvents } from '../shared/sse.js';
 import {
   CONVERSATION_CLOSED,
@@ -60,6 +89,7 @@ import {
   cloudWarning,
   daemonRefusedLine,
   errorLine,
+  licencesRefusalOf,
   noAgentOnChannelLine,
   returnedFiles,
   silenceLine,
@@ -68,7 +98,7 @@ import {
 import { statusLines } from '../shared/state-lines.js';
 import { HEALTH_TIMEOUT_MS } from '../shared/timing.js';
 
-// The lines and the rule that settles a conversation are shared with the portal's page (docs/plans/portal.md R15):
+// The lines and the rule that settles a conversation are shared with the portal's page (docs/plans/archive/portal.md R15):
 // exported from here too, for the CLI's own modules and tests.
 export { ConversationTracker, DeltaPrinter, EXIT, formatWatchEvent } from '../shared/lines.js';
 export { sseEvents } from '../shared/sse.js';
@@ -94,11 +124,21 @@ export interface CliContext {
   readonly kill: (pid: number, signal: NodeJS.Signals) => void;
   readonly isAlive: (pid: number) => boolean;
   /**
+   * Whether a process of this user runs now, by signal 0 (ESRCH and EPERM: not): what `--server` checks
+   * ASHA_EXIT_WITH_PID against (docs/plans/archive/idle-shutdown.md R6). `processRunning` (src/daemon/lifetime.ts) in production.
+   */
+  readonly processRunning: (pid: number) => boolean;
+  /**
    * A live process's command line, `ps -o command= -p <pid>` bounded at 2,000 ms, or null when no such process exists
    * (ps exits 1 printing nothing); any other failure throws. What tells a stopping asha daemon from a reused pid
-   * (docs/plans/debt-paydown.md R15).
+   * (docs/plans/archive/debt-paydown.md R15).
    */
   readonly processCommand: (pid: number) => Promise<string | null>;
+  /**
+   * The time in ms (`Date.now` in production): what each bound the CLI polls to is read against — a started daemon
+   * answering (serverStartMs), and a daemon exiting (serverStopMs). `sleep` is the wait between two polls.
+   */
+  readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly timing: CliTiming;
   /**
@@ -116,7 +156,12 @@ export interface CliContext {
   readonly cwd: () => string;
   /** The user's home folder: what a leading `~/` names (agent-files R1). */
   readonly homeDir: () => string;
-  /** How `--portal` opens the page (docs/plans/portal.md R1). */
+  /**
+   * Whether `path` names an existing file or folder, by lstat (`pathExists` in interactive.ts in production): a
+   * session's line whose first word is a `/word` that does is a message, not a command (cli-interactive R5).
+   */
+  readonly pathExists: (path: string) => Promise<boolean>;
+  /** How `--portal` opens the page (docs/plans/archive/portal.md R1). */
   readonly portal: PortalOpener;
 }
 
@@ -155,41 +200,55 @@ usage:
        [file=<path> ...] [posts=<n>] [tokens=<n>] message=<text>
                    post a message to a channel (default "main"), first
                    bringing the recipe's agent online there if one is named;
-                   to= sends it to one agent (e.g. to=hewo-1) instead of
-                   everyone, topic= to the agents of a team that subscribe
-                   to that topic. posts= and tokens= are its conversation's
-                   budget: the agents' messages in it (1 to 32; 32 without
-                   it) and their model calls' tokens (1 to 1,000,000; none
-                   without it), past which it ends. user= says who you are
-                   (e.g. user=alice);
-                   without it you are your login name on this Mac, made to
-                   fit a user ID (John.Smith is sent as john-smith, and
-                   says so). file= attaches a file (repeat it for more, at
-                   most 10): every agent on the channel can read it. Prints
-                   the replies meant for you, saves the files an agent
-                   returns as ./asha-files/<channel>/<name>, and returns
-                   once no agent is still working on it
+                   to= sends it to one agent (e.g. to=hewo-1), to=everyone
+                   to every agent, topic= to the agents of a team that
+                   subscribe to that topic. Without any of them (or recipe=)
+                   it goes to the entry member team.json names for the one
+                   team online there (e.g. generator-1), or to everyone when
+                   no team is; refused, naming the choices, when more than
+                   one team or agent could be meant. posts= and tokens= are
+                   its conversation's budget: the agents' messages in it (1
+                   to 32; 32 without it) and their model calls' tokens (1 to
+                   1,000,000; none without it), past which it ends. user=
+                   says who you are (e.g. user=alice); without it you are
+                   your login name on this Mac, made to fit a user ID
+                   (John.Smith is sent as john-smith, and says so). file=
+                   attaches a file (repeat it for more, at most 10): every
+                   agent on the channel can read it. Prints the replies
+                   meant for you, saves the files an agent returns as
+                   ./asha-files/<channel>/<name>, and returns once no agent
+                   is still working on it
   asha [user=<id>] [channel=<channel>] conversation=<id> message=<text>
                    answer what an agent asked you: the line "? <handle> is
                    waiting for your answer" gives this command, its
                    conversation= filled in
   asha --interactive [user=<id>] [recipe=<recipe>] [channel=<channel>] [to=<handle>]
                    type messages into the channel, one per line, and see the
-                   replies. A word in a line that is a file's path (it has a
-                   / or starts with ~/; drag a file in to type it) attaches
-                   that file. /watch on shows everything on the channel,
-                   /watch off only your replies again; /quit or Ctrl-D
-                   leaves; Ctrl-C leaves at once (exit 130), abandoning the
-                   reply to a message still being worked on
+                   replies, each line addressed as a message is. A word in a
+                   line that is a file's path (it has a / or starts with ~/;
+                   drag a file in to type it) attaches that file. /watch on
+                   shows everything on the channel, /watch off only your
+                   replies again; /quit or Ctrl-D leaves; Ctrl-C leaves at
+                   once (exit 130), abandoning the reply to a message still
+                   being worked on
   asha --launch recipe=<recipe> [channel=<channel>]
                    start a new agent for the recipe on a channel (another
                    one, if one is already there) and print its handle
   asha --launch team=<team> [channel=<channel>]
                    start every member of teams/<team>/ on a channel, each
                    under its own name, and print their handles, one a line
+  rung=<ladder>:<model>
+                   with --launch, recipe=, --interactive or --run-workflow:
+                   the rung a recipe's model ladder takes in place of the
+                   one the daemon would choose, once per ladder
   asha --watch [channel=<channel>]
                    print every message on the channel as it happens, until
                    Ctrl-C
+  asha --run-workflow name=<name> [user=<id>]
+                   run workflows/<name>/: launch its team on a channel of its
+                   own, send its prompt to the member it names as you, print
+                   the reply and save its files as ./asha-files/<channel>/,
+                   then stop the team (unless the workflow says "stay")
   asha --portal [user=<id>]
                    open the portal, asha's web page, in your browser: every
                    command here, a live picture of a channel's agents, and
@@ -210,8 +269,15 @@ usage:
                    channel= list what goes and ask you to type reset (--yes
                    when not at a terminal)
   asha --reset-state channel=<channel> [name=<name> [team=<team>]] user=<id> [--yes]
-                   erase one user's saved memory from the agents named; files
-                   and boards are shared by every user and are kept
+                   erase one user's saved memory from the agents named, and
+                   their lines from the channel's transcript; files and
+                   boards are shared by every user and are kept
+  asha --transcript channel=<channel> [conversation=<id>] [since=<YYYY-MM-DD>]
+                   print a channel's transcript turn by turn: every message
+                   in full, each model call's thinking, reply and tool
+                   calls, and each module call's arguments and result, from
+                   the files the daemon keeps 14 days (logs/transcripts/);
+                   conversation= one conversation, since= from that UTC day
   asha --install-module path=<dir> [archive=<file>] [--yes]
                    install a module from a directory (from this repository's
                    modules/, or a separate package): its files, licences and
@@ -234,6 +300,54 @@ usage:
                    typing yes (--yes when not at a terminal): asha then makes
                    exactly that call, once, and the agent tells you what
                    happened
+  asha --create-vm cpus=<n> memory=<GiB> disk=<GiB>
+                   create asha's own colima VM (the profile asha, which mounts
+                   no folder of this machine) at these sizes; not needed: asha
+                   creates it at sizes it works out from this machine the
+                   first time it runs anything. Refused when the VM exists
+  asha --set-tenant name=<name> path=<absolute executable path> claimGiB=<n>
+                   tell asha of a server on this machine that is not asha's:
+                   while a process of that executable runs, asha counts it at
+                   claimGiB GiB at least (1 to 1024; at most 16 tenants)
+  asha --unset-tenant name=<name>
+                   forget a tenant declared with --set-tenant
+  asha --cancel-job id=<id>
+                   stop a job an agent started, on any channel; a job that has
+                   ended is shown as it is, nothing changed
+  asha --resources show the memory free and what holds it, the GPU's holder
+                   and every job not discarded
+  asha --set-folder recipe=<id>|team=<id> path=<path>
+                   the git repository a folder agent, or a team's one folder
+                   member, works on: the top of a work tree inside your home
+                   folder, never a dot-folder, ~/Library, asha's own folders or
+                   another's folder; a folder that is not a repository is
+                   refused as a security violation
+  asha --unset-folder recipe=<id>|team=<id>
+                   forget the folder set with --set-folder
+  asha --set-data-folder team=<id> path=<path>
+                   the folder a team whose team.json says "dataFolder": true
+                   reads its data from and stages datasets in: never /, your
+                   home folder or one holding it, ASHA_HOME, ~/Library, a
+                   credential folder, a path through a link, or a folder that
+                   is, holds or lies in a coding folder
+  asha --unset-data-folder team=<id>
+                   forget the data folder set with --set-data-folder
+  asha --login [no-browser] [agree] [cloud=<address>]
+                   bind this server to your SimplyAutonomous.AI account: it
+                   is named after this computer, you confirm its code on the
+                   website (a browser opens, or scan the code shown) and
+                   approve from the email sent to you; its daemon then checks
+                   in about once an hour. Run it as the user the daemon runs as.
+                   agree: off a terminal, let the account see this server's
+                   load where the cloud offers it
+  asha --logout    unbind this server and remove its key from this machine
+  asha --cloud status
+                   whether this server is bound, to whom, its last and next
+                   check-in, and its live connection and telemetry
+  asha --cloud live on|off
+                   let the website open live sessions with this server, or not
+  asha --cloud telemetry on|off
+                   let a live session see this server's load, or not
   asha --help      this text
 
   --verbose        with any command: also print progress on stderr (the
@@ -241,10 +355,19 @@ usage:
                    ID, each file attached, agents' internal messages and
                    status, the daemon starting on its own) and the models'
                    output as they generate it
+  --accept-all-licenses
+                   with a message, --interactive, --launch or --run-workflow:
+                   agree, without being asked, to the model licences and pack
+                   notices a launch is refused for. Without it, a launch in a
+                   home that has not agreed to them lists them on stderr and
+                   asks you to type yes at a terminal (the portal asks in a
+                   dialog); off a terminal it fails. A yes is saved: a licence
+                   or notice is asked again only when added or changed, at the
+                   first launch that uses it. --yes never agrees
 
 asha prints only each command's output on stdout; errors (✗) and warnings (⚠)
 always go to stderr. The daemon starts on its own when a message,
---interactive, --launch or --watch needs it.
+--interactive, --launch, --run-workflow or --watch needs it.
 `;
 
 /**
@@ -257,13 +380,23 @@ export type Ctx = CliContext & {
   /** The daemon builds already warned about in this command or session (warnStale): each is warned about once. */
   readonly warnedBuilds: Set<string>;
   /**
-   * The stale daemon files already reported in this command, by port: a start polls findDaemon until the new daemon
-   * rewrites the file, and the note for a dead daemon's file is said once, not on every poll (found by p20-b, 2026-09-29).
+   * The stale daemon files already reported in this command or interactive session, by port: a start polls findDaemon
+   * until the new daemon rewrites the file, and the note for a dead daemon's file — its port did not answer, or answered
+   * 401 with the file's pid dead — is said once, not on every poll (found by p20-b, 2026-09-29; the 401 note since the
+   * cleanup review's R2-SEM-056, 2026-10-23).
    */
   readonly notedStalePorts: Set<number>;
   /** Aborted when the user interrupts --interactive: every wait for the daemon gives up at once. */
   readonly signal: AbortSignal;
+  /**
+   * `--accept-all-licenses` was given: a launch refused for licences not agreed agrees without asking
+   * (docs/plans/licence-agreement.md R6). Read on such a refusal alone, so it changes nothing on any other command.
+   */
+  readonly acceptAllLicenses: boolean;
 };
+
+/** The flag that agrees to a launch's licences without asking (licence-agreement R6), taken off as --verbose is. */
+const ACCEPT_ALL_LICENSES = '--accept-all-licenses';
 
 /** `start`\u2013`end` inclusive, as the literal characters: builds CONTROL_PATTERN without a control character written
  * directly into a regex literal (no-control-regex). */
@@ -295,11 +428,25 @@ const MODES = [
   '--help',
   '--list-state',
   '--reset-state',
+  '--transcript',
   '--install-module',
   '--uninstall-module',
   '--set-secret',
   '--enable-module',
   '--approve',
+  '--create-vm',
+  '--set-tenant',
+  '--unset-tenant',
+  '--cancel-job',
+  '--resources',
+  '--set-folder',
+  '--unset-folder',
+  '--set-data-folder',
+  '--unset-data-folder',
+  '--run-workflow',
+  '--login',
+  '--logout',
+  '--cloud',
 ] as const;
 
 /**
@@ -309,7 +456,7 @@ const MODES = [
  * (measured here, 2026-10-13 — three closures, otherwise-simple guard clauses after them costing +4 each instead
  * of +1), so runCli's dispatch stays readable only with this built apart from it.
  */
-function makeCliContext(cliContext: CliContext, verbose: boolean): Ctx {
+function makeCliContext(cliContext: CliContext, verbose: boolean, acceptAllLicenses: boolean): Ctx {
   const stdout = cliContext.terminal.stdout
     ? (text: string) => {
         cliContext.stdout(scrubControl(text));
@@ -328,12 +475,13 @@ function makeCliContext(cliContext: CliContext, verbose: boolean): Ctx {
     warnedBuilds: new Set(),
     notedStalePorts: new Set(),
     signal: new AbortController().signal,
+    acceptAllLicenses,
   };
 }
 
 export async function runCli(rawArgv: readonly string[], cliContext: CliContext): Promise<number> {
-  const argv = rawArgv.filter((a) => a !== '--verbose');
-  const ctx = makeCliContext(cliContext, rawArgv.includes('--verbose'));
+  const argv = rawArgv.filter((a) => a !== '--verbose' && a !== ACCEPT_ALL_LICENSES);
+  const ctx = makeCliContext(cliContext, rawArgv.includes('--verbose'), rawArgv.includes(ACCEPT_ALL_LICENSES));
   if (argv.includes('--quiet')) {
     // Refused rather than ignored: a script's --quiet would otherwise keep working while its meaning changed.
     ctx.stderr(`--quiet is gone: asha is quiet by default; add --verbose for progress\n\n${USAGE}`);
@@ -341,11 +489,12 @@ export async function runCli(rawArgv: readonly string[], cliContext: CliContext)
   }
   if (argv.includes('--interactive')) return runInteractive(ctx, argv);
   if (argv[0] === '--launch') return runLaunch(ctx, argv.slice(1));
+  if (argv[0] === '--run-workflow') return runWorkflowCommand(ctx, argv.slice(1));
   // Extension modules (docs/plans/extension-modules.md R4, R24, R28), and --reset-state: one flag, args untouched.
   const simple = SIMPLE_COMMANDS[argv[0] ?? ''];
   if (simple !== undefined) return simple(ctx, argv.slice(1));
   if (argv[0] === '--portal') return runPortal(ctx, argv.slice(1));
-  // docs/plans/portal-demo-stop.md R4: one channel's agents, the daemon left running; --stop alone is unchanged.
+  // docs/plans/archive/portal-demo-stop.md R4: one channel's agents, the daemon left running; --stop alone is unchanged.
   if (argv[0] === '--stop' && argv.length > 1) return runStopChannel(ctx, argv.slice(1));
   if (argv[0] === '--watch') return runWatch(ctx, argv.slice(1));
   if (argv.length === 1) {
@@ -370,11 +519,24 @@ export async function runCli(rawArgv: readonly string[], cliContext: CliContext)
 /** --reset-state and every extension-module command: one flag, its own args untouched (R4, R24, R28). */
 const SIMPLE_COMMANDS: Readonly<Record<string, (ctx: Ctx, args: readonly string[]) => Promise<number>>> = {
   '--reset-state': resetState,
+  '--transcript': transcriptCommand,
   '--install-module': installCommand,
   '--uninstall-module': uninstallCommand,
   '--set-secret': setSecretCommand,
   '--enable-module': enableCommand,
   '--approve': approveCommand,
+  '--create-vm': createVmCommand,
+  '--set-tenant': setTenantCommand,
+  '--unset-tenant': unsetTenantCommand,
+  '--cancel-job': cancelJobCommand,
+  '--resources': resourcesCommand,
+  '--set-folder': setFolderCommand,
+  '--unset-folder': unsetFolderCommand,
+  '--set-data-folder': setDataFolderCommand,
+  '--unset-data-folder': unsetDataFolderCommand,
+  '--login': loginCommand,
+  '--logout': logoutCommand,
+  '--cloud': cloudCommand,
 };
 
 /** runCli's --interactive: a session's user=, else the login name's default (cli-interactive R16). */
@@ -392,15 +554,151 @@ async function runInteractive(ctx: Ctx, argv: readonly string[]): Promise<number
 
 /** runCli's --launch: recipe=<recipe> or team=<team>, exactly one, and optionally channel=<name>. */
 async function runLaunch(ctx: Ctx, argv: readonly string[]): Promise<number> {
-  const values = parseKeyValues(argv, ['recipe', 'team', 'channel']);
-  const recipe = typeof values === 'string' ? undefined : values.get('recipe');
-  const team = typeof values === 'string' ? undefined : values.get('team');
-  if (typeof values === 'string' || (recipe === undefined) === (team === undefined)) {
-    ctx.stderr(`--launch takes recipe=<recipe> or team=<team>, and optionally channel=<name>\n\n${USAGE}`);
+  const parsed = parseArgs(argv, ['recipe', 'team', 'channel', 'rung'], ['rung']);
+  const values = typeof parsed === 'string' ? undefined : parsed.values;
+  const recipe = values?.get('recipe');
+  const team = values?.get('team');
+  if (values === undefined || typeof parsed === 'string' || (recipe === undefined) === (team === undefined)) {
+    ctx.stderr(`--launch takes recipe=<recipe> or team=<team>, and optionally channel=<name>
+
+${USAGE}`);
+    return EXIT.usage;
+  }
+  const rungs = rungsFrom(parsed.repeated.get('rung'));
+  if (!rungs.ok) {
+    ctx.stderr(`${rungs.problem}\n\n${USAGE}`);
     return EXIT.usage;
   }
   const grant = recipe !== undefined ? { recipe } : { team: present(team, 'team, since recipe= was not given') };
-  return launch(ctx, grant, values.get('channel') ?? DEFAULT_CHANNEL);
+  return launch(ctx, grant, values.get('channel') ?? DEFAULT_CHANNEL, rungs.rungs);
+}
+
+/** runCli's --run-workflow: name=<name>, and optionally user=<id> (docs/plans/archive/workflows.md R3). */
+async function runWorkflowCommand(ctx: Ctx, argv: readonly string[]): Promise<number> {
+  const parsed = parseArgs(argv, ['name', 'user', 'rung'], ['rung']);
+  const values = typeof parsed === 'string' ? undefined : parsed.values;
+  const name = values?.get('name');
+  if (typeof parsed === 'string' || values === undefined || name === undefined) {
+    ctx.stderr(`--run-workflow takes name=<name>, and optionally user=<id>\n\n${USAGE}`);
+    return EXIT.usage;
+  }
+  const rungs = rungsFrom(parsed.repeated.get('rung'));
+  if (!rungs.ok) {
+    ctx.stderr(`${rungs.problem}\n\n${USAGE}`);
+    return EXIT.usage;
+  }
+  const given = values.get('user');
+  if (given !== undefined) {
+    // Checked before the run: the daemon would refuse it only at the message, after the team had launched (the
+    // workflows plan's completion review, its finding 4).
+    const problem = userIdProblem(given, { isDefault: false });
+    if (problem !== undefined) {
+      ctx.stderr(`✗ ${problem}\n`);
+      return EXIT.usage;
+    }
+  }
+  const user = given ?? defaultUser(ctx);
+  return user === undefined ? EXIT.failed : runWorkflow(ctx, name, user, rungs.rungs);
+}
+
+/**
+ * The daemon's workflows listing (R3), bounded by the stream idle bound, headers and body; or the exit code once its
+ * refusal, or its silence past the bound, is printed. An interrupt before the run began is the interrupt's code.
+ */
+async function workflowListing(ctx: Ctx, daemon: FoundDaemon): Promise<WorkflowsResponse | number> {
+  const signal = withTimeout(ctx.timing.streamIdleMs, ctx.signal);
+  try {
+    // `all=1`: a run must find the gate's own workflow too, which a plain listing leaves out (R2).
+    const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.workflows}?all=1`, {
+      headers: { authorization: `Bearer ${daemon.credential}` },
+      signal,
+    });
+    if (!response.ok) {
+      ctx.stderr(daemonRefusedLine('refused the workflows listing', response.status, await response.text()));
+      return EXIT.failed;
+    }
+    return (await response.json()) as WorkflowsResponse;
+  } catch (error) {
+    if (ctx.signal.aborted) return EXIT.interrupted;
+    // Not interrupted, so its bound passed.
+    if (signal.aborted) {
+      ctx.stderr(`✗ the workflows listing: no answer in ${String(ctx.timing.streamIdleMs)} ms\n`);
+      return EXIT.failed;
+    }
+    throw error;
+  }
+}
+
+/**
+ * One workflow's run (docs/plans/archive/workflows.md R3): the daemon's listing read; the team launched on a channel of the
+ * run's own, `<name>-<8 hex>`, as `--launch` does; the prompt sent to its member as `user`, as a message is, the reply
+ * printed and its files saved; then the channel stopped as `--stop channel=` stops it — unless the workflow says
+ * "stay", or the team asked the user a question, when the team is left online, said. A failed launch stops what it
+ * left (a rollback can leave members online), and so does an interrupt (SIGINT, SIGTERM, SIGHUP): the run exits 130.
+ * Its code: the launch's when it fails; else the message's when non-zero; else the stop's.
+ */
+async function runWorkflow(outer: Ctx, name: string, user: string, rungs: LaunchRungs): Promise<number> {
+  const daemon = await runningDaemon(outer);
+  if (daemon === undefined) return EXIT.failed;
+  const listing = await workflowListing(outer, daemon);
+  if (typeof listing === 'number') return listing;
+  const entry = listing.workflows.find((w) => w.name === name);
+  if (entry === undefined) {
+    const known = listing.workflows.map((w) => w.name).join(', ');
+    outer.stderr(`✗ no workflow named ${name}: the daemon lists ${known === '' ? 'none' : known}\n`);
+    return EXIT.failed;
+  }
+  if (!isWorkflow(entry)) {
+    outer.stderr(`✗ workflow ${name} cannot run: ${entry.problem}\n`);
+    return EXIT.failed;
+  }
+  const channel = workflowChannel(name, randomBytes(4));
+  outer.stdout(`workflow ${name}: team ${entry.team} on channel ${channel}\n`);
+  // Its team's host pack still installing: the run goes on, its launch waiting for the install (host-pack-auto-install
+  // R6, R3), so the wait is said, always — its progress is the launch's, with --verbose, as --launch prints it.
+  if (entry.installing !== undefined)
+    outer.stderr(`› ${workflowInstallingLine(name, entry.installing)} (--verbose shows its progress)\n`);
+  const interrupt = new AbortController();
+  const unsubscribe = outer.shutdownSignals(() => {
+    interrupt.abort();
+  });
+  const ctx: Ctx = { ...outer, signal: AbortSignal.any([outer.signal, interrupt.signal]) };
+  try {
+    const launched = await launch(ctx, { team: entry.team }, channel, rungs);
+    // Set from the stream's callback, so held in an object: a let would read as never assigned here.
+    const seen = { asked: false };
+    const sent =
+      launched === EXIT.ok && !interrupt.signal.aborted
+        ? await converse(
+            ctx,
+            { channel, to: entry.to, user, message: entry.prompt },
+            {
+              printer: new DeltaPrinter(ctx.progress),
+              deltas: true,
+              onEvent: (event) => {
+                if (event.type === 'message' && event.message.asks === true) seen.asked = true;
+              },
+            },
+          )
+        : undefined;
+    if (interrupt.signal.aborted) {
+      outer.stderr(`✗ workflow ${name} interrupted: stopping its team on channel ${channel}\n`);
+      await stopChannel(outer, channel, { quietWhenEmpty: true });
+      return EXIT.interrupted;
+    }
+    if (sent === undefined) {
+      await stopChannel(outer, channel, { quietWhenEmpty: true });
+      return launched;
+    }
+    if (entry.end === 'stay' || seen.asked) {
+      outer.stdout(workflowStaysLine(channel, seen.asked));
+      return sent;
+    }
+    const stopped = await stopChannel(outer, channel);
+    return sent === EXIT.ok ? stopped : sent;
+  } finally {
+    unsubscribe();
+  }
 }
 
 /** runCli's --portal: user=<id>, else the login name's default. */
@@ -510,7 +808,7 @@ function defaultUser(ctx: Ctx): string | undefined {
 
 /**
  * `message=…` with optional `recipe=`, `channel=`, `to=`, `posts=` and `tokens=` (the conversation's budget,
- * docs/plans/patterns-phase-3.md R15), each at most once, and `file=` any number of times (the one key that repeats,
+ * docs/plans/archive/patterns-phase-3.md R15), each at most once, and `file=` any number of times (the one key that repeats,
  * agent-files R1). Returns an error string when malformed.
  */
 /** parseMessageArgs' conversation= branch: channel=, user= and message= only (patterns-phase-3 R27). */
@@ -549,6 +847,7 @@ function newMessageRequest(
   to: string | undefined,
   topic: string | undefined,
   budget: ConversationBudgetRequest | undefined,
+  rungs: LaunchRungs,
 ): MessageArgsResult {
   const user = values.get('user');
   return {
@@ -560,6 +859,7 @@ function newMessageRequest(
       ...(topic === undefined ? {} : { topic }),
       message,
       ...(budget === undefined ? {} : { budget }),
+      ...rungsBody(rungs),
     },
     files: repeated.get('file') ?? [],
   };
@@ -569,17 +869,19 @@ export function parseMessageArgs(argv: readonly string[]): MessageArgsResult {
   if (argv.length === 0) return messageArgsProblem('nothing to do');
   const parsed = parseArgs(
     argv,
-    ['user', 'recipe', 'channel', 'to', 'topic', 'message', 'file', 'posts', 'tokens', 'conversation'],
-    ['file'],
+    ['user', 'recipe', 'channel', 'to', 'topic', 'message', 'file', 'posts', 'tokens', 'conversation', 'rung'],
+    ['file', 'rung'],
   );
   if (typeof parsed === 'string') return messageArgsProblem(parsed);
   const { values, repeated } = parsed;
   const message = values.get('message');
   if (message === undefined) return messageArgsProblem('missing message=');
-  // An answer to the ask a conversation waits on (docs/plans/patterns-phase-3.md R27): channel=, user= and message= only.
+  // An answer to the ask a conversation waits on (docs/plans/archive/patterns-phase-3.md R27): channel=, user= and message= only.
   const answers = values.get('conversation');
   if (answers !== undefined) {
-    const beside = ['recipe', 'to', 'topic', 'file', 'posts', 'tokens'].filter((k) => values.has(k) || repeated.has(k));
+    const beside = ['recipe', 'to', 'topic', 'file', 'posts', 'tokens', 'rung'].filter(
+      (k) => values.has(k) || repeated.has(k),
+    );
     if (beside.length > 0) {
       const names = beside.map((k) => `${k}=`).join(', ');
       return messageArgsProblem(
@@ -590,7 +892,7 @@ export function parseMessageArgs(argv: readonly string[]): MessageArgsResult {
   }
   const recipe = values.get('recipe');
   const to = values.get('to');
-  // A topic (docs/plans/patterns-phase-3.md R21) reaches the agents subscribed to it: never with to=, one agent.
+  // A topic (docs/plans/archive/patterns-phase-3.md R21) reaches the agents subscribed to it: never with to=, one agent.
   const topic = values.get('topic');
   if (topic !== undefined && to !== undefined)
     return messageArgsProblem('topic= and to= cannot be given together: a message goes to a topic or to one agent');
@@ -601,7 +903,9 @@ export function parseMessageArgs(argv: readonly string[]): MessageArgsResult {
     ...(values.has('tokens') ? { tokens: present(values.get('tokens'), 'tokens=, since it is present') } : {}),
   });
   if (typeof budget === 'string') return messageArgsProblem(budget);
-  return newMessageRequest(values, repeated, message, recipe, to, topic, budget);
+  const rungs = recipeRungs(repeated.get('rung'), recipe);
+  if (!rungs.ok) return messageArgsProblem(rungs.problem);
+  return newMessageRequest(values, repeated, message, recipe, to, topic, budget, rungs.rungs);
 }
 
 /** parseConversationArgs' error, typed as its result (see messageArgsProblem on why every return must go through one). */
@@ -629,7 +933,7 @@ function interactiveArgsProblem(message: string): InteractiveSession | string {
 }
 
 /** parseInteractiveArgs' session, once its arguments are known well-formed; typed the same way as the error. */
-function interactiveSessionFrom(values: ReadonlyMap<string, string>): InteractiveSession | string {
+function interactiveSessionFrom(values: ReadonlyMap<string, string>, rungs: LaunchRungs): InteractiveSession | string {
   const user = values.get('user');
   const recipe = values.get('recipe');
   const to = values.get('to');
@@ -638,6 +942,7 @@ function interactiveSessionFrom(values: ReadonlyMap<string, string>): Interactiv
     channel: values.get('channel') ?? DEFAULT_CHANNEL,
     ...(recipe === undefined ? {} : { recipe }),
     ...(to === undefined ? {} : { to }),
+    ...rungsBody(rungs),
   };
 }
 
@@ -663,9 +968,46 @@ export function parseInteractiveArgs(argv: readonly string[]): InteractiveSessio
       `--interactive takes no ${budgetName}=: a budget is one message's (asha ${budgetName}=<n> message=…)`,
     );
   }
-  const values = parseKeyValues(argv, ['user', 'recipe', 'channel', 'to']);
-  if (typeof values === 'string') return interactiveArgsProblem(values);
-  return interactiveSessionFrom(values);
+  const parsed = parseArgs(argv, ['user', 'recipe', 'channel', 'to', 'rung'], ['rung']);
+  if (typeof parsed === 'string') return interactiveArgsProblem(parsed);
+  const rungs = recipeRungs(parsed.repeated.get('rung'), parsed.values.get('recipe'));
+  if (!rungs.ok) return interactiveArgsProblem(rungs.problem);
+  return interactiveSessionFrom(parsed.values, rungs.rungs);
+}
+
+/**
+ * `rung=<ladder>:<model>` values as a launch's rungs (docs/plans/model-ladder.md R9): each ladder at most once, or the
+ * usage error naming what is wrong.
+ */
+function rungsFrom(
+  values: readonly string[] | undefined,
+): { readonly ok: true; readonly rungs: LaunchRungs } | { readonly ok: false; readonly problem: string } {
+  const rungs: Record<string, string> = {};
+  for (const value of values ?? []) {
+    const at = value.indexOf(':');
+    const ladder = value.slice(0, at);
+    if (at <= 0 || at === value.length - 1) return { ok: false, problem: `rung= takes <ladder>:<model>, not ${value}` };
+    if (ladder in rungs) return { ok: false, problem: `rung= names model ladder ${ladder} twice` };
+    rungs[ladder] = value.slice(at + 1);
+  }
+  const problem = Object.keys(rungs).length === 0 ? undefined : rungsProblem(rungs);
+  return problem === undefined ? { ok: true, rungs } : { ok: false, problem: `rung=: ${problem}` };
+}
+
+/** A message's or a session's rungs: `rungsFrom`'s, given only with the `recipe=` whose launch they choose for. */
+function recipeRungs(
+  values: readonly string[] | undefined,
+  recipe: string | undefined,
+): { readonly ok: true; readonly rungs: LaunchRungs } | { readonly ok: false; readonly problem: string } {
+  const rungs = rungsFrom(values);
+  if (rungs.ok && recipe === undefined && Object.keys(rungs.rungs).length > 0)
+    return { ok: false, problem: 'rung= is given only with recipe=, whose launch it chooses for' };
+  return rungs;
+}
+
+/** A request's `rungs` key: present only when a rung is named, so a body naming none is as it always was. */
+function rungsBody(rungs: LaunchRungs): { readonly rungs?: LaunchRungs } {
+  return Object.keys(rungs).length === 0 ? {} : { rungs };
 }
 
 /** The channel for `--watch [channel=…]`, or undefined when the arguments are malformed. */
@@ -713,7 +1055,7 @@ function parseArgs(argv: readonly string[], keys: readonly string[], repeatable:
   return parsedArgsOk(values, repeated);
 }
 
-/** The environment variables that set a daemon's lifetime (docs/plans/idle-shutdown.md R1, R3, R4, R6). */
+/** The environment variables that set a daemon's lifetime (docs/plans/archive/idle-shutdown.md R1, R3, R4, R6). */
 const LifetimeEnv = {
   idleExitMs: 'ASHA_IDLE_EXIT_MS',
   modelIdleMs: 'ASHA_MODEL_IDLE_MS',
@@ -765,7 +1107,7 @@ async function server(ctx: Ctx): Promise<number> {
   // Read before anything starts: a lifetime the environment gets wrong fails the start, naming it (R4, R6).
   let lifetime: LifetimeOptions;
   try {
-    lifetime = lifetimeFrom(ctx.env, processRunning);
+    lifetime = lifetimeFrom(ctx.env, ctx.processRunning);
   } catch (error) {
     if (!(error instanceof LifetimeEnvInvalid)) throw error;
     ctx.stderr(`✗ ${error.message}\n`);
@@ -784,7 +1126,7 @@ async function server(ctx: Ctx): Promise<number> {
     // The one chat bound: the agents' HarnessClient and the agent suite's margin check (prompt-prefix R14) read it too.
     chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
     schedule: timerSchedule,
-    // The portal's page, read at start from this installation (docs/plans/portal.md R2).
+    // The portal's page, read at start from this installation (docs/plans/archive/portal.md R2).
     portal: portalFolders(ctx.root),
     lifetime,
   });
@@ -792,7 +1134,7 @@ async function server(ctx: Ctx): Promise<number> {
     `asha ${ctx.version} serving on 127.0.0.1:${String(daemon.port)} (pid ${String(ctx.pid)}); home ${paths.home}\n`,
   );
   // The handlers stay installed until the process exits. Every signal goes to the daemon's one stop trigger
-  // (docs/plans/portal.md R14), as the portal's POST /v1/stop does: the first starts the stop; any later one — a second
+  // (docs/plans/archive/portal.md R14), as the portal's POST /v1/stop does: the first starts the stop; any later one — a second
   // Ctrl-C, a shutdown during `asha --stop`, the terminal closing, a stop the page began — is logged and changes nothing.
   ctx.shutdownSignals((signal) => {
     daemon.requestStop({ source: 'signal', signal });
@@ -803,7 +1145,7 @@ async function server(ctx: Ctx): Promise<number> {
 }
 
 /**
- * `asha --portal` (docs/plans/portal.md R1): the daemon found or started as a message finds it; the forwarding page
+ * `asha --portal` (docs/plans/archive/portal.md R1): the daemon found or started as a message finds it; the forwarding page
  * written to ASHA_HOME/portal.html — its only content a script sending the browser to the daemon's page with the
  * credential and the user ID in the URL fragment, which no request carries — then `open` on that file, bounded by
  * PORTAL_OPEN_MS. The credential is in no output, no process's arguments and no log record.
@@ -882,8 +1224,8 @@ async function stop(ctx: Ctx): Promise<number> {
   }
   const pid = daemon.health.pid;
   ctx.kill(pid, 'SIGTERM');
-  const deadline = Date.now() + ctx.timing.serverStopMs;
-  while (Date.now() < deadline) {
+  const deadline = ctx.now() + ctx.timing.serverStopMs;
+  while (ctx.now() < deadline) {
     if (!ctx.isAlive(pid)) {
       ctx.stdout(`stopped (pid ${String(pid)})\n`);
       return EXIT.ok;
@@ -895,12 +1237,16 @@ async function stop(ctx: Ctx): Promise<number> {
 }
 
 /**
- * `--stop channel=<name>` (docs/plans/portal-demo-stop.md R4): every agent on the channel stopped, then every model
+ * `--stop channel=<name>` (docs/plans/archive/portal-demo-stop.md R4): every agent on the channel stopped, then every model
  * server no agent needs, the daemon left running. Prints `stopped <handle>` per agent and `stopped the model server for
  * <model>` per server, then exits 0. No daemon running, no agent on the channel, or a failed stop: one ✗ line, exit 1.
  * It never starts a daemon: there would be nothing to stop.
  */
-async function stopChannel(outer: Ctx, channel: string): Promise<number> {
+async function stopChannel(
+  outer: Ctx,
+  channel: string,
+  options: { readonly quietWhenEmpty?: boolean } = {},
+): Promise<number> {
   const ctx = outer;
   const daemon = await findDaemon(ctx, { warnStale: true, stopping: false });
   if (daemon.kind === 'failed') return EXIT.failed;
@@ -918,10 +1264,9 @@ async function stopChannel(outer: Ctx, channel: string): Promise<number> {
     );
     return EXIT.failed;
   }
-  const controller = new AbortController();
-  let idle = setTimeout(() => {
-    controller.abort();
-  }, ctx.timing.streamIdleMs);
+  // No interrupt ends a stop: it is what an interrupted workflow runs to stop its team (runWorkflow).
+  const idle = idleAbort(ctx.timing.streamIdleMs, undefined);
+  const controller = idle.controller;
   try {
     const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.channelStop}`, {
       method: 'POST',
@@ -929,21 +1274,12 @@ async function stopChannel(outer: Ctx, channel: string): Promise<number> {
       body: JSON.stringify({ channel, source: 'cli' }),
       signal: controller.signal,
     });
-    if (response.status === 404) {
-      ctx.stderr(noAgentOnChannelLine(channel));
-      return EXIT.failed;
-    }
-    if (!response.ok || response.body === null) {
-      ctx.stderr(daemonRefusedLine('refused the stop', response.status, await response.text()));
-      return EXIT.failed;
-    }
+    const refused = await stopRefused(ctx, response, channel, options.quietWhenEmpty === true);
+    if (refused !== undefined) return refused;
     if (notEventStream(ctx, response, 'stop')) return EXIT.failed;
     const printer = new ChannelStopPrinter(ctx, channel);
-    const events = sseEvents(response.body, () => {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        controller.abort();
-      }, ctx.timing.streamIdleMs);
+    const events = sseEvents(present(response.body, 'the stop answer’s body, checked by stopRefused'), () => {
+      idle.reset();
     });
     for await (const raw of events) {
       const code = printer.handle(raw as ChannelStopEvent);
@@ -963,47 +1299,31 @@ async function stopChannel(outer: Ctx, channel: string): Promise<number> {
     }
     throw error;
   } finally {
-    clearTimeout(idle);
+    idle.dispose();
   }
 }
 
-/** An abort controller signalling, its idle timer and `ctx.signal`'s own listener, for idleAbort's dispose. */
-interface IdleAbort {
-  readonly controller: AbortController;
-  /** Called on every event from the stream: restarts the idle timer. */
-  reset(): void;
-  /** Stops the idle timer and detaches from ctx.signal. Always called, in a `finally`. */
-  dispose(): void;
-}
-
 /**
- * An AbortController that aborts when `ctx.signal` does, or when `reset` has not been called for `streamIdleMs`.
- * Its own function, never inlined: a nested closure defined directly in a function's body inflates that function's
- * own cognitive complexity far past what its statements alone would (measured for runCli's ctx, 2026-10-13), and
- * this one function builds three.
+ * The stop's answer when it is no stream to follow (part of stopChannel): a 404, nothing on the channel — said, unless
+ * a workflow's run is stopping what a failed launch or an interrupt left, where nothing left is nothing to say (R3) —
+ * or any other refusal; undefined for a stream.
  */
-function idleAbort(ctx: Pick<Ctx, 'signal' | 'timing'>): IdleAbort {
-  const controller = new AbortController();
-  const abandon = () => {
-    controller.abort();
-  };
-  ctx.signal.addEventListener('abort', abandon, { once: true });
-  let idle = setTimeout(() => {
-    controller.abort();
-  }, ctx.timing.streamIdleMs);
-  return {
-    controller,
-    reset() {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        controller.abort();
-      }, ctx.timing.streamIdleMs);
-    },
-    dispose() {
-      clearTimeout(idle);
-      ctx.signal.removeEventListener('abort', abandon);
-    },
-  };
+async function stopRefused(
+  ctx: Ctx,
+  response: Response,
+  channel: string,
+  quietWhenEmpty: boolean,
+): Promise<number | undefined> {
+  if (response.status === 404) {
+    if (quietWhenEmpty) return EXIT.ok;
+    ctx.stderr(noAgentOnChannelLine(channel));
+    return EXIT.failed;
+  }
+  if (!response.ok || response.body === null) {
+    ctx.stderr(daemonRefusedLine('refused the stop', response.status, await response.text()));
+    return EXIT.failed;
+  }
+  return undefined;
 }
 
 /**
@@ -1037,6 +1357,10 @@ interface ConverseOptions {
    * view on saves them once the view has printed that reply (R12a).
    */
   readonly onFiles?: (files: readonly ReturnedFile[], daemon: FoundDaemon) => void;
+  /** Each conversation event, after the tracker has printed it (a workflow's run watches for an ask, workflows R3). */
+  readonly onEvent?: (event: ConversationEvent) => void;
+  /** How a refusal for licences not agreed is asked about (licence-agreement R6): the session's reader, else confirm. */
+  readonly ask?: AskYes;
 }
 
 /** converse's try block, once the message is posted: follows its conversation until it settles, or the turn closes. */
@@ -1047,7 +1371,7 @@ async function followConversation(
   response: Response,
   idle: IdleAbort,
   options: ConverseOptions,
-): Promise<number> {
+): Promise<number | LicencesRefused> {
   const { printer } = options;
   if (!response.ok || response.body === null) {
     ctx.stderr(daemonRefusedLine('rejected the message', response.status, await response.text()));
@@ -1064,7 +1388,14 @@ async function followConversation(
   let settled: number | undefined;
   let filesFailed = false;
   for await (const event of events) {
+    // A launch the message would make, refused for licences not agreed (licence-agreement R3): asked about, not printed.
+    const refused = licencesRefusalOf(event);
+    if (refused !== undefined) {
+      printer.end();
+      return new LicencesRefused(refused, daemon);
+    }
     settled = tracker.handle(event as ConversationEvent);
+    options.onEvent?.(event as ConversationEvent);
     // A reply's files, after its text: saved here, or handed to the session's view (agent-files R12a).
     const returned = returnedFiles(event as ConversationEvent);
     if (returned.length > 0 && !(await handedOrSaved(ctx, daemon, request.channel, returned, options.onFiles)))
@@ -1077,10 +1408,18 @@ async function followConversation(
   return EXIT.failed;
 }
 
-/** converse's prologue, once settled: the daemon and the message's uploaded attachments, or the exit code to return. */
+/**
+ * converse's prologue, once settled: the daemon, the request as it is sent — addressed (team-default-recipient R3–R6) —
+ * and the message's uploaded attachments; or the exit code to return.
+ */
 type ConversePrep =
-  | { readonly ok: true; readonly daemon: FoundDaemon; readonly attachments: string | undefined }
-  | { readonly ok: false; readonly exitCode: number };
+  | {
+      readonly ok: true;
+      readonly daemon: FoundDaemon;
+      readonly request: ConversationRequest;
+      readonly attachments: string | undefined;
+    }
+  | { readonly ok: false; readonly exitCode: number | LicencesRefused };
 
 /**
  * converse's prologue: reads the message's files (R2), finds or starts the daemon, and uploads the files to it.
@@ -1102,11 +1441,130 @@ async function prepareConversation(
     for (const f of files) await f.close();
     return { ok: false, exitCode: ctx.signal.aborted ? EXIT.interrupted : EXIT.failed };
   }
-  if (files.length === 0) return { ok: true, daemon, attachments: undefined };
+  // Addressed before any file is uploaded: a message refused for an ambiguous default leaves nothing behind (R5).
+  const addressed = await addressedRequest(ctx, daemon, request);
+  if (typeof addressed === 'number') {
+    for (const f of files) await f.close();
+    return { ok: false, exitCode: addressed };
+  }
+  if (files.length === 0) return { ok: true, daemon, request: addressed, attachments: undefined };
   const attach = present(options.attach, 'options.attach, since files is non-empty only when it was given');
-  const uploaded = await attachFiles(ctx, daemon, request, files, attach.kind === 'files');
+  const uploaded = await attachFiles(ctx, daemon, addressed, files, attach.kind === 'files');
+  if (uploaded instanceof LicencesRefused) return { ok: false, exitCode: uploaded };
   if (uploaded === 'failed') return { ok: false, exitCode: ctx.signal.aborted ? EXIT.interrupted : EXIT.failed };
-  return { ok: true, daemon, attachments: uploaded };
+  return { ok: true, daemon, request: addressed, attachments: uploaded };
+}
+
+/** The request without its `to`: a message to everyone (team-default-recipient R4). */
+function toEveryone(request: ConversationRequest): ConversationRequest {
+  return Object.fromEntries(Object.entries(request).filter(([key]) => key !== 'to')) as ConversationRequest;
+}
+
+/**
+ * The telemetry answer's agents, when each is what this build reads (a `handle`, and its `team`, `teamEntry` and
+ * `entry`); undefined otherwise — a daemon of an older build lists them without the last two.
+ */
+function candidatesOf(answer: unknown): readonly RecipientCandidate[] | undefined {
+  const agents = (answer as { agents?: unknown } | null)?.agents;
+  if (!Array.isArray(agents)) return undefined;
+  const fits = agents.every((a: unknown) => {
+    const o = a as Record<string, unknown> | null;
+    return (
+      o !== null &&
+      typeof o['handle'] === 'string' &&
+      (o['team'] === null || typeof o['team'] === 'string') &&
+      (o['teamEntry'] === null || typeof o['teamEntry'] === 'string') &&
+      typeof o['entry'] === 'boolean'
+    );
+  });
+  return fits ? (agents as TelemetryResponse['agents']) : undefined;
+}
+
+/**
+ * The channel's online agents, from the daemon's telemetry answer (portal R10), bounded by the stream idle bound; or the
+ * exit code once its refusal, its silence past the bound, or an answer of another build is printed.
+ */
+async function channelCandidates(
+  ctx: Ctx,
+  daemon: FoundDaemon,
+  channel: string,
+): Promise<readonly RecipientCandidate[] | number> {
+  const signal = withTimeout(ctx.timing.streamIdleMs, ctx.signal);
+  try {
+    const response = await ctx.fetch(
+      `http://127.0.0.1:${String(daemon.port)}${Routes.telemetry}?channel=${encodeURIComponent(channel)}`,
+      { headers: { authorization: `Bearer ${daemon.credential}` }, signal },
+    );
+    if (!response.ok) {
+      ctx.stderr(daemonRefusedLine("refused the channel's agents", response.status, await response.text()));
+      return EXIT.failed;
+    }
+    const text = await response.text();
+    let answer: unknown;
+    try {
+      answer = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      ctx.stderr(`✗ the daemon listed channel ${channel}'s agents in an answer that is not JSON: ${error.message}\n`);
+      return EXIT.failed;
+    }
+    const candidates = candidatesOf(answer);
+    if (candidates === undefined) {
+      ctx.stderr(
+        `✗ the daemon listed channel ${channel}'s agents without their teams' entries: it runs a different build than this asha. Run asha --stop to use this build.\n`,
+      );
+      return EXIT.failed;
+    }
+    return candidates;
+  } catch (error) {
+    if (ctx.signal.aborted) return EXIT.interrupted;
+    // Not interrupted, so its bound passed.
+    if (signal.aborted) {
+      ctx.stderr(`✗ channel ${channel}'s agents: no answer in ${String(ctx.timing.streamIdleMs)} ms\n`);
+      return EXIT.failed;
+    }
+    throw error;
+  }
+}
+
+/**
+ * The request as it is sent (docs/plans/team-default-recipient.md R3–R6): `to=everyone` sends it to everyone; a
+ * message that names no addressee — no `to=`, `topic=`, `recipe=` or `conversation=` — goes to the entry member of the
+ * one team online on its channel, said with --verbose, or to everyone when no team is online or the team's entry is
+ * everyone. More than one team or agent it could mean, or a team whose entry member is not online, refuses it, naming
+ * the choices. Else the exit code once that is printed.
+ */
+async function addressedRequest(
+  ctx: Ctx,
+  daemon: FoundDaemon,
+  request: ConversationRequest,
+): Promise<ConversationRequest | number> {
+  if (request.to === EVERYONE) return toEveryone(request);
+  const named = [request.to, request.topic, request.recipe, request.conversation].some((v) => v !== undefined);
+  if (named) return request;
+  const candidates = await channelCandidates(ctx, daemon, request.channel);
+  if (typeof candidates === 'number') return candidates;
+  const recipient = defaultRecipient(candidates);
+  switch (recipient.kind) {
+    case 'everyone':
+      return request;
+    case 'agent':
+      ctx.progress(`→ to ${recipient.handle}, team ${recipient.team}'s entry (to=${EVERYONE} sends to every agent)\n`);
+      return { ...request, to: recipient.handle };
+    case 'absent':
+      ctx.stderr(
+        `✗ team ${recipient.team}'s entry member ${recipient.entry} is not online on channel ${request.channel}: name the agent with to=<handle>, or send to=${EVERYONE}\n`,
+      );
+      return EXIT.usage;
+    case 'ambiguous': {
+      // A team whose entry is everyone already names it: listed once (the short code review's R1-DESIGN-002).
+      const choices = [...new Set([...recipient.choices, EVERYONE])].map((c) => `to=${c}`).join(', ');
+      ctx.stderr(
+        `✗ the message names no agent and channel ${request.channel} has more than one it could mean: choose one of ${choices}\n`,
+      );
+      return EXIT.usage;
+    }
+  }
 }
 
 /**
@@ -1118,18 +1576,29 @@ async function prepareConversation(
  */
 export async function converse(outer: Ctx, request: ConversationRequest, options: ConverseOptions): Promise<number> {
   const ctx = options.printer.around(outer);
+  // A launch the message makes, refused for licences not agreed, is asked about and the message — its files read,
+  // its space made ready and uploaded again — sent once more (licence-agreement R6).
+  return withLicences(ctx, () => converseOnce(ctx, request, options), options.ask);
+}
+
+/** converse's one attempt: its exit code, or the refusal of the launch it would make (licence-agreement R3). */
+async function converseOnce(
+  ctx: Ctx,
+  request: ConversationRequest,
+  options: ConverseOptions,
+): Promise<number | LicencesRefused> {
   const prepared = await prepareConversation(ctx, request, options);
   if (!prepared.ok) return prepared.exitCode;
-  const { daemon, attachments } = prepared;
-  const idle = idleAbort(ctx);
+  const { daemon, attachments, request: sent } = prepared;
+  const idle = idleAbort(ctx.timing.streamIdleMs, ctx.signal);
   try {
     const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.conversations}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${daemon.credential}` },
-      body: JSON.stringify(attachments === undefined ? request : { ...request, attachments }),
+      body: JSON.stringify(attachments === undefined ? sent : { ...sent, attachments }),
       signal: idle.controller.signal,
     });
-    return await followConversation(ctx, daemon, request, response, idle, options);
+    return await followConversation(ctx, daemon, sent, response, idle, options);
   } catch (error) {
     if (ctx.signal.aborted) return EXIT.interrupted;
     if (streamCut(error)) {
@@ -1157,15 +1626,20 @@ async function attachFiles(
   request: ConversationRequest,
   files: OpenAttachment[],
   strict: boolean,
-): Promise<string | undefined> {
+): Promise<string | undefined | LicencesRefused> {
   try {
     const space = await prepareSpace(
       ctx,
       daemon,
-      { channel: request.channel, ...(request.recipe === undefined ? {} : { recipe: request.recipe }) },
+      {
+        channel: request.channel,
+        ...(request.recipe === undefined ? {} : { recipe: request.recipe }),
+        ...(request.rungs === undefined ? {} : { rungs: request.rungs }),
+      },
       sseEvents,
     );
     if (space === undefined) return 'failed';
+    if (space instanceof LicencesRefused) return space;
     for (const agent of space.cloudAgents) ctx.stderr(cloudWarning(agent, request.channel));
     const fitting = await withinBounds(ctx, files, space, request.channel, strict);
     if (fitting === undefined) return 'failed';
@@ -1199,23 +1673,37 @@ async function launch(
   outer: Ctx,
   what: { readonly recipe: string } | { readonly team: string },
   channel: string,
+  rungs: LaunchRungs,
 ): Promise<number> {
-  const team = 'team' in what;
   const printer = new DeltaPrinter(outer.progress);
   const ctx = printer.around(outer);
+  // Refused for licences not agreed, it is asked about and launched once more (licence-agreement R6).
+  return withLicences(ctx, () => launchOnce(ctx, printer, what, channel, rungs));
+}
+
+/** launch's one attempt: its exit code, or its refusal for licences not agreed (licence-agreement R3). */
+async function launchOnce(
+  ctx: Ctx,
+  printer: DeltaPrinter,
+  what: { readonly recipe: string } | { readonly team: string },
+  channel: string,
+  rungs: LaunchRungs,
+): Promise<number | LicencesRefused> {
+  const team = 'team' in what;
   const daemon = await runningDaemon(ctx);
   if (daemon === undefined) return EXIT.failed;
   const follow = daemon.health.build === ctx.build;
-  const controller = new AbortController();
-  let idle = setTimeout(() => {
-    controller.abort();
-  }, ctx.timing.streamIdleMs);
+  // Aborted by the stream's silence or by ctx.signal — an interrupt of --run-workflow during its team's launch
+  // (workflows R3; the code review of text-to-image step 4, R1-DESIGN-003: the launch read only its idle timer, so
+  // Ctrl-C did nothing until the launch ended).
+  const idle = idleAbort(ctx.timing.streamIdleMs, ctx.signal);
+  const controller = idle.controller;
   const launchPrinter = new LaunchPrinter(ctx, printer, { team, follow });
   try {
     const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.agents}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${daemon.credential}` },
-      body: JSON.stringify({ ...what, channel, ...(follow ? { followResent: true } : {}) }),
+      body: JSON.stringify({ ...what, channel, ...(follow ? { followResent: true } : {}), ...rungsBody(rungs) }),
       signal: controller.signal,
     });
     if (!response.ok || response.body === null) {
@@ -1224,17 +1712,12 @@ async function launch(
     }
     if (notEventStream(ctx, response, 'launch')) return EXIT.failed;
     const events = sseEvents(response.body, () => {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        controller.abort();
-      }, ctx.timing.streamIdleMs);
+      idle.reset();
     });
-    for await (const raw of events) {
-      const code = launchPrinter.handle(raw as LaunchEvent);
-      if (code !== undefined) return code;
-    }
-    return launchPrinter.ended();
+    return await launchEvents(events, launchPrinter, daemon);
   } catch (error) {
+    // The interrupt first: its caller says what it stops (runWorkflow's line), so nothing is printed here.
+    if (ctx.signal.aborted) return EXIT.interrupted;
     if (streamCut(error)) {
       ctx.stderr(`${LAUNCH_CLOSED.slice(0, -1)} (${String(streamCut(error))})\n`);
       return EXIT.failed;
@@ -1245,8 +1728,27 @@ async function launch(
     }
     throw error;
   } finally {
-    clearTimeout(idle);
+    idle.dispose();
   }
+}
+
+/**
+ * launchOnce's events, each printed until the launch is over or the stream ends: its exit code, or its refusal for
+ * licences not agreed (licence-agreement R3), which is asked about, not printed. Extracted to keep launchOnce's
+ * complexity in bound.
+ */
+async function launchEvents(
+  events: AsyncIterable<unknown>,
+  launchPrinter: LaunchPrinter,
+  daemon: FoundDaemon,
+): Promise<number | LicencesRefused> {
+  for await (const raw of events) {
+    const refused = licencesRefusalOf(raw);
+    if (refused !== undefined) return new LicencesRefused(refused, daemon);
+    const code = launchPrinter.handle(raw as LaunchEvent);
+    if (code !== undefined) return code;
+  }
+  return launchPrinter.ended();
 }
 
 /**
@@ -1293,14 +1795,8 @@ export async function followChannel(
   const daemon = await runningDaemon(ctx);
   if (daemon === undefined) return ctx.signal.aborted ? 'stopped' : 'failed';
 
-  const controller = new AbortController();
-  const stop = () => {
-    controller.abort();
-  };
-  ctx.signal.addEventListener('abort', stop, { once: true });
-  let idle = setTimeout(() => {
-    controller.abort();
-  }, ctx.timing.streamIdleMs);
+  const idle = idleAbort(ctx.timing.streamIdleMs, ctx.signal);
+  const controller = idle.controller;
   try {
     const url = `http://127.0.0.1:${String(daemon.port)}${Routes.channel}?name=${encodeURIComponent(channel)}`;
     const response = await ctx.fetch(url, {
@@ -1313,10 +1809,7 @@ export async function followChannel(
     }
     if (notEventStream(ctx, response, 'watch')) return 'failed';
     const events = sseEvents(response.body, () => {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        controller.abort();
-      }, ctx.timing.streamIdleMs);
+      idle.reset();
     });
     for await (const raw of events) {
       const event = raw as WatchEvent;
@@ -1341,8 +1834,7 @@ export async function followChannel(
     }
     throw error;
   } finally {
-    clearTimeout(idle);
-    ctx.signal.removeEventListener('abort', stop);
+    idle.dispose();
   }
 }
 
@@ -1438,16 +1930,26 @@ export function parseDaemonFile(text: string): DaemonFileResult {
   return daemonFileOk({ pid, port, credential, ...(stopping === true ? { stopping } : {}) });
 }
 
-/** findDaemon's probe of the health route: the response, or the lookup once something there has settled it. */
+/**
+ * Prints `note` about the stale daemon file on `port`, unless one was printed for that port in this command or
+ * session (Ctx.notedStalePorts): a start reads the file on every poll until the new daemon rewrites it.
+ */
+function noteStaleFile(ctx: Ctx, port: number, note: string): void {
+  if (!ctx.notedStalePorts.has(port)) ctx.stderr(note);
+  ctx.notedStalePorts.add(port);
+}
+
 /** findDaemon's fetch of the health route failed: interrupted, or the daemon no longer answers (a stale file). */
 function healthFetchFailed(ctx: Ctx, file: DaemonFile | LegacyDaemonFile, error: unknown): DaemonLookup {
   // Interrupted: the command is ending, and the daemon is no more absent than before.
   if (ctx.signal.aborted) return { kind: 'failed' };
   // A daemon file whose daemon no longer answers (killed without shutting
   // down). Reported, then treated as not running; a new daemon replaces it.
-  if (!ctx.notedStalePorts.has(file.port))
-    ctx.stderr(`(daemon file names port ${String(file.port)}, which did not answer: ${(error as Error).message})\n`);
-  ctx.notedStalePorts.add(file.port);
+  noteStaleFile(
+    ctx,
+    file.port,
+    `(daemon file names port ${String(file.port)}, which did not answer: ${(error as Error).message})\n`,
+  );
   return { kind: 'absent' };
 }
 
@@ -1465,7 +1967,9 @@ async function healthResponseLookup(
     // (the pid lock of a dead process is cleared on start). Without this, every command, --stop too, failed until
     // the user removed the file by hand (control-api-auth completion review, F1).
     if (!ctx.isAlive(file.pid)) {
-      ctx.stderr(
+      noteStaleFile(
+        ctx,
+        file.port,
         `(daemon file names pid ${String(file.pid)}, which is not running; port ${String(file.port)} now belongs to another server)\n`,
       );
       return { kind: 'absent' };
@@ -1587,8 +2091,8 @@ async function isStoppingDaemon(ctx: Ctx, pid: number): Promise<boolean> {
 
 /** Polls every pollMs until `pid` has exited, up to serverStopMs: whether it did. */
 async function stoppedWithin(ctx: Ctx, pid: number): Promise<boolean> {
-  const deadline = Date.now() + ctx.timing.serverStopMs;
-  while (Date.now() < deadline) {
+  const deadline = ctx.now() + ctx.timing.serverStopMs;
+  while (ctx.now() < deadline) {
     if (!ctx.isAlive(pid)) return true;
     await ctx.sleep(ctx.timing.pollMs);
   }
@@ -1640,7 +2144,7 @@ async function pollForServer(ctx: Ctx, pid: number, paths: HarnessPaths): Promis
 }
 
 /**
- * The environment the CLI's auto-start gives the daemon it spawns (docs/plans/idle-shutdown.md R3): this command's, with
+ * The environment the CLI's auto-start gives the daemon it spawns (docs/plans/archive/idle-shutdown.md R3): this command's, with
  * ASHA_IDLE_EXIT_MS at DAEMON_IDLE_EXIT_MS unless it is already set — a daemon nobody asked for leaves after 30 idle
  * minutes; one set, even to something invalid, is passed on for the daemon to judge.
  */
@@ -1650,11 +2154,14 @@ export function autoStartEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Starts a background daemon and waits, bounded, for it to answer. */
 async function startServer(ctx: Ctx): Promise<FoundDaemon | undefined> {
+  // The repository's own modules, installed before the daemon starts (extension-modules R4 as amended; the owner's
+  // direction of 2026-10-28: running asha is simple) — inside this command's output, not the boot's silent log.
+  await ensureTreeModulesBeforeStart(ctx);
   const paths = harnessPaths(ctx.env);
   const pid = await ctx.spawnServer(paths, autoStartEnv(ctx.env));
   ctx.progress(`› started the asha daemon (pid ${String(pid)}); log: ${paths.serverLog}\n`);
-  const deadline = Date.now() + ctx.timing.serverStartMs;
-  while (Date.now() < deadline) {
+  const deadline = ctx.now() + ctx.timing.serverStartMs;
+  while (ctx.now() < deadline) {
     await ctx.sleep(ctx.timing.pollMs);
     if (ctx.signal.aborted) return undefined;
     const polled = await pollForServer(ctx, pid, paths);

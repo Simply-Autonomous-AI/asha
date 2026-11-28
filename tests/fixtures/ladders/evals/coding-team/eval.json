@@ -1,0 +1,10 @@
+{
+  "recipes": [
+    "recipes/coder.json"
+  ],
+  "cases": 5,
+  "repeats": 3,
+  "inputs": [
+    "inputs/coding"
+  ]
+}

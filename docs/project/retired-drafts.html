@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Generated from docs/project/retired-drafts.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asha Retired Planning Drafts</title>
+<meta name="description" content="The four planning artefacts written outside the repository in ~/.opencode/plan/ — three about video generation and one about the 3D modeler — what each proposed, and where its content went — reconciled into a tracked plan or rejected with the reason, never copied over one.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="project">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Project Details</a> / asha Retired Planning Drafts</nav>
+<h1>Retired planning drafts</h1>
+<p class="lede">A plan lives in this repository, under <code>docs/plans/</code>, or it is a draft. Four drafts were written in <code>~/.opencode/plan/</code> while the video generation and 3D modeler plans were being worked out; this page records what each one proposed and what became of it, so a reader who finds a copy of one elsewhere knows which parts still hold.</p>
+<div class="facts"><span>reconciled 2026-11-08</span><span>artefacts: 4, from 2026-10-24 and 2026-11-07</span><span>plan of record: <code>docs/plans/video-generation.md</code></span><span>sources: the four files, <code>git log</code>, <code>docs/plans/</code></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>A draft outside the repository is never a source of truth: the plan of record is the tracked page under <code>docs/plans/</code>.</li>
+<li>Each of the four was reconciled — its content folded into a tracked plan, or rejected with the reason recorded here — and none was copied over a tracked page.</li>
+<li>Three drafts predate the video generation plan; the fourth predates the two 3D modeler plans, which superseded it and were themselves built, retired or amended.</li>
+<li>The one artefact with a life of its own is the progress report, now the session handoff (<code>HANDOFF.md</code>) at the repository root.</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#artefacts">The artefacts</a></li>
+<li><a href="#video">The video drafts</a></li>
+<li><a href="#modeler">The 3D modeler draft</a></li>
+<li><a href="#retire">How a draft is retired</a></li>
+</ol>
+</nav>
+<section id="artefacts">
+<h2>The artefacts</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>File in <code>~/.opencode/plan/</code></th><th>Written</th><th>What it proposed</th><th>What became of it</th></tr></thead>
+<tbody>
+<tr><td><code>video-generation.md</code></td><td>2026-11-07, 474 lines</td><td>The video generation plan itself, at <code>status: draft</code></td><td>Superseded: <code>docs/plans/video-generation.md</code> is a strict superset, committed <code>22c2fe32</code></td></tr>
+<tr><td><code>plan.html</code></td><td>2026-11-07, 4 phases</td><td>Integrating VACE by calling <code>genr</code> as a service, with a recipe around it and asynchronous jobs</td><td>Its four surviving points folded into the tracked plan; its service design rejected</td></tr>
+<tr><td><code>video-generation.html</code></td><td>2026-11-07, a progress report</td><td>The plan's status, the review's findings and the step list, with inline diagrams</td><td>Folded into the session handoff (<code>HANDOFF.md</code>)</td></tr>
+<tr><td><code>3d-modeler.md</code></td><td>2026-10-24, 369 lines</td><td>A <code>teams/3d-modeler</code> design: a designer, one modeler per model, a renderer, a reviewer, a general-purpose <code>default-image</code>, and <code>run_script</code></td><td>Superseded by <code>docs/plans/nonneural-3d-modeler.md</code>, built and then retired, and by <code>docs/plans/neural-3d-modeler.md</code></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="video">
+<h2>The video drafts</h2>
+<p><strong><code>video-generation.md</code> was the plan, before it was tracked.</strong> A diff against <code>docs/plans/video-generation.md</code> on 2026-11-08 found 38 lines present only in the draft, and every one of them a statement the tracked plan supersedes: its own facts line, four commands where the tracked plan has five, <code>~231 GB</code> where the measured install is <code>~301 GB</code>, VACE marked &quot;researched only, never built&quot; (the owner put it back in scope on 2026-11-08, R30), and the open questions and criteria as they stood before the plan review. Nothing else in it is missing from the tracked page.</p>
+<p><strong><code>plan.html</code> was a four-phase VACE integration.</strong> Its phases were: read <code>genr</code>'s contracts; connect the harness to <code>genr</code>; wrap VACE in a recipe; show <code>.mp4</code> files in the portal's Send and Watch views. Four things survive, three of them in the tracked plan and one already built:</p>
+<ul>
+<li><strong>No <code>genr</code> service.</strong> The draft's <code>genr</code> RPC is rejected: <code>docs/plans/video-generation.md</code> R4 writes the engine from the upstream sources, and a <code>genr</code> runtime dependency is out of scope in the same page, because <code>genr</code>'s licence (PolyForm Noncommercial) does not allow its code to be vendored. The draft's diagram, &quot;ASHA agent → genr produces media → portal displays result&quot;, is not the shape.</li>
+<li><strong>VACE is a command, not a recipe wrapping a service.</strong> <code>docs/plans/video-generation.md</code> R30 now specifies <code>extend</code>, with the two modes the research describes (<code>extend</code> and <code>reference</code>), on the pinned <code>Wan2.2-VACE-Fun-A14B</code> revision.</li>
+<li><strong>The portal plays returned video.</strong> Built at <code>c4172a82</code>: <code>isPreviewableVideo</code> and the preview in the chat thread and the Watch view, recorded as <code>docs/plans/video-generation.md</code> R20.</li>
+<li><strong>Asynchronous jobs were considered and are not the shape.</strong> The draft asked for a job the agent submits and is notified about, never a blocked turn. The harness instead bounds each command (<code>docs/plans/video-generation.md</code> R6: 1.5 × its measured first call, under a raised <code>MAX_COMMAND_TIMEOUT_MS</code> of 6 h) inside one agent turn whose <code>messageTimeoutMs</code> is the worst path's sum, 8,705,000 ms — so the turn <em>is</em> the job, the channel carries its progress, and no queue or scheduler is added. The draft's &quot;SVI (Image)&quot; label was a misreading: SVI 2.0 Pro is the long-chain video model, and the image model is the text-to-image pack's.</li>
+</ul>
+</section>
+<section id="modeler">
+<h2>The 3D modeler draft</h2>
+<p><strong><code>3d-modeler.md</code> predates both 3D modeler plans and is covered by them.</strong> It proposed a single <code>teams/3d-modeler</code> with a designer, one modeler agent per open-weight model, a renderer, and one reviewer as the only certifier. The repository's plans split that into <code>docs/plans/nonneural-3d-modeler.md</code> — built, then removed by <code>docs/plans/nonneural-3d-modeler-removal.md</code> — and <code>docs/plans/neural-3d-modeler.md</code>, which is the live design: a scripted director, a writer, the vision reviewer's <code>look_at</code> turn, a deterministic checker and repair stage, and committed preview sheets as the quality bar.</p>
+<p>Two of its proposals were dispositioned against it, with reasons, in the non-neural plan's corrections (<code>docs/plans/nonneural-3d-modeler.md</code>): <code>run_script</code>, which ran model-written code inside the agent's own image, became the Python runtime's isolated <code>container</code> executor that any team uses; and the general-purpose <code>default-image</code> with a Python toolchain was dropped in favour of the existing SDK agent image. <code>images/default-image</code> exists today as the harness's small SDK image, not as the draft's larger general-purpose one. Its portal previews were built, by the image and file work rather than as a 3D-specific change.</p>
+</section>
+<section id="retire">
+<h2>How a draft is retired</h2>
+<p>A draft is <strong>folded</strong> into a tracked plan, <strong>rejected</strong> with the reason and the evidence here, or <strong>handed off</strong> in a tracked note — never copied over a page that has moved on. Overwriting destroys the record of what was tried and why it changed; a diff that finds nothing but superseded statements is the evidence that folding is complete.</p>
+</section>
+<footer class="page"><span>Source: <code>docs/project/retired-drafts.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

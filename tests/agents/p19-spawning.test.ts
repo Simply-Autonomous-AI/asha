@@ -1,4 +1,4 @@
-// P19 · Dynamic spawning: the demo of docs/patterns/p19-spawning.md on the real model (docs/plans/patterns-phase-3.md R2,
+// P19 · Dynamic spawning: the demo of docs/patterns/p19-spawning.md on the real model (docs/plans/archive/patterns-phase-3.md R2,
 // R5). It runs the team's launch and the scenario's message exactly as the page's run-command block gives them, and
 // asserts the scenario only through its checker (tests/agents/patterns/phase-3.ts), whose proof it records. Only lead-1
 // is launched with the team; helper-1 joins when lead-1 launches it, and the checker reads its join, its launch and its

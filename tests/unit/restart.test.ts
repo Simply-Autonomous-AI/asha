@@ -1,4 +1,4 @@
-// A crash reported as a crash, and the supervisor's restart (docs/plans/patterns-phase-3.md R10–R14; A8, A9), with
+// A crash reported as a crash, and the supervisor's restart (docs/plans/archive/patterns-phase-3.md R10–R14; A8, A9), with
 // FakeRuntime and a fake clock: an agent whose recipe names `restart` that exits on its own while online is restarted
 // under its handle, its held deliveries re-sent carrying `restarted`, at most `max` times in `withinMs` and each
 // delivery at most `max` times, then `agent.restart_limit` and its conversations ended `restart_limit`; a stream that
@@ -24,8 +24,23 @@ import {
   type ConversationEvent,
   type Delivery,
 } from '../../src/shared/protocol.js';
-import { FIXTURE_RECIPE, FakeModelServer, FakeRuntime, FakeStore, fixtureRoot } from '../helpers/daemon-fakes.js';
-import { MemoryUserLedger, RecordingLogger } from '../helpers/fakes.js';
+import {
+  FIXTURE_RECIPE,
+  FakeModelServer,
+  FakeRuntime,
+  FakeStore,
+  fakeVmAllocations,
+  fixtureRoot,
+} from '../helpers/daemon-fakes.js';
+import {
+  FITS_EVERY_LAUNCH,
+  NO_JOBS_TO_RESET,
+  MemoryUserLedger,
+  RecordingLogger,
+  RecordingRunModels,
+} from '../helpers/fakes.js';
+import { agreeToLicences } from '../helpers/licences.js';
+import { writeFixtureLadder } from '../helpers/ladders.js';
 import { testModules } from '../helpers/modules.js';
 
 const RESTART = { max: 2, withinMs: 60_000 };
@@ -83,6 +98,8 @@ const to = (at: number) => vi.advanceTimersByTimeAsync(at - Date.now());
 async function setup(recipe: Record<string, unknown> = { ...FIXTURE_RECIPE, restart: RESTART }) {
   const root = await fixtureRoot(recipe as typeof FIXTURE_RECIPE);
   const home = await mkdtemp(join(tmpdir(), 'asha-home-'));
+  // The home agrees to the tree's licences through the production writer (licence-agreement R7).
+  await agreeToLicences(home, root);
   const logger = new RecordingLogger();
   const runtime = new FakeRuntime();
   let n = 0;
@@ -122,6 +139,9 @@ async function setup(recipe: Record<string, unknown> = { ...FIXTURE_RECIPE, rest
     agentLogsDir: join(home, 'logs', 'agents'),
     daemonPort: () => 4321,
     chatTimeoutMs: 1_000,
+    resources: FITS_EVERY_LAUNCH,
+    jobs: NO_JOBS_TO_RESET,
+    runModels: new RecordingRunModels(),
     tracer,
     clock: () => new Date(Date.now()),
     state: new StateStore({
@@ -135,6 +155,10 @@ async function setup(recipe: Record<string, unknown> = { ...FIXTURE_RECIPE, rest
     files,
     modules: testModules({ runtime, files, home, logger, root, installed: new Map() }),
     userHome: home,
+    vmResources: () => Promise.resolve({ memoryGiB: 8, cpus: 4 }),
+    vmAllocations: () => Promise.resolve(fakeVmAllocations(8, 4)),
+    hwMemsizeBytes: () => 48 * 2 ** 30,
+    llamaServerVersion: () => Promise.resolve({ ok: true, line: 'version: 0.7.0', version: [0, 7, 0] }),
     ashaHome: home,
   });
   /** Deliveries each container's agent was sent, by container. */
@@ -190,6 +214,7 @@ async function setup(recipe: Record<string, unknown> = { ...FIXTURE_RECIPE, rest
   const at = (event: string) => logger.entries.filter((e) => e.event === event);
   return {
     root,
+    home,
     logger,
     runtime,
     main,
@@ -261,7 +286,7 @@ describe('a crash is reported as a crash (R11, A9; D56)', () => {
     expect(t.runtime.stopRecords).toEqual([]);
     await to(2_001);
     expect(t.runtime.stopRecords.map((s) => [s.name, s.mode, s.graceS, s.at])).toEqual([
-      [c, 'drain', 70, RESTART_EXIT_WAIT_MS],
+      [c, 'drain', 2230, RESTART_EXIT_WAIT_MS],
     ]);
     expect(t.at('agent.stopping').map((e) => e.fields['reason'])).toEqual(['channel stream closed']);
     // FakeRuntime's drained container exits 143: the daemon's stop, logged at info.
@@ -581,6 +606,34 @@ describe('a restart (R12, A8)', () => {
     });
   });
 
+  it('an ensureOnline for the recipe while its agent is being restarted reuses the restart, not a second instance (the s1 review R1-DESIGN-007)', async () => {
+    const t = await setup();
+    const c0 = await launched(t);
+    const conversation = t.ask('Do the thing.');
+    await settle();
+    // The agent exits: suspended, its record gone, its restart under way — the window in which the
+    // record lookups miss the agent.
+    t.behave.push('silent'); // the restarted container connects but is held, so the window stays open
+    await crash(t, c0, 137, false);
+    await settle();
+    expect(t.runtime.starts).toHaveLength(2);
+    expect(t.main.handles()).toEqual(['work-1']);
+    // A recipe= launch in that window: it must NOT start a third container.
+    const pending = t.supervisor.ensureOnline('greeter', t.main, t.quiet);
+    await settle();
+    await to(50);
+    expect(t.runtime.starts).toHaveLength(2);
+    // The restart completes; its waiter gets the restarted agent.
+    t.online(t.container(1));
+    await restarted(t);
+    const agent = await pending;
+    expect(agent.handle).toBe('work-1');
+    expect(agent.container).toBe(t.container(1));
+    expect(t.main.handles()).toEqual(['work-1']);
+    // The conversation works on, never a second agent of the recipe on the channel.
+    expect(t.main.working(conversation)).toEqual(['work-1']);
+  });
+
   it('holds a delivery posted while it is suspended, counts it as working, and re-sends it with the held one, in posting order', async () => {
     const t = await setup();
     const c0 = await launched(t);
@@ -854,6 +907,7 @@ describe('what never restarts, and the stop (R10, R14, A8)', () => {
       JSON.stringify({
         id: 'pair',
         description: 'x',
+        entry: 'work',
         members: [
           { name: 'work', recipe: 'work.json' },
           { name: 'late', recipe: 'late.json' },
@@ -969,5 +1023,28 @@ describe("a recipe's restart (R10, A8)", () => {
       `${file}: restart cannot be named beside persist`,
     );
     expect(parseRecipe({ ...base, restart: RESTART, persist: [] }, file).restart).toEqual(RESTART);
+  });
+});
+
+describe('a restart of an agent whose recipe names a model ladder (docs/plans/model-ladder.md R5, R8; A8)', () => {
+  it("restarts on the launch's rung: the ladder is not chosen again", async () => {
+    const t = await setup();
+    await writeFile(
+      join(t.root, 'recipes', 'greeter.json'),
+      JSON.stringify({ ...FIXTURE_RECIPE, model: undefined, modelLadder: 'coding', restart: RESTART }),
+    );
+    await writeFixtureLadder(t.root, 'coding', [
+      { model: 'big-model', peakGiB: 340, passed: true },
+      { model: 'mid-model', peakGiB: 41, passed: true },
+      { model: 'small-model', peakGiB: 20, passed: true },
+    ]);
+    await agreeToLicences(t.home, t.root);
+    const c = await launched(t);
+    await crash(t, c);
+    expect(t.supervisor.telemetryAgents(t.main).map((a) => [a.handle, a.model])).toEqual([['work-1', 'small-model']]);
+    expect(
+      t.logger.entries.filter((e) => e.event.startsWith('ladder.')).map((e) => [e.event, e.fields['model']]),
+    ).toEqual([['ladder.chosen', 'small-model']]);
+    expect(t.runtime.starts).toHaveLength(2);
   });
 });

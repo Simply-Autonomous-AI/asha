@@ -1,0 +1,108 @@
+<!doctype html>
+<!-- Generated from docs/architecture/transcripts.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transcripts</title>
+<meta name="description" content="The channels' full-text transcripts under logs/transcripts — every message, model exchange and module call whole, redacted of every secret the harness holds, cut per field, rotated daily, kept 14 days, capped, and cleared by a reset or a per-user erase.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Transcripts</nav>
+<h1>Transcripts</h1>
+<p class="lede">The daemon writes everything that happens on a channel, in full, to a transcript under <code>logs/transcripts/</code>. That covers every message, every model call it brokers (what the model was asked, what it thought, what it answered) and every module or plugin call (its arguments and its result). A failed turn can be read back and fixed from there. <code>logs/daemon.jsonl</code> stays free of message text by design (<a href="index.html#logs">logs</a>); the transcript is where the text is (<code>docs/plans/archive/inspectable-logs.md</code>).</p>
+<div class="facts"><span>verified 2026-11-05</span><span><span class="badge built">built</span> 2026-11-05</span><span>tests: <code>tests/unit/transcripts.test.ts</code>, <code>tests/unit/cli-transcript.test.ts</code>, <code>tests/integration/daemon.test.ts</code></span><span>code: <a href="../../src/daemon/transcripts/index.ts"><code>src/daemon/transcripts/</code></a></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>One file per channel and UTC day, <code>logs/transcripts/&lt;channel&gt;/&lt;YYYY-MM-DD&gt;.jsonl</code>, one JSON object per line, <code>0600</code> in <code>0700</code> folders.</li>
+<li>Every string is redacted of every secret the harness holds before it is written; a field over 256 KiB is cut with a marker naming its full length.</li>
+<li>Kept 14 days; at most 128 MiB a file and 1 GiB in all, any line refused past a cap said by <code>log.transcript_capped</code>.</li>
+<li><code>--list-state</code> lists each channel's transcript; <code>--reset-state all</code> and <code>channel=</code> remove it; <code>user=</code> erases that user's lines.</li>
+<li><a href="../cli/index.html#transcript"><code>asha --transcript</code></a> prints one turn by turn; <code>jq</code> reads the files as they are.</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#files">The files</a></li>
+<li><a href="#redaction">Redaction, cuts and binary</a></li>
+<li><a href="#bounds">Bounds</a></li>
+<li><a href="#reset">Reset and erase</a></li>
+<li><a href="#limits">Not covered</a></li>
+</ol>
+</nav>
+<section id="files">
+<h2>The files</h2>
+<p><code>TranscriptWriter</code> in <a href="../../src/daemon/transcripts/index.ts"><code>src/daemon/transcripts/index.ts</code></a> appends each line synchronously, in the daemon's one thread, to <code>logs/transcripts/&lt;channel&gt;/&lt;UTC day&gt;.jsonl</code>. The day is read once per write, so a system prompt and the exchange that references it always land in the same file. The writer makes each folder <code>0700</code>, or sets it so, before every write into it, and creates each file <code>0600</code>. An existing file is set to <code>0600</code> at its first write in a run. At that first write, a file whose last byte is not a line feed (a crash cut its last line) is first ended with one, so the next line starts on its own. The channels are the folders of <code>logs/transcripts/</code>: a file beside them, such as a Finder <code>.DS_Store</code>, is no channel, and the writer, the listing, a reset and an erase pass over it.</p>
+<p>Every line begins <code>ts</code> (the write's time, ISO 8601 UTC), <code>run</code> (the daemon run's id, <code>daemon.started</code>'s <code>runId</code>) and <code>type</code>. The types:</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th><code>type</code></th><th>Written when</th><th>Its fields after <code>ts</code>, <code>run</code>, <code>type</code></th></tr></thead>
+<tbody>
+<tr><td><code>message</code></td><td>any message is posted on the channel: an input with its attachments, a consult's question, answer or gather, a status (a pass with its reason, a presence status), an output with its returned files</td><td>the message flattened, its own fields in the channel's order: <code>id</code>, <code>channel</code>, <code>user</code>, <code>at</code>, <code>conversation</code>, <code>from</code>, <code>to</code>, <code>kind</code>, <code>text</code>, then whichever of <code>call</code> (whole, a gather's <code>context</code>, <code>requests</code> and <code>answers</code> included), <code>topic</code>, <code>asks</code>, <code>files</code>, <code>redelivered</code>, <code>approved</code>, <code>restarted</code>, <code>failure</code> it has; each attachment <code>{name, path, size, sha256}</code>; a presence status has <code>conversation: null</code> and no <code>user</code></td></tr>
+<tr><td><code>agent_joined</code>, <code>agent_left</code></td><td>an agent joins or leaves</td><td><code>channel</code>, <code>agent</code>; a leave also <code>detail</code></td></tr>
+<tr><td><code>conversation_ended</code></td><td>the harness ends a conversation (a budget exceeded, …)</td><td><code>channel</code>, <code>conversation</code>, <code>user</code>, <code>reason</code>, <code>detail</code></td></tr>
+<tr><td><code>system_prompt</code></td><td>the first time in a run that a file is to reference a (<code>user</code>, prompt)</td><td><code>channel</code>, <code>user</code>, <code>sha256</code> (of the prompt's UTF-8), <code>text</code></td></tr>
+<tr><td><code>model_exchange</code></td><td>a brokered chat call ends, answered or failed</td><td><code>channel</code>, <code>conversation</code>, <code>user</code>, <code>handle</code>, <code>recipe</code>, <code>model</code>, <code>call</code> (the <code>asha.chat</code> span id), <code>request</code>, <code>response</code>, <code>tokens</code> <code>{prompt, completion, cached}</code> (null where the stream did not get that far), <code>ms</code></td></tr>
+<tr><td><code>module_call</code></td><td>a module's tool or a plugin's command call ends</td><td><code>channel</code>, <code>conversation</code>, <code>user</code>, <code>handle</code>, <code>call</code> (the <code>tool_start</code> id), <code>module</code>, <code>tool</code>, <code>kind</code> (<code>tool</code> or <code>command</code>), <code>consequential</code>, <code>arguments</code>, <code>outcome</code> (<code>ok</code>, the failure's reason, or <code>internal</code> for a throw), then <code>result</code> or <code>detail</code>, and <code>durationMs</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A model exchange's <code>request</code> is <code>{messages, tools, maxTokens}</code>, plus <code>requireToolCall</code> and <code>images</code> (the <code>/channel</code> paths) when set. Each message is written as the agent sent it, except that a <code>system</code> message is written <code>{role: &quot;system&quot;, prompt: &lt;sha256&gt;}</code>: its text is in the <code>system_prompt</code> line before it in the same file. <code>tools</code> lists the offered tools' names, in order. An ok <code>response</code> is <code>{ok: true, text, thinking, toolCalls, finishReason}</code>, and a failed one <code>{ok: false, reason, detail, text, thinking, toolArgs, finishReason}</code>, where <code>text</code>, <code>thinking</code> and <code>toolArgs</code> (<code>[{name, arguments}]</code>, each call's raw argument text) are what streamed before the failure. <code>finishReason</code> is llama-server's, or null. <code>thinking</code> joins, with a blank line between non-empty parts, the streamed <code>reasoning_content</code> and what the text itself thinks: text before a leading <code>&lt;/think&gt;</code> that has no opening, each <code>&lt;think&gt;…&lt;/think&gt;</code> block, and text after a <code>&lt;think&gt;</code> never closed. <code>text</code> is written unchanged. A request refused before any model is called (400) is not an exchange and writes no line.</p>
+<pre><code>jq -c &#39;select(.type==&quot;model_exchange&quot; and .response.ok==false)&#39; ~/.simplyautonomous/harness/logs/transcripts/main/*.jsonl
+jq -r &#39;select(.conversation==&quot;&lt;id&gt;&quot;) | .type&#39; ~/.simplyautonomous/harness/logs/transcripts/main/2026-11-05.jsonl
+</code></pre>
+</section>
+<section id="redaction">
+<h2>Redaction, cuts and binary</h2>
+<p>Before a line is written, every occurrence of each secret in every string and key is replaced by <code>[redacted]</code>, and so is each secret's JSON-escaped form, which is how it appears inside a string that holds JSON text. The secrets are: the control credential; this run's model-server key, once made; every run token the supervisor issued in this run, to an online or an exited agent; and every module secret under <code>ASHA_HOME/secrets/</code>. Module secrets are read again whenever that folder's modification time (nanoseconds) changes, which every write to the store causes, the CLI's <code>--set-secret</code> included. Every non-empty value counts, however short. No line type carries an HTTP header, so <code>Authorization: Bearer …</code> appears only where a message quotes one, and the value there is one of these secrets. A line whose secrets cannot be read is not written (<code>log.transcript_write_failed</code>).</p>
+<p>Redaction comes first. Next, in a <code>module_call</code>'s <code>arguments</code>, <code>result</code> and <code>detail</code> only, a binary string becomes <code>{&quot;binary&quot;: {&quot;bytes&quot;: &lt;UTF-8 length&gt;, &quot;sha256&quot;: &lt;hex&gt;}}</code>. A string counts as binary if it starts <code>data:</code> and holds <code>;base64,</code>, or holds a control character other than tab, line feed, vertical tab, form feed or carriage return. Last, any other string over 262,144 UTF-8 bytes is cut at a whole character and given <code> [transcript cut: &lt;N&gt; bytes in full]</code>, <code>&lt;N&gt;</code> being the redacted string's full length. A value nested more than 64 deep is written as <code>[transcript cut: nested deeper than 64]</code>. A file a module writes is named by the path its result gives, with its sha256 where the module gives one (<code>image_generation</code>'s <code>image_sha256</code>), and again by <code>sha256</code> when it is returned to the user.</p>
+</section>
+<section id="bounds">
+<h2>Bounds</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Bound</th><th>Value</th><th>Past it</th></tr></thead>
+<tbody>
+<tr><td>Retention</td><td>14 days</td><td>At the daemon's start and at each day's first write, every day file dated before today less 14 days is deleted, and a channel folder left empty is removed; a deletion that fails is <code>log.transcript_retention_failed</code> (<code>file</code>, <code>error</code>), and writing goes on</td></tr>
+<tr><td>A field</td><td>262,144 bytes</td><td>cut with its marker (<a href="#redaction">above</a>)</td></tr>
+<tr><td>A file</td><td>128 MiB (134,217,728 bytes)</td><td>the line is not written</td></tr>
+<tr><td>All transcripts</td><td>1 GiB (1,073,741,824 bytes), measured when first needed and again after a reset or an erase</td><td>the line is not written</td></tr>
+</tbody>
+</table>
+</div>
+<p>No line is dropped silently. The first line refused for a (channel, day, scope) logs warn <code>log.transcript_capped</code> with <code>channel</code>, <code>date</code>, <code>scope</code> (<code>file</code> or <code>total</code>) and <code>capBytes</code>. At the day's roll, and when the daemon stops, a second warn <code>log.transcript_capped</code> gives <code>channel</code>, <code>date</code>, <code>scope</code> and <code>dropped</code> (the count). A single busy channel can fill the total and so refuse every channel's lines until the retention frees space. That is accepted, and the record says so. An append that fails is <code>log.transcript_write_failed</code> (<code>channel</code>, <code>file</code>, <code>error</code>). No failure record carries a user or any text.</p>
+</section>
+<section id="reset">
+<h2>Reset and erase</h2>
+<p>A transcript belongs to its channel, as its board and files do (<code>docs/plans/archive/inspectable-logs.md</code> R6).</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Command</th><th>What it clears</th></tr></thead>
+<tbody>
+<tr><td><code>--list-state</code></td><td>nothing; lists <code>channel &lt;c&gt; transcript &lt;bytes&gt; &lt;savedAt&gt;</code> per channel with a day file (<code>savedAt</code> the newest file's time)</td></tr>
+<tr><td><code>--reset-state all</code></td><td><code>logs/transcripts/</code> whole</td></tr>
+<tr><td><code>--reset-state channel=&lt;c&gt;</code></td><td><code>logs/transcripts/&lt;c&gt;/</code></td></tr>
+<tr><td><code>--reset-state channel=&lt;c&gt; name=&lt;n&gt; [team=&lt;t&gt;]</code></td><td>no transcript</td></tr>
+<tr><td><code>--reset-state channel=&lt;c&gt; [name=&lt;n&gt; [team=&lt;t&gt;]] user=&lt;u&gt;</code></td><td>from every file of <code>&lt;c&gt;</code>, every line whose <code>user</code> is <code>&lt;u&gt;</code> (messages, system prompts, model exchanges, module calls, ended conversations) and every line that does not parse; joins, leaves, presence statuses and other users' lines are kept</td></tr>
+</tbody>
+</table>
+</div>
+<p>A reset that names a channel with agents online on it is refused <code>online</code>, as for its board. The erase rewrites each file <code>0600</code> by create-and-rename. It streams <code>transcript_erased</code> (<code>channel</code>, <code>lines</code>, <code>bytes</code>) after the memory's events and before <code>erase_done</code>, and logs <code>state.transcript_erased</code> (<code>channel</code>, <code>lines</code>, <code>bytes</code>, no user). A rewrite that fails ends the stream with its <code>error</code> event. With no daemon, the CLI does the reset on the files under <code>daemon.lock</code>. Every writer and archive operation is synchronous, so none interleaves with another: a line posted while an erase runs is appended after its rename.</p>
+</section>
+<section id="limits">
+<h2>Not covered</h2>
+<ul>
+<li>The agent's own log (<code>logs/agents/&lt;container&gt;.log</code>) and anything an agent does inside its container without a brokered call.</li>
+<li>The control API's own requests, and a request refused before its model call or module call.</li>
+<li>Encryption at rest: the files are <code>0600</code> under the home, like <code>daemon.json</code>.</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/architecture/transcripts.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

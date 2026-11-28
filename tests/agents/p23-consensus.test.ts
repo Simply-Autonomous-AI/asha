@@ -1,4 +1,4 @@
-// P23 · Iterative consensus debate: the demo of docs/patterns/p23-consensus.md on the real model (docs/plans/patterns-phase-2.md R2).
+// P23 · Iterative consensus debate: the demo of docs/patterns/p23-consensus.md on the real model (docs/plans/archive/patterns-phase-2.md R2).
 // It runs the team's launch and each scenario's message exactly as the page's
 // run-command block gives them, and asserts each scenario only through its
 // checker (tests/agents/patterns/phase-2.ts), whose proof it records for the

@@ -2,7 +2,8 @@
 // (or pipes) is one message, posted and followed exactly as `message=<line>`
 // would be; `/quit`, `/watch on` and `/watch off` are the session's commands.
 // Everything the session touches comes through the command context (the
-// input, the interrupt, fetch), so the loop is unit-testable.
+// input, the interrupt, fetch, whether a path exists), so the loop is
+// unit-testable.
 //
 // This module and commands.ts import each other: commands.ts dispatches here,
 // and this module reuses its conversation and channel readers. Neither uses the
@@ -11,7 +12,7 @@
 import { lstat } from 'node:fs/promises';
 
 import { present } from '../shared/assert-present.js';
-import type { ConversationRequest, ReturnedFile, WatchEvent } from '../shared/protocol.js';
+import type { ConversationRequest, LaunchRungs, ReturnedFile, WatchEvent } from '../shared/protocol.js';
 import {
   DeltaPrinter,
   EXIT,
@@ -40,6 +41,8 @@ export interface InteractiveSession {
   readonly channel: string;
   readonly recipe?: string;
   readonly to?: string;
+  /** The rungs its recipe's launch takes (docs/plans/model-ladder.md R9), sent with each line; absent for none. */
+  readonly rungs?: LaunchRungs;
 }
 
 /** Shown on stderr before each line is read from a terminal. */
@@ -96,6 +99,8 @@ class Session {
 
   /** The command context, every output of it ending an open delta line first. */
   private readonly ctx: Ctx;
+  /** The input's lines, once run() has begun reading them: what a message's licence question is answered on. */
+  private lines: AsyncIterator<string> | undefined;
 
   constructor(
     outer: Ctx,
@@ -111,6 +116,7 @@ class Session {
 
   async run(): Promise<number> {
     const lines = this.ctx.input.lines[Symbol.asyncIterator]();
+    this.lines = lines;
     try {
       for (;;) {
         const read = await this.readOneLine(lines);
@@ -162,7 +168,7 @@ class Session {
     if (line.trim() === '') return undefined;
     const words = line.trim().split(/\s+/);
     const first = present(words[0], 'the first word of a non-empty trimmed line');
-    if (COMMAND_WORD.test(first) && !(await pathExists(first))) return this.command(first, words.slice(1));
+    if (COMMAND_WORD.test(first) && !(await this.ctx.pathExists(first))) return this.command(first, words.slice(1));
     return this.send(line);
   }
 
@@ -188,11 +194,12 @@ class Session {
   }
 
   private async send(line: string): Promise<Halt | undefined> {
-    const { user, channel, recipe, to } = this.session;
+    const { user, channel, recipe, to, rungs } = this.session;
     const request: ConversationRequest = {
       user,
       channel,
       ...(recipe === undefined ? {} : { recipe }),
+      ...(rungs === undefined ? {} : { rungs }),
       ...(to === undefined ? {} : { to }),
       message: line,
     };
@@ -216,6 +223,9 @@ class Session {
       printer: this.printer,
       deltas: !viewing,
       attach: { kind: 'line', line },
+      // A launch the line would make, refused for licences not agreed, is asked about on the session's own input
+      // (licence-agreement R6); Ctrl-C ends the question as it ends the message.
+      ask: (question) => this.askYes(question, controller.signal),
       ...(viewing
         ? {
             onFiles: (files: readonly ReturnedFile[], daemon: FoundDaemon) => {
@@ -238,6 +248,20 @@ class Session {
     // The session is the CLI that sent the message: it saves the reply's files, after the view printed the reply.
     await this.saveDeferredFiles(channel, deferred);
     return undefined;
+  }
+
+  /**
+   * A question asked on the session's input (licence-agreement R6): true for the exact line `yes`; false at the end of
+   * input, on Ctrl-C (`signal`), or when the input fails, said as a read of a line is.
+   */
+  private async askYes(question: string, signal: AbortSignal): Promise<boolean> {
+    this.ctx.stderr(question);
+    try {
+      return (await readLineUnlessAborted(present(this.lines, 'the lines run() reads'), signal)) === 'yes';
+    } catch (error) {
+      this.ctx.stderr(`✗ reading your input failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      return false;
+    }
   }
 
   /** send()'s wait with the view on: prints anything it did not show, within streamIdleMs. */
@@ -372,14 +396,55 @@ class Session {
   }
 }
 
-/** Whether `path` names an existing file or directory (a dragged-in `/Users/…` is a message, not a command). */
-async function pathExists(path: string): Promise<boolean> {
+/**
+ * Whether `path` names an existing file or directory (a dragged-in `/Users/…` is a message, not a command): false when
+ * lstat finds nothing there (ENOENT); any other failure throws. CliContext.pathExists in production (main.ts).
+ */
+export async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
+  }
+}
+
+/**
+ * The next line of `lines`, or undefined at the end of input or once `signal` aborts — the read then left pending, for
+ * the input's `return()` to end (CliInput's contract). A question's answer (licence-agreement R6), read where Ctrl-C
+ * must not wait for a line.
+ */
+async function readLineUnlessAborted(lines: AsyncIterator<string>, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) return undefined;
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<undefined>((resolve) => {
+    onAbort = () => {
+      resolve(undefined);
+    };
+  });
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const read = await Promise.race([lines.next(), aborted]);
+    return read === undefined || read.done === true ? undefined : read.value;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * A command's one question (`--approve`'s yes, `--reset-state`'s reset, a module's or a licence's yes): the next line
+ * of `input`, or undefined at the end of input or once `signal` aborts — the input closed after it, whatever the
+ * answer (CliInput's `return()`). A read left open holds a terminal's stdin, so the command would not exit after its
+ * answer until the end of input (licence-agreement R6, found 2026-11-04; the round-1 code review of 2026-11-05,
+ * R1-RELIABILITY-001 and -002). Every such question reads through this, never a bare `next()`.
+ */
+export async function readAnswer(input: CliInput, signal: AbortSignal): Promise<string | undefined> {
+  const lines = input.lines[Symbol.asyncIterator]();
+  try {
+    return await readLineUnlessAborted(lines, signal);
+  } finally {
+    await lines.return?.();
   }
 }
 
@@ -421,15 +486,18 @@ class LineIterator implements AsyncIterator<string> {
     });
   }
 
+  /**
+   * Ends the reading whatever came before — a line, the end of input, a failure: nothing more is read, even a line held
+   * unread, and the stream is left with no listener of this reader's, destroyed, so a terminal's stdin holds the
+   * process no longer (the round-1 code review of 2026-11-05, R1-RELIABILITY-001 and -002).
+   */
   return(): Promise<IteratorResult<string>> {
-    if (!this.ended) {
-      this.ended = true;
-      this.held.length = 0;
-      this.stream.off('data', this.onData);
-      this.stream.off('end', this.onEnd);
-      this.stream.off('error', this.onError);
-      this.stream.destroy?.();
-    }
+    this.ended = true;
+    this.held.length = 0;
+    this.stream.off('data', this.onData);
+    this.stream.off('end', this.onEnd);
+    this.stream.off('error', this.onError);
+    this.stream.destroy?.();
     this.wake();
     return Promise.resolve({ done: true, value: undefined });
   }

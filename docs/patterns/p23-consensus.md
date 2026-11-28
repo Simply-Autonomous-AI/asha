@@ -7,11 +7,11 @@ description: P23 · Iterative consensus debate — debaters with different first
 
 Debaters with different first answers see each other's answers round after round and revise their own, until they agree or the rounds run out; a moderator reports the outcome.
 
-<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/consensus/team.json"><code>teams/consensus/</code></a></span><span>test: <a href="../../tests/agents/p23-consensus.test.ts"><code>tests/agents/p23-consensus.test.ts</code></a></span><span>plan: <code>docs/plans/patterns-phase-2.md</code></span></div>
+<div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/consensus/team.json"><code>teams/consensus/</code></a></span><span>test: <a href="../../tests/agents/p23-consensus.test.ts"><code>tests/agents/p23-consensus.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
 > - Scenarios: `p23-a`, as `docs/plans/orchestration-patterns.md` specifies them.
-> - Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at `e82c5e4` (runs (`docs/plans/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
+> - Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at `e82c5e4` (runs (`docs/plans/archive/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `moderator`, `debater-a`, `debater-b`, `debater-c` on `qwen3-8b-q4_k_m`.
 > - No judge decides: each debater revises its own answer from the previous round's answers, which the moderator quotes in its next question. At most three rounds.
 
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 44,000 ms, set from its first three recorded runs (`docs/plans/patterns-phase-2.md` R4) — the largest request, p23-a's 29,092 ms at `c267b82`, times 1.5 (43,638), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 44,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p23-a's 29,092 ms at `c267b82`, times 1.5 (43,638), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=consensus
@@ -84,9 +84,9 @@ Consensus: 7, reached in round 2.
 
 ## Limits on a local model {#limits}
 
-- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 22.7 s with cold prompts and 13.4 s warm; a third round would add two turns (`docs/plans/patterns-phase-2.md`).
+- Measured in the premise probes (2026-09-29, `0be190f`), its chain of model turns took 22.7 s with cold prompts and 13.4 s warm; a third round would add two turns (`docs/plans/archive/patterns-phase-2.md`).
 - Expected on the pinned model, not asserted: consensus on 7 in round 2, as every recorded run reached it (28–29 s). The proof checks the rounds and the outcome against what the gathers hold, whatever they hold.
-- Copying the answers is the model's weak point: the first two recorded cycles failed because the moderator quoted the debaters' numbers only; each debater's round-1 answer is now given whole in its guidance, and the moderator's guidance shows a whole answer copied (`docs/plans/patterns-phase-2.md`, R6).
+- Copying the answers is the model's weak point: the first two recorded cycles failed because the moderator quoted the debaters' numbers only; each debater's round-1 answer is now given whole in its guidance, and the moderator's guidance shows a whole answer copied (`docs/plans/archive/patterns-phase-2.md`, R6).
 
 ## Its report {#report}
 

@@ -1,0 +1,37 @@
+{
+  "name": "composed wings",
+  "units": "mm",
+  "dims": {
+    "x": 30,
+    "y": 10,
+    "z": 10
+  },
+  "tolerance_mm": 0.5,
+  "parts": [
+    {
+      "name": "body",
+      "colour": "#ff0000",
+      "material": "PLA",
+      "description": "the lower cube"
+    },
+    {
+      "name": "left-wing",
+      "colour": "#00ff00",
+      "material": "PLA",
+      "description": "the left wing"
+    },
+    {
+      "name": "right-wing",
+      "colour": "#0000ff",
+      "material": "PLA",
+      "description": "the right wing"
+    }
+  ],
+  "formats": [
+    "step",
+    "3mf"
+  ],
+  "engines": [
+    "geometry"
+  ]
+}

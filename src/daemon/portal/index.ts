@@ -1,4 +1,4 @@
-// The portal (docs/plans/portal.md): the page's files, served by the daemon from its one listener (R2, R13), and the
+// The portal (docs/plans/archive/portal.md): the page's files, served by the daemon from its one listener (R2, R13), and the
 // page's failure reports (R6). The files are read once, at the daemon's start, from the two folders StartDaemonProps
 // names — so a page always matches the daemon that serves it — and only the files named in the allow-lists below are
 // ever served, byte for byte as read, with no credential and nothing from a channel in them.
@@ -19,13 +19,16 @@ export const PORTAL_STATIC_FILES = ['index.html', 'portal.css', 'favicon.svg'] a
  * modules app.js loads, directly or through another (a unit guard compares this list with the import graph).
  */
 export const PORTAL_MODULES = [
+  'portal/agent-colour.js',
   'portal/app.js',
+  'portal/attach-files.js',
   'portal/catalog.js',
   'portal/chat-thread.js',
   'portal/client.js',
   'portal/converse.js',
   'portal/dom.js',
   'portal/launch-view.js',
+  'portal/licences.js',
   'portal/messages.js',
   'portal/scene-draw.js',
   'portal/scene-sim.js',
@@ -35,20 +38,28 @@ export const PORTAL_MODULES = [
   'portal/status-view.js',
   'portal/view.js',
   'portal/watch-view.js',
+  'shared/allowance.js',
   'shared/assert-present.js',
   'shared/credentials.js',
   'shared/files.js',
   'shared/lines.js',
   'shared/order.js',
   'shared/protocol.js',
+  'shared/recipient.js',
   'shared/sse.js',
   'shared/state-lines.js',
   'shared/timing.js',
+  'shared/workflow.js',
 ] as const;
 
-/** R13's policy, on every response the portal's paths answer: the page loads and runs nothing but its own files. */
+/**
+ * R13's policy, on every response the portal's paths answer: the page loads and runs nothing but its own files. Its
+ * images and media are its own or `blob:` ones: the thread draws a returned preview and plays a returned video from an
+ * object URL the page itself made from a download it authenticated (docs/plans/nonneural-3d-modeler.md R18;
+ * docs/plans/video-generation.md R20); a `blob:` source is never a network address.
+ */
 export const PORTAL_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** Where the daemon reads the portal's files at start (production: `<root>/portal/` and `<root>/dist/portal-build/src/`). */
 export interface PortalFolders {
@@ -78,6 +89,16 @@ const TYPES: Readonly<Record<string, string>> = {
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
 };
+
+/**
+ * A portal file's content type, by its extension; a file of any other extension throws — impossible for the allow-list,
+ * whose every file is one of these, and a type guessed would be served under `nosniff` as the wrong one (PRINCIPLES §9).
+ */
+export function portalContentType(path: string): string {
+  const type = TYPES[path.slice(path.lastIndexOf('.'))];
+  if (type === undefined) throw new Error(`the portal's file ${path} has no content type`);
+  return type;
+}
 
 /** The headers every response of a portal path carries (R2, R13). */
 export function portalHeaders(contentType: string): Record<string, string> {
@@ -109,9 +130,7 @@ export class PortalFiles {
       } catch (error) {
         throw new PortalFileMissing(path, { cause: error });
       }
-      const type = TYPES[path.slice(path.lastIndexOf('.'))];
-      if (type === undefined) throw new Error(`the portal's file ${path} has no content type`);
-      return { body, contentType: type };
+      return { body, contentType: portalContentType(path) };
     };
     for (const name of PORTAL_STATIC_FILES) {
       const file = await read(join(folders.staticDir, name));

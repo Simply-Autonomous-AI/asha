@@ -4,8 +4,6 @@
 // as a crash of the tool. An object's longest string fields are cut first (a plugin's stdout and stderr); anything else
 // becomes {result_cut, partial}, the start of its JSON.
 
-import { present } from '../../shared/assert-present.js';
-
 /** The most bytes of JSON one tool result may carry (agent-tools R3). */
 export const MAX_RESULT_JSON_BYTES = 8 * 1024;
 
@@ -39,34 +37,44 @@ function prefixOf(text: string, bytes: number): string {
 /** The marker a cut string ends with. */
 const cutMarker = (bytes: number): string => ` [${String(bytes)} bytes cut]`;
 
-/**
- * Cuts one of `out`'s string fields to fit it under `MAX_RESULT_JSON_BYTES` (helper of {@link cutLongestStrings}):
- * the longest field's name, repeatedly cut and measured, since JSON escaping can make a byte of text cost more than
- * one byte of JSON.
- */
-function cutOneLongestString(out: Record<string, unknown>, strings: readonly string[]): void {
-  // The caller only calls this while strings is non-empty: an initial value (R12) of its first element, for
-  // sonarjs/reduce-initial-value, reduces the same way a no-initial-value reduce would.
-  const longest = strings.reduce(
-    (a, b) => (Buffer.byteLength(out[a] as string) >= Buffer.byteLength(out[b] as string) ? a : b),
-    present(strings[0], 'the longest string field (strings is non-empty here)'),
-  );
-  const text = out[longest] as string;
-  const original = Buffer.byteLength(text, 'utf8');
-  let keep = Math.max(0, original - (jsonBytes(out) - MAX_RESULT_JSON_BYTES) - 64);
-  for (;;) {
-    const kept = prefixOf(text, keep);
-    out[longest] = `${kept}${cutMarker(original - Buffer.byteLength(kept, 'utf8'))}`;
-    if (jsonBytes(out) <= MAX_RESULT_JSON_BYTES || keep === 0) return;
-    keep = Math.max(0, keep - Math.max(64, jsonBytes(out) - MAX_RESULT_JSON_BYTES));
+/** Cuts `out`'s string fields, longest first, each once at most, until its JSON fits or none is worth cutting
+ * (helper of {@link cutResult}). Each field is measured once and cut once, then left: re-cutting a marker — the
+ * old form, which re-selected the just-cut field when its marker was still the longest string — turned a flat
+ * answer with many short fields into up to tens of minutes of blocked daemon event loop on one ≤1 MiB result
+ * (the s2 review's R1-DESIGN-001). */
+function cutLongestStrings(out: Record<string, unknown>): void {
+  const fields = Object.keys(out)
+    .filter((k) => typeof out[k] === 'string')
+    .map((k) => ({ name: k, bytes: Buffer.byteLength(out[k] as string, 'utf8') }));
+  fields.sort((a, b) => b.bytes - a.bytes);
+  // The object's JSON once a cut field holds only its marker: its `bytes` replaced by the marker's — no stringify
+  // of the whole (a growing object) inside the loop, which the old form's per-round reduce and this one's per-field
+  // fits() check would both have been. A field too short to hold its marker is skipped: cutting it costs bytes, and
+  // the {result_cut, partial} fallback below is the honest answer for a result of nothing but those.
+  let projected = jsonBytes(out);
+  for (const field of fields) {
+    if (projected <= MAX_RESULT_JSON_BYTES) return;
+    const marker = Buffer.byteLength(cutMarker(field.bytes), 'utf8');
+    if (field.bytes <= marker) continue;
+    cutOneField(out, field.name, field.bytes, projected);
+    projected = jsonBytes(out);
   }
 }
 
-/** Cuts `out`'s longest string fields, in place, until its JSON fits or none are left to cut (helper of {@link cutResult}). */
-function cutLongestStrings(out: Record<string, unknown>): void {
-  const strings = Object.keys(out).filter((k) => typeof out[k] === 'string');
-  for (let round = 0; round < strings.length && jsonBytes(out) > MAX_RESULT_JSON_BYTES; round += 1)
-    cutOneLongestString(out, strings);
+/** Cuts the field `name` of `out` (a string of `bytes` bytes) until the object fits or the field is eaten, from its
+ * parent object's `projected` JSON size (helper of {@link cutLongestStrings}); the field is left holding its marker,
+ * never re-selected. */
+function cutOneField(out: Record<string, unknown>, name: string, bytes: number, projected: number): void {
+  const text = out[name] as string;
+  let keep = Math.max(0, bytes - (projected - MAX_RESULT_JSON_BYTES) - 64);
+  for (;;) {
+    const kept = prefixOf(text, keep);
+    out[name] = `${kept}${cutMarker(bytes - Buffer.byteLength(kept, 'utf8'))}`;
+    if (keep === 0) return;
+    const now = jsonBytes(out);
+    if (now <= MAX_RESULT_JSON_BYTES) return;
+    keep = Math.max(0, keep - Math.max(64, now - MAX_RESULT_JSON_BYTES));
+  }
 }
 
 /** The start of `json`, as `{result_cut, partial}`, cut until it fits `MAX_RESULT_JSON_BYTES` (helper of {@link cutResult}). */

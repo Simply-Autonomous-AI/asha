@@ -26,14 +26,15 @@ Each check in [the guard](documentation.md#guard) was broken on a scratch copy o
 | unique ids | a second element with `id="build-run"` | `cli/index.html: id="build-run"` |
 | unused diagram | `zz-unused.svg` referenced by no source | `zz-unused.svg` |
 | root fragment | AGENTS.md linking `workflows.html#zz-nope` | `AGENTS.md: ./docs/project/workflows.html#zz-nope (no id="zz-nope")` |
-| plan status | portal's index row changed to `ready` | `plans/portal.md: status "draft" but its index row says otherwise` |
-| checked off | portal's row marked ☑ while `draft` | `plans/portal.md: status "draft" but its index row is checked off` |
+| plan status | portal's index row changed to `ready` | `plans/archive/portal.md: status "draft" but its index row says otherwise` |
+| checked off | portal's row marked ☑ while `draft` | `plans/archive/portal.md: status "draft" but its index row is checked off` |
 | renderer hash | one line appended to `render.mts` | the hash test, "tools/docs/render.mts changed: re-copy it to the sibling repo and update the sha256 in both AGENTS.md" |
 | render error | `titel:` in the front matter of `cli/index.md` | `DocsRenderError: cli/index.md: unknown front matter key "titel" (allowed: title, description)` |
 | Node range | `engines.node` set to `>=22.12` | the engines test, `expected '>=22.12' to be '^22.12.0 \|\| ^24.0.0 \|\| >=26.0.0'` |
 | ignored target | a link to `../../dist/src/cli/main.js` (ignored by git) added to a render of `cli/index.html` (2026-09-27, control-api-auth; the check was added after a clean checkout failed on links to the ignored `tools/release/evidence/v0.1.1.log`) | `cli/index.html: ../../dist/src/cli/main.js (ignored by git)` |
 | Node floor | the installed Vitest's `engines` and `package.json` both rewritten to `^22.0.0 \|\| >=24`, then Vitest's to `>=22.12` (restored byte-identical) | `expected '22.0' to be '22.12'` (the floor must equal the `@types/node` major.minor), then `Vitest's engines does not start with a ^major.minor.patch floor` |
 | hidden characters (2026-10-01) | none needed: the guard was written against `plans/extension-modules.md` at `ca06d90`, which held two raw U+202E and one raw U+200B, then the characters were replaced by their escapes | `plans/extension-modules.md:520 U+202E`, `plans/extension-modules.md:1035 U+202E`, `plans/extension-modules.md:1035 U+200B` |
+| a stale whole-file copy (2026-11-03) | in place, the file saved to the round's scratch folder and restored by the inverse edit (`cmp` clean): `fetch: harnessFetch` in `architecture/extending.md`'s copy of `images/default-image/src/main.ts` set back to `fetch: globalThis.fetch` | `architecture/extending.md: its copy of images/default-image/src/main.ts` (the code review of text-to-image step 4, R2-DOCS-008) |
 
 The renderer's unit tests (`tests/unit/docs-render.test.ts`) were proven by mutating `render.mts`; each mutation turned the named test red.
 

@@ -1,4 +1,4 @@
-// Two and three takers clearing one stale lock at once (docs/plans/debt-paydown.md R19, A16; debt D29): an in-memory
+// Two and three takers clearing one stale lock at once (docs/plans/archive/debt-paydown.md R19, A16; debt D29): an in-memory
 // filesystem whose every operation waits for a scheduler, which interleaves the takers at every step — one preempted
 // after each of its steps while another runs to its end, and with three, a second preempted at each step too — and in
 // seeded random orders. Each schedule must end with exactly one taker holding the lock, its pid in the file, and every

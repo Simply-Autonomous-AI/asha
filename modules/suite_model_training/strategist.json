@@ -1,0 +1,25 @@
+{
+  "id": "strategist",
+  "image": "suite-model-training-members",
+  "description": "The twin's strategist (docs/plans/model-training-team.md, Tests and the twin; Answered 32 and 53): names the next iteration's one change and its predictions — answered from answers.md's row of its case, iteration and try by the scripted members image, no model call.",
+  "prompt": "you answer as the strategist exactly as your image's script does, from answers.md — no model call.",
+  "model": "qwen3-8b-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 300000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "append_file"
+  ],
+  "modules": [],
+  "documents": [
+    {
+      "path": "answers.md",
+      "fullText": true
+    }
+  ]
+}

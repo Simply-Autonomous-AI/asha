@@ -1,5 +1,5 @@
 // p20-b's recorded run 1 (at 2d94dc1, when its member was A8's teams/resume-tasks/supervisor) rewritten for its move
-// into teams/resume/ as `tasker` (docs/plans/patterns-phase-5.md R13): exactly these substitutions, nothing else —
+// into teams/resume/ as `tasker` (docs/plans/archive/patterns-phase-5.md R13): exactly these substitutions, nothing else —
 // the identity main/resume-tasks/supervisor → main/resume/tasker; the relaunch's stdout, which printed the one member's
 // handle, now the team's three before the replies; and each command's arguments as the page's block gives them (the
 // tasks to tasker-1 as alice, the launch team=resume). tests/unit/p20-checker.test.ts asserts that this script's output

@@ -4,7 +4,7 @@
   "note": "Mutation: Thursday in note-time's prompt.",
   "team": "blackboard",
   "teamFiles": {
-    "note-time.json": "{\n  \"id\": \"note-time\",\n  \"image\": \"hello-world\",\n  \"description\": \"Knows the meeting's time.\",\n  \"prompt\": \"you know the time of the meeting (after Thursday), and you add it to the notice on the blackboard.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\",\n    \"blackboard_read\",\n    \"blackboard_post\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"note-time.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
+    "note-time.json": "{\n  \"id\": \"note-time\",\n  \"image\": \"default-image\",\n  \"description\": \"Knows the meeting's time.\",\n  \"prompt\": \"you know the time of the meeting (after Thursday), and you add it to the notice on the blackboard.\",\n  \"model\": \"qwen3-8b-q4_k_m\",\n  \"startupTimeoutMs\": 60000,\n  \"messageTimeoutMs\": 60000,\n  \"chat\": {\n    \"temperature\": 0\n  },\n  \"tools\": [\n    \"list_files\",\n    \"read_file\",\n    \"write_file\",\n    \"append_file\",\n    \"blackboard_read\",\n    \"blackboard_post\"\n  ],\n  \"documents\": [\n    {\n      \"path\": \"note-time.md\",\n      \"fullText\": true\n    }\n  ]\n}\n"
   },
   "input": {
     "user": "alice",

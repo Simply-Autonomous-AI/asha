@@ -1,4 +1,4 @@
-// Each online agent's telemetry for the portal (docs/plans/portal.md R10; A11): counted from the daemon's own spans as
+// Each online agent's telemetry for the portal (docs/plans/archive/portal.md R10; A11): counted from the daemon's own spans as
 // the trace file writes them — through the real tracer, writer and tap, the file system injected — never an agent's,
 // never a dropped record; dropped when the agent leaves; sorted by handle; no file read.
 
@@ -84,7 +84,14 @@ function setup() {
     open.end(outcome);
   };
   const agents = (...handles: string[]) =>
-    handles.map((handle) => ({ handle, recipe: 'hello-world', team: null, model: 'tiny-model' }));
+    handles.map((handle) => ({
+      handle,
+      recipe: 'hello-world',
+      team: null,
+      teamEntry: null,
+      entry: false,
+      model: 'tiny-model',
+    }));
   return { telemetry, writer, calls, state, join, leave, span, agents, clock };
 }
 
@@ -108,6 +115,8 @@ describe('telemetry per agent (R10, A11)', () => {
           handle: 'hewo-1',
           recipe: 'hello-world',
           team: null,
+          teamEntry: null,
+          entry: false,
           model: 'tiny-model',
           deliveries: 1,
           modelCalls: 2,
@@ -119,17 +128,22 @@ describe('telemetry per agent (R10, A11)', () => {
     });
   });
 
-  it("carries each agent's team, or null for a recipe launched alone (portal-scene-chat R7, A7)", () => {
+  it("carries each agent's team, its team's entry and whether it is that entry, or null and false for a recipe launched alone (portal-scene-chat R7, A7; team-default-recipient R2, A3)", () => {
     const t = setup();
     t.join('lab', 'lead-1');
+    t.join('lab', 'helper-1');
     t.join('lab', 'hewo-1');
     const online = [
-      { handle: 'lead-1', recipe: 'lead', team: 'crew', model: 'tiny-model' },
-      { handle: 'hewo-1', recipe: 'hello-world', team: null, model: 'tiny-model' },
+      { handle: 'lead-1', recipe: 'lead', team: 'crew', teamEntry: 'lead', entry: true, model: 'tiny-model' },
+      { handle: 'helper-1', recipe: 'helper', team: 'crew', teamEntry: 'lead', entry: false, model: 'tiny-model' },
+      { handle: 'hewo-1', recipe: 'hello-world', team: null, teamEntry: null, entry: false, model: 'tiny-model' },
     ];
-    expect(t.telemetry.answer('lab', online, []).agents.map((a) => [a.handle, a.recipe, a.team])).toEqual([
-      ['hewo-1', 'hello-world', null],
-      ['lead-1', 'lead', 'crew'],
+    expect(
+      t.telemetry.answer('lab', online, []).agents.map((a) => [a.handle, a.recipe, a.team, a.teamEntry, a.entry]),
+    ).toEqual([
+      ['helper-1', 'helper', 'crew', 'lead', false],
+      ['hewo-1', 'hello-world', null, null, false],
+      ['lead-1', 'lead', 'crew', 'lead', true],
     ]);
   });
 

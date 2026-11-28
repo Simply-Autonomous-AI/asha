@@ -1,6 +1,6 @@
 {
   "id": "lead-warm",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Leads the warm-colour workers.",
   "prompt": "you lead the warm-colour workers, red-1 and orange-1.",
   "model": "qwen3-8b-q4_k_m",

@@ -9,6 +9,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,7 +27,9 @@ import {
 } from '../../src/daemon/modules/index.js';
 import { acquirePidLock } from '../../src/daemon/process/pid-lock.js';
 import { FileSecretStore } from '../../src/daemon/secrets/index.js';
+import { installCommand, treeModuleIds } from '../../src/daemon/modules/install-command.js';
 import { ensureHome, harnessPaths, insideGitTree } from '../../src/shared/paths.js';
+import { DEFAULT_CHANNEL_BOUNDS } from '../../src/shared/allowance.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -55,17 +58,23 @@ it('checks one module against its live vendor', async () => {
   };
   const release = await acquirePidLock({ file: paths.daemonLock, pid: process.pid, isAlive, logger });
   try {
-    const installed = await loadInstalledModules(paths.modulesDir, logger);
+    const treeIds = await treeModuleIds(ROOT);
+    const installed = await loadInstalledModules(paths.modulesDir, logger, (m) => installCommand(m, treeIds), treeIds);
     const module = installed.get(id);
     if (module === undefined) throw new Error(`module ${id} is not installed in ${paths.home}`);
     const dependencies = productionDependencies(paths, logger);
     const services = createModuleServices({
+      installBudgetGiB: () => Promise.reject(new Error('no laddered pack in the live module suite')),
       runtime: dependencies.runtime,
       root: ROOT,
       paths,
+      ashaHome: paths.home,
+      userHome: homedir(),
       logger,
       installed,
+      treeIds,
       files: {
+        boundsOf: () => DEFAULT_CHANNEL_BOUNDS,
         readForPlugin: () => Promise.reject(new Error('the live check runs no command plugin')),
         writeFromPlugin: () => Promise.reject(new Error('the live check runs no command plugin')),
       },
@@ -81,6 +90,10 @@ it('checks one module against its live vendor', async () => {
       now: () => Date.now(),
       online: () => false,
       appendOpen,
+      pythonServer: { call: () => Promise.reject(new Error('no host server in these tests')) },
+      hostHoldings: { completed: () => undefined, held: () => [] },
+      pythonHostEnv: () => Promise.reject(new Error('no host environment in these tests')),
+      hostBundlePresent: () => Promise.resolve(false),
     });
     const tool = process.env['ASHA_LIVE_TOOL'];
     const record = await liveCheck({

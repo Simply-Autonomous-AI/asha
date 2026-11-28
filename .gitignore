@@ -5,8 +5,10 @@
 *.log
 # Release evidence is a record the docs link to (brew-install A1–A8), not a run's scratch output.
 !tools/release/evidence/*.log
+# A dated probe's text records, committed as they ran (each probe's README; the hidden-character guard exempts *.log).
+!evals/probes/*/records/**/*.log
 .tmp/
-# The demo selector's temporary record, renamed to selection.json once written (docs/plans/demo-selector.md R8).
+# The demo selector's temporary record, renamed to selection.json once written (docs/plans/archive/demo-selector.md R8).
 tests/agents/results/.selection-*.json
 node_modules/
 dist/
@@ -20,3 +22,14 @@ tests/agents/results
 
 # The combined demo video demos:reel writes: version-controlled where the website serves it (decision demo-reel-mp4).
 docs/patterns/videos/demos.webm
+
+# The coding agent's own session state in this directory (its goals plugin): not the repo's, and never the tests'.
+.opencode/
+# Python bytecode: the repo's Python (decider/, the modeler_3d checker's checks/) runs with -B or compiles in memory.
+__pycache__/
+
+# The CLI's save folder for files an agent returns (src/cli/files.ts): the user's, never the repo's.
+asha-files/
+
+# The agent suites' kept run logs are per-run artifacts, never records (the owner, 2026-10-31).
+tests/agents/results/logs/

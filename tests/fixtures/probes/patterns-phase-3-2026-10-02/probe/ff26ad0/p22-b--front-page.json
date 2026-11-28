@@ -1,0 +1,101 @@
+{
+  "commit": "ff26ad0eb55c6cac16ac278a168d6c0a5c303c62",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p22-b/front-page",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "front-page-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "front-page-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1783,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 740,
+      "board": [],
+      "requestSha256": "6e2e58ba391e9990930abd5f024ee8a220934fc51480221f3ffbc5624534fb76",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "front-page-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "front-page-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1783,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 648,
+      "board": [],
+      "requestSha256": "6e2e58ba391e9990930abd5f024ee8a220934fc51480221f3ffbc5624534fb76",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "front-page-1 noted: The home team won."
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "front-page-1 noted: The home team won."
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1783,
+          "completionTokens": 27
+        }
+      ],
+      "ms": 642,
+      "board": [],
+      "requestSha256": "6e2e58ba391e9990930abd5f024ee8a220934fc51480221f3ffbc5624534fb76",
+      "ok": true
+    }
+  ]
+}

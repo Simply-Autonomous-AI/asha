@@ -1,10 +1,18 @@
 // The archive that carries a recipe's documents into an agent's /workspace
-// (docs/plans/collaborating-agents.md R2): a POSIX ustar stream, fed to
+// (docs/plans/archive/collaborating-agents.md R2): a POSIX ustar stream, fed to
 // `docker cp -a - <container>:/workspace` between `docker create` and
 // `docker start`. Written here rather than with a dependency (PRINCIPLES §7):
 // regular files and the directories above them, nothing else — no links, no
 // devices — each owned by the user the agent runs as, so its file tools can
 // overwrite and append to them (R3), and each directory entry before its files.
+// It also carries a folder member's base.bundle into /bundle (docs/plans/coding-agent.md R12): one entry, root's at
+// 0444, streamed from the daemon's own file. Its headers are the harness's one tar writer's (src/shared/tar-write.ts,
+// docs/plans/coding-team.md Answered 36), which holds every ustar field.
+
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+
+import { ownedTarHeader, padOf, TAR_BLOCK, type TarOwner } from '../../shared/tar-write.js';
 
 /** A file for the workspace: its path relative to /workspace, and its bytes. */
 export interface WorkspaceFile {
@@ -13,12 +21,8 @@ export interface WorkspaceFile {
 }
 
 /** Who owns every entry: the uid and gid the agent's image runs as. */
-export interface ArchiveOwner {
-  readonly uid: number;
-  readonly gid: number;
-}
+export type ArchiveOwner = TarOwner;
 
-const BLOCK = 512;
 const NAME_MAX = 100;
 
 /**
@@ -44,46 +48,53 @@ export function workspaceArchive(files: readonly WorkspaceFile[], owner: Archive
       const dir = `${parts.slice(0, i).join('/')}/`;
       if (dirs.has(dir)) continue;
       dirs.add(dir);
-      blocks.push(header({ name: dir, mode: 0o755, size: 0, type: '5', owner, mtime }));
+      blocks.push(ownedTarHeader(dir, '5', 0o755, 0, mtime, owner));
     }
-    blocks.push(header({ name: file.path, mode: 0o644, size: file.content.byteLength, type: '0', owner, mtime }));
+    blocks.push(ownedTarHeader(file.path, '0', 0o644, file.content.byteLength, mtime, owner));
     blocks.push(Buffer.from(file.content));
-    const pad = (BLOCK - (file.content.byteLength % BLOCK)) % BLOCK;
+    const pad = padOf(file.content.byteLength);
     if (pad > 0) blocks.push(Buffer.alloc(pad));
   }
   // The end of the archive: two zero blocks.
-  blocks.push(Buffer.alloc(2 * BLOCK));
+  blocks.push(Buffer.alloc(2 * TAR_BLOCK));
   return Buffer.concat(blocks);
 }
 
-interface HeaderProps {
-  readonly name: string;
-  readonly mode: number;
-  readonly size: number;
-  readonly type: '0' | '5';
-  readonly owner: ArchiveOwner;
-  readonly mtime: number;
-}
+/** The bundle's name in the container's /bundle (R12). */
+const BUNDLE_NAME = 'base.bundle';
+/** Root, which owns /bundle/base.bundle. */
+const ROOT: ArchiveOwner = { uid: 0, gid: 0 };
+/** How much of the bundle is read at a time. */
+const READ_CHUNK = 1_048_576;
 
-/** One 512-byte ustar header. Numeric fields are zero-padded octal, NUL-terminated. */
-function header(props: HeaderProps): Buffer {
-  const h = Buffer.alloc(BLOCK);
-  const octal = (value: number, offset: number, length: number): void => {
-    h.write(`${value.toString(8).padStart(length - 1, '0')}\0`, offset, length, 'ascii');
-  };
-  h.write(props.name, 0, NAME_MAX, 'utf8');
-  octal(props.mode, 100, 8);
-  octal(props.owner.uid, 108, 8);
-  octal(props.owner.gid, 116, 8);
-  octal(props.size, 124, 12);
-  octal(props.mtime, 136, 12);
-  // The checksum is computed with its own field as eight spaces.
-  h.write('        ', 148, 8, 'ascii');
-  h.write(props.type, 156, 1, 'ascii');
-  h.write('ustar\0', 257, 6, 'ascii');
-  h.write('00', 263, 2, 'ascii');
-  let sum = 0;
-  for (const byte of h) sum += byte;
-  h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
-  return h;
+/**
+ * The ustar archive of one entry, `base.bundle`, owned by root at mode 0444 and dated `mtime`, its bytes streamed from
+ * `path` (docs/plans/coding-agent.md R12). `path` is opened without following a link and must be a regular file; a
+ * file that ends before the size it had when opened throws, naming it, since its header has already been sent.
+ */
+export async function* bundleArchive(path: string, mtime: number): AsyncIterable<Uint8Array> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error: unknown) => {
+    // O_NOFOLLOW on a link is ELOOP: the link is refused as not a regular file, as a device or folder is below.
+    if (error instanceof Error && 'code' in error && error.code === 'ELOOP')
+      throw new Error(`bundle archive: ${path} is not a regular file`);
+    throw error;
+  });
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error(`bundle archive: ${path} is not a regular file`);
+    const size = info.size;
+    yield ownedTarHeader(BUNDLE_NAME, '0', 0o444, size, mtime, ROOT);
+    let sent = 0;
+    while (sent < size) {
+      const buffer = Buffer.alloc(Math.min(READ_CHUNK, size - sent));
+      const { bytesRead } = await file.read(buffer, 0, buffer.byteLength, sent);
+      if (bytesRead === 0)
+        throw new Error(`bundle archive: ${path} changed while it was read (${String(size)} bytes when opened)`);
+      sent += bytesRead;
+      yield buffer.subarray(0, bytesRead);
+    }
+    yield Buffer.alloc(padOf(size) + 2 * TAR_BLOCK);
+  } finally {
+    await file.close();
+  }
 }

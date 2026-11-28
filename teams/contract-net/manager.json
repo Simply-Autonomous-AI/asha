@@ -1,6 +1,6 @@
 {
   "id": "manager",
-  "image": "hello-world",
+  "image": "default-image",
   "description": "Awards a delivery to the cheapest bidder.",
   "prompt": "you award a delivery to the cheapest bidder.",
   "model": "qwen3-8b-q4_k_m",

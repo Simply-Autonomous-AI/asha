@@ -11,6 +11,15 @@
 // `context` holds the module's own declared secrets (R7), the call's idempotency key (R13) and, for a provider's
 // chat, onDelta. A handler that throws is answered `module_unavailable`, and the error is one JSON line on stderr
 // (which the daemon redacts and re-logs, R35).
+//
+// runModule is the process around it (R5, R34, R37): it reads the installed module's manifest, imports its entry, gives
+// it only the secrets the manifest declares (from the container's environment, which holds no other, R7), and serves
+// the framing on stdin and stdout. Its own records go to stderr as JSON lines.
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
 
 export interface ModuleEntry {
   readonly call?: (tool: string, args: unknown, context: CallContext) => Promise<unknown>;
@@ -144,4 +153,56 @@ export async function handleLine(props: ServeModuleProps, line: string): Promise
     return;
   }
   await invokeHandler(handler, parsed.arguments, context, props, tool, respond);
+}
+
+/** The parts of this process runModule uses: `process` in the image, streams in the tests. */
+export interface ModuleProcess {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly stdin: NodeJS.ReadableStream;
+  readonly stdout: { readonly write: (text: string) => unknown };
+  readonly stderr: { readonly write: (text: string) => unknown };
+  readonly exit: (code: number) => void;
+}
+
+/** Runs the module installed at `moduleDir` on `proc`'s standard streams; rejects when it cannot be started. */
+export async function runModule(proc: ModuleProcess, moduleDir: string): Promise<void> {
+  const manifest = JSON.parse(readFileSync(join(moduleDir, 'module.json'), 'utf8')) as {
+    kind: string;
+    entry: string;
+    secrets: string[];
+  };
+  if (manifest.kind !== 'ToolModule' && manifest.kind !== 'ModelProvider')
+    throw new Error(`the module base runs a ToolModule or a ModelProvider, not ${manifest.kind}`);
+  const secrets: Record<string, string> = {};
+  for (const name of manifest.secrets) {
+    const value = proc.env[name];
+    if (value === undefined) throw new Error(`the secret ${name} is not in this container's environment`);
+    secrets[name] = value;
+  }
+  const entry = (await import(pathToFileURL(join(moduleDir, manifest.entry)).href)) as ModuleEntry;
+  const log = (record: Readonly<Record<string, unknown>>): void => {
+    proc.stderr.write(`${JSON.stringify(record)}\n`);
+  };
+  const kind: 'ToolModule' | 'ModelProvider' = manifest.kind;
+  const props = {
+    kind,
+    entry,
+    secrets,
+    write: (line: string) => {
+      proc.stdout.write(line);
+    },
+    log,
+  };
+  createInterface({ input: proc.stdin, crlfDelay: Number.POSITIVE_INFINITY }).on('line', (line) => {
+    // handleLine answers every handler failure itself, an answer JSON cannot hold among them; what is left (stdout
+    // refusing the answer) leaves the daemon no way to hear: logged, and the container exits, which fails its calls in
+    // flight on the daemon's side.
+    handleLine(props, line).catch((error: unknown) => {
+      log({ event: 'module.runtime_failed', detail: error instanceof Error ? error.message : String(error) });
+      proc.exit(1);
+    });
+  });
+  proc.stdin.once('end', () => {
+    proc.exit(0);
+  });
 }

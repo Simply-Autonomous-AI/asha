@@ -1,6 +1,7 @@
 {
   "id": "suite-outside-document",
   "description": "Agent-suite fixture (collaborating-agents A4): its member names a document that links outside the team folder.",
+  "entry": "stray",
   "members": [
     {
       "name": "stray",

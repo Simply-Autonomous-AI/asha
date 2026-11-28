@@ -1,4 +1,4 @@
-// The portal's integration harness (docs/plans/portal.md A2–A22): the real daemon on a loopback port serving the
+// The portal's integration harness (docs/plans/archive/portal.md A2–A22): the real daemon on a loopback port serving the
 // page compiled for this run (builtPortal), its container runtime and model server fakes — the fake container runs
 // the real hello-world agent in-process, and the "model server" is a real HTTP server streaming as llama-server does —
 // the CLI run against the same daemon, and a pinned headless browser opened on the page as `asha --portal` opens it.
@@ -10,29 +10,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { expect, vi } from 'vitest';
 
-import {
-  AgentTelemetry,
-  HarnessClient,
-  serveAgent,
-  type AgentProcess,
-  type DeliveryHandler,
-} from '../../src/agent-sdk/index.js';
+import { AgentTelemetry, HarnessClient, serveAgent, type DeliveryHandler } from '../../src/agent-sdk/index.js';
 import { runCli, type CliContext } from '../../src/cli/commands.js';
-import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
+import { type RunningDaemon } from '../../src/daemon/compose.js';
+// The start agrees in its home first, through the production writer (licence-agreement R7).
+import { startDaemon } from './agreed-daemon.js';
 import { JsonLinesLogger, type LogFields } from '../../src/daemon/log.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
-import { NAME, handleHelloWorld } from '../../images/hello-world/src/agent.js';
+import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
 import {
   FIXTURE_RECIPE,
   FakeModelServer,
+  asContainer,
+  assertNoAgentFailed,
   FakeRuntime,
   FakeStore,
   REAL_STATE,
+  FAKE_VM,
   TEST_LIFETIME,
   fixtureRoot,
+  FAKE_PROCESSES,
 } from './daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from './fakes.js';
 import { llamaChunks, scriptOf, sseText } from './llama-stream.js';
@@ -113,7 +114,14 @@ export interface PortalHarness {
       readonly commandLine?: boolean;
     },
   ): Promise<PortalPage>;
-  /** Stops the daemon (once) and the fakes. */
+  /**
+   * Waits (5 s at most) until the in-process agents' failures are exactly `messages`, in order, and takes them. A
+   * scenario that makes an agent fail (a forced model failure, a tool call it cannot make) says so here: the crashed
+   * agent's container stays up, holding its delivery, and close() fails on any failure no test took (the 3d-modeler
+   * code review, R1-DESIGN-009).
+   */
+  takeAgentFailures(messages: readonly string[]): Promise<void>;
+  /** Stops the daemon (once) and the fakes; fails, naming each, when an agent failed and no test took it. */
   close(): Promise<void>;
 }
 
@@ -149,7 +157,6 @@ class FileAndRecordingLogger extends RecordingLogger {
   }
 }
 
-const NO_SIGNALS: AgentProcess = { onTerminate: () => () => undefined, exit: () => undefined };
 const NO_IMAGE_TOOLS = {
   manifest: { tools: [], answerTools: [], keepsMemory: false, eraseUser: false, stateSchema: null },
   handlers: {},
@@ -165,6 +172,7 @@ export async function portalHarness(): Promise<PortalHarness> {
   );
   const clock = new ManualSchedule();
   const agentsDone: Promise<unknown>[] = [];
+  const agentFailures: unknown[] = [];
   // Declared at the wider type the call site and the setter both need: a 0-param function literal satisfies it
   // (a function may always be called with fewer arguments than it declares), with no unused parameter to name.
   const state: { answer: (incoming: string) => ModelAnswer } = { answer: () => 'Hello World!' };
@@ -235,18 +243,24 @@ export async function portalHarness(): Promise<PortalHarness> {
       telemetry,
     });
     agentsDone.push(
-      serveAgent({
-        client,
-        telemetry,
-        name: NAME,
-        handler,
-        process: NO_SIGNALS,
-        imageTools: NO_IMAGE_TOOLS,
-        workspace,
-        channelSpace: null,
-        log: new RecordingAgentLog(),
-        drainMs: 5_000,
-      }).catch((e: unknown) => e),
+      asContainer(
+        serveAgent({
+          client,
+          telemetry,
+          name: NAME,
+          handler,
+          process: runtime.processOf(spec.name),
+          imageTools: NO_IMAGE_TOOLS,
+          workspace,
+          channelSpace: null,
+          log: new RecordingAgentLog(),
+          drainMs: 5_000,
+        }),
+        runtime,
+        spec.name,
+        agentFailures,
+        'keep-running',
+      ),
     );
   };
   runtime.onStart = run(handleHelloWorld);
@@ -258,10 +272,12 @@ export async function portalHarness(): Promise<PortalHarness> {
     pid: process.pid,
     logger,
     dependencies: {
+      ...FAKE_PROCESSES,
       runtime,
       modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
       store: new FakeStore(),
       ...REAL_STATE,
+      ...FAKE_VM,
       fetch: globalThis.fetch,
     },
     heartbeatMs: 1_000,
@@ -316,6 +332,12 @@ export async function portalHarness(): Promise<PortalHarness> {
         spawnServer: () => Promise.reject(new Error('the daemon is already running; the CLI must not spawn another')),
         kill: () => undefined,
         isAlive: () => true,
+        // Nothing here sets ASHA_EXIT_WITH_PID, the one thing this answers (--server's, idle-shutdown R6).
+        processRunning: () => {
+          throw new Error('processRunning not expected');
+        },
+        // The real clock, which these bounds have always read.
+        now: () => Date.now(),
         sleep: () => Promise.resolve(undefined),
         // No process holds any pid a test names: a stopping lookup finds no asha daemon (debt-paydown R15).
         processCommand: () => Promise.resolve(null),
@@ -354,6 +376,7 @@ export async function portalHarness(): Promise<PortalHarness> {
         JSON.stringify({
           id: 'crew',
           description: 'A crew.',
+          entry: 'lead',
           members: [
             { name: 'lead', recipe: 'lead.json' },
             { name: 'helper', recipe: 'helper.json' },
@@ -414,6 +437,15 @@ export async function portalHarness(): Promise<PortalHarness> {
         await page.locator('#daemon-line', { hasText: /^daemon pid / }).waitFor();
       return { context, page, errors, violations, requests, sentAt };
     },
+    async takeAgentFailures(messages) {
+      await vi.waitFor(
+        () => {
+          expect(agentFailures.map((e) => (e instanceof Error ? e.message : String(e)))).toEqual(messages);
+        },
+        { timeout: 5_000, interval: 20 },
+      );
+      agentFailures.length = 0;
+    },
     async close() {
       if (!closed) {
         closed = true;
@@ -422,6 +454,7 @@ export async function portalHarness(): Promise<PortalHarness> {
       await Promise.all(agentsDone);
       model.closeAllConnections();
       await new Promise((resolve) => model.close(resolve));
+      assertNoAgentFailed(agentFailures);
     },
   };
   return harness;

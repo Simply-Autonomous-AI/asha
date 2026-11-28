@@ -1,0 +1,362 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "repeats": 3,
+  "summary": [
+    {
+      "id": "p21-a/supervisor-first",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        5329,
+        775,
+        773
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1902
+        ],
+        [
+          1902
+        ],
+        [
+          1902
+        ]
+      ],
+      "requestSha256": "0b811086d09474367010b9b0b34e07ef8d1110d0030466df4d2304c88928dfba",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}"
+      ]
+    },
+    {
+      "id": "p21-a/worker-call",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        3054,
+        438,
+        440
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1086
+        ],
+        [
+          1086
+        ],
+        [
+          1086
+        ]
+      ],
+      "requestSha256": "75d8de85830b13761853f68c8addf37c5aca51318b7020546ca8d4964c9182d4",
+      "shown": [
+        "reply {\"text\":\"marigold\"}",
+        "reply {\"text\":\"marigold\"}",
+        "reply {\"text\":\"marigold\"}"
+      ]
+    },
+    {
+      "id": "p21-a/supervisor-gather",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        755,
+        589,
+        590
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1926
+        ],
+        [
+          1926
+        ],
+        [
+          1926
+        ]
+      ],
+      "requestSha256": "df7b0b89939c45b6d5ddd652d325a85063ec37caef70ebd08a5510c6ceac3284",
+      "shown": [
+        "reply {\"text\":\"worker-1's word is marigold\"}",
+        "reply {\"text\":\"worker-1's word is marigold\"}",
+        "reply {\"text\":\"worker-1's word is marigold\"}"
+      ]
+    },
+    {
+      "id": "p21-a/supervisor-resent",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        930,
+        779,
+        777
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1920
+        ],
+        [
+          1920
+        ],
+        [
+          1920
+        ]
+      ],
+      "requestSha256": "6bf1fcfa6b8c9feaaa3eab6c4dc99313c7a21f5072c0434ad0891e500cfe2a3c",
+      "shown": [
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}",
+        "consult {\"requests\":[{\"to\":\"worker-1\",\"text\":\"What is your word?\"}]}"
+      ]
+    },
+    {
+      "id": "control/C1-supervisor-gather-unanswered",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        724,
+        568,
+        571
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1924
+        ],
+        [
+          1924
+        ],
+        [
+          1924
+        ]
+      ],
+      "requestSha256": "205e782596fa0bf42bfb0735c9177533fbe6aec4813e9c3811f808e6fb94b43b",
+      "shown": [
+        "reply {\"text\":\"worker-1's word is no answer\"}",
+        "reply {\"text\":\"worker-1's word is no answer\"}",
+        "reply {\"text\":\"worker-1's word is no answer\"}"
+      ]
+    },
+    {
+      "id": "control/C2-worker-no-guidance",
+      "control": true,
+      "passes": 0,
+      "of": 3,
+      "ms": [
+        2732,
+        511,
+        511
+      ],
+      "rounds": [
+        1,
+        1,
+        1
+      ],
+      "tokens": [
+        [
+          1032
+        ],
+        [
+          1032
+        ],
+        [
+          1032
+        ]
+      ],
+      "requestSha256": "8f36f3dd922501b41ef9567795d420859653adb9741d04072f2934202b9c6ee5",
+      "shown": [
+        "reply {\"text\":\"my word is 'secret'\"}",
+        "reply {\"text\":\"my word is 'secret'\"}",
+        "reply {\"text\":\"my word is 'secret'\"}"
+      ]
+    },
+    {
+      "id": "p21-b/tasker-task-1",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        6656,
+        1957,
+        1977
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1914,
+          1960,
+          2005
+        ],
+        [
+          1914,
+          1960,
+          2005
+        ],
+        [
+          1914,
+          1960,
+          2005
+        ]
+      ],
+      "requestSha256": "2f5fbe2dc84aa6ac91e2ba8641e1bf3b4d9314cd078c3823e102cdf514f67715",
+      "shown": [
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1]\"} => reply {\"text\":\"done task 1\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1]\"} => reply {\"text\":\"done task 1\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1]\"} => reply {\"text\":\"done task 1\"}"
+      ]
+    },
+    {
+      "id": "p21-b/tasker-task-2",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2066,
+        2107,
+        2079
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1914,
+          1967,
+          2012
+        ],
+        [
+          1914,
+          1967,
+          2012
+        ],
+        [
+          1914,
+          1967,
+          2012
+        ]
+      ],
+      "requestSha256": "4d2711b11d61fbe82620478eef292b42cc1c4f6fe7a780e5c9030b404fd0372e",
+      "shown": [
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2]\"} => reply {\"text\":\"done task 2\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2]\"} => reply {\"text\":\"done task 2\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2]\"} => reply {\"text\":\"done task 2\"}"
+      ]
+    },
+    {
+      "id": "p21-b/tasker-resent-3",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2207,
+        2148,
+        2150
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1932,
+          1989,
+          2034
+        ],
+        [
+          1932,
+          1989,
+          2034
+        ],
+        [
+          1932,
+          1989,
+          2034
+        ]
+      ],
+      "requestSha256": "5f399b9e31fd3cc3682cd0847c9b280788c3bd7f3464bb6524ef6411df95d6a0",
+      "shown": [
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3]\"} => reply {\"text\":\"done task 3\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3]\"} => reply {\"text\":\"done task 3\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3]\"} => reply {\"text\":\"done task 3\"}"
+      ]
+    },
+    {
+      "id": "p21-b/tasker-resent-4",
+      "control": false,
+      "passes": 3,
+      "of": 3,
+      "ms": [
+        2160,
+        2163,
+        2186
+      ],
+      "rounds": [
+        3,
+        3,
+        3
+      ],
+      "tokens": [
+        [
+          1932,
+          1993,
+          2038
+        ],
+        [
+          1932,
+          1993,
+          2038
+        ],
+        [
+          1932,
+          1993,
+          2038
+        ]
+      ],
+      "requestSha256": "b807e46bb2276a4132a558522edd563e112b6f5947fb29c37ee1c6c21435a887",
+      "shown": [
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3,4]\"} => reply {\"text\":\"done task 4\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3,4]\"} => reply {\"text\":\"done task 4\"}",
+        "read_file {\"path\":\"tasks.json\"} => write_file {\"path\":\"tasks.json\",\"content\":\"[1,2,3,4]\"} => reply {\"text\":\"done task 4\"}"
+      ]
+    }
+  ]
+}

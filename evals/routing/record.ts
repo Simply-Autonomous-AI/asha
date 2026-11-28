@@ -3,7 +3,7 @@
 // llama-server version, the request each case sends as it reached the model
 // server (captured from the fetch the gateway is given, never rebuilt), and
 // every model round of every attempt with the tool results sent back after
-// it (docs/plans/channel-instructions.md, R6). Also the runner's arguments
+// it (docs/plans/archive/channel-instructions.md, R6). Also the runner's arguments
 // and the gate's verdict (R9, R10).
 
 import { createHash } from 'node:crypto';
@@ -11,9 +11,11 @@ import { createHash } from 'node:crypto';
 import {
   CONSULT,
   LIST_AGENTS,
+  ModelCallFailed,
   PASS,
   REPLY,
   SEND_MESSAGE,
+  ToolCallInvalid,
   decide,
   requestedActions,
   type ModelClient,
@@ -159,6 +161,8 @@ export async function runAttempt(props: AttemptProps): Promise<RecordedAttempt> 
       const { response } = await chatCompletion({
         fetch: capturing,
         endpoint: props.endpoint,
+        hasMmproj: false,
+        hasAudio: false,
         chatDefaults: props.chatDefaults,
         toolCallStart: props.toolCallStart,
         request,
@@ -197,7 +201,11 @@ export async function runAttempt(props: AttemptProps): Promise<RecordedAttempt> 
       maxCorrections: props.maxCorrections,
     });
   } catch (error) {
-    return done({ actions: null, problem: (error as Error).message });
+    // A failed model call and a tool call the model cannot act on are the model's misses, recorded and scored; any
+    // other throw is a defect in the harness or the SDK, and fails the run rather than count against the model.
+    if (error instanceof ModelCallFailed || error instanceof ToolCallInvalid)
+      return done({ actions: null, problem: error.message });
+    throw error;
   }
   /** Why the model's calls can't be accepted: an unknown tool, or both a pass and an action; null when neither. */
   function callsProblem(
@@ -299,7 +307,7 @@ export interface GradedCase {
 }
 
 /**
- * The cases taken out of the routing check (docs/plans/agent-calls.md R14, as amended by the owner's answer to
+ * The cases taken out of the routing check (docs/plans/archive/agent-calls.md R14, as amended by the owner's answer to
  * routing-ask-hand-off-or-consult, option (d), 2026-09-28): the task-shaped "get X to do it, then tell me yourself"
  * requests, which the pinned model hands off with send_message instead of consulting — debt D30
  * (docs/plans/debt.md#d30). They stay in the measure with their expected consult and run without --gate, so each
@@ -308,7 +316,7 @@ export interface GradedCase {
 export const TAKEN_OUT_D30: readonly string[] = ['call-and-return', 'held-self-task-have', 'held-self-task-report'];
 
 /**
- * The approved-result case taken out of the routing check (docs/plans/debt-paydown.md R8): a result asking that the
+ * The approved-result case taken out of the routing check (docs/plans/archive/debt-paydown.md R8): a result asking that the
  * user visit a link, which the pinned model relays under every frame tried (probe P7b (ii), 0/3) — debt D51
  * (docs/plans/debt.md#d51), narrowed to it. It stays in the measure and runs without --gate; --gate skips it.
  */

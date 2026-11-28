@@ -62,6 +62,10 @@
     <button id="demo-run" type="submit" disabled>Run demo</button>
     <button id="demo-stop" type="button" hidden>Stop demo</button>
   </form>
+  <form id="workflow-form" class="inline" autocomplete="off">
+    <label class="grow">Workflow <select id="workflow-select"><option value="">reading the workflows…</option></select></label>
+    <button id="workflow-run" type="submit" disabled>Run workflow</button>
+  </form>
   <p id="watch-state" class="muted">Not watching.</p>
   <div id="watch-teams" class="team-lines"></div>
   <div class="watch-grid">
@@ -74,10 +78,25 @@
         <div id="watch-thread" class="thread" aria-live="polite"></div>
         <div id="watch-output" class="watch-log" aria-live="polite" hidden></div>
         <form id="compose-form" class="compose" autocomplete="off" hidden>
-          <label>To <select id="compose-to"><option value="">everyone</option></select></label>
-          <label class="grow">Message <textarea id="compose-text" rows="2" placeholder="Return sends; Shift+Return is a new line"></textarea></label>
-          <button id="compose-send" type="submit" class="primary">Send</button>
-          <p id="compose-as" class="muted"></p>
+          <div class="compose-meta">
+            <label>To <select id="compose-to"><option value="">everyone</option></select></label>
+            <p id="compose-as" class="muted"></p>
+          </div>
+          <div class="compose-box">
+            <input id="compose-files" class="compose-files" type="file" multiple tabindex="-1" aria-hidden="true" aria-label="Attach files">
+            <button id="compose-attach" type="button" class="compose-icon" title="Attach files" aria-label="Attach files">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <textarea id="compose-text" rows="1" aria-label="Message" placeholder="Return sends; Shift+Return is a new line"></textarea>
+            <button id="compose-send" type="submit" class="compose-send" title="Send" aria-label="Send">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 12L20 4L13 20L11 13L4 12Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+          <div id="compose-picked" class="compose-picked" aria-live="polite" hidden></div>
         </form>
       </div>
     </div>
@@ -159,6 +178,7 @@
       <tr><td>Send: Download a returned file</td><td>saving it to <code>./asha-files/&lt;channel&gt;/&lt;name&gt;</code></td></tr>
       <tr><td>Watch</td><td><code>asha --watch channel=…</code>, and <code>/watch on</code></td></tr>
       <tr><td>Watch: the message box under the chat</td><td><code>asha [to=…] channel=… message=…</code>, as your <code>asha --portal</code> user</td></tr>
+      <tr><td>Watch: the message box's Files, or files dropped on it</td><td><code>file=&lt;path&gt;</code>, checked and sent as Send's Files are</td></tr>
       <tr><td>Watch: Run demo</td><td>the demo page's commands: <code>asha --launch team=…</code>, then each scenario's messages</td></tr>
       <tr><td>Command-line view</td><td>the lines the command prints</td></tr>
       <tr><td>Show details</td><td><code>--verbose</code></td></tr>

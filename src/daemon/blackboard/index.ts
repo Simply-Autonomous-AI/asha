@@ -1,10 +1,10 @@
-// One channel's blackboard (docs/plans/agent-tools.md R10): an append-only list
+// One channel's blackboard (docs/plans/archive/agent-tools.md R10): an append-only list
 // of entries the channel's agents read when they choose, waking no one. It
 // lives in the daemon's memory for as long as the daemon keeps the channel,
 // bounded at 256 entries, each small enough that one read of it alone is at
 // most 8 KiB of JSON (so at most 2 MiB in all). An entry's author
 // is the poster's handle, which the caller takes from the agent's token —
-// never from the request. A team that persists its board (docs/plans/agent-persistence.md
+// never from the request. A team that persists its board (docs/plans/archive/agent-persistence.md
 // R14) resumes it: its entries keep their ids and sessions, the ids continue, and
 // its session is one more than the saved one's.
 

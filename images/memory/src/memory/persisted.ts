@@ -1,4 +1,4 @@
-// The memory image's side of agent persistence (docs/plans/agent-persistence.md R12, R16). At start, before it
+// The memory image's side of agent persistence (docs/plans/archive/agent-persistence.md R12, R16). At start, before it
 // joins the channel, every file under /memory — restored from saved state, or empty — is validated, and the agent
 // exits non-zero naming the first invalid one. And the erase mode, `erase-user --channel <c> --user <u>`, run once
 // by the harness over a copy of the saved /memory with no network and no channel: it deletes that user's scope

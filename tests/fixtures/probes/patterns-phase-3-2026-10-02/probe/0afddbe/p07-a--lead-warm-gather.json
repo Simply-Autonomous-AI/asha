@@ -1,0 +1,101 @@
+{
+  "commit": "0afddbed2064f6b4a037cd62b68d4eb6b3b4c5b5",
+  "dirty": false,
+  "version": "version: 0.5.0 (build 11146, commit 7fe450e19)",
+  "id": "p07-a/lead-warm-gather",
+  "control": false,
+  "change": null,
+  "passes": 3,
+  "attempts": [
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "4, 7"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "4, 7"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1185,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 3296,
+      "board": [],
+      "requestSha256": "e08807e7914f83e42a0fb5b896ca7e61c8305ac6edcda61465430dad77b76e07",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "4, 7"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "4, 7"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1185,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 468,
+      "board": [],
+      "requestSha256": "e08807e7914f83e42a0fb5b896ca7e61c8305ac6edcda61465430dad77b76e07",
+      "ok": true
+    },
+    {
+      "calls": [
+        {
+          "name": "reply",
+          "arguments": {
+            "text": "4, 7"
+          }
+        }
+      ],
+      "problem": null,
+      "rounds": [
+        {
+          "calls": [
+            {
+              "name": "reply",
+              "arguments": {
+                "text": "4, 7"
+              }
+            }
+          ],
+          "text": "",
+          "promptTokens": 1185,
+          "completionTokens": 20
+        }
+      ],
+      "ms": 471,
+      "board": [],
+      "requestSha256": "e08807e7914f83e42a0fb5b896ca7e61c8305ac6edcda61465430dad77b76e07",
+      "ok": true
+    }
+  ]
+}

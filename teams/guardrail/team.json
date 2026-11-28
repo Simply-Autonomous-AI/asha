@@ -1,6 +1,7 @@
 {
   "id": "guardrail",
   "description": "P16, guardrail: a writer replies only with text a policy agent approved.",
+  "entry": "writer",
   "members": [
     {
       "name": "writer",

@@ -1,4 +1,4 @@
-// The import graph of TypeScript sources, as the compiled modules will load it (docs/plans/portal.md R15, A16):
+// The import graph of TypeScript sources, as the compiled modules will load it (docs/plans/archive/portal.md R15, A16):
 // every `import … from` and `export … from` that survives compilation — `import type` and `export type` are erased
 // under verbatimModuleSyntax; `import { type A }` is not (it still loads its module). Used to prove no module the
 // portal serves reaches a `node:` import.

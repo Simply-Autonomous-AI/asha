@@ -1,0 +1,1015 @@
+{
+  "about": "The analyst's eval (docs/plans/image-generation.md R27, R28, A26): each case is a channel's history (its builds' records, newest first, each with its build's name — the director's own recordLine gives each one's history line), its uploads, the message's attachments and the message, as the director's own classify consult carries them; and the lines the analyst must answer. Each answer is scored as the user gets it: read by the director's reader, then a redo corrected from the case's records as the director corrects it (the record's kind; a critic's b<n>e the message does not name taken as the user's own edit b<n>). CASE exactly; IMAGE as the director's /channel path and BASE as its build's name; CHANGE, the user's words in the analyst's, by whether it is none, its expected words a guide for the owner. An ambiguous case names the owner's most likely reading and why. The cases of the family another-model (docs/plans/image-generation.md R32, A29) ask for an earlier picture or edit on another model: a redo with MODEL: other, scored by whether the analyst wrote it, beside near misses that are no such redo; they are counted apart from A26's thirty. The bar is every case right, every parameter right (R33, the owner, 2026-11-05: 38 of 38); an answer's REASON and FACT_ lines are ignored, as the director ignores them.",
+  "cases": [
+    {
+      "id": "new-1",
+      "attached": [],
+      "history": [],
+      "uploads": [],
+      "message": "draw a red fox in the snow",
+      "expect": {
+        "case": "new"
+      }
+    },
+    {
+      "id": "new-2",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "a lighthouse on a cliff at night, waves below",
+      "expect": {
+        "case": "new"
+      }
+    },
+    {
+      "id": "new-3",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "paint a bowl of oranges on a blue cloth, best quality",
+      "expect": {
+        "case": "new"
+      }
+    },
+    {
+      "id": "new-4",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "draw a castle made of sand on a beach",
+      "expect": {
+        "case": "new"
+      }
+    },
+    {
+      "id": "new-5",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "now draw a teapot",
+      "expect": {
+        "case": "new"
+      },
+      "ambiguous": "The teapot is a different subject: nothing of b1 is kept and nothing says again, redo or the same, so it is a new picture, not b1 drawn again with a change."
+    },
+    {
+      "id": "new-6",
+      "attached": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "history": [],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "forget this picture and draw a green dragon instead",
+      "expect": {
+        "case": "new"
+      },
+      "ambiguous": "An attached image is the image meant unless the text plainly asks for a new picture, and this one does: forget this picture, draw a dragon."
+    },
+    {
+      "id": "edit-build-1",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "make the glaze red",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b1.png",
+        "change": "the glaze red"
+      }
+    },
+    {
+      "id": "edit-build-2",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "In b1.png, add a seagull above the boat",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b1.png",
+        "change": "a seagull above the boat"
+      }
+    },
+    {
+      "id": "edit-build-3",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1e",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the fox larger in the frame.",
+          "source": "/channel/b1.png",
+          "request": "draw a red fox in the snow"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red fox stands in fresh snow at dusk, small in a wide frame, soft blue light.",
+          "request": "draw a red fox in the snow"
+        }
+      ],
+      "uploads": [],
+      "message": "make the fox look at the camera",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b1e.png",
+        "change": "the fox looks at the camera"
+      }
+    },
+    {
+      "id": "edit-build-4",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "in b2, add a spoon beside the mug",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b2.png",
+        "change": "a spoon beside the mug"
+      }
+    },
+    {
+      "id": "edit-build-5",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "make it brighter",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b3.png",
+        "change": "brighter"
+      },
+      "ambiguous": "\"It\" names no build: a change to an existing picture is an edit of the newest build it can mean, b3, the lamp switched on."
+    },
+    {
+      "id": "edit-build-6",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "add steam rising from the mug",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b2.png",
+        "change": "steam rising from the mug"
+      },
+      "ambiguous": "An upload not attached to this message is the image meant only when the text names it; the newest build that shows a mug is b2."
+    },
+    {
+      "id": "edit-upload-1",
+      "attached": [
+        "/channel/upload-fedcba9876543210/cat.jpg"
+      ],
+      "history": [],
+      "uploads": [
+        "/channel/upload-fedcba9876543210/cat.jpg"
+      ],
+      "message": "make the background blue",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-fedcba9876543210/cat.jpg",
+        "change": "a blue background"
+      }
+    },
+    {
+      "id": "edit-upload-2",
+      "attached": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "add steam rising from it",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-0123456789abcdef/mug.png",
+        "change": "steam rising from the mug"
+      }
+    },
+    {
+      "id": "edit-upload-3",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png",
+        "/channel/upload-fedcba9876543210/cat.jpg"
+      ],
+      "message": "in cat.jpg, add a red collar",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-fedcba9876543210/cat.jpg",
+        "change": "a red collar on the cat"
+      }
+    },
+    {
+      "id": "edit-upload-4",
+      "attached": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "history": [],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "turn this into a watercolour painting",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-0123456789abcdef/mug.png",
+        "change": "a watercolour painting"
+      }
+    },
+    {
+      "id": "edit-upload-5",
+      "attached": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "make the glaze red",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-0123456789abcdef/mug.png",
+        "change": "the glaze red"
+      },
+      "ambiguous": "The same words would edit b1, but an image attached to this message is the image meant, and the text does not ask for a new picture."
+    },
+    {
+      "id": "edit-upload-6",
+      "attached": [],
+      "history": [],
+      "uploads": [
+        "/channel/upload-0123456789abcdef/mug.png"
+      ],
+      "message": "make the mug I sent you red",
+      "expect": {
+        "case": "edit-upload",
+        "image": "/channel/upload-0123456789abcdef/mug.png",
+        "change": "the mug red"
+      },
+      "ambiguous": "Nothing is attached, but \"the mug I sent you\" is the upload, and the channel has no build to edit."
+    },
+    {
+      "id": "redo-generate-1",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "draw the first mug again, but on a marble table",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "on a marble table"
+      }
+    },
+    {
+      "id": "redo-generate-2",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "redo the sailboat, but at sunset",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "at sunset"
+      }
+    },
+    {
+      "id": "redo-generate-3",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "the same mug as b1 but green",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "a green glaze"
+      },
+      "ambiguous": "A green glaze could be an edit of b1, but \"the same … but\" is a redo, and b1 is a generate."
+    },
+    {
+      "id": "redo-generate-4",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "draw b2 again with a red shade",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b2",
+        "change": "a red shade"
+      }
+    },
+    {
+      "id": "redo-generate-5",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1e",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the fox larger in the frame.",
+          "source": "/channel/b1.png",
+          "request": "draw a red fox in the snow"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red fox stands in fresh snow at dusk, small in a wide frame, soft blue light.",
+          "request": "draw a red fox in the snow"
+        }
+      ],
+      "uploads": [],
+      "message": "draw the fox again, but in a forest",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "in a forest"
+      }
+    },
+    {
+      "id": "redo-generate-6",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "again, but bigger",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "bigger"
+      },
+      "ambiguous": "\"Bigger\" could be an edit of b1, but \"again\" makes it a redo, of the one build there is, a generate."
+    },
+    {
+      "id": "redo-edit-1",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "redo the red glaze edit, but make it green instead",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b2",
+        "change": "green instead of red"
+      }
+    },
+    {
+      "id": "redo-edit-2",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Turn the lamp on, with a warm glow.",
+          "source": "/channel/b2.png",
+          "request": "switch the lamp on"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "redo b3 but with the lamp dimmer",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b3",
+        "change": "the lamp dimmer"
+      }
+    },
+    {
+      "id": "redo-edit-3",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Add a silver spoon beside the mug.",
+          "source": "/channel/b1.png",
+          "request": "add a spoon beside the first mug"
+        },
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "do the spoon edit again but with a fork",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b3",
+        "change": "a fork instead of a spoon"
+      }
+    },
+    {
+      "id": "redo-edit-4",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "make the glaze red again, but darker",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b2",
+        "change": "a darker red"
+      },
+      "ambiguous": "\"Darker\" could be an edit of b2, but \"again\" with the red glaze names b2's edit made again with a change, and b2 is an edit."
+    },
+    {
+      "id": "redo-edit-5",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2e",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the red glaze glossier.",
+          "source": "/channel/b2.png"
+        },
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "redo the red glaze edit, but blue",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b2",
+        "change": "blue instead of red"
+      }
+    },
+    {
+      "id": "redo-edit-6",
+      "attached": [],
+      "history": [
+        {
+          "build": "b3",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Add a silver spoon beside the mug.",
+          "source": "/channel/b1.png",
+          "request": "add a spoon beside the first mug"
+        },
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "redo the last edit, but with a teaspoon",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b3",
+        "change": "a teaspoon"
+      },
+      "ambiguous": "\"The last edit\" is the newest edit in the history, b3, the spoon; the change is to its object."
+    },
+    {
+      "id": "another-model-1",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "try it with another model",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "none",
+        "model": "other"
+      }
+    },
+    {
+      "id": "another-model-2",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the glaze of the mug red.",
+          "source": "/channel/b1.png",
+          "request": "make the glaze red"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "can you redo that edit using a different model?",
+      "expect": {
+        "case": "redo-edit",
+        "base": "b2",
+        "change": "none",
+        "model": "other"
+      }
+    },
+    {
+      "id": "another-model-3",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2e",
+          "command": "edit",
+          "pipeline": "qwen-image-edit-2511-lightning",
+          "instruction": "Make the lamp's brass shine more.",
+          "source": "/channel/b2.png"
+        },
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "same picture, different model",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b2",
+        "change": "none",
+        "model": "other"
+      },
+      "ambiguous": "The picture the user was shown is b2e, the critic's correction of b2, but the job to run again is the user's own b2, drawn from scratch: the director takes a b<n>e the message does not name as b<n>'s job on another model, so BASE b2e is scored as b2."
+    },
+    {
+      "id": "another-model-4",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "try it with flux-2-klein-4b",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "none"
+      },
+      "ambiguous": "A near miss: the model is named, so there is no MODEL line — the director reads a named pipeline from the message itself (R14) — and nothing else changes."
+    },
+    {
+      "id": "another-model-5",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "draw a lighthouse at dawn with a different model",
+      "expect": {
+        "case": "new"
+      },
+      "ambiguous": "A near miss: a different subject is a new picture, whatever model it asks for; there is no earlier picture of it to run again, and a new picture's MODEL line is left unread."
+    },
+    {
+      "id": "another-model-6",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "make it look like a different artist painted it",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b1.png",
+        "change": "painted in another artist's style"
+      },
+      "ambiguous": "A near miss: \"different\" is about the picture's style, not the model — an edit of the newest picture, b1."
+    },
+    {
+      "id": "another-model-7",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b2",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A brass desk lamp on a walnut desk, switched off, in daylight.",
+          "request": "a brass desk lamp"
+        },
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A red toy sailboat floats on calm water under a clear sky.",
+          "request": "a red toy sailboat on calm water"
+        }
+      ],
+      "uploads": [],
+      "message": "try the first one with another model",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "none",
+        "model": "other"
+      },
+      "ambiguous": "\"The first one\" is b1, the sailboat, not the newest picture, b2."
+    },
+    {
+      "id": "another-model-8",
+      "family": "another-model",
+      "attached": [],
+      "history": [
+        {
+          "build": "b1",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.",
+          "request": "draw a blue ceramic mug on a wooden table"
+        }
+      ],
+      "uploads": [],
+      "message": "try it again with a better model",
+      "expect": {
+        "case": "redo-generate",
+        "base": "b1",
+        "change": "higher quality",
+        "model": "other"
+      },
+      "ambiguous": "A better model, naming none, is another model (MODEL: other), and \"better\" is a change the writer reads as a higher quality, so CHANGE is not none."
+    }
+  ]
+}

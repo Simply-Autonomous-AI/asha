@@ -1,0 +1,8 @@
+{
+  "title": "Image Generation, on fixtures: the image is a fixture's",
+  "team": "suite_image_generation",
+  "to": "director-1",
+  "prompt": "a glass teapot of green tea on a linen cloth, soft morning light",
+  "end": "stop",
+  "gate": true
+}
