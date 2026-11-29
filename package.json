@@ -1,6 +1,6 @@
 {
   "name": "asha",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>",
@@ -27,7 +27,7 @@
     "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.portal.json && tsc --noEmit -p tsconfig.dom-tests.json",
+    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.portal.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.dom-tests.json",
     "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 .",
     "lint:unused": "knip",
     "lint:fix": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 --fix .",
@@ -35,6 +35,7 @@
     "format:check": "prettier --check .",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.portal.json && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/agent-packages/build.mts",
     "test": "vitest run --config vitest.config.mts",
+    "test:affected": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/affected/run.mts",
     "test:coverage": "vitest run --config vitest.config.mts --coverage",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "test:agents": "npm run build && vitest run --config vitest.agents.config.mts",

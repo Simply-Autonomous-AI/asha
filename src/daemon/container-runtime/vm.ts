@@ -1,4 +1,4 @@
-// asha's own colima VM (docs/plans/asha-vm.md): the profile's name, the exact commands that create and start it, what
+// asha's own colima VM (docs/plans/archive/asha-vm.md): the profile's name, the exact commands that create and start it, what
 // counts as a folder of the host in its mount table, colima's listing of its profiles, and the sizes a machine's VM is
 // created with. Nothing here runs a command.
 
@@ -91,6 +91,26 @@ export function createArgs(profile: string, sizes: VmSizes): string[] {
 /** The start command's arguments (R2, R3): `colima start` of a profile that exists and is stopped; it names no size (P7). */
 export function startArgs(profile: string): string[] {
   return ['start', '--profile', profile, ...START_FLAGS];
+}
+
+/**
+ * The resize's start (R19): `colima start` of asha's stopped VM at new CPUs and memory, naming no disk, so colima keeps
+ * the disk as it is (colima reads a stopped profile's CPUs and memory from the start's flags).
+ */
+export function resizeStartArgs(
+  profile: string,
+  sizes: { readonly cpus: number; readonly memoryGiB: number },
+): string[] {
+  return [
+    'start',
+    '--profile',
+    profile,
+    '--cpus',
+    String(sizes.cpus),
+    '--memory',
+    String(sizes.memoryGiB),
+    ...START_FLAGS,
+  ];
 }
 
 /**

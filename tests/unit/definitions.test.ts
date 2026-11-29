@@ -1905,6 +1905,8 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
     // suite-jobs: the jobs agent suite's scripted member (docs/plans/resource-scheduler.md A21).
     // suite-model-training-members: the model training twin's eleven model members (model-training-team Answered 32).
     // suite-coding-team-member: the coding team twin's six model members, opencode a script (coding-team R29).
+    // thumbnailer: not an agent, the daemon's one-shot thumbnail image (web plan cloud-connect-artifacts R42), its
+    // six vendored npm packages checked by tests/unit/thumbnailer-image.test.ts.
     expect(images.toSorted(byCodeUnit)).toEqual([
       'coding',
       'coding-team-director',
@@ -1919,6 +1921,7 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       'suite-files',
       'suite-jobs',
       'suite-model-training-members',
+      'thumbnailer',
     ]);
     // Each whole manifest: hello-world's hold (patterns-phase-2 R7); memory's answer tools, exactly the names its code
     // sends, and the persistence it promises (agent-persistence R1, R16), which suite-erase-fails declares too (A17).
@@ -1961,6 +1964,7 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       // Their seven loop tools and vendored files, each checked by tests/unit/coding-image.test.ts.
       coding: { tools: [], answerTools: [], ...none, ...codingKeys('coding') },
       'suite-coding': { tools: [], answerTools: [], ...none, ...codingKeys('suite-coding') },
+      thumbnailer: { tools: [], answerTools: [], ...none, vendor: vendorOf('thumbnailer') },
     };
     for (const name of images) {
       const file = join(REPO_ROOT, 'images', name, 'image.json');
@@ -3015,7 +3019,7 @@ describe('the recipe listing (docs/plans/model-ladder.md R12, A12)', () => {
   });
 });
 
-describe('a chat entry with an engine (docs/plans/model-builds.md R2, R12, R14, R25)', () => {
+describe('a chat entry with an engine (docs/plans/archive/model-builds.md R2, R12, R14, R25)', () => {
   /** The DeepSeek entry's six pairs (the plan's build notes, "The DeepSeek entry"). */
   const DEEPSEEK_ARGS = [
     '--load-mode',
@@ -3060,12 +3064,12 @@ describe('a chat entry with an engine (docs/plans/model-builds.md R2, R12, R14, 
     [
       '--host',
       ['--host', '0.0.0.0'],
-      'serve.args names --host, which is not one of --load-mode, --lazy-mode, --flash-attn, --batch-size, --ubatch-size, --override-tensor (docs/plans/model-builds.md R12)',
+      'serve.args names --host, which is not one of --load-mode, --lazy-mode, --flash-attn, --batch-size, --ubatch-size, --override-tensor (docs/plans/archive/model-builds.md R12)',
     ],
     [
       '--api-key-file',
       ['--api-key-file', '/tmp/k'],
-      'serve.args names --api-key-file, which is not one of --load-mode, --lazy-mode, --flash-attn, --batch-size, --ubatch-size, --override-tensor (docs/plans/model-builds.md R12)',
+      'serve.args names --api-key-file, which is not one of --load-mode, --lazy-mode, --flash-attn, --batch-size, --ubatch-size, --override-tensor (docs/plans/archive/model-builds.md R12)',
     ],
     [
       '--load-mode mlock',
@@ -3120,7 +3124,7 @@ describe('a chat entry with an engine (docs/plans/model-builds.md R2, R12, R14, 
     expectError(
       refusedFor(withoutEngine),
       DefinitionError,
-      "catalogue/m-1.json: serve.args needs engine: only an engine's server is given load flags (docs/plans/model-builds.md R12)",
+      "catalogue/m-1.json: serve.args needs engine: only an engine's server is given load flags (docs/plans/archive/model-builds.md R12)",
     );
   });
 
@@ -3176,7 +3180,7 @@ describe('a chat entry with an engine (docs/plans/model-builds.md R2, R12, R14, 
     expectError(
       refusedFor({ ...validEntry(), serve: { contextSize: 2048, residentPeakGiB: 3.5, [key]: value } }),
       DefinitionError,
-      `catalogue/m-1.json: serve.${key} must be a whole number of ms from ${range} (docs/plans/model-builds.md R25)`,
+      `catalogue/m-1.json: serve.${key} must be a whole number of ms from ${range} (docs/plans/archive/model-builds.md R25)`,
     );
   });
 });

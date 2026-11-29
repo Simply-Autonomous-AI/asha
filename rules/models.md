@@ -73,7 +73,7 @@ The detail behind [AGENTS.md](../AGENTS.md) §3 (models) and §2 (§7, §12).
   is never retried; a file kept from an earlier attempt that no longer matches
   is deleted and fetched again, and a part file continued by a ranged request
   whose whole does not match is deleted and fails the attempt
-  (`docs/plans/model-builds.md` R16). The cache is
+  (`docs/plans/archive/model-builds.md` R16). The cache is
   content-addressed: `models/sha256-<tree digest>/`.
 - **Model serving runs on the host, agents run in colima.** llama.cpp uses
   Metal, which colima's Linux VM does not expose. A PC build substitutes only
@@ -85,7 +85,7 @@ The detail behind [AGENTS.md](../AGENTS.md) §3 (models) and §2 (§7, §12).
 - **One model backend (§7): one program, llama.cpp, at pinned commits.** A
   model is served by Homebrew's `llama-server` or by an **engine**, llama.cpp
   compiled on the machine from one commit an `engines/<id>.json` pins, each
-  with its analysis on record (`docs/plans/model-builds.md` R1–R6): an
+  with its analysis on record (`docs/plans/archive/model-builds.md` R1–R6): an
   upstream release, or any other commit with a fresh agent's review of its
   whole diff from the newest release before it, with no high finding and no
   medium the owner has not accepted by name (R4, as the owner's answer of

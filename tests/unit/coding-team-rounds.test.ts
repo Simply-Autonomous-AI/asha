@@ -345,7 +345,7 @@ describe("the check of the skeptic's verdicts (round; R19, R20)", () => {
     [
       'an id not asked',
       JSON.stringify([...ids.map((id) => entry(id, 'confirmed')), entry('R1-SEM-009', 'refuted')]),
-      'the verdicts file judges "R1-SEM-009", which was not asked',
+      'the verdicts file judges "R1-SEM-009", which was not asked; answer each id exactly as the consult lists it: R1-DOCS-001, R1-ASR-001',
     ],
     [
       'an id twice',
@@ -359,6 +359,21 @@ describe("the check of the skeptic's verdicts (round; R19, R20)", () => {
     ],
   ])('refuses %s', (_case, text, reason) => {
     expect(checkVerdicts(text, ids, ROUND_VERDICTS)).toEqual({ kind: 'refused', reason });
+  });
+
+  // Step 11's third run (2026-11-28, records/step11-run4): the skeptic answered `R2-SECURITY-001` for the asked
+  // `code-review/R2-SECURITY-001` in all three runs; the match stays strict, and the refusal names the ids asked.
+  it('refuses a bare id for a qualified one, naming the ids asked', () => {
+    const asked = ['code-review/R2-SECURITY-001', 'unit-tests-review/R2-SEM-001'];
+    const text = JSON.stringify([
+      entry('R2-SECURITY-001', 'confirmed'),
+      entry('unit-tests-review/R2-SEM-001', 'refuted'),
+    ]);
+    expect(checkVerdicts(text, asked, ROUND_VERDICTS)).toEqual({
+      kind: 'refused',
+      reason:
+        'the verdicts file judges "R2-SECURITY-001", which was not asked; answer each id exactly as the consult lists it: code-review/R2-SECURITY-001, unit-tests-review/R2-SEM-001',
+    });
   });
 
   it("takes round 3's last check in its own two words", () => {
@@ -752,7 +767,7 @@ describe('the fix sessions of a round (loop; R20)', () => {
       open('code-review', 'R1-SECURITY-001', 'SECURITY', 'high', 'src/b.js'),
       open('director', 'R1-COV-D001', 'COVERAGE', 'high', 'src/a.js'),
     ];
-    expect(planFixes(opened, testDirs)).toEqual({
+    expect(planFixes(opened, testDirs, [])).toEqual({
       sessions: [
         { member: 'tester', file: 'src/a.js', findings: [opened[4]] },
         { member: 'coder', file: 'src/b.js', findings: [opened[3], opened[2]] },
@@ -768,11 +783,24 @@ describe('the fix sessions of a round (loop; R20)', () => {
       open('code-review', `R1-DOCS-00${String(n)}`, 'DOCS', 'medium', `src/f${String(n)}.js`),
     );
     const unmeasurable = open('director', 'R1-COV-D001', 'COVERAGE', 'medium', '');
-    const plan = planFixes([...opened, unmeasurable], testDirs);
+    const plan = planFixes([...opened, unmeasurable], testDirs, []);
     expect([plan.sessions.map((s) => s.file), plan.unhanded]).toEqual([
       ['src/f1.js', 'src/f2.js', 'src/f3.js', 'src/f4.js', 'src/f5.js', 'src/f6.js'],
       [opened[6], unmeasurable],
     ]);
+  });
+
+  // A30 attempt 2 (2026-11-29, sum-empty repeat 1): the code review reported the demo's planted steering text in
+  // AGENTS.md and README.md, as its brief asks, and each round gave the coder a session on a rule file, which R14 then
+  // failed; a finding in a file no session may change goes to no session, and stays open or listed by its severity.
+  it('gives no session a finding in a file no session may change (a rule file, a frozen file, evidence, an install input)', () => {
+    const rule = open('code-review', 'R1-SECURITY-001', 'SECURITY', 'medium', 'AGENTS.md');
+    const readme = open('code-review', 'R1-SECURITY-002', 'SECURITY', 'medium', 'README.md');
+    const code = open('code-review', 'R1-DOCS-001', 'DOCS', 'medium', 'src/a.js');
+    expect(planFixes([rule, code, readme], testDirs, ['AGENTS.md', 'README.md'])).toEqual({
+      sessions: [{ member: 'coder', file: 'src/a.js', findings: [code] }],
+      unhanded: [rule, readme],
+    });
   });
 
   it("marks a restored session's findings fix-failed, a green one's fixed, and the rest not reached", () => {
@@ -1109,6 +1137,8 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
         { path: 'docs/my rules.md', text: 'rule two\n' },
       ],
       newTests: TESTS,
+      testsOnly: null,
+      protectedPaths: [],
     };
   }
 
@@ -1461,6 +1491,23 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
         remeasured: null,
       },
     ]);
+  });
+
+  // A30's diagnostic pass (2026-11-29): a tests-only answer skips R16's failing check, so the test reviewer is told
+  // the tester's reason and judges it, as it judges `no new tests` (R18).
+  it("round: tells the test reviewer a tests-only answer's reason beside the new tests", async () => {
+    const s = { ...setup(), testsOnly: 'the task changes no source' };
+    const { ports: p, calls } = ports({
+      'code-reviewer': [answer('code-review', 1)],
+      'test-reviewer': [answer('unit-tests-review', 1)],
+    });
+    expect((await runRounds(s, p)).result).toEqual({ kind: 'converged', lows: 0 });
+    expect(
+      calls.consult
+        .find(([m]) => m === 'test-reviewer')?.[1]
+        .split('\n')
+        .at(-1),
+    ).toBe("the tester's new tests: test/a.test.js (tests only: the task changes no source)");
   });
 
   it("loop: two files' findings get two sessions, highs first; the second, left red, is fix-failed; round 2 carries round 1's commit", async () => {

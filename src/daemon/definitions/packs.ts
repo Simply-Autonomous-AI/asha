@@ -75,14 +75,18 @@ export async function loadPackRoots(
   return packs;
 }
 
-/** The packs a checked load kept, and the error of each it refused, by pack id (docs/plans/model-builds.md R27). */
+/**
+ * The packs a checked load kept, the error of each it refused, by pack id (docs/plans/archive/model-builds.md R27), and the
+ * harness's engines it read to check them — the one read of the root's engines/ (R3), which the definitions are given.
+ */
 export interface CheckedPackRoots {
   readonly packs: readonly PackRoot[];
   readonly refused: ReadonlyMap<string, DefinitionError>;
+  readonly engines: ReadonlyMap<string, Engine>;
 }
 
 /**
- * {@link loadPackRoots}, each pack's engines then checked as its definitions are loaded (docs/plans/model-builds.md
+ * {@link loadPackRoots}, each pack's engines then checked as its definitions are loaded (docs/plans/archive/model-builds.md
  * R27): its own engine files, and the engine of each of its engineTool arguments against the engines this root ships.
  * A pack that fails the check fails its own load alone — it is left out of `packs`, so a launch of its team finds no
  * such team, and kept in `refused` with the DefinitionError naming the file, so its module is left out of the
@@ -109,7 +113,7 @@ export async function loadCheckedPackRoots(
       return false;
     }
   });
-  return { packs, refused };
+  return { packs, refused, engines: harness };
 }
 
 /** `modules` without each pack a checked load refused, so none of them is granted or called (R27, as above). */
@@ -133,7 +137,7 @@ export function packReader(dir: string): TreeReader {
 }
 
 /**
- * The engine of each `engineTool` argument of the pack's commands (docs/plans/model-builds.md R26, R27), its own
+ * The engine of each `engineTool` argument of the pack's commands (docs/plans/archive/model-builds.md R26, R27), its own
  * engines read from its folder; `harness` is the engines the root ships. Throws DefinitionError as packEngineTools does.
  */
 function packEnginesOf(pack: PackRoot, harness: ReadonlyMap<string, Engine>): PackEngineTools {

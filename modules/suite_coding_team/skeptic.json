@@ -5,7 +5,7 @@
   "model": "pico-v2-q8_0",
   "prompt": "you are the coding team's skeptic; follow the document you are given.",
   "startupTimeoutMs": 60000,
-  "messageTimeoutMs": 690000,
+  "messageTimeoutMs": 1290000,
   "chat": {},
   "tools": [
     "list_files",
@@ -22,7 +22,7 @@
   "maxTokens": 4096,
   "memberTask": {
     "callLimit": 120,
-    "opencodeBoundMs": 660000,
+    "opencodeBoundMs": 1260000,
     "memoryGiB": 2,
     "cpus": 3
   }

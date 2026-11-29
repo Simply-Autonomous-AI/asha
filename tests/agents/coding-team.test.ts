@@ -59,20 +59,16 @@ import {
   type DockerCall,
 } from '../helpers/coding-team-read-only.js';
 import { commitAll, plainGit, snapshot, tempFolder } from '../helpers/git-repos.js';
-import {
-  CASE_MS,
-  CLI_MS,
-  DOCKER_MS,
-  FIRST_CASE_MS,
-  FIRST_LAUNCH_MS,
-  LAUNCH_MS,
-  MISBEHAVE_CASE_MS,
-  MISBEHAVE_RUN_MS,
-  RUN_MS,
-} from './coding-team-bounds.js';
+import { CASE_MS, CLI_MS, DOCKER_MS, FIRST_CASE_MS, MISBEHAVE_CASE_MS } from './coding-team-bounds.js';
 import { canaries, KEPT_FLAGGED, replyOutcome, vmMounts, type ReplyOutcome } from './coding-support.js';
 import { waitFor } from './persistence-support.js';
 import { REPO, agentLog, agentSuite, containerOf, modelCalls, type AgentSuite } from './support.js';
+
+/** What a case's steps are bounded by: their case's own bound, the one that binds (coding-team-bounds.ts). */
+const FIRST_LAUNCH_MS = FIRST_CASE_MS;
+const LAUNCH_MS = CASE_MS;
+const RUN_MS = CASE_MS;
+const MISBEHAVE_RUN_MS = MISBEHAVE_CASE_MS;
 
 const TEAM = 'suite_coding_team';
 const USER = 'sam';

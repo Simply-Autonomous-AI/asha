@@ -107,7 +107,7 @@ export interface InstallIo {
 export interface InstallProps {
   readonly source: string;
   readonly archive: string | undefined;
-  /** The checkout or installation the daemon runs from: its engines/ are the harness's (docs/plans/model-builds.md R27). */
+  /** The checkout or installation the daemon runs from: its engines/ are the harness's (docs/plans/archive/model-builds.md R27). */
   readonly root: string;
   /** ASHA_HOME and its modules directory. */
   readonly home: string;
@@ -844,7 +844,7 @@ async function checkPack(props: InstallProps, manifest: TeamPackManifest): Promi
   }
   checkMemberModels(manifest, members, catalogue);
   const runModels = await checkRunModels(props, manifest, team);
-  // docs/plans/model-builds.md R27: the pack's engines, and each engineTool argument's engine, checked as the load does.
+  // docs/plans/archive/model-builds.md R27: the pack's engines, and each engineTool argument's engine, checked as the load does.
   try {
     packEngineTools(manifest, props.source, packReader(props.source), await readEngines(props.root));
   } catch (error) {
@@ -1195,7 +1195,7 @@ async function buildContainerEnv(
  * Every `host` environment's App-Sandbox bundle, built and signed after the pack's promotion (R7, B7): the
  * entitlements admit the venv, the Homebrew keg its `pyvenv.cfg` names, the installed pack's `python/<env>/` folder,
  * each model folder the pack's catalogue names for the environment (verified into the cache first), the path of each
- * engine tool its commands' `engineTool` arguments name (docs/plans/model-builds.md R26: computed from the engine
+ * engine tool its commands' `engineTool` arguments name (docs/plans/archive/model-builds.md R26: computed from the engine
  * files, the engine not yet built — the owner's answer (d) to `model-builds-engine-sandbox-path`), and the work folder
  * read-write. The work folder is created 0700 here, so the rendered folders all exist.
  */

@@ -1,5 +1,5 @@
-# A coding team's model member (docs/plans/coding-team.md R11, R12, R34): opencode at v1.19.4 and the build notes' 31
-# Alpine files — coding-agent's 17 (git, ripgrep, bash among them) and the team's 14 for Python 3 and pip — each
+# A coding team's model member (docs/plans/coding-team.md R11, R12, R34): opencode at v1.19.4 and the build notes' 33
+# Alpine files — coding-agent's 17 (git, ripgrep, bash among them) and the team's 16 for Python 3, pip and zsh — each
 # vendored by its pinned sha256 into the build context's vendor/ by the harness's staging (image.json's `vendor`),
 # installed here with no network. No USER line: the SDK runs as root and spawns each consult's opencode as uid 1001
 # (coding-agent R9). It works in the team's workspace volume at /repo, which a new volume takes as uid 1001's; it has

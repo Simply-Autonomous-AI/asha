@@ -3,6 +3,7 @@
 // and the launch's other residents are given.
 
 import { CommandTimedOut, type CommandRunner } from '../process/index.js';
+import type { Engine } from '../definitions/engines.js';
 import { budgetBreakdown, ladderBudgetGiB, type MachineMemory, type MemoryContributor } from './ladder.js';
 
 /**
@@ -258,16 +259,17 @@ export type LlamaServerVersion =
   | { readonly ok: false; readonly reason: string };
 
 /**
- * `llama-server --version` of the stock binary (R7; an entry's own engine build is model-builds' and none exists yet),
- * read once for the daemon's life at the first call and kept: its version, or why not — `llama-server --version exited
- * <code>`, `no answer in 5,000 ms` or `no version in its output`. A binary not on PATH rejects, as every command does.
+ * `llama-server --version` of one binary (R7): the stock one on PATH by default, or an engine build by its path. Each is
+ * read once for the daemon's life, at its first call, and kept: its version, or why not — `llama-server --version
+ * exited <code>`, `no answer in 5,000 ms` or `no version in its output`. A binary not found rejects, as every command
+ * does.
  */
-export function llamaServerVersionOnce(runner: CommandRunner): () => Promise<LlamaServerVersion> {
-  let read: Promise<LlamaServerVersion> | undefined;
-  const once = async (): Promise<LlamaServerVersion> => {
+export function llamaServerVersionOnce(runner: CommandRunner): (binary?: string) => Promise<LlamaServerVersion> {
+  const reads = new Map<string, Promise<LlamaServerVersion>>();
+  const once = async (binary: string): Promise<LlamaServerVersion> => {
     let result;
     try {
-      result = await runner.run('llama-server', ['--version'], { timeoutMs: LLAMA_VERSION_TIMEOUT_MS });
+      result = await runner.run(binary, ['--version'], { timeoutMs: LLAMA_VERSION_TIMEOUT_MS });
     } catch (error) {
       if (error instanceof CommandTimedOut) return { ok: false, reason: 'no answer in 5,000 ms' };
       throw error;
@@ -280,7 +282,44 @@ export function llamaServerVersionOnce(runner: CommandRunner): () => Promise<Lla
       ? { ok: false, reason: 'no version in its output' }
       : { ok: true, line: line.trim(), version };
   };
-  return () => (read ??= once());
+  return (binary = 'llama-server') => {
+    const known = reads.get(binary);
+    if (known !== undefined) return known;
+    const read = once(binary);
+    reads.set(binary, read);
+    return read;
+  };
+}
+
+/** The engines a daemon serves from (model-builds): an engine file by id, and its build's server once checked. */
+export interface ServingEngines {
+  readonly find: (id: string) => Promise<Engine>;
+  readonly store: { readonly locate: (engine: Engine) => Promise<string> };
+}
+
+/**
+ * The version of the binary that will serve a rung (R7; the completion review's ML-C1, 2026-11-28): the entry's engine
+ * build when it names one, located and checked by the engine store and never built here; else the stock one. An engine
+ * the store cannot locate (not built here, or failing its checks) is unreadable, naming it, so the launch refuses rather than compare Homebrew's beside it.
+ */
+export function servingLlamaServerVersion(
+  read: (binary?: string) => Promise<LlamaServerVersion>,
+  engines: ServingEngines | undefined,
+): (rung: { readonly model: string; readonly engine?: string }) => Promise<LlamaServerVersion> {
+  return async (rung) => {
+    if (rung.engine === undefined) return read();
+    if (engines === undefined)
+      throw new Error(`${rung.model} names the engine ${rung.engine}, and this daemon has no engine store`);
+    const engine = await engines.find(rung.engine);
+    let binary: string;
+    try {
+      binary = await engines.store.locate(engine);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: `its engine ${rung.engine} cannot be located on this machine (${why})` };
+    }
+    return read(binary);
+  };
 }
 
 /**

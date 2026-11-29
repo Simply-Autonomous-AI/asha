@@ -39,7 +39,7 @@ export interface SessionRules {
   readonly snapshot: Snapshot;
 }
 
-/** A session's check: committed (its commit, or null when it changed nothing), failed with why, or over 2 GiB. */
+/** A session's check: committed (its commit, or null when it changed nothing), failed with why, or over 16 GiB. */
 export type SessionCheck =
   | { readonly kind: 'committed'; readonly commit: string | null; readonly changed: readonly string[] }
   | { readonly kind: 'failed'; readonly reason: string; readonly restored: Restored }

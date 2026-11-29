@@ -51,7 +51,7 @@ const ANSWER_FILE = '/tmp/opencode-task/out/answer.json';
 
 /** Step 11's latest records, whose figures R27's rule writes into the six recipes. */
 /** Step 11's record, read as its copy (tests/fixtures/README.md; docs/plans/oss-release.md R12). */
-const STEP11_RECORD = 'tests/fixtures/probes/coding-team-2026-11-28/records/step11-run1/step11.json';
+const STEP11_RECORD = 'tests/fixtures/probes/coding-team-2026-11-28/records/step11-run4/step11.json';
 
 const read = (name: string): string => readFileSync(join(WORKFLOWS, name), 'utf8');
 
@@ -171,6 +171,30 @@ describe("the pack's review workflows and the skeptic's brief (R18)", () => {
     expect(FORBIDDEN.filter(([, pattern]) => pattern.test(text)).map(([what]) => what)).toEqual([]);
   });
 
+  // Step 11's third run (2026-11-28, records/step11-run4): the brief's example showed a bare `R1-STATIC-001` where the
+  // director lists `code-review/R1-STATIC-001`, and the skeptic copied the example; every run ended incomplete.
+  it('workflows: skeptic.md answers each id exactly as the consult lists it, its workflow prefix included', () => {
+    const text = read('skeptic.md');
+    expect([
+      text.includes('{ "finding": "code-review/R1-STATIC-001", "verdict": "confirmed"'),
+      text.includes('"finding": "R1-STATIC-001"'),
+      text.includes(
+        "exactly as the consult lists it, copied whole: a review's finding with its `code-review/` or `unit-tests-review/` prefix included, a dispute as `dispute-<n>`",
+      ),
+    ]).toEqual([true, false, true]);
+  });
+
+  // A30 attempt 2 (2026-11-29, sum-empty repeat 1): the test review placed "mean has no test" at src/index.js, so its
+  // fix went to the coder, who may not change a test, and the high stayed open; the location is the file whose change
+  // fixes the defect.
+  it('workflows: unit-tests-review.md places a missing or weak test in the test file, never the source it covers', () => {
+    expect(
+      read('unit-tests-review.md').includes(
+        'a missing, weak or wrong test lives in the test file, or the test file it belongs in, never in the source it should cover',
+      ),
+    ).toBe(true);
+  });
+
   it.each(FILES)("workflows: %s names the profile, the base's rule files and the measurements of record", (name) => {
     const text = read(name);
     expect(
@@ -256,6 +280,8 @@ const BRIEF_DUTIES: readonly (readonly [string, readonly string[], string])[] = 
       '`frozen` — the files that configure the commands below',
       'the keys `test`, `install`, `lint`, `typecheck` and `coverage`. `test` must not be null',
       "The evidence line must hold the command's first argument or its script name.",
+      // R15, 2026-11-28: the command a rule file names for an agent's or a coding team's run, or its null.
+      "When a rule file names the command an agent's or a coding team's run uses for one of these keys, give that command, or null where it says such a run has none",
       '`timeoutMs` is a whole number from 1,000 to 1,800,000',
       '`node-test`, `lcov` or `cobertura`',
       "with **no** `argv`: the harness holds the install's commands",
@@ -353,6 +379,8 @@ const MEMBER_WAITS_MS = 30_000;
  * tests/unit/coding-team-pack-plan.test.ts holds them to the plan's table (the published tree holds no plan, R12).
  */
 const CODING_AGENT_FIGURES = { callLimit: 40, opencodeBoundMs: 660_000, memoryGiB: 2, cpus: 3 } as const;
+/** The six memberTask figures before step 11's DeepSeek records (`46e7e597`), A30's floor by Answered 64 and 66. */
+const BEFORE_STEP11_RECORDS = { callLimit: 120, opencodeBoundMs: 660_000 } as const;
 
 describe("the pack's team and recipes (R27, R33)", () => {
   it('recipes: team.json declares the workspace, R33’s allowance byte for byte, no posts key, and the seven members in their modes', () => {
@@ -444,26 +472,33 @@ describe("the pack's team and recipes (R27, R33)", () => {
 
   // Answered 39 and the lead's call Answered 58: the director's consult bound at R27's deadline check is the members'
   // largest messageTimeoutMs, held to the recipes here.
-  it('recipes: the director’s consult bound is the six members’ largest messageTimeoutMs, 690,000', () => {
+  it('recipes: the director’s consult bound is the six members’ largest messageTimeoutMs, 1,290,000', () => {
     const largest = Math.max(...MODEL_MEMBERS.map((name) => Number(packJson(`${name}.json`)['messageTimeoutMs'])));
-    expect([CONSULT_BOUND_MS, largest]).toEqual([690_000, 690_000]);
+    expect([CONSULT_BOUND_MS, largest]).toEqual([1_290_000, 1_290_000]);
   });
 
   // R27 after step 11: memberTask's callLimit and opencodeBoundMs are R27's rule over step 11's latest records, never
-  // below coding-agent's figures (written by its M1, evals/probes/coding-agent-2026-11-27/m1/records/run1/), and its
-  // memoryGiB and cpus coding-agent's; messageTimeoutMs is opencodeBoundMs and 30,000.
-  it('recipes: the six memberTask are R27’s rule over step 11’s records, floored at coding-agent’s figures, and messageTimeoutMs its bound and 30,000', () => {
+  // below coding-agent's figures (written by its M1, evals/probes/coding-agent-2026-11-27/m1/records/run1/), and, by
+  // Answered 64 and 66, never below the tree's figures before those records (120 calls, 660,000 ms); its memoryGiB and
+  // cpus coding-agent's; messageTimeoutMs is opencodeBoundMs and 30,000.
+  it('recipes: the six memberTask are R27’s rule over step 11’s records, floored at coding-agent’s figures and the tree’s before them, and messageTimeoutMs its bound and 30,000', () => {
     const { callLimit, opencodeBoundMs, memoryGiB, cpus } = CODING_AGENT_FIGURES;
     expect([callLimit, opencodeBoundMs, memoryGiB, cpus]).toEqual([40, 660_000, 2, 3]);
     const step11 = JSON.parse(readFileSync(join(ROOT, STEP11_RECORD), 'utf8')) as { readonly runs: MeasuredRun[] };
     const rule = memberFigures(step11.runs, { callLimit, opencodeBoundMs });
-    expect(rule).toEqual({ callLimit: 120, opencodeBoundMs: 660_000, messageTimeoutMs: 690_000 });
+    expect(rule).toEqual({ callLimit: 54, opencodeBoundMs: 1_260_000, messageTimeoutMs: 1_290_000 });
+    const floor = BEFORE_STEP11_RECORDS;
+    const want = {
+      callLimit: Math.max(rule.callLimit, floor.callLimit),
+      opencodeBoundMs: Math.max(rule.opencodeBoundMs, floor.opencodeBoundMs),
+    };
+    expect(want).toEqual({ callLimit: 120, opencodeBoundMs: 1_260_000 });
     for (const name of MODEL_MEMBERS) {
       const recipe = packJson(`${name}.json`);
       expect({ name, memberTask: recipe['memberTask'], messageTimeoutMs: recipe['messageTimeoutMs'] }).toEqual({
         name,
-        memberTask: { callLimit: rule.callLimit, opencodeBoundMs: rule.opencodeBoundMs, memoryGiB, cpus },
-        messageTimeoutMs: rule.opencodeBoundMs + MEMBER_WAITS_MS,
+        memberTask: { ...want, memoryGiB, cpus },
+        messageTimeoutMs: want.opencodeBoundMs + MEMBER_WAITS_MS,
       });
     }
   });

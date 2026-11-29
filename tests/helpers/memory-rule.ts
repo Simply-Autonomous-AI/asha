@@ -3,7 +3,7 @@
 
 import { memoryRuleRefusal } from '../../src/daemon/agents/index.js';
 
-/** The memory rule on a machine where no other colima VM runs: the rule as it was before docs/plans/asha-vm.md R10. */
+/** The memory rule on a machine where no other colima VM runs: the rule as it was before docs/plans/archive/asha-vm.md R10. */
 export function refusalWithNoOtherVm(
   contributors: Parameters<typeof memoryRuleRefusal>[0],
   colimaGiB: number,

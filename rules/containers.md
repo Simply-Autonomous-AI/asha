@@ -32,15 +32,17 @@ colima) and §2 (§11).
   and never changes the CLI's current context. That VM is asha's and mounts no
   folder of this machine; the `default` profile and every other are someone
   else's: never run a command against them. Touch only what you created and
-  labelled, and never stop colima, asha's VM included *(2026-10-01: an agent's
+  labelled, and never stop colima, asha's VM included, but by `asha --resize-vm` itself (asha-vm R19,
+  the owner's answer to `coding-team-asha-vm-resize`, option (a), 2026-11-28: "asha may resize its own VM, by a new
+  command") *(2026-10-01: an agent's
   leftover probe work started Docker Desktop's helper, the owner's Mac's current
-  context, so a bare `docker …` is never run; 2026-11-26, docs/plans/asha-vm.md
+  context, so a bare `docker …` is never run; 2026-11-26, docs/plans/archive/asha-vm.md
   R13: asha's own VM replaced colima's shared one)*.
 - **One recorded exception, for exactly these two commands and no others**
   *(the owner, 2026-11-27 7:48 AM Central, decision record
   `asha-vm-rule-conflict-vm-delete-default-read`, option (a); the commands had
   been run on the studio on the night of 2026-11-26 to 27 before it was
-  written, and the record makes them right after the fact)*. docs/plans/asha-vm.md's criteria
+  written, and the record makes them right after the fact)*. docs/plans/archive/asha-vm.md's criteria
   need two commands the bullet above forbids, and an agent may run them to run
   those criteria's checks, and for nothing else: (1)
   `colima delete --profile asha --force`, which deletes asha's own VM, the

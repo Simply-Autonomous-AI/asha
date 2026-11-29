@@ -25,7 +25,7 @@ import {
 import { MODEL_FAILURE_REASONS } from '../../src/shared/protocol.js';
 
 const MODEL = 'qwen3-8b-q4_k_m';
-const BOUNDS = { model: MODEL, maxTokens: 4096 };
+const BOUNDS = { model: MODEL, maxTokens: 4096, thinking: false };
 const HI = [{ role: 'user', content: 'hi' }];
 
 /** A request with the right model and one user turn, `extra` beside them. */
@@ -55,8 +55,9 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
       body: { messages: HI, maxTokens: 4096 },
       stream: false,
       includeUsage: false,
+      reasoningDropped: 0,
     });
-    expect(parseOpenAiChat(request(), { model: MODEL, maxTokens: 32_000 }).body).toEqual({
+    expect(parseOpenAiChat(request(), { ...BOUNDS, maxTokens: 32_000 }).body).toEqual({
       messages: HI,
       maxTokens: 32_000,
     });
@@ -102,6 +103,48 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
       ],
       maxTokens: 4096,
     });
+  });
+
+  it("an assistant turn's reasoning_content, which opencode sends back on a DeepSeek model's turns, is dropped and counted while thinking is off, refused while it is on (R7)", () => {
+    const sent = request({
+      messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'a', reasoning_content: 'thought' },
+        { role: 'assistant', content: null, reasoning_content: '', tool_calls: [] },
+        { role: 'assistant', content: 'b' },
+      ],
+    });
+    const off = parseOpenAiChat(sent, BOUNDS);
+    expect([off.body, off.reasoningDropped]).toEqual([
+      {
+        messages: [
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: 'a' },
+          { role: 'assistant', content: '', toolCalls: [] },
+          { role: 'assistant', content: 'b' },
+        ],
+        maxTokens: 4096,
+      },
+      2,
+    ]);
+    expect(refused(request({ messages: [{ role: 'assistant', content: '', reasoning_content: 7 }] }))).toEqual(
+      invalid('messages[0]: reasoning_content must be a string'),
+    );
+    expect(refusal(() => parseOpenAiChat(sent, { ...BOUNDS, thinking: true }))).toEqual(
+      unsupported(
+        "messages[1]: unsupported parameter(s): reasoning_content (reasoning_content is not carried while the model's thinking is on: the Coding Team backlog's B1 and B2); this route takes role, content, tool_calls",
+      ),
+    );
+    expect(
+      refusal(() =>
+        parseOpenAiChat(request({ messages: [{ role: 'assistant', content: '', refusal: 'no' }] }), {
+          ...BOUNDS,
+          thinking: true,
+        }),
+      ),
+    ).toEqual(
+      unsupported('messages[0]: unsupported parameter(s): refusal; this route takes role, content, tool_calls'),
+    );
   });
 
   it("an assistant turn's content: absent, null and empty are all the empty text; an empty tool_calls list is kept (R7)", () => {
@@ -237,7 +280,9 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
       refused(request({ messages: [{ role: 'user', content: [{ type: 'text', text: 'x', cache: 1 }] }] })),
     ).toEqual(unsupported('messages[0]: content[0]: unsupported parameter(s): cache; this route takes type, text'));
     expect(refused(request({ messages: [{ role: 'assistant', content: '', refusal: null }] }))).toEqual(
-      unsupported('messages[0]: unsupported parameter(s): refusal; this route takes role, content, tool_calls'),
+      unsupported(
+        'messages[0]: unsupported parameter(s): refusal; this route takes role, content, tool_calls, reasoning_content',
+      ),
     );
     expect(refused(request({ messages: [{ role: 'tool', tool_call_id: 'c', content: 'x', name: 't' }] }))).toEqual(
       unsupported('messages[0]: unsupported parameter(s): name; this route takes role, tool_call_id, content'),
@@ -272,6 +317,7 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
       body: { messages: HI, maxTokens: 4096 },
       stream: false,
       includeUsage: false,
+      reasoningDropped: 0,
     });
     expect(parseOpenAiChat(request({ stream: true }), BOUNDS).includeUsage).toBe(false);
     expect(parseOpenAiChat(request({ stream: true, stream_options: {} }), BOUNDS).includeUsage).toBe(false);
@@ -279,11 +325,13 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
       body: { messages: HI, maxTokens: 4096 },
       stream: true,
       includeUsage: false,
+      reasoningDropped: 0,
     });
     expect(parseOpenAiChat(request({ stream: true, stream_options: { include_usage: true } }), BOUNDS)).toEqual({
       body: { messages: HI, maxTokens: 4096 },
       stream: true,
       includeUsage: true,
+      reasoningDropped: 0,
     });
     expect(refused(request({ n: 2 }))).toEqual(invalid('n must be 1: asha answers with one choice'));
     expect(refused(request({ stream: 'yes' }))).toEqual(invalid('stream must be true or false'));
@@ -487,36 +535,65 @@ describe('the bodies stock clients sent, probed 2026-11-03, translated whole (A7
   });
 
   it.each([
-    ['openai:plain', [{ stream: false, includeUsage: false, body: { messages: HI, maxTokens: 4096 } }]],
-    ['openai:stream', [{ stream: true, includeUsage: true, body: { messages: HI, maxTokens: 4096 } }]],
-    ['ai:plain', [{ stream: false, includeUsage: false, body: { messages: HI, maxTokens: 4096 } }]],
+    [
+      'openai:plain',
+      [{ stream: false, includeUsage: false, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }],
+    ],
+    [
+      'openai:stream',
+      [{ stream: true, includeUsage: true, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }],
+    ],
+    [
+      'ai:plain',
+      [{ stream: false, includeUsage: false, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }],
+    ],
     [
       'ai:system+maxtokens',
       [
         {
           stream: false,
           includeUsage: false,
+          reasoningDropped: 0,
           body: { messages: [{ role: 'system', content: 'be brief' }, ...HI], maxTokens: 50 },
         },
       ],
     ],
-    ['ai:stream', [{ stream: true, includeUsage: true, body: { messages: HI, maxTokens: 4096 } }]],
+    ['ai:stream', [{ stream: true, includeUsage: true, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }]],
     [
       'ai:tools-loop',
       [
-        { stream: false, includeUsage: false, body: { messages: [PARIS], maxTokens: 4096, tools: [WEATHER] } },
         {
           stream: false,
           includeUsage: false,
+          reasoningDropped: 0,
+          body: { messages: [PARIS], maxTokens: 4096, tools: [WEATHER] },
+        },
+        {
+          stream: false,
+          includeUsage: false,
+          reasoningDropped: 0,
           body: { messages: [PARIS, CALLED, RESULT], maxTokens: 4096, tools: [WEATHER] },
         },
       ],
     ],
-    ['langchain:plain', [{ stream: false, includeUsage: false, body: { messages: HI, maxTokens: 4096 } }]],
-    ['langchain:stream', [{ stream: true, includeUsage: true, body: { messages: HI, maxTokens: 4096 } }]],
+    [
+      'langchain:plain',
+      [{ stream: false, includeUsage: false, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }],
+    ],
+    [
+      'langchain:stream',
+      [{ stream: true, includeUsage: true, reasoningDropped: 0, body: { messages: HI, maxTokens: 4096 } }],
+    ],
     [
       'langchain:tools',
-      [{ stream: false, includeUsage: false, body: { messages: [PARIS], maxTokens: 4096, tools: [WEATHER] } }],
+      [
+        {
+          stream: false,
+          includeUsage: false,
+          reasoningDropped: 0,
+          body: { messages: [PARIS], maxTokens: 4096, tools: [WEATHER] },
+        },
+      ],
     ],
     [
       'langchain:tool-result',
@@ -524,6 +601,7 @@ describe('the bodies stock clients sent, probed 2026-11-03, translated whole (A7
         {
           stream: false,
           includeUsage: false,
+          reasoningDropped: 0,
           body: { messages: [PARIS, CALLED, RESULT], maxTokens: 4096, tools: [WEATHER] },
         },
       ],
@@ -553,10 +631,16 @@ describe('the bodies stock clients sent, probed 2026-11-03, translated whole (A7
     };
     const system = { role: 'system', content: 'be brief' };
     expect(strands.map((s) => parseOpenAiChat(s.body, BOUNDS))).toEqual([
-      { stream: true, includeUsage: true, body: { messages: [system, PARIS], maxTokens: 4096, tools: [tool] } },
       {
         stream: true,
         includeUsage: true,
+        reasoningDropped: 0,
+        body: { messages: [system, PARIS], maxTokens: 4096, tools: [tool] },
+      },
+      {
+        stream: true,
+        includeUsage: true,
+        reasoningDropped: 0,
         body: {
           messages: [system, PARIS, CALLED, { role: 'tool', toolCallId: 'c1', content: '{"temp": 20}' }],
           maxTokens: 4096,
@@ -816,6 +900,8 @@ describe('CompletionStream: the streamed answer, byte for byte (R13, R14, R19)',
       'head',
       ': keep-alive\n\n',
       ': keep-alive\n\n',
+      // The first tool-call fragment is a keep-alive too (R20, amended 2026-11-28), none of its text sent.
+      ': keep-alive\n\n',
       chunk({ role: 'assistant', content: 'Hi' }),
       ': keep-alive\n\n',
       chunk({}, 'stop'),
@@ -824,6 +910,33 @@ describe('CompletionStream: the streamed answer, byte for byte (R13, R14, R19)',
     ]);
     // No byte of the thinking reaches the wire.
     expect(r.calls.join('')).not.toContain('thought');
+  });
+
+  it("keep-alive (R20, amended 2026-11-28): a tool call's argument fragments keep the stream alive at most once a second, driven by the fragments alone; once they stop, nothing is written", () => {
+    const r = recording();
+    let now = 0;
+    const stream = new CompletionStream(r.sink, MODEL, 1_790_000_000, () => now);
+    stream.begin();
+    // A long tool call: a fragment every 33 ms for 60 s (DeepSeek's answer file in step 11, about 30 a second).
+    const writes: number[] = [];
+    for (now = 0; now < 60_000; now += 33) {
+      const before = r.calls.length;
+      stream.delta({ part: 'tool_args', index: 0, name: 'bash', text: 'x' }, SPAN);
+      if (r.calls.length > before) writes.push(now);
+    }
+    // One comment a second, never more, the longest gap between them just over a second: the client's idle bound
+    // (opencode's 38,000 ms chunkTimeout) never passes.
+    const gaps = writes.slice(1).map((t, i) => t - (writes[i] ?? 0));
+    expect([writes.length, writes[0], Math.min(...gaps) >= 1000, Math.max(...gaps)]).toEqual([59, 0, true, 1023]);
+    expect(r.calls.slice(1).every((c) => c === ': keep-alive\n\n')).toBe(true);
+    // The fragments stop (a stalled model): no timer of the route's own writes anything, so the idle bound fires.
+    const written = r.calls.length;
+    now += 120_000;
+    expect(r.calls).toHaveLength(written);
+    // An empty fragment is no work: nothing.
+    stream.delta({ part: 'tool_args', index: 0, name: 'bash', text: '' }, SPAN);
+    expect(r.calls).toHaveLength(written);
+    expect(r.calls.join('')).not.toContain('bash');
   });
 
   it('keep-alive (R20, R14): a failure after begin and before any text is one error event, never [DONE]', () => {

@@ -1,6 +1,6 @@
 # A fixture analysis prompt
 
-The prompt the fixture `diff-review` engine's record names by sha256 (docs/plans/model-builds.md R4): its nine headings, in order.
+The prompt the fixture `diff-review` engine's record names by sha256 (docs/plans/archive/model-builds.md R4): its nine headings, in order.
 
 1. **Identity**
 2. **Network**

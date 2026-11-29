@@ -221,6 +221,48 @@ const SITES: readonly (NetworkSite & {
     why: "the relay's signed POST /hosts/relay-token to the bound cloud, bounded at 30 s (cloud-connect-wake-telemetry, R42)",
   },
   {
+    file: 'src/daemon/cloud/artifacts-cloud.ts',
+    symbol: 'HttpsArtifactCloud.call',
+    call: 'fetch',
+    why: "Cloud Connect 4's signed POST /hosts/artifacts/upload and /hosts/artifacts/done to the bound cloud, bounded at 30 s (the web plan cloud-connect-artifacts, R9, R35)",
+  },
+  {
+    file: 'src/daemon/cloud/artifacts-cloud.ts',
+    symbol: 'HttpsObjectPut.put',
+    call: 'http request',
+    why: "Cloud Connect 4's one PUT of a returned file's or thumbnail's bytes to the presigned address, over HTTPS to the stage bucket's own name in us-west-2 only, bounded by size and by 60 s without progress (cloud-connect-artifacts, R5, R6)",
+  },
+  {
+    file: 'src/daemon/cloud/artifacts-wiring.ts',
+    symbol: 'loopbackFile',
+    call: 'fetch',
+    why: "Cloud Connect 4's uploader reading a returned file from its own daemon's file route on loopback, with the control credential (cloud-connect-artifacts, Harness)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.json',
+    call: 'fetch',
+    why: "Cloud Connect 3's relay to its own daemon's control API on loopback, with the control credential (the web plan cloud-connect-live-channels, R28)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.post.request',
+    call: 'fetch',
+    why: "Cloud Connect 3's relay to its own daemon's control API on loopback, with the control credential (the web plan cloud-connect-live-channels, R28)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.stop',
+    call: 'fetch',
+    why: "Cloud Connect 3's relay to its own daemon's control API on loopback, with the control credential (the web plan cloud-connect-live-channels, R28)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.watch.request',
+    call: 'fetch',
+    why: "Cloud Connect 3's relay to its own daemon's control API on loopback, with the control credential (the web plan cloud-connect-live-channels, R28)",
+  },
+  {
     file: 'src/daemon/cloud/client.ts',
     symbol: 'HttpsCloudClient.bindStart',
     call: 'fetch',
@@ -266,7 +308,7 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/model-store/index.ts',
     symbol: 'HuggingFaceModelStore.request',
     call: 'fetch',
-    why: 'model weights from Hugging Face, pinned by revision, a part file continued by Range (AGENTS.md §3; docs/plans/model-builds.md R16)',
+    why: 'model weights from Hugging Face, pinned by revision, a part file continued by Range (AGENTS.md §3; docs/plans/archive/model-builds.md R16)',
   },
   {
     file: 'src/daemon/python/server.ts',

@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "distribution": "mlx",
+    "version": "0.32.5",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/66/ec/6cedcbb4d73cf883318d19f364d77e01895b0c13f58fc6b039d77307fbb4/mlx-0.32.5-cp314-cp314-macosx_14_0_arm64.whl",
+    "read": "2026-11-27"
+  },
+  {
+    "distribution": "mlx-metal",
+    "version": "0.32.5",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/82/9f/de0f97f5f59cef6335c5a22ce9f262da0f1743f70e7ab080286f5fb3bdee/mlx_metal-0.32.5-py3-none-macosx_14_0_arm64.whl",
+    "read": "2026-11-27"
+  }
+]

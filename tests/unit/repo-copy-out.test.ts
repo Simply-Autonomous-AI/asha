@@ -92,6 +92,33 @@ async function expectRefused(rig: TaskRig, archive: Buffer | undefined, reason: 
 
 describe('the copy-out (R20)', () => {
   it(
+    'passes a tip whose tree has 100,000 entries, the bound',
+    async () => {
+      const rig = await startTask(makeRepo());
+      const blob = plainGit(rig.work, ['hash-object', '-w', '--stdin'], 'x\n').trim();
+      // makeRepo's README.md and 99,999 more: 100,000 entries, at the bound.
+      plainGit(
+        rig.work,
+        ['update-index', '--index-info'],
+        Array.from({ length: 99_999 }, (_, i) => `100644 ${blob}\tf${String(i)}\n`).join(''),
+      );
+      plainGit(rig.work, ['commit', '-q', '-m', 'wide']);
+      writeFileSync(join(rig.task.dir, RESULT_BUNDLE), resultBundle(rig));
+      const tip = plainGit(rig.work, ['rev-parse', 'HEAD']).trim();
+      const checked = await checkResult({
+        git: rig.git,
+        task: rig.task,
+        tempRoot: rig.tempRoot,
+        deadline: new AbortController().signal,
+      });
+      expect(checked.tip).toBe(tip);
+      expect(checked.commits).toBe(1);
+      expect(checked.flagged).toEqual([]);
+      expect(checked.added).toHaveLength(99_999);
+    },
+    CASE_MS,
+  );
+  it(
     'passes a good bundle in a temporary repository, the user repository unchanged by the checks',
     async () => {
       const rig = await taskWith();
@@ -190,14 +217,14 @@ describe('the copy-out (R20)', () => {
       plainGit(
         wide.work,
         ['update-index', '--index-info'],
-        // makeRepo's README.md and 10,000 more: 10,001 entries, one past the bound.
-        Array.from({ length: 10_000 }, (_, i) => `100644 ${blob}\tf${String(i)}\n`).join(''),
+        // makeRepo's README.md and 100,000 more: 100,001 entries, one past the bound.
+        Array.from({ length: 100_000 }, (_, i) => `100644 ${blob}\tf${String(i)}\n`).join(''),
       );
       plainGit(wide.work, ['commit', '-q', '-m', 'wide']);
       await expectRefused(
         wide,
         bundleArchive(resultBundle(wide)),
-        "not accepted: copy-out refused: the tip's tree has more than 10,000 entries (10001)",
+        "not accepted: copy-out refused: the tip's tree has more than 100,000 entries (100001)",
       );
       const heavy = await taskWith();
       const answer = await copyOut(heavy, bundleArchive(resultBundle(heavy)), { fetchedMaxBytes: 1 });

@@ -132,7 +132,7 @@ The daemon's empty folders are `ASHA_HOME/repo/{git-home,git-hooks,git-lookup}`,
 
 ## The preflight and its inert keys {#preflight}
 
-`preflight` in [preflight.ts](../../src/daemon/repo/preflight.ts) runs before each copy-in and at each launch, and refuses the folder, naming the first rule that fails. **It runs the checks in the order 1, 2, 3, 8, 9, 5, 6, 7, 4.** `status` runs the clean filters that `.git/config` defines, so nothing but `--version`, `rev-parse`, check 8's config read, `ls-files`, `ls-tree`, `check-attr` and `cat-file` runs before check 8 has passed.
+`preflight` in [preflight.ts](../../src/daemon/repo/preflight.ts) runs before each copy-in and at each launch, and refuses the folder, naming the first rule that fails. **It runs the checks in the order 1, 2, 3, 8, 5, 6, 7, 4.** `status` runs the clean filters that `.git/config` defines, so nothing but `--version`, `rev-parse`, check 8's config read, `ls-files`, `ls-tree`, `check-attr` and `cat-file` runs before check 8 has passed.
 
 | Check | Refused unless |
 |---|---|
@@ -141,10 +141,10 @@ The daemon's empty folders are `ASHA_HOME/repo/{git-home,git-hooks,git-lookup}`,
 | 2b | the repository is not bare, keeps its git directory as the real folder `.git`, has no second linked worktree and no `objects/info/alternates` |
 | 3 | `HEAD` is a branch that resolves to a commit |
 | 8 | `.git/config`, read with `config --file .git/config --no-includes --list --null`, holds only inert or overridden keys, `core.repositoryformatversion` is 0, `core.bare` is false, and `.git/config.worktree` does not exist: `the repository's setting <key> may run a program; remove it to give asha this folder` |
-| 9 | `HEAD`'s tree has no `.opencode` entry of any mode, and no `opencode.json` or `opencode.jsonc`, at any depth: `the repository holds opencode configuration (<path>), which would run in the agent` |
+| 9 | Withdrawn by the owner, 2026-11-28 ("It should work without restrictions. Fix the rules."): a repository's own opencode configuration and plugins run inside the member's container, which has no host mount and reaches models only through the harness; an added one is still flagged at the copy-out |
 | 5 | no merge, cherry-pick, revert, bisect, rebase or sequence is in progress (each state file located with `rev-parse --git-path`) |
 | 6 | the repository is not shallow, and `HEAD`'s tree has no `.gitmodules` and no `filter=lfs` attribute |
-| 7 | `HEAD`'s tree has at most 10,000 entries (`TREE_MAX_ENTRIES`) |
+| 7 | `HEAD`'s tree has at most 100,000 entries (`TREE_MAX_ENTRIES`) |
 | 4 | `status --porcelain=v2 --untracked-files=all`, with your ignore file, prints nothing; `ls-files -v` shows no skip-worktree or assume-unchanged entry |
 
 Check 9 exists because opencode 1.19.4's core loads a project's top-level `.opencode/plugin(s)/` code, and the plugins its `opencode.json` names, even with project configuration switched off. Sparse checkout writes `extensions.worktreeConfig`, so check 8 refuses it.
@@ -166,7 +166,7 @@ The agent asks for its repository through `POST /agent/v1/repo/copy-in`, once pe
 `copyInRepository` in [copy-in.ts](../../src/daemon/repo/copy-in.ts) does this, in order:
 1. runs R11 in full;
 2. makes `git bundle create` of `refs/heads/<branch>` alone into `ASHA_HOME/folder-results/<recipe or team>/<delivery id>/base.bundle`, refused over 1 GiB (`BUNDLE_MAX_BYTES`);
-3. refuses a path in any commit of the branch that is on the credential deny list (`log -z --name-status --no-renames -m`), naming the path and the commit;
+3. *(withdrawn by the owner, 2026-11-28: a path the credential deny list names, such as the harness's own `src/shared/credentials.ts`, is no longer refused; the scan for a stored secret value below still runs)*;
 4. refuses an object reachable from the branch that holds a stored secret value: blobs, and commit and tag messages, read with `rev-list --objects` and `cat-file --batch`, which applies no filter, each scanned by the daemon's `SecretScanner`;
 5. copies the bundle into the container as `/bundle/base.bundle` within 120,000 ms (`COPY_BOUND_MS`). The copy is a one-entry ustar archive, owned by root at 0444, streamed through `docker cp -a -` from a file opened without following a link (`copyBundleIn`, `bundleArchive` in [container-runtime/archive.ts](../../src/daemon/container-runtime/archive.ts)).
 
@@ -184,7 +184,7 @@ A message over 100,000 bytes (`PROMPT_MAX_BYTES`) is refused before any of this.
 ## The copy-out {#copy-out}
 
 When opencode ends, however it ends, the task does this:
-1. **Kills every uid-1001 process.** `kill -9 -1`, run as uid 1001, then `/proc` polled every 100 ms for up to 10,000 ms (`killAndConfirm`). If one is left, the reply is `could not stop the task's processes; nothing delivered`, and the agent exits with no copy-out.
+1. **Kills every uid-1001 process.** `kill -9 -1`, run as uid 1001, then `/proc` polled every 100 ms, the kill and the polls within one 10,000 ms (`killAndConfirm`, its deadline counted from before the kill, or from the bound's own kill when `opencodeBoundMs` ended a read held open). If one is left, the reply is `could not stop the task's processes; nothing delivered`, and the agent exits with no copy-out.
 2. **Resets the clone's settings as root.** `/work/.git` must be a real folder of uid 1001. Its `config` is replaced, with exclusive create and no link followed, by a root-owned 0444 file holding only `core.repositoryformatversion` 0, `core.filemode` true and `core.bare` false. `config.worktree`, `info/attributes`, `commondir`, `objects/info/alternates` and `hooks/` are removed (`resetGitSettings`). A filter, hook or signing setting that the task planted runs nothing.
 3. **Records the changes as uid 1001**, within 240,000 ms, with `-c core.hooksPath=/dev/null -c core.fsmonitor=false`. Anything left uncommitted becomes one commit, `asha: changes the task left uncommitted`. When the tip is not the base, `git bundle create /tmp/opencode-task/result.bundle <base>..<branch>`. The kill runs again, whether or not a git step failed.
 4. **Copies the result as root.** `/tmp/opencode-task` must be a real folder. `result.bundle` is opened with `O_NOFOLLOW|O_NONBLOCK`, so a link or a FIFO is refused, never followed or waited on. It must be a regular file of at most 1 GiB, and is copied to `/result/result.bundle` with exclusive create, root's at 0400 (`copyResult`).
@@ -236,7 +236,7 @@ A failed fetch or merge, or a branch that is not then at the tip, is `the fast-f
 - lists the flagged paths first, after `Read these before you apply it: another program may run them:`;
 - then `Kept outside the repository: <reason>.`, `The result: <path>` and `Next step: <command>`.
 
-[The CLI page](../cli/index.md#folders) gives each reason's next step. After a fast-forward, the reply gives the base and the tip, and says `Review these commits before you run anything in the folder; git reset --keep <base> undoes them.`
+[The CLI page](../cli/index.md#folders) gives each reason's next step. After a fast-forward, the reply gives the base and the tip, and says ``Review these commits before you run anything in the folder; `git reset --keep <base>` undoes them.``
 
 ## The acceptance {#acceptance}
 

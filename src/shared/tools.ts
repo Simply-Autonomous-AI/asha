@@ -94,7 +94,7 @@ export const TOOL_FAILURE_REASONS = [
   'input_too_large', // a plugin call's read set over 1 GiB or 10,000 files (R30)
   'output_too_large', // a plugin call's write-back over 1 GiB or 10,000 entries (R30)
   'path_refused', // a plugin call's path outside its roots, on the deny list, a link, or unreadable (R30, R32)
-  // A pack command's engineTool argument whose tool failed its check at the call (docs/plans/model-builds.md R26).
+  // A pack command's engineTool argument whose tool failed its check at the call (docs/plans/archive/model-builds.md R26).
   'engine',
   // A laddered pack command's rung that does not fit this launch (docs/plans/image-generation.md R5): refused before it runs.
   'insufficient_resources',

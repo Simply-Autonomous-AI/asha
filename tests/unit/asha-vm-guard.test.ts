@@ -1,4 +1,4 @@
-// The guard of docs/plans/asha-vm.md R1, R9 and R12 (A1, A18): no file under src/, tools/ or the suites' folders names
+// The guard of docs/plans/archive/asha-vm.md R1, R9 and R12 (A1, A18): no file under src/, tools/ or the suites' folders names
 // colima's shared VM — its socket path, its profile or the Docker context `colima` — but `vm.ts`, where
 // SHARED_VM_PROFILE is defined, recorded results and release evidence. Each of the build notes' six patterns, and the
 // comparison the fifth completion review found (M2), is seen to fail on a planted literal (PRINCIPLES §3). tests/unit/
@@ -100,7 +100,7 @@ function lineOf(text: string, needle: string): number {
   return text.slice(0, at).split('\n').length;
 }
 
-describe('the shared VM named nowhere but vm.ts (docs/plans/asha-vm.md R1, R9, R12)', () => {
+describe('the shared VM named nowhere but vm.ts (docs/plans/archive/asha-vm.md R1, R9, R12)', () => {
   it('production: no file under src/ or tools/ matches a pattern (A1)', () => {
     expect(matches(sources(PRODUCTION))).toEqual([]);
   });

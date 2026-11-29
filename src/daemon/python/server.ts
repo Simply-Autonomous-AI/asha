@@ -96,7 +96,7 @@ export interface HostEnvironment {
   /** One `--model` per catalogue entry the environment names (B6). */
   readonly models: readonly { readonly id: string; readonly folder: string }[];
   /**
-   * The read-only paths of the engine tools its commands' `engineTool` arguments name (docs/plans/model-builds.md R26),
+   * The read-only paths of the engine tools its commands' `engineTool` arguments name (docs/plans/archive/model-builds.md R26),
    * `hostToolPaths`' list, which the install signed: the daemon's `pythonHostEnv` always gives it, and its entitlements
    * refuse an environment without it. Optional for the doubles of the servers' and jobs' own tests, which render their own.
    */

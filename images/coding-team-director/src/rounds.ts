@@ -263,7 +263,9 @@ export function checkVerdicts(text: string, ids: readonly string[], words: reado
     for (const [index, raw] of (value as unknown[]).entries()) {
       const entry = verdictEntry(raw, index);
       if (!ids.includes(entry.finding))
-        throw new Refusal(`the verdicts file judges "${entry.finding}", which was not asked`);
+        throw new Refusal(
+          `the verdicts file judges "${entry.finding}", which was not asked; answer each id exactly as the consult lists it: ${ids.join(', ')}`,
+        );
       if (verdicts.has(entry.finding)) throw new Refusal(`the verdicts file judges "${entry.finding}" twice`);
       if (!words.includes(entry.verdict)) {
         const listed = `${words.slice(0, -1).join(', ')} or ${words.at(-1) ?? ''}`;
@@ -486,7 +488,10 @@ export interface Session {
 
 export interface FixPlan {
   readonly sessions: readonly Session[];
-  /** The findings no session is given: past the sixth session, or a coverage format no session can fix. */
+  /**
+   * The findings no session is given: past the sixth session, a coverage format no session can fix, or a finding in a
+   * file no session may change (R14), which stays open or listed by its severity.
+   */
   readonly unhanded: readonly Open[];
 }
 
@@ -495,13 +500,19 @@ const isUnmeasurable = (o: Open): boolean => o.workflow === 'director' && o.seve
 /**
  * The round's fix sessions: each open finding goes to the tester when it is the director's coverage finding or lies
  * under the profile's test folders, else to the coder; one session for each member and file, those holding a high
- * first and then by file; at most six. `coverage not measurable` goes to no session.
+ * first and then by file; at most six. `coverage not measurable` goes to no session, nor does a finding in a file no
+ * session may change (`protectedPaths`, R14: a rule file, a frozen file, evidence, an install input), which a session
+ * would only fail (A30 attempt 2, 2026-11-29).
  */
-export function planFixes(open: readonly Open[], testDirs: readonly string[]): FixPlan {
+export function planFixes(
+  open: readonly Open[],
+  testDirs: readonly string[],
+  protectedPaths: readonly string[],
+): FixPlan {
   const groups = new Map<string, { member: Session['member']; file: string; findings: Open[] }>();
   const unhanded: Open[] = [];
   for (const o of open) {
-    if (isUnmeasurable(o)) {
+    if (isUnmeasurable(o) || protectedPaths.includes(o.location)) {
       unhanded.push(o);
       continue;
     }
@@ -597,6 +608,10 @@ export interface RoundsSetup {
   readonly rules: readonly RuleFile[];
   /** The tester's new tests (R16 step 1), which the test reviewer is told; empty is `no new tests`, its to judge. */
   readonly newTests: readonly string[];
+  /** A tests-only answer's reason (R16 step 2's check skipped), which the test reviewer is told and judges; else null. */
+  readonly testsOnly: string | null;
+  /** The files no session may change (R14), whose findings no fix session is given. */
+  readonly protectedPaths: readonly string[];
 }
 
 /** The director's measurement of a round's commit (R13): the record's text and its coverage findings (R20). */
@@ -701,9 +716,14 @@ export async function writeRoundInputs(setup: RoundsSetup, content: InputsConten
 const reAsked = (refusal: string | null): string[] =>
   refusal === null ? [] : ['', `Your previous answer was refused: ${refusal}. Answer again.`];
 
-/** The test reviewer's line naming the tester's new tests, or R16's `no new tests` for it to judge (R18). */
-const newTestsLine = (tests: readonly string[]): string =>
-  `the tester's new tests: ${tests.length === 0 ? 'no new tests' : tests.join(', ')}`;
+/**
+ * The test reviewer's line naming the tester's new tests, or R16's `no new tests`, and a tests-only answer's reason,
+ * for it to judge (R18).
+ */
+const newTestsLine = (tests: readonly string[], testsOnly: string | null): string =>
+  `the tester's new tests: ${tests.length === 0 ? 'no new tests' : tests.join(', ')}${
+    testsOnly === null ? '' : ` (tests only: ${testsOnly})`
+  }`;
 
 /** What a reviewer's consult says (R19): its workflow, the round, the nonce, the commit and where each input is. */
 function reviewerText(
@@ -713,7 +733,7 @@ function reviewerText(
   commit: string,
   inputs: RoundInputs,
   refusal: string | null,
-  newTests: readonly string[],
+  testsLine: string,
 ): string {
   const rules = inputs.rules.map(([path, name]) => `${name} (${path})`).join(', ');
   return [
@@ -728,7 +748,7 @@ function reviewerText(
     `the diff from the base: ${INPUT_NAMES.fromBase}`,
     `the list of files: ${INPUT_NAMES.lists[workflow]}`,
     ...(round > 1 ? [`the diff from the previous round: ${INPUT_NAMES.fromPrevious}`] : []),
-    ...(workflow === 'unit-tests-review' ? [newTestsLine(newTests)] : []),
+    ...(workflow === 'unit-tests-review' ? [testsLine] : []),
     ...reAsked(refusal),
   ].join('\n');
 }
@@ -849,7 +869,7 @@ async function roundReviews(
     commit: string;
     inputs: RoundInputs;
     lists: InputsContent['lists'];
-    newTests: readonly string[];
+    testsLine: string;
   },
 ): Promise<{ reviews: Record<Workflow, Review>; watched: ReadonlyMap<string, string> }> {
   const reviews: Partial<Record<Workflow, Review>> = {};
@@ -857,7 +877,7 @@ async function roundReviews(
   for (const [workflow, member] of REVIEWERS) {
     const expected = { workflow, nonce: round.nonce, commit: round.commit, files: round.lists[workflow] };
     const text = (refusal: string | null): string =>
-      reviewerText(workflow, round.round, round.nonce, round.commit, round.inputs, refusal, round.newTests);
+      reviewerText(workflow, round.round, round.nonce, round.commit, round.inputs, refusal, round.testsLine);
     reviews[workflow] = await consultThrough(
       ports,
       tally,
@@ -921,7 +941,7 @@ async function playRound(
     commit,
     inputs,
     lists,
-    newTests: setup.newTests,
+    testsLine: newTestsLine(setup.newTests, setup.testsOnly),
   });
   const ids = Object.values(reviews).flatMap((r) => r.findings.map((f) => findingKey(r.workflow, f.id)));
   const text = (refusal: string | null): string => skepticText('findings', round, inputs.folder, ids, refusal);
@@ -944,7 +964,7 @@ async function playRound(
   run.settled = settled;
   const step = loopResult({ round, ...settled });
   if (step.kind !== 'next' && (round < MAX_ROUNDS || settled.passes)) return step;
-  const plan = planFixes(settled.open, setup.testDirs);
+  const plan = planFixes(settled.open, setup.testDirs, setup.protectedPaths);
   for (const session of plan.sessions) {
     const fixed = await ports.fix(session, round);
     if (fixed.kind === 'end') throw new RoundsEnded(fixed.result);

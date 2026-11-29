@@ -36,8 +36,10 @@ import { consultStep, type ConsultTry, type FormRead } from '../../images/model-
 import { parentOf } from '../../images/model-training-director/src/stall.js';
 import { rowsFault, type Block } from '../../images/model-training-director/src/blocks.js';
 import {
+  blockFailedLine,
   endedWith,
   parseLedger,
+  resultLineFault,
   type FrozenEvent,
   type JobEvent,
   type LedgerEvent,
@@ -1881,7 +1883,7 @@ describe("model training director's turns", () => {
       const { ports, events, calls } = portsOf(jobs, START);
       await new Turns(ports, FACTS).turn({ kind: 'next' });
       expect(jobs.calls).toEqual([
-        `start inspect {"spec":"/roots/job"}`,
+        `start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`,
         'wait c000000000000001',
         `status ${SELECT_JOB}`,
       ]);
@@ -2469,7 +2471,7 @@ describe("model training director's turns", () => {
     it('launches, inspects, imports and reviews the rows, freezes the supplied set, leaks, screens, and reads the base three times', async () => {
       const { jobs, calls, events } = await run(SCRIPT, SCRIPT.length + 2);
       expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
-        `start inspect {"spec":"/roots/job"}`,
+        `start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`,
         'start inspect {"target":"/roots/job/train"}',
         'start inspect {"target":"/roots/job/heldout/positions"}',
         'start inspect {"target":"/roots/job/input","intake":"space:intake/listing"}',
@@ -2655,9 +2657,10 @@ describe("model training director's turns", () => {
         1,
         after(11),
       );
-      expect(resultOf(measured.events)?.result).toBe(
-        `stopped: block measure failed (result: its set is {"id":"positions","version":0,"sha256":"${sha('c')}","items":400}, not {"id":"positions","version":0,"sha256":"${sha('d')}","items":400})`,
-      );
+      // R3 quotes at most 200 characters of the failure, so the second set's sha256 is cut.
+      const why = `result: its set is {"id":"positions","version":0,"sha256":"${sha('c')}","items":400}, not {"id":"positions","version":0,"sha256":"${sha('d')}","items":400}`;
+      expect(resultOf(measured.events)?.result).toBe(`stopped: block measure failed (${why.slice(0, 200)})`);
+      expect(why.length).toBeGreaterThan(200);
     });
 
     // The intake (unit 1, R36) is built and tested in model-training-intake.test.ts (Answered 70).
@@ -3627,7 +3630,82 @@ describe("model training director's turns", () => {
         { event: 'continued', at: AT, result: 'stopped: insufficient resources' },
       ]);
       await new Turns(continued.ports, FACTS).turn({ kind: 'next' });
-      expect((continued.ports.jobs as ScriptedJobs).calls[0]).toBe(`start inspect {"spec":"/roots/job"}`);
+      expect((continued.ports.jobs as ScriptedJobs).calls[0]).toBe(
+        `start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`,
+      );
+    });
+
+    it("refuses to end a run with any text that is not one of R3's lines, writing and saying nothing", async () => {
+      const { ports, calls } = portsOf(new ScriptedJobs([]), START);
+      await expect(new Turns(ports, FACTS).end('stopped: something else')).rejects.toThrow(
+        'not a result line of R3: "stopped: something else"',
+      );
+      expect(calls).toEqual([]);
+    });
+  });
+
+  // R3: a run's result MUST be exactly one of its lines, and no other text ever ends a run (A24 result line).
+  describe("R3's result line forms (A24 result line)", () => {
+    const failure200 = 'x'.repeat(200);
+    it.each([
+      'release candidate',
+      'objectives not met: stalled',
+      'objectives not met: budget (iterations)',
+      'objectives not met: budget (wall-clock hours)',
+      'objectives not met: budget (GPU hours)',
+      'objectives not met: ceiling',
+      'stopped: specification changed',
+      'stopped: held-out set changed',
+      'stopped: preparation (checkout has 149 items of the 150 it needs)',
+      'stopped: parity (530 tensors against 531)',
+      'stopped: leak',
+      'stopped: block import-rows failed (result: it imported 0 rows)',
+      `stopped: block collect failed (${failure200})`,
+      'stopped: block serve failed (the run model did not stop)',
+      'stopped: time (score)',
+      'stopped: memory',
+      'stopped: insufficient resources',
+      'stopped: consult strategist (malformed)',
+      'stopped: consult defect-hunter (timeout)',
+      'stopped: release check (loop-gate.stop.share)',
+      'stopped: release check (chat template)',
+    ])('accepts %s', (line) => {
+      expect(resultLineFault(line)).toBeNull();
+    });
+
+    it.each([
+      ['', 'is empty'],
+      ['release candidate.', 'is none of its forms'],
+      ['objectives not met: budget (days)', 'is none of its forms'],
+      ['objectives not met: stalled; best iteration 2', 'is none of its forms'],
+      ['stopped: parity ()', 'is none of its forms'],
+      ['stopped: preparation (a\nb)', 'is none of its forms'],
+      ['stopped: consult strategist (late)', 'is none of its forms'],
+      ['stopped: block Train failed (gone)', 'is none of its forms'],
+      [`stopped: block collect failed (${failure200}x)`, 'quotes a failure of 201 characters, past 200'],
+      ['stopped: time ()', 'is none of its forms'],
+    ])('refuses %j: it %s', (line, why) => {
+      expect(resultLineFault(line)).toBe(why);
+    });
+
+    it('cuts a block failure to 200 characters, so the line it makes is always one of the forms', () => {
+      const line = blockFailedLine('import-rows', `result: ${'y'.repeat(300)}`);
+      expect(line).toBe(`stopped: block import-rows failed (result: ${'y'.repeat(192)})`);
+      expect(resultLineFault(line)).toBeNull();
+      // A failure of several lines, as a traceback is, is made one line, so the run still ends on one of R3's forms.
+      const traced = blockFailedLine('train', 'Traceback:\r\n  File "lora.py"\n');
+      expect(traced).toBe('stopped: block train failed (Traceback: File "lora.py" )');
+      expect(resultLineFault(traced)).toBeNull();
+    });
+
+    it('refuses a ledger whose result or continued event holds a line outside R3, naming its line', () => {
+      const launchLine = JSON.stringify(START[0]);
+      expect(() =>
+        parseLedger(`${launchLine}\n${JSON.stringify({ event: 'result', at: AT, result: 'done', best: 0 })}\n`),
+      ).toThrow('ledger line 2: result "done" is not a result line of R3 (is none of its forms)');
+      expect(() =>
+        parseLedger(`${launchLine}\n${JSON.stringify({ event: 'continued', at: AT, result: 'stopped: x' })}\n`),
+      ).toThrow('ledger line 2: result "stopped: x" is not a result line of R3 (is none of its forms)');
     });
   });
   /** A job event of iteration `iteration`, succeeded, as an earlier delivery appended it. */
@@ -4114,7 +4192,7 @@ describe("model training director's turns", () => {
       // Then iteration 2 starts: the gap is settled, so the next delivery is its inspect.
       expect(calls.at(-1)).toBe(`continueWith ${NEXT}`);
       await expect(new Turns(ports, FACTS).turn({ kind: 'next' })).rejects.toThrow('ScriptedJobs: no job scripted');
-      expect(jobs.calls.at(-1)).toBe(`start inspect {"spec":"/roots/job"}`);
+      expect(jobs.calls.at(-1)).toBe(`start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`);
     });
 
     const gapEvent = (set: string, outcome: string, tried: number, of = 2): Extract<LedgerEvent, { event: 'gap' }> => ({

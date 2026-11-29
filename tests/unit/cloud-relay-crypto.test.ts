@@ -241,9 +241,9 @@ describe('the replay window (R12)', () => {
 });
 
 describe('the frame registry (R20, R41)', () => {
-  it("is the website's: six kinds, their rates and sizes", () => {
+  it("is the website's: six kinds, their rates and sizes (Cloud Connect 3's after them, cloud-channel-frames.test.ts)", () => {
     expect(
-      FRAME_KINDS.map((each) => [
+      FRAME_KINDS.slice(0, 6).map((each) => [
         each.kind,
         each.direction,
         each.burst,
@@ -269,7 +269,9 @@ describe('the frame registry (R20, R41)', () => {
     const base = kindOf('telemetry');
     if (base === undefined) throw new Error('no telemetry kind');
     const big: FrameKind = { ...base, kind: 'big', maxBytes: 3_069 };
-    const fast: FrameKind = { ...base, kind: 'fast', everySeconds: 1 / 12 };
+    // The host's direction holds 11.66… a second (Cloud Connect 3's 10.5, Cloud Connect 4's file_info 1, project 2's own
+    // 0.16…; the web plan cloud-connect-artifacts.md, What a session carries), so a kind of 0.5 a second takes it over 12.
+    const fast: FrameKind = { ...base, kind: 'fast', everySeconds: 2 };
     const roles: FrameKind = { ...base, kind: 'roles', roles: ['owner'] };
     expect(registryProblems([...FRAME_KINDS, big])).toEqual(['big is over 3 KB once padded']);
     expect(registryProblems([...FRAME_KINDS, fast])[0]).toMatch(

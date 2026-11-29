@@ -601,7 +601,8 @@ describe("the twin's variant scripts, run on the host (twin.ts)", () => {
     expect(ran.lines.map((l) => (l as Record<string, string>)['where'])).toEqual(
       Array<string>(PROBE_CHECKS).fill('install'),
     );
-    const green = spawnSync(process.execPath, ['--test', 'test/ignored.test.js'], {
+    // The tap reporter named, since the assertion reads its `ok 1 - ` line: Node 24 prints spec to a pipe.
+    const green = spawnSync(process.execPath, ['--test-reporter=tap', '--test', 'test/ignored.test.js'], {
       cwd: repo,
       encoding: 'utf8',
       timeout: NODE_MS,

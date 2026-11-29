@@ -5,6 +5,7 @@
 // call under the owner's 2026-11-26 instruction (the plan's Answered 46), each the least the director's checks read.
 // A result of another shape fails the block: `stopped: block <name> failed (result: <what is wrong>)`.
 
+import { blockFailedLine, oneLine } from './ledger.js';
 import type { Profile } from './profile.js';
 
 /** The fixed blocks of the `train` environment, by the names the notes give them. */
@@ -280,8 +281,7 @@ export function readResult(
   given: Readonly<Record<string, string>>,
 ): ResultRead {
   const fail = (why: string): ResultRead => {
-    const quoted = `result: ${why}`.slice(0, DETAIL_CHARS);
-    return { ok: false, result: `stopped: block ${block} failed (${quoted})`, detail: why };
+    return { ok: false, result: blockFailedLine(block, `result: ${why}`), detail: why };
   };
   if (result === null) return fail('there is none');
   const own = OWN[block];
@@ -304,10 +304,9 @@ export function readResult(
  * most 200 characters.
  */
 export function failureLine(block: string, why: string): string {
-  const cut = why.slice(0, DETAIL_CHARS);
-  if (block === 'parity') return `stopped: parity (${cut})`;
+  if (block === 'parity') return `stopped: parity (${oneLine(why).slice(0, DETAIL_CHARS)})`;
   if (block === 'leak') return 'stopped: leak';
-  return `stopped: block ${block} failed (${cut})`;
+  return blockFailedLine(block, why);
 }
 
 /** Where a chat template is checked against the profile's (R16): at `parity`, at an iteration, at the release check. */

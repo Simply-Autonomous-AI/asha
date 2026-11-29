@@ -149,19 +149,12 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
   });
 
-  it("does not print the lines apart where channels is true too, project 3's agreement carrying them", async () => {
-    const w = await world({ typed: [''] });
-    w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true, channels: true } });
-    w.fake.polls.push({ kind: 'ok', value: BOUND });
-    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
-    expect(w.text()).not.toContain(LINES);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: true });
-  });
-
   it('refuses agree given twice', async () => {
     const w = await world();
     await expect(login(w.ctx, ['agree', 'agree'], w.io)).resolves.toBe(2);
-    expect(w.err.join('')).toBe('--login takes only no-browser, agree and cloud=<address>, each once: "agree"\n');
+    expect(w.err.join('')).toBe(
+      '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "agree"\n',
+    );
   });
 });
 

@@ -32,10 +32,10 @@ A finding whose defect is real but whose severity is wrong is **confirmed**, wit
 Write `/tmp/opencode-task/out/answer.json`, with your write tool or, when it is not offered, your shell (`cat > /tmp/opencode-task/out/answer.json <<'EOF'` … `EOF`). It is at most 1 MiB and must parse as JSON: a list with exactly one entry for every id the consult lists, each
 
 ```json
-{ "finding": "R1-STATIC-001", "verdict": "confirmed", "reason": "what you read, and why the verdict holds" }
+{ "finding": "code-review/R1-STATIC-001", "verdict": "confirmed", "reason": "what you read, and why the verdict holds" }
 ```
 
-where `verdict` is one of the two or three words of the consult's kind above, and nothing else.
+where `finding` is the id exactly as the consult lists it, copied whole: a review's finding with its `code-review/` or `unit-tests-review/` prefix included, a dispute as `dispute-<n>` (an id written any other way is refused as not asked), and `verdict` is one of the two or three words of the consult's kind above, and nothing else.
 
 ## Answer
 

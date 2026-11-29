@@ -1,4 +1,4 @@
-// tools/engines/verify-lib.mts (docs/plans/model-builds.md R5, A5): verify.mts's decisions over scripted answers for
+// tools/engines/verify-lib.mts (docs/plans/archive/model-builds.md R5, A5): verify.mts's decisions over scripted answers for
 // git and GitHub's API — an upstream release's tag, its peeled commit, the default branch's ancestry and the release
 // list; a diff review's base, diff sha256 and file count — each failure naming the first thing that differs; and the
 // record `--write` gives each, read back by parseEngine as the daemon reads it.

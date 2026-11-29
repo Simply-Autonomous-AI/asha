@@ -78,7 +78,7 @@ describe('modules/suite_jobs: the pack (A21)', () => {
         serve: { entry: 'python/sandbox/serve.py' },
         job: { entry: 'python/sandbox/job.py' },
       },
-      // Step 6's laddered call (Answered 28): a server and no job; its memoryGiB the ladders' floor, ceil(0.5).
+      // Step 6's laddered call (Answered 28, 29): a server and no job; its memoryGiB the ladders' floor, ceil(0.5).
       {
         id: 'ladder',
         mode: 'host',
@@ -147,7 +147,7 @@ describe('modules/suite_jobs: the pack (A21)', () => {
             peakGiB: 0.5,
             benchmarkSeconds: 1,
             steps: 1,
-            summary: "The suite's small rung: loads no model, answers its rung, steps and pid",
+            summary: "The suite's small rung: 500 MLX products on the GPU, no model",
             models: [],
           },
           {
@@ -155,7 +155,7 @@ describe('modules/suite_jobs: the pack (A21)', () => {
             peakGiB: 1,
             benchmarkSeconds: 1,
             steps: 2,
-            summary: "The suite's large rung: loads no model, answers its rung, steps and pid",
+            summary: "The suite's large rung: 1,000 MLX products on the GPU, no model",
             models: [],
           },
         ],
@@ -203,11 +203,12 @@ describe('modules/suite_jobs: the pack (A21)', () => {
       await readFile(join(PACK_DIR, 'python', 'jobs', 'requirements.lock'), 'utf8'),
     );
     expect(JSON.parse(await readFile(join(PACK_DIR, 'python', 'sandbox', 'licences.json'), 'utf8'))).toEqual([]);
-    // So is the ladder environment's (Answered 28): still one venv for the three.
-    expect(await readFile(join(PACK_DIR, 'python', 'ladder', 'requirements.lock'), 'utf8')).toBe(
-      await readFile(join(PACK_DIR, 'python', 'jobs', 'requirements.lock'), 'utf8'),
-    );
-    expect(JSON.parse(await readFile(join(PACK_DIR, 'python', 'ladder', 'licences.json'), 'utf8'))).toEqual([]);
+    // The ladder environment's lock and licences are byte for byte the gpu environment's (Answered 29): its rungs run
+    // MLX products on the GPU, and it shares gpu's venv.
+    for (const file of ['requirements.lock', 'licences.json'])
+      expect(await readFile(join(PACK_DIR, 'python', 'ladder', file), 'utf8')).toBe(
+        await readFile(join(PACK_DIR, 'python', 'gpu', file), 'utf8'),
+      );
   });
 
   it("gives its one member the image, the grants and a message bound above R32's longest wait", async () => {
@@ -1178,7 +1179,7 @@ describe('images/suite-jobs: the runner’s sandbox turns (step 6, R17 and R36)'
 const LADDER_SERVE = join(PACK_DIR, 'python', 'ladder', 'serve.py');
 
 /** The ladder server run by the host's Python with its canaries replaced, as the sandbox server's case runs it. */
-async function ladderServer(home: string): Promise<{ socket: string; pid: number; stop: () => void }> {
+async function ladderServer(home: string, device = 'gpu'): Promise<{ socket: string; pid: number; stop: () => void }> {
   await writeFile(join(home, 'key'), 'k3y\n');
   const { spawn } = await import('node:child_process');
   const child = spawn(
@@ -1192,6 +1193,20 @@ async function ladderServer(home: string): Promise<{ socket: string; pid: number
         `spec = importlib.util.spec_from_file_location("serve", ${JSON.stringify(LADDER_SERVE)})`,
         'serve = importlib.util.module_from_spec(spec); spec.loader.exec_module(serve)',
         'serve.not_sandboxed = lambda: None',
+        // A fake MLX, as the gpu job's case fakes it: each product and each evaluation one character in its file.
+        'import os, types',
+        'class Device:',
+        '    def __init__(self, name): self.name = name',
+        '    def __eq__(self, other): return self.name == other.name',
+        '    def __str__(self): return f"Device({self.name}, 0)"',
+        'def mark(c):',
+        '    with open(os.path.join(os.environ["HOME"], "mlx-calls"), "a") as f: f.write(c)',
+        'mx = types.SimpleNamespace(gpu=Device("gpu"), cpu=Device("cpu"))',
+        `mx.default_device = lambda: Device(${JSON.stringify(device)})`,
+        'mx.random = types.SimpleNamespace(seed=lambda s: mark("s"), normal=lambda shape: mark("n") or "m")',
+        'mx.matmul = lambda a, b: mark("p") or "p"',
+        'mx.eval = lambda *arrays: mark("e")',
+        'serve.load_mlx = lambda: mx',
         'sys.exit(serve.main(sys.argv[1:]))',
       ].join('\n'),
       '--key-file',
@@ -1220,7 +1235,7 @@ async function ladderServer(home: string): Promise<{ socket: string; pid: number
 }
 
 describe("modules/suite_jobs/python/ladder/serve.py: step 6's laddered call (Answered 28)", () => {
-  it('answers /health sandboxed and `rung` on each rung with its rung, its steps and its pid, each only with the key', async () => {
+  it('answers /health sandboxed and `rung` on each rung with 500 GPU products a step, its device, rung, steps and pid, each only with the key', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asha-ldr-'));
     made.push(home);
     const server = await ladderServer(home);
@@ -1236,24 +1251,29 @@ describe("modules/suite_jobs/python/ladder/serve.py: step 6's laddered call (Ans
         status: 200,
         body: { ok: true, sandboxed: true },
       });
+      const calls = join(home, 'mlx-calls');
       for (const [size, steps] of [
         ['small', 1],
         ['large', 2],
       ] as const) {
+        await rm(calls, { force: true });
         const call = await overSocket(server.socket, 'POST', '/call', 'k3y', {
           command: 'rung',
           args: { size },
           dir: home,
         });
+        const products = 500 * steps;
         // Python's json.dumps with sort_keys, one line, as the sandbox server's where answers.
         expect(call).toEqual({
           status: 200,
           body: {
             exit_code: 0,
-            stdout: `{"pid": ${String(server.pid)}, "rung": "${size}", "steps": ${String(steps)}}\n`,
+            stdout: `{"device": "Device(gpu, 0)", "pid": ${String(server.pid)}, "products": ${String(products)}, "rung": "${size}", "steps": ${String(steps)}}\n`,
             stderr: '',
           },
         });
+        // Seeded once, two operands drawn and evaluated together, then each product evaluated on its own.
+        expect(await readFile(calls, 'utf8')).toBe(`snne${'pe'.repeat(products)}`);
       }
     } finally {
       server.stop();
@@ -1282,6 +1302,27 @@ describe("modules/suite_jobs/python/ladder/serve.py: step 6's laddered call (Ans
         status: 400,
         body: { error: 'the body must be {command, args, dir}' },
       });
+    } finally {
+      server.stop();
+    }
+  });
+
+  it("answers exit 3 and runs no product when MLX's default device is not the GPU", async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asha-ldr-'));
+    made.push(home);
+    const server = await ladderServer(home, 'cpu');
+    try {
+      expect(
+        await overSocket(server.socket, 'POST', '/call', 'k3y', {
+          command: 'rung',
+          args: { size: 'small' },
+          dir: home,
+        }),
+      ).toEqual({
+        status: 200,
+        body: { exit_code: 3, stdout: '', stderr: "MLX's default device is Device(cpu, 0), not the GPU\n" },
+      });
+      expect(await readdir(home)).toEqual(['key', 'python.sock']);
     } finally {
       server.stop();
     }
@@ -1324,7 +1365,11 @@ describe("modules/suite_jobs/python/ladder/serve.py: step 6's laddered call (Ans
 
 describe('images/suite-jobs: the runner’s laddered call turn (step 6, Answered 28)', () => {
   it("run the laddered call: calls the rung tool on its small rung and replies the tool's result whole", async () => {
-    const result = JSON.stringify({ exit_code: 0, stdout: '{"pid": 7, "rung": "small", "steps": 1}\n', stderr: '' });
+    const result = JSON.stringify({
+      exit_code: 0,
+      stdout: '{"device": "Device(gpu, 0)", "pid": 7, "products": 500, "rung": "small", "steps": 1}\n',
+      stderr: '',
+    });
     const { turn, calls } = recordingTurn({ tool: result });
     await runnerTurn(turn, ' run the laddered call\n');
     expect(calls).toEqual([

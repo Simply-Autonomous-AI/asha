@@ -1,7 +1,7 @@
 // The coding team on a rung of its ladder, measured (docs/plans/coding-team.md step 11, the owner's "smaller coding
 // exercise … to test out the plumbing", Answered 11): three launches of the real pack on the demo repository's "fix the
 // defect" task with `rung=coding:<CODING_TEAM_RUNG>`, on the studio alone, by vitest.studio.config.mts:
-//   CODING_TEAM_RUNG=gemma-4-12b-it-q8_0 npx vitest run --config vitest.studio.config.mts \
+//   CODING_TEAM_RUNG=deepseek-v4.1-flash-1017-ud-q4_k_xl npx vitest run --config vitest.studio.config.mts \
 //     tests/agents/coding-team-step11.studio.test.ts
 // It measures; it does not judge the rung, which is R30's eval. Each run keeps, under
 // tests/agents/results/coding-team-step11/run-<n>/, the reply, the run's score by evals/coding-team/score.ts (for the

@@ -491,3 +491,51 @@ export function demoReadiness(state: PackState): string[] {
     problems.push('no rung of ladders/coding.json has passed evals/coding-team (A30), so the launch would choose none');
   return problems;
 }
+
+/** The eval's repeats of each case (R30). */
+const EVAL_REPEATS = 3;
+
+/** Which cases a run of the eval's file makes, how often, and whether it may write the results record (R30, A30). */
+export interface EvalSelection {
+  readonly cases: readonly CaseId[];
+  readonly repeats: number;
+  readonly writes: boolean;
+}
+
+/** CODING_TEAM_EVAL_CASES's ids, each a case of the eval and named once, in the eval's order; else it throws. */
+function selectedCases(listed: string, all: readonly CaseId[]): readonly CaseId[] {
+  const ids = listed
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => id !== '');
+  if (ids.length === 0) throw new Error('CODING_TEAM_EVAL_CASES names no case');
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!(all as readonly string[]).includes(id))
+      throw new Error(`CODING_TEAM_EVAL_CASES names "${id}", no case of the eval (its cases: ${all.join(', ')})`);
+    if (seen.has(id)) throw new Error(`CODING_TEAM_EVAL_CASES names "${id}" twice`);
+    seen.add(id);
+  }
+  return all.filter((id) => seen.has(id));
+}
+
+/**
+ * The run's selection, from `CODING_TEAM_EVAL_CASES` (ids, comma-separated) and `CODING_TEAM_EVAL_REPEATS` (1 to 3).
+ * With neither set it is the eval, every case three times, which writes the record at 15 of 15. With either it is a
+ * diagnostic pass (the lead, 2026-11-28: each case not yet tried, once, before a fix), which never writes a record.
+ * A bad value throws, naming it.
+ */
+export function evalSelection(env: Readonly<Record<string, string | undefined>>): EvalSelection {
+  const all = CODING_TEAM_CASES.map((c) => c.id);
+  const listed = env['CODING_TEAM_EVAL_CASES'];
+  const repeatsText = env['CODING_TEAM_EVAL_REPEATS'];
+  if (listed === undefined && repeatsText === undefined) return { cases: all, repeats: EVAL_REPEATS, writes: true };
+  const cases = listed === undefined ? all : selectedCases(listed, all);
+  let repeats = EVAL_REPEATS;
+  if (repeatsText !== undefined) {
+    if (!/^[1-3]$/.test(repeatsText))
+      throw new Error(`CODING_TEAM_EVAL_REPEATS is "${repeatsText}", not a whole number from 1 to 3`);
+    repeats = Number(repeatsText);
+  }
+  return { cases, repeats, writes: false };
+}

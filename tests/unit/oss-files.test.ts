@@ -162,24 +162,32 @@ function workflowProblems(workflow: string): string[] {
   return problems;
 }
 
-/** Each step R26 requires that `workflow` lacks, named; and the integration tests run before the browsers they need. */
+/**
+ * The steps R26 allows, in order: the checks that do not depend on the machine (the owner, 2026-11-29: the unit and
+ * integration tests, which GitHub's runner failed on its own memory, home folder, speed and installed tools, run only
+ * in the full gate before a publish).
+ */
+const CI_STEPS = [
+  'npm ci',
+  'npm run lint',
+  'npm run lint:unused',
+  'npm run format:check',
+  'npm run typecheck',
+  'brew install gitleaks',
+  'npm run scan:secrets',
+];
+
+/** Each step R26 requires that `workflow` lacks, and each it does not allow, named; the scan runs after gitleaks. */
 function stepProblems(workflow: string): string[] {
+  const steps = [...workflow.matchAll(/^ {6}- run: (.*)$/gm)].map((m) => present(m[1], 'a step'));
   const problems = [
-    'npm ci',
-    'brew install gitleaks',
-    'brew install python@3.14',
-    'npm run typecheck',
-    'npm test',
-    INSTALL_STEP,
-    'npm run test:integration',
-    'npm run scan:secrets',
-  ]
-    .filter((step) => !workflow.includes(`- run: ${step}\n`))
-    .map((step) => `no step: ${step}`);
-  const browsers = workflow.indexOf(`- run: ${INSTALL_STEP}\n`);
-  const integration = workflow.indexOf('- run: npm run test:integration\n');
-  if (integration !== -1 && browsers > integration)
-    problems.push(`npm run test:integration runs before the browsers are installed (${INSTALL_STEP})`);
+    ...CI_STEPS.filter((step) => !steps.includes(step)).map((step) => `no step: ${step}`),
+    ...steps.filter((step) => !CI_STEPS.includes(step)).map((step) => `a step R26 does not allow: ${step}`),
+  ];
+  const gitleaks = steps.indexOf('brew install gitleaks');
+  const scan = steps.indexOf('npm run scan:secrets');
+  if (gitleaks !== -1 && scan !== -1 && gitleaks > scan)
+    problems.push('npm run scan:secrets runs before gitleaks is installed');
   return problems;
 }
 
@@ -188,9 +196,10 @@ describe('the CI workflow (oss-release R26, A20)', () => {
 
   it('has every property R26 requires', () => {
     expect(workflowProblems(workflow)).toEqual([]);
+    expect([...workflow.matchAll(/^ {6}- run: (.*)$/gm)].map((m) => m[1])).toEqual(CI_STEPS);
   });
 
-  it("names each break: the private guard, the permissions, an action pinned by a tag, checkout's kept token, gitleaks' and Python's installs", () => {
+  it("names each break: the private guard, the permissions, an action pinned by a tag, checkout's kept token and gitleaks' install", () => {
     expect(workflowProblems(workflow.replace('    if: ${{ !github.event.repository.private }}\n', ''))).toEqual([
       'check: runs in a private repository',
     ]);
@@ -206,10 +215,6 @@ describe('the CI workflow (oss-release R26, A20)', () => {
     expect(workflowProblems(workflow.replace('      - run: brew install gitleaks\n', ''))).toEqual([
       'no step: brew install gitleaks',
     ]);
-    // The unit suite compiles decider/launch.py under Homebrew's Python 3.14; CI lacked it until 2026-10-23.
-    expect(workflowProblems(workflow.replace('      - run: brew install python@3.14\n', ''))).toEqual([
-      'no step: brew install python@3.14',
-    ]);
   });
 
   // The rest of R26's properties, each broken alone (the cleanup review's R2-SEM-118).
@@ -218,19 +223,17 @@ describe('the CI workflow (oss-release R26, A20)', () => {
     ['no push trigger', 'on:\n  push:\n  pull_request:\n', 'on:\n  pull_request:\n', ['not on push and pull_request']],
     ['another runner', 'runs-on: macos-15\n', 'runs-on: macos-14\n', ['check: not on macos-15']],
     ['no job with a runner', '    runs-on: macos-15\n', '', ['no job']],
-    ...['npm ci', 'npm run typecheck', 'npm test', 'npm run test:integration', 'npm run scan:secrets'].map(
-      (step): [string, string, string, string[]] => [
-        `no ${step} step`,
-        `      - run: ${step}\n`,
-        '',
-        [`no step: ${step}`],
-      ],
-    ),
+    ...CI_STEPS.filter((step) => step !== 'brew install gitleaks').map((step): [string, string, string, string[]] => [
+      `no ${step} step`,
+      `      - run: ${step}\n`,
+      '',
+      [`no step: ${step}`],
+    ]),
     [
-      'the integration tests before the browser install',
-      `      - run: ${INSTALL_STEP}\n      - run: npm run test:integration\n`,
-      `      - run: npm run test:integration\n      - run: ${INSTALL_STEP}\n`,
-      [`npm run test:integration runs before the browsers are installed (${INSTALL_STEP})`],
+      'the secret scan before gitleaks is installed',
+      '      - run: brew install gitleaks\n      - run: npm run scan:secrets\n',
+      '      - run: npm run scan:secrets\n      - run: brew install gitleaks\n',
+      ['npm run scan:secrets runs before gitleaks is installed'],
     ],
   ])('names %s', (_, from, to, problems) => {
     const broken = workflow.replace(from, to);
@@ -238,12 +241,23 @@ describe('the CI workflow (oss-release R26, A20)', () => {
     expect(workflowProblems(broken)).toEqual(problems);
   });
 
-  it('installs the browsers the browser tests check for, as README.md and CONTRIBUTING.md tell a contributor to', () => {
+  // The owner, 2026-11-29: GitHub's macos-15 runner (3 CPUs, 7 GiB, a fresh home, no Homebrew Python packages) failed
+  // 37 to 48 unit tests of 0.2.8 on the machine's own figures. Those suites run in the gate, not there.
+  it.each([
+    'npm test',
+    'npm run test:integration',
+    'brew install python@3.14',
+    'brew install numpy pillow',
+    INSTALL_STEP,
+    'npx playwright install chromium',
+  ])('names a step that depends on the machine: %s', (step) => {
+    expect(workflowProblems(`${workflow}      - run: ${step}\n`)).toEqual([`a step R26 does not allow: ${step}`]);
+  });
+
+  it("tells a contributor to install the browsers the browser tests check for, README.md's and CONTRIBUTING.md's `npx playwright-core install` line, not `npx playwright install`", () => {
     // v0.2.2's CI ran `npx playwright install chromium`: the latest playwright's full Chromium, not playwright-core's
-    // pinned headless shell and Firefox, so every browser test failed (2026-10-18).
-    expect(workflowProblems(workflow.replace(INSTALL_STEP, 'npx playwright install chromium'))).toEqual([
-      `no step: ${INSTALL_STEP}`,
-    ]);
+    // pinned headless shell and Firefox, so every browser test failed (2026-10-18). The workflow no longer runs the
+    // browser tests; the two files still tell a contributor how to install what they need.
     for (const file of ['README.md', 'CONTRIBUTING.md']) {
       const text = read(file).replace(/\n\s*/g, ' ');
       expect(text, file).toContain(`(\`${INSTALL_STEP}\`)`);

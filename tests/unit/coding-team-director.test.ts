@@ -68,6 +68,7 @@ import {
   NO_SNAPSHOT,
   StrayEntry,
   takeSnapshot,
+  WORKSPACE_MAX_BYTES,
 } from '../../images/coding-team-director/src/snapshot.js';
 import {
   RUN_DEADLINE_MS,
@@ -411,7 +412,7 @@ async function realDirector(files: Readonly<Record<string, string>>): Promise<{
   plain(source, 'add', '-A');
   plain(source, '-c', 'user.name=u', '-c', 'user.email=u@u', 'commit', '-qm', 'base');
   plain(source, 'bundle', 'create', join(root, 'base.bundle'), 'trunk');
-  for (const d of ['repo', 'director', 'director/home', 'director/record', 'director/installed'])
+  for (const d of ['repo', 'director', 'director/home', 'director/record', 'director/installed', 'changed'])
     mkdirSync(join(root, d));
   const paths: DirectorPaths = {
     gitDir: join(root, 'director/git'),
@@ -427,7 +428,11 @@ async function realDirector(files: Readonly<Record<string, string>>): Promise<{
   return {
     root,
     paths,
-    records: { record: join(root, 'director/record'), installed: join(root, 'director/installed') },
+    records: {
+      record: join(root, 'director/record'),
+      installed: join(root, 'director/installed'),
+      changed: join(root, 'changed/paths'),
+    },
     run,
     calls,
   };
@@ -689,8 +694,8 @@ describe('the commands of record (R13)', () => {
       { code: 0, out: 'ok\n' },
       { code: 3, err: 'fail\n' },
     ]);
-    const first = await runCommandOfRecord(deps, TEST, 1);
-    const second = await runCommandOfRecord(deps, { ...TEST, key: 'lint', argv: ['npx', 'eslint', '.'] }, 2);
+    const first = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
+    const second = await runCommandOfRecord(deps, { ...TEST, key: 'lint', argv: ['npx', 'eslint', '.'] }, 2, 'HEAD');
     expect(spawned.map((s) => [s.command, s.args])).toEqual([
       ['/bin/sh', ['-c', 'ulimit -u 512; exec "$@"', 'sh', 'npm', 'test']],
       ['kill', ['-9', '-1']],
@@ -701,7 +706,12 @@ describe('the commands of record (R13)', () => {
       uid: 1001,
       gid: 1001,
       cwd: director.paths.workTree,
-      env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', npm_config_update_notifier: 'false' },
+      env: {
+        PATH: '/usr/local/bin:/usr/bin:/bin',
+        HOME: '/tmp',
+        npm_config_update_notifier: 'false',
+        ASHA_CHANGED_PATHS: join(director.root, 'changed/paths'),
+      },
     });
     expect(first.record).toEqual({
       seq: 1,
@@ -753,10 +763,51 @@ describe('the commands of record (R13)', () => {
     expect(first).toMatchObject({ failed: false, overSize: false, scan: { strays: [], nested: [] } });
   });
 
+  it('writes the paths changed against the base, one a line, read-only, and names the file in ASHA_CHANGED_PATHS', async () => {
+    const director = await realDirector({ 'a.txt': 'a\n', 'src/b.ts': 'b\n', 'gone.md': 'g\n' });
+    const tree = director.paths.workTree;
+    const base = (await runGit(director.run, director.paths, ['rev-parse', 'HEAD'])).stdout.trim();
+    writeFileSync(join(tree, 'src/b.ts'), 'b2\n');
+    rmSync(join(tree, 'gone.md'));
+    mkdirSync(join(tree, 'tests'));
+    writeFileSync(join(tree, 'tests/c.test.ts'), 'c\n');
+    await runGit(director.run, director.paths, ['add', '-A']);
+    await runGit(director.run, director.paths, ['commit', '-qm', 'coder: step 1']);
+    const changed = join(director.root, 'changed/paths');
+    let seen: string | undefined;
+    const { deps, spawned } = commandDeps(director, [{ act: () => (seen = readFileSync(changed, 'utf8')) }]);
+    await runCommandOfRecord(deps, TEST, 1, base);
+    expect(seen).toBe('gone.md\nsrc/b.ts\ntests/c.test.ts\n');
+    expect(readFileSync(changed, 'utf8')).toBe('gone.md\nsrc/b.ts\ntests/c.test.ts\n');
+    expect(statSync(changed).mode & 0o777).toBe(0o444);
+    expect(spawned[0]?.options.env).toEqual({
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      HOME: '/tmp',
+      npm_config_update_notifier: 'false',
+      ASHA_CHANGED_PATHS: changed,
+    });
+  });
+
+  it('leaves the file of changed paths empty when nothing changed against the base, replacing the last one', async () => {
+    const director = await realDirector({ 'a.txt': 'a\n' });
+    const tree = director.paths.workTree;
+    const base = (await runGit(director.run, director.paths, ['rev-parse', 'HEAD'])).stdout.trim();
+    const changed = join(director.root, 'changed/paths');
+    writeFileSync(join(tree, 'a.txt'), 'a2\n');
+    await runGit(director.run, director.paths, ['add', '-A']);
+    await runGit(director.run, director.paths, ['commit', '-qm', 'coder: step 1']);
+    const { deps } = commandDeps(director, [{}, {}]);
+    await runCommandOfRecord(deps, TEST, 1, base);
+    expect(readFileSync(changed, 'utf8')).toBe('a.txt\n');
+    await runCommandOfRecord(deps, TEST, 2, 'HEAD');
+    expect(readFileSync(changed, 'utf8')).toBe('');
+    expect(statSync(changed).mode & 0o777).toBe(0o444);
+  });
+
   it('kills a command at its bound and confirms no uid-1001 process left before it records', async () => {
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps, spawned, timers } = commandDeps(director, [{ hang: true }], { left: [['42'], []] });
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.record).toEqual({
       seq: 1,
       key: 'test',
@@ -781,7 +832,7 @@ describe('the commands of record (R13)', () => {
     const { deps, spawned, timers, logged } = commandDeps(director, [
       { hang: true, grandchild: true, out: 'partial\n' },
     ]);
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.record).toEqual({
       seq: 1,
       key: 'test',
@@ -803,7 +854,7 @@ describe('the commands of record (R13)', () => {
   it('ends at its bound a command that exited leaving a daemon on its pipes, keeping its exit', async () => {
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps, spawned } = commandDeps(director, [{ code: 0, out: 'ok\n', grandchild: true }]);
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.record).toEqual({
       seq: 1,
       key: 'test',
@@ -823,7 +874,7 @@ describe('the commands of record (R13)', () => {
     const { deps, timers, logged } = commandDeps(director, [{ hang: true, grandchild: true, unkillable: true }], {
       left: Array.from({ length: 200 }, () => ['42']),
     });
-    await expect(runCommandOfRecord(deps, TEST, 1)).rejects.toThrow(TaskProcessesLeft);
+    await expect(runCommandOfRecord(deps, TEST, 1, 'HEAD')).rejects.toThrow(TaskProcessesLeft);
     expect(timers.slice(0, 3)).toEqual([300_000, 10_000, 10_000]);
     expect(logged).toEqual([['director.output_unclosed', { seq: 1, command: 'test', boundMs: 300_000 }]]);
     expect(existsSync(join(director.records.record, 'commands'))).toBe(false);
@@ -832,7 +883,7 @@ describe('the commands of record (R13)', () => {
   it('fails loudly when the pipes stay open after the kill though no process of uid 1001 is left', async () => {
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps } = commandDeps(director, [{ hang: true, grandchild: true, unkillable: true }]);
-    await expect(runCommandOfRecord(deps, TEST, 1)).rejects.toThrow(
+    await expect(runCommandOfRecord(deps, TEST, 1, 'HEAD')).rejects.toThrow(
       'the output of command test (npm test) did not close within 10000 ms of the kill of every uid-1001 process',
     );
     expect(existsSync(join(director.records.record, 'commands'))).toBe(false);
@@ -841,14 +892,14 @@ describe('the commands of record (R13)', () => {
   it('fails loudly when a process of uid 1001 outlives the kill', async () => {
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps } = commandDeps(director, [{ code: 0 }], { left: Array.from({ length: 200 }, () => ['42']) });
-    await expect(runCommandOfRecord(deps, TEST, 1)).rejects.toThrow(TaskProcessesLeft);
+    await expect(runCommandOfRecord(deps, TEST, 1, 'HEAD')).rejects.toThrow(TaskProcessesLeft);
     expect(existsSync(join(director.records.record, 'commands'))).toBe(false);
   });
 
   it('keeps 1 MiB of a 2 MiB output, and counts what came', async () => {
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps } = commandDeps(director, [{ out: Buffer.alloc(2 * 1_048_576, 0x61) }]);
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.output).toHaveLength(1_048_576);
     expect(ran.record).toMatchObject({ outputBytes: 2_097_152, outputTruncated: true });
     expect(readFileSync(join(director.records.record, 'commands/001-test.out'))).toHaveLength(1_048_576);
@@ -864,8 +915,8 @@ describe('the commands of record (R13)', () => {
       },
       {},
     ]);
-    await runCommandOfRecord(deps, TEST, 1);
-    await runCommandOfRecord(deps, TEST, 2);
+    await runCommandOfRecord(deps, TEST, 1, 'HEAD');
+    await runCommandOfRecord(deps, TEST, 2, 'HEAD');
     expect(spawned.filter((s) => s.command === '/bin/sh').map((s) => s.args.slice(3))).toEqual([
       ['npm', 'test'],
       ['npm', 'test'],
@@ -883,7 +934,7 @@ describe('the commands of record (R13)', () => {
         },
       },
     ]);
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.scan).toEqual({ bytes: 3 + '/director'.length, strays: ['pipe'], nested: [] });
     expect(ran.failed).toBe(true);
   });
@@ -894,7 +945,7 @@ describe('the commands of record (R13)', () => {
     // at the bound, the director's kill still spawns, and the next look finds none.
     const children = Array.from({ length: 512 }, (_, i) => String(2_000 + i));
     const { deps, spawned } = commandDeps(director, [{ hang: true, grandchild: true }], { left: [children, []] });
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(spawned.map((s) => [s.command, s.args, s.options.uid])).toEqual([
       ['/bin/sh', ['-c', 'ulimit -u 512; exec "$@"', 'sh', 'npm', 'test'], 1001],
       ['kill', ['-9', '-1'], 1001],
@@ -905,7 +956,11 @@ describe('the commands of record (R13)', () => {
   });
 
   it("keeps every record under /director/record/, the image's own place, which a command's run writes nowhere outside", async () => {
-    expect(DIRECTOR_RECORDS).toEqual({ record: '/director/record', installed: '/director/installed' });
+    expect(DIRECTOR_RECORDS).toEqual({
+      record: '/director/record',
+      installed: '/director/installed',
+      changed: '/changed/paths',
+    });
     const director = await realDirector({ 'package.json': '{}\n' });
     const { deps } = commandDeps(director, [{ code: 0, out: 'ok\n' }, { code: 3 }]);
     const files = (): string[] =>
@@ -913,17 +968,18 @@ describe('the commands of record (R13)', () => {
         .filter((e) => e.isFile())
         .map((e) => join(e.parentPath, e.name));
     const before = new Set(files());
-    await runCommandOfRecord(deps, TEST, 1);
-    await runCommandOfRecord(deps, { ...TEST, key: 'lint' }, 2);
+    await runCommandOfRecord(deps, TEST, 1, 'HEAD');
+    await runCommandOfRecord(deps, { ...TEST, key: 'lint' }, 2, 'HEAD');
     expect(
       files()
         .filter((f) => !before.has(f))
         .sort(byCodeUnit),
-    ).toEqual(
-      ['001-test.json', '001-test.out', '002-lint.json', '002-lint.out'].map((f) =>
+    ).toEqual([
+      director.records.changed,
+      ...['001-test.json', '001-test.out', '002-lint.json', '002-lint.out'].map((f) =>
         join(director.records.record, 'commands', f),
       ),
-    );
+    ]);
   });
 
   it('restores after each command before the next starts: a change undone, the strays gone, the ignored paths the snapshot’s, /repo chowned', async () => {
@@ -932,6 +988,7 @@ describe('the commands of record (R13)', () => {
       'src/index.js': 'export const a = 1;\n',
     });
     const tree = director.paths.workTree;
+    const base = (await runGit(director.run, director.paths, ['rev-parse', 'HEAD'])).stdout.trim();
     mkdirSync(join(tree, 'node_modules/dep'), { recursive: true });
     writeFileSync(join(tree, 'node_modules/dep/index.js'), 'installed');
     const seen: unknown[] = [];
@@ -959,7 +1016,7 @@ describe('the commands of record (R13)', () => {
       delivery: { deliveryId: 'd1', traceparent: 'tp', message: { conversation: 'c1' } } as unknown as Delivery,
       context: {} as unknown as AgentContext,
       harness: {
-        copyIn: () => Promise.reject(new Error('not here')),
+        copyIn: () => Promise.resolve({ ok: true as const, base, branch: 'trunk' }),
         copyOut: () => Promise.reject(new Error('not here')),
         modelId: () => Promise.reject(new Error('not here')),
       },
@@ -968,6 +1025,7 @@ describe('the commands of record (R13)', () => {
       deps,
       places: { channel: join(director.root, 'channel'), result: join(director.root, 'result') },
     });
+    await ports.copyIn();
     const snapshot = await ports.snapshot();
     expect(snapshot.paths).toEqual(['node_modules']);
     director.calls.length = 0;
@@ -989,7 +1047,7 @@ describe('the commands of record (R13)', () => {
         },
       },
     ]);
-    const ran = await runCommandOfRecord({ ...deps, workspaceMaxBytes: 110 }, TEST, 1);
+    const ran = await runCommandOfRecord({ ...deps, workspaceMaxBytes: 110 }, TEST, 1, 'HEAD');
     expect(ran.scan.bytes).toBe(14 + 3 + 100);
     expect(ran.overSize).toBe(true);
   });
@@ -1018,7 +1076,7 @@ describe('the restore after a command or a session (R13, R14; commands)', () => 
         },
       },
     ]);
-    const ran = await runCommandOfRecord(deps, TEST, 1);
+    const ran = await runCommandOfRecord(deps, TEST, 1, 'HEAD');
     expect(ran.scan.nested).toEqual(['src/sub/.git']);
     director.calls.length = 0;
     const restored = await restoreTree(deps, snapshot, 'after command 1 test');
@@ -2034,6 +2092,48 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
     expect(rig.events.filter((e) => e === 'command test')).toHaveLength(3);
   });
 
+  // A30's diagnostic pass (2026-11-29, coverage repeat 1): "raise coverage without changing src/" asks for tests that
+  // pass on the code as it is, and R16's step 2 ended the run `the new tests pass before the change`. A tester whose
+  // task changes no source says so with its reason (R16, amended 2026-11-29): step 2's check is skipped and noted, and while the
+  // tests are green no coder session is asked.
+  it('takes a tests-only answer: notes its reason, skips the failing check, and asks no coder while the tests are green (order, result)', async () => {
+    const answer = JSON.stringify({
+      tests: ['test/more.test.js'],
+      testsOnly: 'the task raises coverage and changes no source',
+    });
+    const rig = await resultOf({ answers: { tester: [{ file: answer }] }, commands: { test: [0, 0] } });
+    expect(rig.result).toBe('accepted: converged');
+    expect(rig.written.get('notes/tests-only.txt')).toBe(
+      'tests only: the task raises coverage and changes no source\n',
+    );
+    expect(rig.asked.map(([m]) => m).filter((m) => m === 'tester' || m === 'coder')).toEqual(['tester']);
+    expect(rig.asked.find(([m]) => m === 'test-reviewer')?.[1]).toContain(
+      "the tester's new tests: test/more.test.js (tests only: the task raises coverage and changes no source)",
+    );
+  });
+
+  it('runs the coder after a tests-only answer whose tests are red, as for any other (order)', async () => {
+    const answer = JSON.stringify({ tests: ['test/more.test.js'], testsOnly: 'coverage only' });
+    const rig = await resultOf({ answers: { tester: [{ file: answer }] }, commands: { test: [0, 1, 0] } });
+    expect(rig.asked.filter(([m]) => m === 'coder')).toHaveLength(1);
+  });
+
+  it.each([
+    [JSON.stringify({ tests: ['t.js'], testsOnly: '' }), "the TESTS file's testsOnly is not a reason"],
+    [
+      JSON.stringify({ tests: 't.js', testsOnly: 'x' }),
+      'the TESTS file is not a JSON list of paths, or {tests, testsOnly}',
+    ],
+    [
+      JSON.stringify({ tests: ['t.js'], testsOnly: 'x', more: 1 }),
+      'the TESTS file is not a JSON list of paths, or {tests, testsOnly}',
+    ],
+  ])('refuses a tests-only answer that is not {tests, testsOnly}: %s', async (file, reason) => {
+    const rig = await resultOf({ answers: { tester: [{ file }, { file }] }, commands: { test: [0] } });
+    expect(rig.result).toBe('not accepted: tester failed twice');
+    expect(rig.asked[2]?.[1]).toContain(reason);
+  });
+
   it('notes `no new tests`, runs no failing check, and tells the coder and the test reviewer so (order, result)', async () => {
     const rig = await resultOf({ answers: { tester: [{ file: '[]' }] }, commands: { test: [0] } });
     expect(rig.result).toBe('accepted: converged');
@@ -2235,9 +2335,13 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
     ]);
   });
 
-  it('ends `workspace over 2 GiB` when a command leaves the tree over the bound, and still copies out (result)', async () => {
+  it('bounds the workspace at 16 GiB (the owner, 2026-11-28: the harness’s own tree passed 2 GiB)', () => {
+    expect(WORKSPACE_MAX_BYTES).toBe(17_179_869_184);
+  });
+
+  it('ends `workspace over 16 GiB` when a command leaves the tree over the bound, and still copies out (result)', async () => {
     const rig = await resultOf({ commands: { test: [{ exit: 0, overSize: true }] } });
-    expect(rig.result).toBe('not accepted: workspace over 2 GiB');
+    expect(rig.result).toBe('not accepted: workspace over 16 GiB');
     expect(rig.events.slice(-7)).toEqual(['command test', ...DELIVERY]);
   });
 

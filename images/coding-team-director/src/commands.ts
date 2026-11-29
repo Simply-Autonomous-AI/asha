@@ -7,12 +7,12 @@
 // the pipes keeps the director waiting, and the wait after that kill is bounded too. However it ends, every process of uid 1001 is then killed and none confirmed left (coding-agent R14's
 // kill-and-confirm). Its exit code, duration and at most 1 MiB of its output are kept in /director/record/, which uid
 // 1001 can neither read nor write, and logged. After each command the tree is scanned by lstat (a `.git`, an entry
-// that is no regular file, folder or link, the size against 2 GiB) and restored to the last commit: tracked files
+// that is no regular file, folder or link, the size against 16 GiB) and restored to the last commit: tracked files
 // reset, untracked paths removed, the ignored paths made equal to the install's snapshot, and /repo given back to uid
 // 1001. Wired into nothing yet: the director's protocol is this plan's step 7.
 
 import { constants, lstatSync, readdirSync, rmSync } from 'node:fs';
-import { mkdir, open } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { KILL_CONFIRM_MS, Task, TASK_UID, type TaskChild, type TaskDeps } from '../../../src/agent-sdk/folder-task.js';
@@ -38,6 +38,16 @@ const COMMAND_ENVIRONMENT: Readonly<Record<string, string>> = {
   HOME: '/tmp',
   npm_config_update_notifier: 'false',
 };
+
+/**
+ * The variable that names, for every command of record, the file of the paths the run changed against the base (R13):
+ * one a line, sorted as git sorts them, deleted paths included, empty when nothing changed. A repository's own command
+ * may read it to run only what a change affects; a command that ignores it runs as before.
+ */
+const CHANGED_PATHS_VARIABLE = 'ASHA_CHANGED_PATHS';
+
+/** The file of changed paths' mode: anyone may read it, nobody but root replace it (its folder is root's). */
+const CHANGED_FILE_MODE = 0o444;
 
 /** A profiled command's key (R15). */
 type CommandKey = 'test' | 'lint' | 'typecheck' | 'coverage';
@@ -78,25 +88,31 @@ export interface CommandOutcome {
   readonly scan: TreeScan;
   /** True when the command is a failed one: it left a stray entry or a `.git` (R4). */
   readonly failed: boolean;
-  /** True when everything under /repo passed 2 GiB at its end (R8). */
+  /** True when everything under /repo passed 16 GiB at its end (R8). */
   readonly overSize: boolean;
 }
 
-/** Where the director keeps its record and its snapshot; the image's unless a test names its own. */
+/** Where the director keeps its record, its snapshot and the file of changed paths; the image's unless a test names its own. */
 export interface RecordPaths {
   readonly record: string;
   readonly installed: string;
+  /** The file of the paths changed against the base, in a folder of root's that uid 1001 can read (R13). */
+  readonly changed: string;
 }
 
 /** The image's record and snapshot, root's, which uid 1001 can neither read nor write (R13, R21, R36). */
-export const DIRECTOR_RECORDS: RecordPaths = { record: '/director/record', installed: '/director/installed' };
+export const DIRECTOR_RECORDS: RecordPaths = {
+  record: '/director/record',
+  installed: '/director/installed',
+  changed: '/changed/paths',
+};
 
 /** What the commands are run with: the task's spawn, kill and clock (folder-task.ts), git's runner and the places. */
 export interface CommandDeps extends TaskDeps {
   readonly run: Run;
   readonly director: DirectorPaths;
   readonly records: RecordPaths;
-  /** 2 GiB unless a test names a smaller bound (R8). */
+  /** 16 GiB unless a test names a smaller bound (R8). */
   readonly workspaceMaxBytes?: number;
 }
 
@@ -231,20 +247,44 @@ async function boundedRun(
 }
 
 /**
- * Runs one command of record (R13) and keeps its record: `seq` numbers it among the run's commands. Throws
- * TaskProcessesLeft when a process of uid 1001 outlives the kill; the restore is the caller's (restoreTree).
+ * Writes the paths HEAD changed against `base` to the file of changed paths, replacing the last one (R13). A path
+ * holding a newline cannot be written one a line, so it fails loudly, naming it.
+ */
+async function writeChangedPaths(deps: CommandDeps, base: string): Promise<void> {
+  const diff = ['diff', '-z', '--name-only', '--no-renames', base, 'HEAD'];
+  const paths = (await runGit(deps.run, deps.director, diff)).stdout.split('\0').filter((p) => p !== '');
+  const broken = paths.find((p) => p.includes('\n'));
+  if (broken !== undefined)
+    throw new Error(
+      `the changed path ${JSON.stringify(broken)} holds a newline, so the file of changed paths cannot hold it`,
+    );
+  await rm(deps.records.changed, { force: true });
+  const file = await open(deps.records.changed, EXCLUSIVE, CHANGED_FILE_MODE);
+  try {
+    await file.writeFile(paths.map((p) => `${p}\n`).join(''));
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Runs one command of record (R13) and keeps its record: `seq` numbers it among the run's commands, and `base` is the
+ * commit the file of changed paths is taken against. Throws TaskProcessesLeft when a process of uid 1001 outlives the
+ * kill; the restore is the caller's (restoreTree).
  */
 export async function runCommandOfRecord(
   deps: CommandDeps,
   command: CommandOfRecord,
   seq: number,
+  base: string,
 ): Promise<CommandOutcome> {
+  await writeChangedPaths(deps, base);
   const started = deps.now();
   const child = deps.spawn('/bin/sh', ['-c', ULIMIT_LINE, 'sh', ...command.argv], {
     uid: TASK_UID,
     gid: TASK_UID,
     cwd: deps.director.workTree,
-    env: { ...COMMAND_ENVIRONMENT },
+    env: { ...COMMAND_ENVIRONMENT, [CHANGED_PATHS_VARIABLE]: deps.records.changed },
   });
   const kept = new Kept();
   const task = new Task(deps, KILL_TASK);

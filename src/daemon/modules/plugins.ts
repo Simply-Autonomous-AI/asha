@@ -228,7 +228,7 @@ export interface PluginCallRequest {
   /** Where a `host` command's step lines go while it runs (docs/plans/image-generation.md R25); a container's has none. */
   readonly onStep?: (progress: StepProgress) => void;
   /**
-   * Each `engineTool` argument's tool, by argument name, its path checked again at this call (docs/plans/model-builds.md
+   * Each `engineTool` argument's tool, by argument name, its path checked again at this call (docs/plans/archive/model-builds.md
    * R26: EngineStore.tool or packTool); absent for a command that has none. Called first, before anything runs: an
    * EngineFailed it throws answers `engine`, its detail `<reason>: <detail>`.
    */
@@ -682,7 +682,7 @@ function unknownOutcome(failed: CallFailed): CallFailed {
 }
 
 /**
- * The call's engineTool paths (docs/plans/model-builds.md R26), checked before anything runs; none for a command that
+ * The call's engineTool paths (docs/plans/archive/model-builds.md R26), checked before anything runs; none for a command that
  * has no such argument. An EngineFailed is the call's `engine`, its detail `<reason>: <detail>`; any other error is
  * thrown as it is (helper of {@link PluginRunner.call}).
  */
@@ -1075,7 +1075,7 @@ export class PluginRunner {
       }
       args[name] = mapped[0] ?? String(value);
     }
-    // Each engineTool argument is the tool's absolute path, checked at this call (docs/plans/model-builds.md R26);
+    // Each engineTool argument is the tool's absolute path, checked at this call (docs/plans/archive/model-builds.md R26);
     // a call never gives one (buildArguments refused it), so none of these names is among the arguments above.
     for (const [name, path] of tools) args[name] = path;
     return args;

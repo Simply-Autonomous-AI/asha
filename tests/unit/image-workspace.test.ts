@@ -116,8 +116,8 @@ describe('a "workspace": true image\'s recipe and its team (coding-team R11)', (
 });
 
 // R11 (A11's committed half): the coding team's two images as committed — the member's `"workspace": true` and
-// coding-agent's seven loop tools, the director's `"folder": true` and none; each vendoring the build notes' 31 Alpine
-// files (coding-agent's 17 and the team's 14) by their pinned sha256 and licence, the member also opencode; the 14 in
+// coding-agent's seven loop tools, the director's `"folder": true` and none; each vendoring the build notes' 33 Alpine
+// files (coding-agent's 17 and the team's 16) by their pinned sha256 and licence, the member also opencode; the 16 in
 // THIRD_PARTY_LICENSES.md; none of them in the repository; and each Dockerfile's pinned base, offline install, folders
 // and owners (the build notes' "The images' folders"). The built images' commands and stat lines are the agent suite's.
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -127,7 +127,7 @@ const committed = (name: string): ImageManifest =>
 const BASE = 'FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
 
 describe("the coding team's images as committed (coding-team R11, A11)", () => {
-  // That both vendor the build notes' 31 Alpine files, and that THIRD_PARTY_LICENSES.md names the team's 14, read the
+  // That both vendor the build notes' 33 Alpine files, and that THIRD_PARTY_LICENSES.md names the team's 16, read the
   // plans' pins: the internal tests/unit/image-workspace-plan.test.ts (the published tree holds no plan, R12).
   it("downloads each from Alpine v3.24's aarch64 repository, ripgrep from community and the rest from main", () => {
     for (const name of ['coding-team-member', 'coding-team-director'])
@@ -150,13 +150,13 @@ describe("the coding team's images as committed (coding-team R11, A11)", () => {
     ]);
     expect(member.vendor?.[0]).toEqual(coding.vendor?.[0]);
     expect(member.vendor?.[0]?.file).toBe('opencode-linux-arm64-musl-1.19.4.tgz');
-    expect(member.vendor).toHaveLength(32);
+    expect(member.vendor).toHaveLength(34);
     const director = committed('coding-team-director');
     expect([director.folder, director.workspace, director.loopTools, director.vendor?.length]).toEqual([
       true,
       undefined,
       undefined,
-      31,
+      33,
     ]);
   });
 
@@ -201,7 +201,7 @@ describe("the coding team's images as committed (coding-team R11, A11)", () => {
       'WORKDIR /app',
       'RUN printf \'{"type":"module"}\\n\' > /app/package.json && mkdir -p /workspace && chown node:node /workspace',
       'COPY vendor/ /tmp/vendor/',
-      'RUN apk add --no-network /tmp/vendor/*.apk && rm -rf /tmp/vendor  && mkdir -p /repo /packages /director/home /director/no-hooks /director/record /director/installed /bundle /result  && chown 1001:1001 /repo /packages && chmod 0755 /repo /packages /bundle  && chmod 0700 /director /director/home /director/no-hooks /director/record /director/installed /result',
+      'RUN apk add --no-network /tmp/vendor/*.apk && rm -rf /tmp/vendor  && mkdir -p /repo /packages /director/home /director/no-hooks /director/record /director/installed /bundle /result /changed  && chown 1001:1001 /repo /packages && chmod 0755 /repo /packages /bundle /changed  && chmod 0700 /director /director/home /director/no-hooks /director/record /director/installed /result',
       'COPY app/ /app/',
       'ENTRYPOINT ["node", "/app/images/coding-team-director/src/main.js"]',
     ]);

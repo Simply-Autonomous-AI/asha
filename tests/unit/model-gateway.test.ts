@@ -1495,7 +1495,7 @@ describe('chatCompletion: bounded by inactivity, never by wall clock (R2, A2)', 
     });
   });
 
-  describe("entry bounds: an entry's own (docs/plans/model-builds.md R25, A27)", () => {
+  describe("entry bounds: an entry's own (docs/plans/archive/model-builds.md R25, A27)", () => {
     it("waits the entry's firstChunkBoundMs for the first chunk, less what the call waited, and names it", async () => {
       vi.useFakeTimers();
       const server = fed();

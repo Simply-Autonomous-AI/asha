@@ -1,4 +1,4 @@
-// `node --experimental-strip-types tools/engines/verify.mts <id> [--write]` (docs/plans/model-builds.md R5): checks the
+// `node --experimental-strip-types tools/engines/verify.mts <id> [--write]` (docs/plans/archive/model-builds.md R5): checks the
 // engine `engines/<id>.json` against upstream as it is now — by the commands of the plan's build notes, "What
 // verify.mts runs" — and exits non-zero naming the first thing that differs; with `--write`, sets the file's
 // `analysis.verified` to today and writes the record's header block. It reaches the network (github.com and its API),

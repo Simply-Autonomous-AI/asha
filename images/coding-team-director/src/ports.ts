@@ -29,11 +29,11 @@ import { equalize, ignoredPaths, listManifest, NO_SNAPSHOT, takeSnapshot, type S
 
 /**
  * The longest a member's consult may take (R27; the lead's calls under the owner's 2026-11-26 instruction, Answered 39
- * and 58): the director cannot read a member's `messageTimeoutMs`, so it holds the six member recipes' largest, 690,000
- * (coding-agent M1's `opencodeBoundMs` 660,000 and `MEMBER_TASK_FIXED_MS` 30,000);
+ * and 58): the director cannot read a member's `messageTimeoutMs`, so it holds the six member recipes' largest, 1,290,000
+ * (R27's rule over step 11's DeepSeek records, `opencodeBoundMs` 1,260,000, and `MEMBER_TASK_FIXED_MS` 30,000);
  * `tests/unit/coding-team-pack.test.ts` "recipes" holds it equal to the recipes', so a figure step 11 writes moves both.
  */
-export const CONSULT_BOUND_MS = 690_000;
+export const CONSULT_BOUND_MS = 1_290_000;
 
 /** The container's places: the channel's space, and /result, where the copy-out takes the bundle (coding-agent R12). */
 const PLACES = { channel: '/channel', result: '/result' } as const;
@@ -188,10 +188,11 @@ export function directorPorts(props: PortsProps): DirectorPorts {
       return snapshot;
     },
     command: async (command) => {
+      if (base === '') throw new Error(`command ${command.key} was asked for before the copy-in gave the base`);
       const ignored = ignoredPaths((await git(['status', '--porcelain=v1', '-z', '--ignored'])).stdout);
       equalize(root, deps.records.installed, snapshot, ignored);
       seq += 1;
-      const outcome = await runCommandOfRecord(deps, command, seq);
+      const outcome = await runCommandOfRecord(deps, command, seq, base);
       await restoreTree(deps, snapshot, `after command ${String(seq)} ${command.key}`);
       return {
         key: command.key,

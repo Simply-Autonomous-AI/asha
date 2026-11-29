@@ -7,9 +7,16 @@
 // `{k, token, replaces?}`, `heartbeat` `{k, token}`, `bye` `{k}` from the tab; `caps` `{k, telemetry, memory, unified}`,
 // `heartbeat_ack` `{k}` and `telemetry` `{k, cpuLoad, memUsed, memTotal, diskFree, agents, models}` from the host. Every
 // kind here is at most 3 KB once padded, one AppSync metered message (R20).
+//
+// Cloud Connect 3 (the web plan cloud-connect-live-channels.md, Frames; R4, R32, R33) adds six kinds after them:
+// `ch_action` and `ch_ack` from the tab, `ch_reply`, `ch_list`, `ch_event` and `ch_delta` from the host, their fields
+// read and checked in channel-frames.ts. Project 2's 3 KB binds its own six; each of these states its own size, and
+// every kind fits one AppSync event of 240 KB once sealed.
 
 import { byCodeUnit } from '../../shared/order.js';
+import { hostBodyOk, readChannelFrame, type ActionFrame, type HostChannelKind } from './channel-frames.js';
 import { paddedSize, type SessionRole } from './relay-crypto.js';
+import { FILE_INFO_BYTES, readFileRequest, type FileRequest } from './artifacts-frames.js';
 
 type Direction = 'tab>host' | 'host>tab';
 
@@ -26,6 +33,91 @@ export interface FrameKind {
   /** The roles that may send it, for a kind the tab sends; null for a kind the host sends. */
   readonly roles: readonly SessionRole[] | null;
 }
+
+/** Cloud Connect 3's kinds (its Frames table): the sizes are its, and none is held to project 2's 3 KB. */
+const CHANNEL_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'ch_action',
+    direction: 'tab>host',
+    burst: 2,
+    everySeconds: 0.5,
+    maxBytes: 69_632,
+    whenFull: 'drop-oldest',
+    roles: ['owner'],
+  },
+  {
+    kind: 'ch_ack',
+    direction: 'tab>host',
+    burst: 1,
+    everySeconds: 5,
+    maxBytes: 1_024,
+    whenFull: 'drop-oldest',
+    roles: ['owner'],
+  },
+  {
+    kind: 'ch_reply',
+    direction: 'host>tab',
+    burst: 2,
+    everySeconds: 0.5,
+    maxBytes: 1_024,
+    whenFull: 'close',
+    roles: null,
+  },
+  {
+    kind: 'ch_list',
+    direction: 'host>tab',
+    burst: 1,
+    everySeconds: 2,
+    maxBytes: 122_880,
+    whenFull: 'drop-oldest',
+    roles: null,
+  },
+  {
+    kind: 'ch_event',
+    direction: 'host>tab',
+    burst: 4,
+    everySeconds: 0.25,
+    maxBytes: 122_880,
+    whenFull: 'drop-oldest',
+    roles: null,
+  },
+  {
+    kind: 'ch_delta',
+    direction: 'host>tab',
+    burst: 4,
+    everySeconds: 0.25,
+    maxBytes: 16_384,
+    whenFull: 'drop-oldest',
+    roles: null,
+  },
+];
+/**
+ * Cloud Connect 4's two kinds (the web plan cloud-connect-artifacts.md, "What a session carries"; R29): `file_req` at 1
+ * a second and 1 KB, the page waiting past 4; `file_info` at 1 a second and 60 KB, the session closed past 8 waiting.
+ * The plan names owner and operator as `file_req`'s senders; the operator's session role is Cloud Connect 5's, so
+ * the owner's is the one this registry can name until that project adds it.
+ */
+const FILE_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'file_req',
+    direction: 'tab>host',
+    burst: 1,
+    everySeconds: 1,
+    maxBytes: 1_024,
+    whenFull: 'drop-oldest',
+    roles: ['owner'],
+  },
+  {
+    kind: 'file_info',
+    direction: 'host>tab',
+    burst: 1,
+    everySeconds: 1,
+    maxBytes: FILE_INFO_BYTES,
+    whenFull: 'close',
+    roles: null,
+  },
+];
+const CHANNEL_KIND_NAMES: ReadonlySet<string> = new Set([...CHANNEL_KINDS, ...FILE_KINDS].map((each) => each.kind));
 
 const ALL_ROLES: readonly SessionRole[] = ['owner'];
 const ONCE_A_SESSION_SECONDS = 60;
@@ -94,6 +186,8 @@ export const FRAME_KINDS: readonly FrameKind[] = [
     whenFull: 'drop-oldest',
     roles: null,
   },
+  ...CHANNEL_KINDS,
+  ...FILE_KINDS,
 ];
 
 /** The most frames a second a session's kinds may add up to in one direction (R41). */
@@ -101,6 +195,18 @@ const DIRECTION_FRAMES_PER_SECOND = 12;
 /** The most a kind of this project may be once padded (R20): one 5 KB metered message as an event. */
 const MAX_PADDED_BYTES = 3_072;
 const DIRECTIONS: readonly Direction[] = ['tab>host', 'host>tab'];
+/** AppSync's largest event, in bytes (read 2026-11-27 at https://docs.aws.amazon.com/general/latest/gr/appsync.html). */
+const APPSYNC_EVENT_BYTES = 245_760;
+/** The sealed envelope's JSON beside its base64url body: `{"v":1,"n":<counter>,"c":"…"}`, counter at most 16 digits. */
+const ENVELOPE_OVERHEAD = 40;
+const GCM_TAG_BYTES = 16;
+const BASE64_IN = 3;
+const BASE64_OUT = 4;
+
+/** The bytes of a kind's largest frame once padded, sealed and encoded as an event. */
+function sealedSize(maxBytes: number): number {
+  return Math.ceil(((paddedSize(maxBytes) + GCM_TAG_BYTES) * BASE64_OUT) / BASE64_IN) + ENVELOPE_OVERHEAD;
+}
 
 /** What is wrong with a registry, as sentences; empty when it holds (R20, R41). */
 export function registryProblems(kinds: readonly FrameKind[]): string[] {
@@ -117,7 +223,10 @@ export function registryProblems(kinds: readonly FrameKind[]): string[] {
       : [];
   });
   const each = kinds.flatMap((kind) => [
-    ...(paddedSize(kind.maxBytes) > MAX_PADDED_BYTES ? [`${kind.kind} is over 3 KB once padded`] : []),
+    ...(!CHANNEL_KIND_NAMES.has(kind.kind) && paddedSize(kind.maxBytes) > MAX_PADDED_BYTES
+      ? [`${kind.kind} is over 3 KB once padded`]
+      : []),
+    ...(sealedSize(kind.maxBytes) > APPSYNC_EVENT_BYTES ? [`${kind.kind} is over one AppSync event once sealed`] : []),
     ...((kind.direction === 'tab>host') === (kind.roles !== null)
       ? []
       : [`${kind.kind} names roles for the wrong direction`]),
@@ -152,17 +261,21 @@ export interface Sample {
   readonly models: readonly string[];
 }
 
-/** A frame the host sends. */
+/** A frame the host sends; a Cloud Connect 3 kind's body is its fields but `k`, checked as it is written. */
 export type HostFrame =
   | { readonly kind: 'caps'; readonly caps: Caps }
   | { readonly kind: 'heartbeat_ack' }
-  | { readonly kind: 'telemetry'; readonly sample: Sample };
+  | { readonly kind: 'telemetry'; readonly sample: Sample }
+  | { readonly kind: HostChannelKind; readonly body: Readonly<Record<string, unknown>> };
 
 /** A frame from the tab, read and checked. */
 export type TabFrame =
   | { readonly kind: 'open'; readonly token: string; readonly replaces?: string }
   | { readonly kind: 'heartbeat'; readonly token: string }
-  | { readonly kind: 'bye' };
+  | { readonly kind: 'bye' }
+  | { readonly kind: 'ch_ack' }
+  | ({ readonly kind: 'ch_action' } & ActionFrame)
+  | ({ readonly kind: 'file_req' } & FileRequest);
 
 /** Why a frame from the tab was dropped and counted (R20). */
 export type TabFrameProblem = 'unknown-kind' | 'wrong-direction' | 'too-large' | 'malformed';
@@ -187,6 +300,11 @@ function nonEmpty(value: unknown): value is string {
 
 /** The tab frame of a registered kind's exact form, or undefined. */
 function tabFrameOf(kind: string, value: Readonly<Record<string, unknown>>): TabFrame | undefined {
+  if (kind === 'ch_action' || kind === 'ch_ack') return readChannelFrame(kind, value);
+  if (kind === 'file_req') {
+    const request = readFileRequest(value);
+    return request === undefined ? undefined : { kind, ...request };
+  }
   const token = value['token'];
   if (kind === 'bye') return hasExactly(value, ['k']) ? { kind: 'bye' } : undefined;
   if (kind === 'heartbeat') return hasExactly(value, ['k', 'token']) && nonEmpty(token) ? { kind, token } : undefined;
@@ -226,6 +344,10 @@ export function writeHostFrame(frame: HostFrame): Buffer {
   let body: Readonly<Record<string, unknown>> = { k: 'heartbeat_ack' };
   if (frame.kind === 'caps') body = { k: 'caps', ...frame.caps };
   if (frame.kind === 'telemetry') body = { k: 'telemetry', ...frame.sample };
+  if ('body' in frame) {
+    body = { k: frame.kind, ...frame.body };
+    if (!hostBodyOk(frame.kind, body)) throw new Error(`a ${frame.kind} frame is not of its form`);
+  }
   const plain = Buffer.from(JSON.stringify(body), 'utf8');
   const kind = kindOf(frame.kind);
   if (kind === undefined || plain.length > kind.maxBytes)

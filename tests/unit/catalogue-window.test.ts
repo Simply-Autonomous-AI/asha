@@ -147,7 +147,7 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect(e?.serve.contextReason).toContain('model-ladder-window-per-machine (a)');
   });
 
-  // docs/plans/model-builds.md R20: the build notes' 262,144 a slot, below its trained 1,048,576, its peak 294.5 GiB at
+  // docs/plans/archive/model-builds.md R20: the build notes' 262,144 a slot, below its trained 1,048,576, its peak 294.5 GiB at
   // it by R14 as amended 2026-11-28 (the wired memory the server adds, Answered 25, correcting Answered 23's loss),
   // inside model-ladder R24's 444.0 GiB DeepSeek budget; the window the owner names for it in model-ladder-windows. A
   // larger window is R24's search, model-ladder's, before the ladder lists it.
@@ -167,6 +167,21 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect(e?.serve.contextReason).toContain("model-ladder R24's 444.0 GiB");
     expect(e?.serve.contextReason).toContain('model-ladder-windows');
     expect(e?.serve.contextReason).toContain('model-ladder-window-per-machine (a)');
+  });
+
+  // docs/plans/model-ladder.md R28, A26 and Answered 39: the coding ladder's first-version rung carries its output
+  // figure. The card at the pin states `max_tokens` "≥ 256K", a lower bound and no maximum, so `stated` is null and
+  // R28 takes `trainedContext`, 1,048,576; the figure is the smaller of that and the 262,144 slot less one. The owner's
+  // 384,000 (model-ladder-windows) is above what one slot holds, so 262,143 is the nearest a slot allows.
+  const DEEPSEEK_CARD =
+    'https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/blob/dfcee0ec8d6b874c6663eca0fc55d90ab32534c8/README.md';
+  it('gives deepseek-v4.1-flash-1017-ud-q4_k_xl the output figure 262,143, its slot less one (R28, A26)', () => {
+    const e = chatEntries.find((c) => c.id === 'deepseek-v4.1-flash-1017-ud-q4_k_xl');
+    expect(e?.serve.output).toEqual({ tokens: 262_143, stated: null, source: DEEPSEEK_CARD, verified: '2026-11-28' });
+    const limit = e?.serve.output?.stated ?? e?.serve.trainedContext ?? 0;
+    expect(e?.serve.output?.tokens).toBe(Math.min(limit, (e?.serve.contextSize ?? 0) - 1));
+    // Window, slots' peak and bounds as A21 measured them: the figure changes none of them.
+    expect([e?.serve.contextSize, e?.serve.residentPeakGiB]).toEqual([262_144, DEEPSEEK_PEAK_GIB]);
   });
 
   // docs/plans/model-ladder.md R21, R27 and Answered 30: the two candidates' pins, read at the source on 2026-11-27;

@@ -15,6 +15,7 @@ import {
   parsePs,
   parseVmStat,
   type MemoryReading,
+  measuredFreeGiB,
 } from '../../src/daemon/resources/reader.js';
 import { Scheduler } from '../../src/daemon/resources/scheduler.js';
 import { limaInstance } from '../../src/daemon/container-runtime/vm.js';
@@ -279,5 +280,12 @@ describe("the profiles the VM finder looks for (R3): asha's own and every other 
     await expect(runningProfiles(garbled, 'default')).rejects.toThrow(
       'colima list --json: colima list --json printed a line that is not JSON: not json',
     );
+  });
+});
+
+// R1's measured free memory, one definition for the scheduler and the probes' check (model-ladder Answered 40).
+describe("R1's measured free memory (measuredFreeGiB)", () => {
+  it('is the total less wired, anonymous and the compressor, the file cache counted free', () => {
+    expect(measuredFreeGiB({ totalGiB: 512, wiredGiB: 5.25, anonymousGiB: 18, compressorGiB: 54.75 })).toBe(434);
   });
 });

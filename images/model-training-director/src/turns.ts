@@ -63,6 +63,9 @@ import {
   type PreregistrationEvent,
   type ServedEvent,
   type VerdictEvent,
+  blockFailedLine,
+  oneLine,
+  resultLineFault,
 } from './ledger.js';
 import { inJob, keyOf, PARITY_READINGS, parityInForce, preludeJobs, preludeStep, type PreludeStep } from './prelude.js';
 import type { Profile } from './profile.js';
@@ -308,6 +311,12 @@ export const SPEC_TARGET = '/roots/job/spec.json';
  * a job's `in/` holds only the paths its arguments name.
  */
 const JOB_FOLDER = '/roots/job';
+/**
+ * Where the specification's `inspect` also writes the specification and the files it names, a folder of the space
+ * `measure`, which the director alone mounts (R29), and which a collect of that job copies (Answered 83): a collect
+ * copies a job's write paths and nothing else of its sealed output (resource-scheduler R29).
+ */
+const SPEC_COPY = 'space:measure/spec';
 
 /**
  * A consult's tag line, `training iteration <n> <member> try <1 or 2>`: "training iteration 3 strategist try 2" gives
@@ -876,7 +885,7 @@ export class Turns {
     if (ran === null) return;
     const fault = rowsFault(p.target, ran.result as Extract<BlockResult, { block: 'import-rows' }>);
     if (fault !== null) {
-      await this.end(`stopped: block import-rows failed (result: ${fault})`.slice(0, 237));
+      await this.end(blockFailedLine('import-rows', `result: ${fault}`));
       return;
     }
     await this.#job(n, 'import-rows', ran.view, { of: 'rows' });
@@ -885,6 +894,8 @@ export class Turns {
 
   /** Unit 7: the result line (R3), the director's last message, and `resume(false)` (R4, R24). */
   async end(result: string, detail?: string): Promise<void> {
+    const fault = resultLineFault(result);
+    if (fault !== null) throw new Error(`not a result line of R3: ${JSON.stringify(result)} (${fault})`);
     const events = await this.#ports.events();
     const best = bestIteration(events);
     await this.#ports.append({
@@ -1118,7 +1129,7 @@ export class Turns {
    * again; else the `launch` event, the launch line and `resume(true)`.
    */
   async #launch(): Promise<void> {
-    const ran = await this.#block('inspect', { spec: JOB_FOLDER }, null);
+    const ran = await this.#block('inspect', { spec: JOB_FOLDER, copy: SPEC_COPY }, null);
     if (ran === null) return;
     const sealed = ran.view.outputs?.find((o) => o.path === 'spec.json');
     if (sealed === undefined) throw new Error(`inspect job ${ran.view.id} sealed no spec.json`);
@@ -1489,7 +1500,7 @@ export class Turns {
       const wrong = other
         ? `it froze ${made.id}.${String(made.version)} of kind ${made.kind}, not ${key} of kind ${want.kind}`
         : 'it sealed no set.jsonl';
-      await this.end(`stopped: block validate-evals failed (result: ${wrong})`);
+      await this.end(blockFailedLine('validate-evals', `result: ${wrong}`));
       return;
     }
     if (made.items === 0) {
@@ -1679,7 +1690,7 @@ export class Turns {
         const failed = result === failureLine('validate-evals', detail);
         const cut = detail.slice(0, DETAIL_CUT);
         if (failed && set.how === 'gap') await this.#gapNotMade(set.iteration, set.id, `its validation failed: ${cut}`);
-        else await this.end(failed ? `stopped: preparation (${key}: ${cut})` : result);
+        else await this.end(failed ? `stopped: preparation (${key}: ${oneLine(cut)})` : result);
       },
     );
     if (ran === null) return;
@@ -2420,7 +2431,7 @@ export class Turns {
     const result = ran.result as Extract<BlockResult, { block: 'measure' | 'score' | 'defects' }>;
     const wrong = setMismatch(result.set, frozen);
     if (wrong !== null) {
-      await this.end(`stopped: block ${block} failed (result: ${wrong})`);
+      await this.end(blockFailedLine(block, `result: ${wrong}`));
       return null;
     }
     const numbers = Object.fromEntries(Object.entries(result.numbers).map(([m, x]) => [`${m}@${of.set}`, x]));
@@ -2625,7 +2636,7 @@ export class Turns {
   async #inspect(events: readonly LedgerEvent[], n: number): Promise<void> {
     // R25: the iteration and its readings sized before it starts; a sweep's other arms once it is pre-registered.
     await this.#ports.size({ iteration: 1, reading: this.#readingPosts(events) });
-    const ran = await this.#block('inspect', { spec: JOB_FOLDER }, null);
+    const ran = await this.#block('inspect', { spec: JOB_FOLDER, copy: SPEC_COPY }, null);
     if (ran === null) return;
     const spec = ran.view.outputs?.find((o) => o.path === 'spec.json');
     if (spec === undefined) throw new Error(`inspect job ${ran.view.id} sealed no spec.json`);

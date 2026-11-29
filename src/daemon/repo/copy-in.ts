@@ -1,6 +1,6 @@
 // The copy-in (docs/plans/coding-agent.md R12): after the preflight, a `git bundle` of the checked-out branch alone,
-// at most 1 GiB, refused when any commit of the branch holds a path on the credential deny list or any object reachable
-// from it holds a stored secret value (blobs, and commit and tag messages, read with `rev-list --objects` and
+// at most 1 GiB, refused when any object reachable from it holds a stored secret value (the refusal of a path on the
+// credential deny list withdrawn by the owner, 2026-11-28: the harness's own src/shared/credentials.ts was refused) (blobs, and commit and tag messages, read with `rev-list --objects` and
 // `cat-file --batch`, which applies no filter). The bundle is kept as `base.bundle` in the task's folder,
 // `ASHA_HOME/folder-results/<recipe or team>/<delivery id>/`, until the copy-out ends, and copied into the asking
 // agent's container as `/bundle/base.bundle` by the container runtime (a one-entry root 0444 archive through
@@ -10,7 +10,6 @@
 import { mkdir, rm, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { deniedBy } from '../../shared/credentials.js';
 import { hasErrno } from '../../shared/errno.js';
 import { BUNDLE_MAX_BYTES, COPY_IN_BOUND_MS, type CopyInAnswer, type RepoRefusal } from '../../shared/repo.js';
 import type { Logger } from '../log.js';
@@ -245,41 +244,6 @@ async function step(
   }
 }
 
-/** Splits `log -z --name-status --format=%H` into each commit and its paths; a status token's path follows it. */
-function commitPaths(out: string): readonly { readonly commit: string; readonly path: string }[] {
-  const tokens = out.split('\0');
-  const found: { commit: string; path: string }[] = [];
-  let commit = '';
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i] ?? '';
-    const status = token.startsWith('\n') ? token.slice(1) : token;
-    // A status is one capital letter (no renames): "M", "\nA". Anything else is a commit's sha, or the end.
-    if (/^[A-Z]$/.test(status)) {
-      found.push({ commit, path: tokens[i + 1] ?? '' });
-      i += 1;
-    } else if (token !== '') commit = token;
-  }
-  return found;
-}
-
-/** Check: no path in any commit of the branch is on the credential deny list. */
-async function checkPaths(props: CopyInProps, folder: string, branch: string): Promise<void> {
-  const out = await step(props, folder, 'list the paths of every commit', [
-    'log',
-    '-z',
-    '--name-status',
-    '--no-renames',
-    '-m',
-    '--format=%H',
-    `refs/heads/${branch}`,
-  ]);
-  for (const { commit, path } of commitPaths(out.toString('utf8'))) {
-    const denied = deniedBy(`/${path}`, { ashaHome: props.ashaHome });
-    if (denied !== undefined)
-      throw new CopyInRefused(`the branch holds ${path}, on the credential deny list (${denied}), in commit ${commit}`);
-  }
-}
-
 /** A cat-file --batch stream, read object by object: each `<sha> <type> <size>\n<content>\n`, its content scanned. */
 class BatchReader {
   private buffered = Buffer.alloc(0);
@@ -406,7 +370,6 @@ export async function copyInRepository(props: CopyInProps): Promise<CopyInAnswer
     }
     dir = await taskFolder(props);
     const bytes = await makeBundle(props, checked.folder, checked.branch, dir);
-    await checkPaths(props, checked.folder, checked.branch);
     await checkSecrets(props, checked.folder, checked.branch);
     await copyIn(props, dir);
     const task: RepoTask = {

@@ -117,7 +117,7 @@ describe('npm run release (tools/release/pack.mts)', () => {
         'dist/images/agent/src/main.js',
         'dist/portal-build/src/portal/app.js',
         'dist/src/cli/main.js',
-        // The engine records an installation reads (docs/plans/model-builds.md R3).
+        // The engine records an installation reads (docs/plans/archive/model-builds.md R3).
         'engines/analysis-prompt.md',
         'harness-images/module-base/Dockerfile',
         'images/agent/Dockerfile',

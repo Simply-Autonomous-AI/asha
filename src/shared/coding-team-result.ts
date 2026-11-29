@@ -9,7 +9,7 @@ type ProfiledCommand = 'test' | 'lint' | 'typecheck' | 'coverage';
 
 /** Each reason another requirement words, in its words (R8, R15, R16, R27, R33, R36). */
 type WordedReason =
-  | 'workspace over 2 GiB'
+  | 'workspace over 16 GiB'
   | 'no test procedure found'
   | 'the new tests pass before the change'
   | 'time budget reached'

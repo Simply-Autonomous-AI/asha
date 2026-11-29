@@ -6,7 +6,9 @@
 #   specification names — its `notes`, each `evals.update` entry's `instruction`, and each `evals.write` entry's and
 #   `evals.gap`'s `systemPrompt`, `toolSet` and `workflow` — every one a file of at most 65,536 bytes (R1); a value
 #   `"intake"`, or one not a string, names no file, and the director's parse of the specification refuses what is not
-#   of its form. `bytes` and `count` are those of the files written.
+#   of its form. `bytes` and `count` are those of the files written. Each is written again under the write path
+#   `copy`, given with `spec` and only then, at the same path: a collect copies a job's write paths and nothing else of
+#   its sealed output (resource-scheduler R29), so it is there that the director reads them (Answered 83).
 # - `target`, a folder (the rows, or one supplied set): out/digest.json, each file's path, size and sha256 in path
 #   order; `bytes` and `count` its size and its files.
 # - `target`, a file, with `intake` (a staged dataset's licence file, Answered 68): the file copied whole under the
@@ -97,7 +99,7 @@ def _copy(source, target):
     shutil.copyfile(source, target)
 
 
-def _spec(job, folder):
+def _spec(job, folder, copy):
 
 
     source = os.path.join(folder, "spec.json")
@@ -107,6 +109,7 @@ def _spec(job, folder):
     with open(source, encoding="utf-8") as f:
         text = f.read()
     _copy(source, os.path.join(job.out, "spec.json"))
+    _copy(source, os.path.join(copy, "spec.json"))
     try:
         spec = json.loads(text)
     except ValueError:
@@ -119,6 +122,7 @@ def _spec(job, folder):
         if size > FILE_MOST:
             raise Refused(f"inspect: {rel} is {size} bytes, over the {FILE_MOST} a file the specification names may be")
         _copy(path, os.path.join(job.out, *rel.split("/")))
+        _copy(path, os.path.join(copy, *rel.split("/")))
         sizes.append(size)
     return {"bytes": sum(sizes), "count": len(sizes)}
 
@@ -146,16 +150,20 @@ def _licence(target, intake):
 def run(job):
     args = job.arguments
     for name in sorted(args):
-        if name not in ("spec", "target", "intake"):
+        if name not in ("spec", "target", "intake", "copy"):
             raise Refused(f"inspect: an argument it does not take: {name}")
     if ("spec" in args) == ("target" in args):
         raise Refused("inspect: given both spec and target, or neither; it reads exactly one")
     if "spec" in args:
         if "intake" in args:
             raise Refused("inspect: the specification is read with no intake")
+        if "copy" not in args:
+            raise Refused("inspect: the specification is read with a copy, the folder a collect gives the director")
         if not os.path.isdir(args["spec"]):
             raise Refused(f"inspect: the job folder {args['spec']} is not a folder")
-        return _spec(job, args["spec"])
+        return _spec(job, args["spec"], args["copy"])
+    if "copy" in args:
+        raise Refused("inspect: a copy is given with the specification alone")
     target = args["target"]
     if not os.path.lexists(target):
         raise Refused(f"inspect: {target} is not there")

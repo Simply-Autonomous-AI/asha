@@ -1111,6 +1111,7 @@ async function handleAgentChatCompletions(
           if (output.part === 'progress') stream.keepAlive();
           else stream.delta(output, call);
         },
+    chat.reasoningDropped,
   );
   const { response } = done;
   /** A failure: a status and OpenAI's error before the stream's head, one error event after it (R14). */

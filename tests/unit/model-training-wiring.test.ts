@@ -282,6 +282,24 @@ describe("model training director: the turns' ports over the SDK and the spaces 
       'the inspect job 0123456789abcdef collected no evals/s.md',
     );
   });
+
+  it('reads a file inside a folder a collect answers: the specification’s copy, as the daemon collects a write path (Answered 83)', async () => {
+    const calls: string[] = [];
+    const copy = join(root, 'spaces', 'measure', 'spec');
+    const ports = portsWith(calls, {
+      jobs: {
+        collect: () => Promise.resolve({ ok: true, paths: [join(root, 'channel', 'other.txt'), copy] }),
+      },
+    } as unknown as Partial<AgentContext>);
+    await ports.writeText('other.txt', 'not it');
+    await ports.measure.write('spec/spec.json', '{"base":"b"}');
+    await ports.measure.write('spec/evals/s.md', 'support\n');
+    expect(await ports.readSpec('0123456789abcdef')).toEqual({ base: 'b' });
+    expect(await ports.specFile('0123456789abcdef', 'evals/s.md')).toBe('support\n');
+    await expect(ports.specFile('0123456789abcdef', 'notes.md')).rejects.toThrow(
+      'the inspect job 0123456789abcdef collected no notes.md',
+    );
+  });
 });
 
 describe("model training director: the run's facts (R9, R18, R25, Answered 55 and 79)", () => {

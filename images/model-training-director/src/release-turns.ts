@@ -36,6 +36,8 @@ const SECOND: Attempt = 2;
 
 /** The job folder, `inspect`'s `spec` (Answered 81; the turns' JOB_FOLDER, which this module cannot import). */
 const JOB_FOLDER = '/roots/job';
+/** The folder the specification's `inspect` also writes it to, for a collect (Answered 83; the turns' SPEC_COPY). */
+const SPEC_COPY = 'space:measure/spec';
 /** The ledger's file as a `card` job reads it, of the channel's space (R18: the card is drawn from the ledger alone). */
 const LEDGER = '/channel/ledger.jsonl';
 
@@ -132,7 +134,7 @@ async function releaseInspect(kit: ReleaseKit, events: readonly LedgerEvent[], n
     defects: r.defects,
   }));
   await kit.ports.size({ reading: readingPosts(sets, 1, kit.facts.chatTimeoutMs) });
-  const ran = await kit.block('inspect', { spec: JOB_FOLDER });
+  const ran = await kit.block('inspect', { spec: JOB_FOLDER, copy: SPEC_COPY });
   if (ran === null) return undefined;
   const spec = ran.view.outputs?.find((o) => o.path === 'spec.json');
   if (spec === undefined) throw new Error(`inspect job ${ran.view.id} sealed no spec.json`);

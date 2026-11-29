@@ -13,8 +13,8 @@ import { dirname, join } from 'node:path';
 
 import { byCodeUnit } from '../../../src/shared/order.js';
 
-/** The most everything under /repo may hold at any step's end (R8). */
-export const WORKSPACE_MAX_BYTES = 2_147_483_648;
+/** The most everything under /repo may hold at any step's end (R8): 16 GiB since the owner, 2026-11-28 (2 GiB before). */
+export const WORKSPACE_MAX_BYTES = 17_179_869_184;
 
 /** One entry of the manifest: a folder by its type and mode alone, a file with its size and sha256, a link its target. */
 type ManifestEntry =

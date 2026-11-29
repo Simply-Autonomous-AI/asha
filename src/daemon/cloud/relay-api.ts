@@ -1,7 +1,7 @@
 // `POST /hosts/relay-token`, the host's one route of the mint (Cloud Connect 2, the web plan's R4, R23, R40, R42, R49):
 // the host token and the request signature of Cloud Connect 1, no body, a 30 s bound and no redirect, as `infra`'s
 // `lib/lambda/hosts-relay/token.ts` serves it (878c695, read 2026-11-28). Its answer: the `host` relay token, `acct`,
-// `hst`, `ocal`, the relay public keys, the Event API's two names, `channels` and `grants`. Every answer is data:
+// `hst`, `ocal`, the relay public keys, the Event API's two names, `channels`, `artifacts` (Cloud Connect 4's R2) and `grants`. Every answer is data:
 //
 // - 200 and a body of the contract: the token, its stage and lifetime read from its own claims, which must name the
 //   answer's `acct` and `hst` and this host's id; names that are not AppSync's in `us-west-2` are refused (R23);
@@ -76,6 +76,8 @@ export interface RelayGrant {
   readonly keys: RelayKeys;
   readonly hosts: RelayHosts;
   readonly channels: boolean;
+  /** Cloud Connect 4's file storage is allowed for this host's account (its R2); a missing field is false. */
+  readonly artifacts: boolean;
   readonly grants: readonly Grant[];
 }
 
@@ -185,7 +187,7 @@ export type ParsedGrant =
 
 /** A 200's body as the contract gives it, for this host, or why not. */
 export function parseGrant(body: Json, hostId: string): ParsedGrant {
-  const { token, acct, hst, ocal, channels } = body;
+  const { token, acct, hst, ocal, channels, artifacts } = body;
   const no = (why: string): ParsedGrant => ({ ok: false, why });
   if (typeof acct !== 'string' || !HEX40.test(acct) || typeof ocal !== 'string' || !HEX40.test(ocal))
     return no('acct or ocal is not of its form');
@@ -197,9 +199,24 @@ export function parseGrant(body: Json, hostId: string): ParsedGrant {
   const hosts = hostsOf(body['hosts']);
   if (hosts === undefined) return no('the Event API names are not AppSync names in us-west-2');
   if (channels !== undefined && typeof channels !== 'boolean') return no('channels is not a boolean');
+  if (artifacts !== undefined && typeof artifacts !== 'boolean') return no('artifacts is not a boolean');
   const grants = grantList(body['grants']);
   if (grants === undefined) return no('grants is not a list of grants');
-  return { ok: true, grant: { token, ...facts, acct, hst, ocal, keys, hosts, channels: channels === true, grants } };
+  return {
+    ok: true,
+    grant: {
+      token,
+      ...facts,
+      acct,
+      hst,
+      ocal,
+      keys,
+      hosts,
+      channels: channels === true,
+      artifacts: artifacts === true,
+      grants,
+    },
+  };
 }
 
 function decode(status: number, body: string, hostId: string): RelayTokenAnswer {

@@ -22,6 +22,7 @@ A JSON object with exactly these keys:
 - `frozen` — the files that configure the commands below, such as `package.json`.
 - `commands` — an object with the keys `test`, `install`, `lint`, `typecheck` and `coverage`. `test` must not be null; each other is null when the repository has none.
   - `test`, `lint`, `typecheck`: `{"argv": [...], "timeoutMs": <n>, "evidence": {"path": "...", "line": <n>}}`. `argv` is run as given, with no shell. `timeoutMs` is a whole number from 1,000 to 1,800,000. The evidence line must hold the command's first argument or its script name.
+  - When a rule file names the command an agent's or a coding team's run uses for one of these keys, give that command, or null where it says such a run has none, with that file and line as its evidence: the plain command may not fit or pass in the container the director runs it in.
   - `coverage`: the same, plus `"format"` — `node-test`, `lcov` or `cobertura`, the form its output takes — and `"lineBar"` and `"branchBar"`, the repository's own coverage bars, or null when it sets none.
   - `install`: null when the repository needs no packages installed; else `{"manager": "npm" | "pip", "inputs": [...], "timeoutMs": <n>, "evidence": {...}}`, with **no** `argv`: the harness holds the install's commands. `inputs` are the manifest and lock files the manager reads, at most 64, each a path relative to `/repo`: for npm, `package.json`, `package-lock.json` or `npm-shrinkwrap.json`, including a `package-lock.json`; for pip, `requirements*.txt` or `constraints*.txt`, including a requirements file.
 

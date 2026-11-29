@@ -220,6 +220,7 @@ import {
   chatCompletion,
   embeddings,
   storeIdlePrompts,
+  thinkingOn,
   type ChatCompletion,
   type CallOutput,
   type ChatStats,
@@ -320,7 +321,7 @@ export interface AgentSupervisorProps {
   /** ASHA_HOME, resolved: no root may lie in or around it, and no plugin path under it (R30, R32). */
   readonly ashaHome: string;
   /**
-   * The engines a launch ensures before its model is served (docs/plans/model-builds.md R11, R13): the store, the only
+   * The engines a launch ensures before its model is served (docs/plans/archive/model-builds.md R11, R13): the store, the only
    * caller of whose `ensure` this is, and the tree's engine files by id. Absent: an entry that names an engine is
    * refused (a test's supervisor, which serves none).
    */
@@ -332,7 +333,7 @@ export interface AgentSupervisorProps {
   /** The colima VM's memory and CPUs, read once per daemon start (3d-modeler R6); the caller memoizes. */
   readonly vmResources: () => Promise<VmResources>;
   /**
-   * What colima's VMs are allocated (docs/plans/asha-vm.md R10): asha's own, which the memory rule counts in place of
+   * What colima's VMs are allocated (docs/plans/archive/asha-vm.md R10): asha's own, which the memory rule counts in place of
    * what the VM reports, and every other running one's; the caller keeps the listing at most 60 s.
    */
   readonly vmAllocations: () => Promise<VmAllocations>;
@@ -342,7 +343,11 @@ export interface AgentSupervisorProps {
    * The serving llama.cpp's version (docs/plans/model-ladder.md R7), read once a daemon start within 5,000 ms: what a
    * chosen rung's record is compared with.
    */
-  readonly llamaServerVersion: () => Promise<LlamaServerVersion>;
+  /** The version of the binary that will serve a rung (model-ladder R7): its engine build's when it names one. */
+  readonly llamaServerVersion: (rung: {
+    readonly model: string;
+    readonly engine?: string;
+  }) => Promise<LlamaServerVersion>;
   /**
    * The channels' transcripts (docs/plans/archive/inspectable-logs.md R2, R3): each model exchange and module call, in full.
    * Absent: nothing is recorded (a supervisor made without a daemon, in a unit test).
@@ -834,7 +839,7 @@ interface AgentRecord {
   /** Its modules (extension-modules): grants, cloud reach, roots, and what it acquired. */
   readonly modules: LaunchModules;
   /**
-   * Each granted command's engineTool arguments (docs/plans/model-builds.md R26), by wire name and then argument name:
+   * Each granted command's engineTool arguments (docs/plans/archive/model-builds.md R26), by wire name and then argument name:
    * the engine its launch ensured, whose tool each call checks again. A command with none has no entry.
    */
   readonly engineTools: ReadonlyMap<string, ReadonlyMap<string, EngineToolRef>>;
@@ -1108,7 +1113,7 @@ export class AgentSupervisor {
   /** Aborted when stopAll begins: a store request still going ends at once (no later call could use the store). */
   private readonly storesAbandoned = new AbortController();
   /**
-   * Aborted as stopAll begins: an engine build in flight is killed, its process groups with it (docs/plans/model-builds.md
+   * Aborted as stopAll begins: an engine build in flight is killed, its process groups with it (docs/plans/archive/model-builds.md
    * R24), since the stop does not wait for a launch and nothing would bound a build the daemon left behind.
    */
   private readonly engineBuildsAbandoned = new AbortController();
@@ -1273,6 +1278,22 @@ export class AgentSupervisor {
   /** Every token issued to an agent in this run, online or exited (docs/plans/archive/inspectable-logs.md R4). */
   issuedTokens(): readonly string[] {
     return [...this.issued];
+  }
+
+  /**
+   * Cloud Connect 3 (the web plan cloud-connect-live-channels, R29): whether a call of `tool` by the agent `handle` may
+   * be consequential, as the call route decides it (R15) without the call's arguments: a tool granted `consequential`,
+   * or a command granted `egress` in a recipe with an untrusted-input tool. An agent or tool this run does not know
+   * counts as one, so its arguments never leave the machine.
+   */
+  toolMayBeConsequential(handle: string, tool: string): boolean {
+    const record = [...this.records.values()].find((each) => each.handle === handle);
+    const granted = record?.modules.tools.get(tool);
+    if (record === undefined || granted === undefined) return true;
+    return (
+      granted.classes.includes('consequential') ||
+      (granted.kind === 'command' && granted.classes.includes('egress') && record.modules.untrustedInput)
+    );
   }
 
   /**
@@ -2947,9 +2968,15 @@ export class AgentSupervisor {
     };
   }
 
-  chatBounds(token: string): { readonly model: string; readonly maxTokens: number } {
+  chatBounds(token: string): { readonly model: string; readonly maxTokens: number; readonly thinking: boolean } {
     const record = this.requireOnline(token);
-    return { model: modelName(record), maxTokens: record.recipe.maxTokens ?? DEFAULT_MAX_TOKENS };
+    const model = record.chatModel;
+    return {
+      model: modelName(record),
+      maxTokens: record.recipe.maxTokens ?? DEFAULT_MAX_TOKENS,
+      // The merged settings the gateway sends (the recipe's over the entry's); a hosted model's template is not ours to read.
+      thinking: model.kind !== 'local' || thinkingOn({ ...model.entry.chat, ...record.recipe.chat }),
+    };
   }
 
   /**
@@ -2967,6 +2994,7 @@ export class AgentSupervisor {
     parent: TraceParent,
     requestClosed: AbortSignal,
     onOutput?: (output: CallOutput, call: string) => void,
+    reasoningDropped = 0,
   ): Promise<ChatCall> {
     const record = this.requireOnline(token);
     this.requireDeliveredTrace(record, parent);
@@ -3116,6 +3144,8 @@ export class AgentSupervisor {
       model: modelName(record),
       ms: Date.now() - started,
       ...stats,
+      // The OpenAI route's count of earlier turns' reasoning_content it dropped (openai-compatible-endpoint R7), never the text.
+      ...(reasoningDropped === 0 ? {} : { reasoningDropped }),
     };
     if (response.ok) {
       // And the names of the tools the model called, in order — names only, never arguments: which tools a turn used
@@ -4348,7 +4378,7 @@ export class AgentSupervisor {
    * `call` on a local model's endpoint, leased for the call's whole duration, so an idle unload never stops the model
    * under it, and a model unloaded since the launch is started again here (docs/plans/archive/idle-shutdown.md R1, R2). The
    * wait for the lease is part of the call's first-chunk bound, CHAT_QUEUE_BOUND_MS or the entry's own
-   * firstChunkBoundMs (docs/plans/model-builds.md R25): `call` is given how long it waited. A wait past that bound, or cut short by the agent's exit or its request closing, ends the call as `ended`
+   * firstChunkBoundMs (docs/plans/archive/model-builds.md R25): `call` is given how long it waited. A wait past that bound, or cut short by the agent's exit or its request closing, ends the call as `ended`
    * makes it, and so does a model that cannot be started again: data, not a throw. A lease that comes after its call
    * has given up is released at once, and a start that fails after it is logged, `model.start_failed`.
    */
@@ -4362,7 +4392,7 @@ export class AgentSupervisor {
     const leasing = this.props.modelServer.lease(model.entry, model.cached);
     let lease: ModelLease;
     try {
-      // A chat entry's own first-chunk bound, in place of the gateway's (docs/plans/model-builds.md R25).
+      // A chat entry's own first-chunk bound, in place of the gateway's (docs/plans/archive/model-builds.md R25).
       const boundMs =
         (model.entry.kind === 'chat' ? model.entry.serve.firstChunkBoundMs : undefined) ?? CHAT_QUEUE_BOUND_MS;
       const first = await leaseWithin(leasing, stops, boundMs);
@@ -5524,7 +5554,7 @@ export class AgentSupervisor {
    * A stop of the daemon or the channel begun while a model downloads, while its engine is found or built, or while the
    * chat model's server starts refuses the launch before it serves the next model: a server it started then would
    * outlive the daemon's stop, which does not wait for a launch, and no daemon would stop it (the cleanup review's
-   * R2-DESIGN-010). The daemon's stop also kills an engine build in flight (docs/plans/model-builds.md R24).
+   * R2-DESIGN-010). The daemon's stop also kills an engine build in flight (docs/plans/archive/model-builds.md R24).
    */
   private async prepareModels(
     launch: PreparedLaunch,
@@ -5540,7 +5570,7 @@ export class AgentSupervisor {
     let chatModel: AgentRecord['chatModel'];
     let engineTools: AgentRecord['engineTools'];
     if (entry !== undefined) {
-      // A large download's lines are this phase's events (docs/plans/model-builds.md R17).
+      // A large download's lines are this phase's events (docs/plans/archive/model-builds.md R17).
       const cached = await this.props.store.ensure(entry, {
         events: (detail) => {
           phase('model', detail);
@@ -5586,7 +5616,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A chat entry's engine, found or built before its model is served, as the phase `engine` (docs/plans/model-builds.md
+   * A chat entry's engine, found or built before its model is served, as the phase `engine` (docs/plans/archive/model-builds.md
    * R11, R13): one event `<id> found`; or, for a build, one before its first command — the last build's seconds on this
    * machine, or none yet — and one once it is built. Nothing for an entry without one. A failure is the store's
    * EngineFailed, which classify answers `engine` (R9). The build is given the daemon's stop (R24).
@@ -5613,7 +5643,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * The engine of every engineTool argument of a command the launch grants (docs/plans/model-builds.md R13, R26, R27),
+   * The engine of every engineTool argument of a command the launch grants (docs/plans/archive/model-builds.md R13, R26, R27),
    * found or built in the phase `engine` with the chat model's engine's events: a harness engine by `ensure`, a pack's
    * own by `ensurePack`; each engine once, and the chat model's own not again. Returns each such command's arguments'
    * engines, by wire name, for its calls' checks. A launch granting none ensures nothing.
@@ -7089,7 +7119,7 @@ function residentOf(launches: readonly { readonly resident: readonly MemoryContr
 /**
  * The launch's memory rule (docs/plans/nonneural-3d-modeler.md R11, the owner's record `model-server-memory` applied to
  * environments): the peaks of the servers and environments the launch would hold resident, beside the allocation of
- * the colima VM asha runs in and of every other colima VM running (docs/plans/asha-vm.md R10), against the machine's
+ * the colima VM asha runs in and of every other colima VM running (docs/plans/archive/asha-vm.md R10), against the machine's
  * memory less the system's 4 GiB. A refusal names the sum, each contributor and the machine — the other VMs after
  * colima's figure when there are any, and otherwise byte for byte what it was before them; undefined when the launch
  * fits.

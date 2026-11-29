@@ -25,7 +25,19 @@ const STORE: Record<string, string> = {
   'gemma-4-12b-it-q8_0': 'tests/fixtures/probes/model-ladder-2026-11-26/windows/records-store',
   'gpt-oss-120b-mxfp4':
     'tests/fixtures/probes/model-ladder-candidates-2026-11-27/records/gpt-oss-120b-mxfp4/records-store',
+  'deepseek-v4.1-flash-1017-ud-q4_k_xl':
+    'tests/fixtures/probes/model-ladder-candidates-2026-11-27/records/deepseek-v4.1-flash-1017-ud-q4_k_xl/records-store',
 };
+/**
+ * A rung whose search chose no window, its call read from the one window named here: DeepSeek's 262,144, the owner's
+ * setting, void by ps RSS alone, which cannot see its mmapped weights (model-ladder Answered 38 (3), 41).
+ */
+const CALL_WINDOW: Record<string, number> = { 'deepseek-v4.1-flash-1017-ud-q4_k_xl': 262_144 };
+/**
+ * The figures before the ladder became DeepSeek's alone: none below them until step 11 observes a member session on the
+ * rung (the lead's call, coding-team Answered 64; the owner's rule of 2026-11-18, never tight).
+ */
+const FLOOR_AT_HEAD = { callLimit: 40, opencodeBoundMs: 660_000, memoryGiB: 2, cpus: 3, messageTimeoutMs: 2_550_000 };
 
 interface Call {
   readonly firstChunkMs: number;
@@ -47,8 +59,11 @@ const m1 = json('tests/fixtures/probes/coding-agent-2026-11-27/m1/records/run1/m
 function e1Call(model: string): Call {
   const dir = STORE[model];
   if (dir === undefined) throw new Error(`rung ${model} has no store search named here`);
-  const chosen = (json(join(dir, 'chosen.json')) as { chosen: { timings: string } }).chosen;
-  const line = readFileSync(join(ROOT, dir, chosen.timings), 'utf8').split('\n')[0] ?? '';
+  const chosen = (json(join(dir, 'chosen.json')) as { chosen: { timings: string } | null }).chosen;
+  const window = CALL_WINDOW[model];
+  const timings = chosen?.timings ?? (window === undefined ? undefined : `window-${String(window)}-timings.jsonl`);
+  if (timings === undefined) throw new Error(`rung ${model}'s store search chose no window and none is named here`);
+  const line = readFileSync(join(ROOT, dir, timings), 'utf8').split('\n')[0] ?? '';
   return JSON.parse(line) as Call;
 }
 
@@ -79,21 +94,29 @@ describe('recipes/coding.json against the records (coding-agent A22)', () => {
     expect('maxTokens' in recipe).toBe(false);
   });
 
-  it("reads the ratio 1 (Gemma the slowest rung) and the floor from Gemma's 597,000 and 24,616 ms", () => {
-    expect(rungs).toEqual(['gpt-oss-120b-mxfp4', 'gemma-4-12b-it-q8_0']);
-    expect(slowestOverExercise).toBe(1);
-    expect(sessionFloorMs).toBe(621_616);
+  it("reads DeepSeek's call over Gemma's, 164,404 over 119,971 ms, and its floor 242,167 (model-ladder Answered 37: the one rung)", () => {
+    expect(rungs).toEqual(['deepseek-v4.1-flash-1017-ud-q4_k_xl']);
+    expect(slowestOverExercise).toBeCloseTo(1.370_364_504_755_316, 12);
+    expect(sessionFloorMs).toBe(102_000 + 5_000 + (164_404 - 29_237));
   });
 
-  it('carries each figure its rule gives from M1 with the floor: 40, 660,000, 2, 3 and 2,550,000', () => {
-    const figures = codingFigures({ ...m1, slowestOverExercise, sessionFloorMs });
-    expect(figures).toEqual({
+  it("carries each figure its rule gives from M1 with the floor, none below HEAD's (Answered 64): 40, 660,000, 2, 3 and 2,550,000", () => {
+    const rule = codingFigures({ ...m1, slowestOverExercise, sessionFloorMs });
+    expect(rule).toEqual({
       callLimit: 40,
-      opencodeBoundMs: 660_000,
+      opencodeBoundMs: 540_000,
       memoryGiB: 2,
       cpus: 3,
-      messageTimeoutMs: 2_550_000,
+      messageTimeoutMs: 2_430_000,
     });
+    const figures = {
+      callLimit: Math.max(rule.callLimit, FLOOR_AT_HEAD.callLimit),
+      opencodeBoundMs: Math.max(rule.opencodeBoundMs, FLOOR_AT_HEAD.opencodeBoundMs),
+      memoryGiB: Math.max(rule.memoryGiB, FLOOR_AT_HEAD.memoryGiB),
+      cpus: Math.max(rule.cpus, FLOOR_AT_HEAD.cpus),
+      messageTimeoutMs: Math.max(rule.messageTimeoutMs, FLOOR_AT_HEAD.messageTimeoutMs),
+    };
+    expect(figures).toEqual(FLOOR_AT_HEAD);
     expect({ folderTask: recipe.folderTask, messageTimeoutMs: recipe.messageTimeoutMs }).toEqual({
       folderTask: {
         callLimit: figures.callLimit,

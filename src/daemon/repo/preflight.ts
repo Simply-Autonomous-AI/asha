@@ -1,7 +1,7 @@
 // The preflight (docs/plans/coding-agent.md R11): before each copy-in, and at each launch before any container starts,
 // the host's git, under the invocation shape alone (git.ts), must find the folder a clean, plain, inert repository on a
-// branch, or the folder is refused naming the first rule that fails. The checks run in the order 1, 2, 3, 8, 9, 5, 6,
-// 7, 4: `status` (check 4) runs the clean filters a repository's `.git/config` defines (the probes' host-git.sh), so
+// branch, or the folder is refused naming the first rule that fails. The checks run in the order 1, 2, 3, 8, 5, 6, 7,
+// 4 (check 9 withdrawn by the owner, 2026-11-28): `status` (check 4) runs the clean filters a repository's `.git/config` defines (the probes' host-git.sh), so
 // nothing but `--version`, `rev-parse`, check 8's config read, `ls-files`, `ls-tree`, `check-attr` and `cat-file` runs
 // on the folder before check 8 has passed. A folder that is not the top of a git work tree (check 2a) is a security
 // violation (R10), logged at error.
@@ -16,7 +16,7 @@ import { CONFIG_READ, GitTimedOut, type HostGit, type RepoWhere } from './git.js
 /** R10's words for a folder that is not the top of a git work tree. */
 export const NOT_A_REPOSITORY = 'not a git repository: access denied';
 /** The most entries HEAD's tree, and a tip's, may have (R11 check 7, R20). */
-export const TREE_MAX_ENTRIES = 10_000;
+export const TREE_MAX_ENTRIES = 100_000;
 /** The oldest git that reads GIT_CONFIG_GLOBAL (R11 check 1). */
 const LEAST_GIT: readonly [number, number] = [2, 32];
 /** env's exit when the program it was asked to start is not on PATH. */
@@ -80,11 +80,8 @@ const IN_PROGRESS: readonly (readonly [string, string])[] = [
   ['rebase-apply', 'a rebase'],
   ['sequencer', 'a sequence'],
 ];
-/** Check 9's names: opencode's configuration, at any depth. */
-const OPENCODE_FOLDER = '.opencode';
-const OPENCODE_FILES = new Set(['opencode.json', 'opencode.jsonc']);
 
-/** A rule that failed: its check (`1`, `2a`, `2b`, … `9`), the reason in the requirement's words, and git's answer. */
+/** A rule that failed: its check (`1`, `2a`, `2b`, … `8`), the reason in the requirement's words, and git's answer. */
 export interface PreflightRefusal {
   readonly ok: false;
   readonly check: string;
@@ -268,8 +265,8 @@ async function headTree(
   props: PreflightProps,
   folder: string,
 ): Promise<readonly { readonly mode: string; readonly path: string }[]> {
-  const { code, out, stderr } = await gitIn(props, folder, '9', ['ls-tree', '-r', '-z', '--full-tree', 'HEAD']);
-  if (code !== 0) throw new Refused('9', "HEAD's tree cannot be listed", stderr);
+  const { code, out, stderr } = await gitIn(props, folder, '6', ['ls-tree', '-r', '-z', '--full-tree', 'HEAD']);
+  if (code !== 0) throw new Refused('6', "HEAD's tree cannot be listed", stderr);
   return out
     .split('\0')
     .filter((e) => e !== '')
@@ -277,19 +274,6 @@ async function headTree(
       const tab = entry.indexOf('\t');
       return { mode: entry.slice(0, entry.indexOf(' ')), path: entry.slice(tab + 1) };
     });
-}
-
-/**
- * Check 9: no `.opencode/` folder, `opencode.json` or `opencode.jsonc` at any depth of HEAD's tree. A tracked entry of
- * one of those names is refused whatever its mode: a `.opencode` that is a symbolic link (120000) or a gitlink
- * (160000) is a leaf of the listing, and a clone recreates the link, through which opencode would load the plugins.
- */
-function checkOpencode(paths: readonly string[]): void {
-  for (const path of paths) {
-    const parts = path.split('/');
-    if (parts.includes(OPENCODE_FOLDER) || OPENCODE_FILES.has(parts.at(-1) ?? ''))
-      throw new Refused('9', `the repository holds opencode configuration (${path}), which would run in the agent`);
-  }
 }
 
 /** Check 5: no merge, rebase, cherry-pick, revert, bisect or sequence in progress. */
@@ -413,7 +397,7 @@ export async function checkRepositoryTop(
   });
 }
 
-/** R11 in full, in the order 1, 2, 3, 8, 9, 5, 6, 7, 4. */
+/** R11 in full, in the order 1, 2, 3, 8, 5, 6, 7, 4 (check 9 withdrawn, 2026-11-28). */
 export async function preflight(props: PreflightProps): Promise<PreflightResult> {
   return refusing(props, async (folder) => {
     await checkVersion(props, folder);
@@ -422,11 +406,10 @@ export async function preflight(props: PreflightProps): Promise<PreflightResult>
     await checkSettings(props, folder);
     const tree = await headTree(props, folder);
     const paths = tree.map((t) => t.path);
-    checkOpencode(paths);
     await checkInProgress(props, folder);
     await checkShape(props, folder, paths);
     if (tree.length > TREE_MAX_ENTRIES)
-      throw new Refused('7', `HEAD's tree has more than 10,000 entries (${String(tree.length)})`);
+      throw new Refused('7', `HEAD's tree has more than 100,000 entries (${String(tree.length)})`);
     const excludesFile = await props.lookupExcludes();
     await checkClean(props, folder, excludesFile);
     return { ok: true as const, folder, ...head, excludesFile };

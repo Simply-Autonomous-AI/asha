@@ -1438,7 +1438,7 @@ export type OnlinePhase =
   | 'modules' // the start's tree-module ensure, its lines while a launch waits for it (boot-module-ensure R2)
   | 'model_ladder' // a model ladder's rung chosen, printed with or without --verbose (docs/plans/model-ladder.md R7)
   | 'model' // model files present and verified in the cache
-  | 'engine' // the model's llama.cpp build found, or built, on this machine (docs/plans/model-builds.md R13)
+  | 'engine' // the model's llama.cpp build found, or built, on this machine (docs/plans/archive/model-builds.md R13)
   | 'model_server' // llama-server serving the model
   | 'image' // agent image current
   | 'restoring' // a persisted channel's files copied back in, `<i>/<n>` archives (docs/plans/film-crew.md R34)
@@ -1455,7 +1455,7 @@ export type ConversationErrorReason =
   | 'container_runtime' // colima or docker failed
   | 'model_fetch' // download or verification of model files failed
   | 'model_server' // the model server failed to start
-  | 'engine' // the model's llama.cpp build could not be made ready, or failed its check (docs/plans/model-builds.md R9)
+  | 'engine' // the model's llama.cpp build could not be made ready, or failed its check (docs/plans/archive/model-builds.md R9)
   | 'image_build' // docker build failed
   | 'agent_start' // the agent did not connect to the channel in time
   | 'unknown_handle' // `to` names no agent on the channel

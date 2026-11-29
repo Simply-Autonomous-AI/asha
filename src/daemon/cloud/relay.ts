@@ -26,7 +26,7 @@ import type { Grant, RelayGrant, RelayTokenAnswer, RequestRelayToken } from './r
 import { newHostSessionKey } from './relay-crypto.js';
 import type { Sample } from './relay-frames.js';
 import { checkNotice, type Own, type RelayKeys } from './relay-notice.js';
-import { HostSessions, type DropReason } from './relay-sessions.js';
+import { HostSessions, type ChannelHook, type DropReason } from './relay-sessions.js';
 import type { RelayFiles, RelaySettings, RelayStatus } from './relay-settings.js';
 import { PublishScheduler, RelayConnection, type OpenSocket, type RelayClock } from './relay-socket.js';
 import { reported, transition, type HostEvent, type HostState } from './relay-state.js';
@@ -65,6 +65,8 @@ export interface RelayDeps {
   readonly begin: () => () => void;
   readonly caps: () => { readonly memory: 'vm_stat' | 'os'; readonly unified: boolean };
   readonly sample: () => Promise<Sample | undefined>;
+  /** Cloud Connect 3's channel relay, told of each session and handed its channel frames. */
+  readonly channels?: ChannelHook;
 }
 
 /** The relay's grant as the sessions read it. */
@@ -98,6 +100,26 @@ export class Relay {
   /** What a check-in reports (R22, R40): `off` while the stage's relay is off or live is off, else `listening`. */
   checkinState(): 'listening' | 'off' {
     return this.relayOff ? 'off' : (reported(this.state) ?? 'off');
+  }
+
+  /** Whether the last relay token permits channels for this host's account (the web plan cloud-connect-live-channels, R25). */
+  get channelsGranted(): boolean {
+    return this.grant?.channels === true;
+  }
+
+  /** Whether the stage allows file storage for this host's account: the last relay token's `artifacts` (CC4 R2). */
+  get artifactsGranted(): boolean {
+    return this.grant?.artifacts === true;
+  }
+
+  /** The stage the last relay token is for, which names its bucket (CC4 R5); undefined while none is held. */
+  get stage(): 'beta' | 'prod' | undefined {
+    return this.grant?.stage;
+  }
+
+  /** The accounts this host is shared with, from the last relay token: none while no token is held. */
+  get grants(): readonly Grant[] {
+    return this.grant?.grants ?? [];
   }
 
   /** The number of sessions open now. */
@@ -360,6 +382,7 @@ export class Relay {
       changed: (count) => {
         this.sessionsChanged(count);
       },
+      ...(this.deps.channels === undefined ? {} : { channels: this.deps.channels }),
     });
   }
 

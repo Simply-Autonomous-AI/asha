@@ -128,7 +128,7 @@ export interface ChatCompletionProps {
   readonly waitedMs?: number;
   /**
    * The model's catalogue entry's own bound to the first chunk, in place of CHAT_QUEUE_BOUND_MS
-   * (docs/plans/model-builds.md R25), counted from the call's start as that one is. Default CHAT_QUEUE_BOUND_MS.
+   * (docs/plans/archive/model-builds.md R25), counted from the call's start as that one is. Default CHAT_QUEUE_BOUND_MS.
    */
   readonly firstChunkBoundMs?: number;
   /** The entry's own bound between chunks, in place of CHAT_IDLE_BOUND_MS (R25). Default CHAT_IDLE_BOUND_MS. */
@@ -251,7 +251,7 @@ function usageOf(chunk: object): Usage | string {
 }
 
 /** Whether the merged chat settings turn the model's thinking on: exactly `chat_template_kwargs.enable_thinking: true` (R9). */
-function thinkingOn(chatDefaults: Readonly<Record<string, unknown>>): boolean {
+export function thinkingOn(chatDefaults: Readonly<Record<string, unknown>>): boolean {
   const kwargs = chatDefaults['chat_template_kwargs'];
   return (
     typeof kwargs === 'object' && kwargs !== null && (kwargs as { enable_thinking?: unknown }).enable_thinking === true

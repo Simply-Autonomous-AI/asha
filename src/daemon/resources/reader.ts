@@ -47,6 +47,17 @@ export interface MemoryReading {
   readonly processes: readonly ProcessSample[];
 }
 
+/**
+ * R1's measured free memory: the machine's memory less what the kernel cannot give back — wired, anonymous and the
+ * compressor's pages — so the file cache counts as free. The scheduler's reading and the probes' memory check
+ * (evals/probes/model-ladder-2026-11-26/windows/available.mts) share this one definition.
+ */
+export function measuredFreeGiB(
+  r: Pick<MemoryReading, 'totalGiB' | 'wiredGiB' | 'anonymousGiB' | 'compressorGiB'>,
+): number {
+  return r.totalGiB - r.wiredGiB - r.anonymousGiB - r.compressorGiB;
+}
+
 /** A reading that could not be taken (R1): the command, and why. */
 export class ReadFailed extends Error {
   constructor(

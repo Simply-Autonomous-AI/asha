@@ -193,6 +193,41 @@ describe('the twin blocks: a job answered from its case’s rows (Answered 61)',
     });
   });
 
+  it('writes a row’s into under the folder its write path argument names, inside out/, and refuses one outside or not given (Answered 83)', async () => {
+    const t = await twin({
+      cases: {
+        'three-iterations': [
+          {
+            command: 'inspect',
+            nth: 1,
+            into: { copy: { 'spec.json': '{}\n', 'evals/a.md': 'a\n' } },
+            result: { count: 1 },
+          },
+          { command: 'inspect', nth: 2, into: { copy: { 'spec.json': '{}\n' } }, result: { count: 1 } },
+          { command: 'inspect', nth: 3, into: { copy: { 'spec.json': '{}\n' } }, result: { count: 1 } },
+        ],
+      },
+    });
+    const given = await runJob(t, A, 'inspect', (dir) => ({
+      spec: join(dir, 'in', 'roots', 'job'),
+      copy: join(dir, 'out', 'spaces', 'measure', 'spec'),
+    }));
+    expect(given.code).toBe(0);
+    expect(await filesUnder(given.out)).toEqual([
+      'result.json',
+      'spaces/measure/spec/evals/a.md',
+      'spaces/measure/spec/spec.json',
+      'twin.json',
+    ]);
+    const missing = await runJob(t, B, 'inspect', (dir) => ({ spec: join(dir, 'in', 'roots', 'job') }));
+    expect([missing.code, missing.stderr.at(-1)]).toEqual([
+      1,
+      'twin: the row writes into copy, which the job was not given',
+    ]);
+    const outside = await runJob(t, TRAIN, 'inspect', (dir) => ({ copy: join(dir, 'in', 'elsewhere') }));
+    expect([outside.code, outside.stderr.at(-1)]).toEqual([1, 'twin: copy is not a write path inside out/']);
+  });
+
   it('holds for holdMs, then fails with the row’s fail on stderr and exit 1, writing nothing', async () => {
     const t = await twin({
       cases: { 'three-iterations': [{ command: 'parity', holdMs: 90_000, fail: '530 tensors against 531' }] },

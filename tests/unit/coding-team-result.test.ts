@@ -30,7 +30,7 @@ describe("R17's result lines", () => {
     ],
     [{ kind: 'coder-sessions' }, 'not accepted: the coder did not make the tests pass in 5 sessions'],
     [{ kind: 'failed-twice', member: 'tester' }, 'not accepted: tester failed twice'],
-    [{ kind: 'reason', reason: 'workspace over 2 GiB' }, 'not accepted: workspace over 2 GiB'],
+    [{ kind: 'reason', reason: 'workspace over 16 GiB' }, 'not accepted: workspace over 16 GiB'],
     [{ kind: 'reason', reason: 'no test procedure found' }, 'not accepted: no test procedure found'],
     [
       { kind: 'reason', reason: 'the new tests pass before the change' },

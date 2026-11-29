@@ -221,7 +221,7 @@ export function useReleaseFixture(): ReleaseFixture {
     write(repo, 'asha', '#!/usr/bin/env bash\n');
     write(repo, 'catalogue/model.json', '{}\n');
     write(repo, 'ladders/README.md', '# ladders\n');
-    // The engine records an installation reads (docs/plans/model-builds.md R3).
+    // The engine records an installation reads (docs/plans/archive/model-builds.md R3).
     write(repo, 'engines/analysis-prompt.md', '# analysis\n');
     write(repo, 'decider/launch.py', 'import sys\n');
     write(repo, 'images/agent/Dockerfile', 'FROM scratch\n');

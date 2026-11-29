@@ -184,9 +184,16 @@ describe('the train job entry: job.json first, the common fields, given from eac
 describe('inspect (R2, R36; Answered 46, 68 and 81)', () => {
   it('reads the specification and every file it names from the job folder, and nothing else of it', async () => {
     const dir = await jobFolder(JOB_FILES);
-    const ran = await run(dir, 'inspect', { spec: join(dir, 'in', 'job') });
+    const ran = await run(dir, 'inspect', { spec: join(dir, 'in', 'job'), copy: join(dir, 'out', 'copy') });
     expect([ran.code, ran.stderr]).toEqual([0, []]);
-    expect(await filesUnder(ran.out)).toEqual([...NAMED, 'job.json', 'result.json', 'spec.json'].sort(byCodeUnit));
+    expect(await filesUnder(ran.out)).toEqual(
+      [...NAMED, ...[...NAMED, 'spec.json'].map((p) => `copy/${p}`), 'job.json', 'result.json', 'spec.json'].sort(
+        byCodeUnit,
+      ),
+    );
+    // Answered 83: the same files under the write path copy, which a collect gives the director.
+    const copies = await Promise.all(['spec.json', ...NAMED].map((p) => readFile(join(ran.out, 'copy', p), 'utf8')));
+    expect(copies).toEqual([JOB_FILES['job/spec.json'], ...NAMED.map((p) => JOB_FILES[`job/${p}`])]);
     expect(JSON.parse(await readFile(join(ran.out, 'job.json'), 'utf8'))).toEqual({ job: JOB });
     const texts = await Promise.all(NAMED.map((p) => readFile(join(ran.out, p), 'utf8')));
     expect(texts).toEqual(NAMED.map((p) => JOB_FILES[`job/${p}`]));
@@ -199,32 +206,35 @@ describe('inspect (R2, R36; Answered 46, 68 and 81)', () => {
 
   it('copies a specification that does not parse alone, its refusal the director’s', async () => {
     const dir = await jobFolder({ 'job/spec.json': '{"base": ', 'job/notes.md': 'x' });
-    const ran = await run(dir, 'inspect', { spec: join(dir, 'in', 'job') });
-    expect([ran.code, await filesUnder(ran.out)]).toEqual([0, ['job.json', 'result.json', 'spec.json']]);
+    const ran = await run(dir, 'inspect', { spec: join(dir, 'in', 'job'), copy: join(dir, 'out', 'copy') });
+    expect([ran.code, await filesUnder(ran.out)]).toEqual([
+      0,
+      ['copy/spec.json', 'job.json', 'result.json', 'spec.json'],
+    ]);
     expect(await result(ran.out)).toMatchObject({ bytes: 9, count: 1 });
   });
 
   it('refuses a named file over 65,536 bytes, one outside the job folder, one missing and one through a link', async () => {
     const spec = (notes: string): string => JSON.stringify({ notes });
     const over = await jobFolder({ 'job/spec.json': spec('notes.md'), 'job/notes.md': 'x'.repeat(MOST + 1) });
-    expect((await run(over, 'inspect', { spec: join(over, 'in', 'job') })).stderr).toEqual([
-      'inspect: notes.md is 65537 bytes, over the 65536 a file the specification names may be',
-    ]);
+    expect(
+      (await run(over, 'inspect', { spec: join(over, 'in', 'job'), copy: join(over, 'out', 'copy') })).stderr,
+    ).toEqual(['inspect: notes.md is 65537 bytes, over the 65536 a file the specification names may be']);
     const at = await jobFolder({ 'job/spec.json': spec('notes.md'), 'job/notes.md': 'x'.repeat(MOST) });
-    expect((await run(at, 'inspect', { spec: join(at, 'in', 'job') })).code).toBe(0);
+    expect((await run(at, 'inspect', { spec: join(at, 'in', 'job'), copy: join(at, 'out', 'copy') })).code).toBe(0);
     const climbs = await jobFolder({ 'job/spec.json': spec('../secret.md'), 'secret.md': 's' });
-    expect((await run(climbs, 'inspect', { spec: join(climbs, 'in', 'job') })).stderr).toEqual([
-      'inspect: the specification names ../secret.md, which is not a path inside the job folder',
-    ]);
+    expect(
+      (await run(climbs, 'inspect', { spec: join(climbs, 'in', 'job'), copy: join(climbs, 'out', 'copy') })).stderr,
+    ).toEqual(['inspect: the specification names ../secret.md, which is not a path inside the job folder']);
     const missing = await jobFolder({ 'job/spec.json': spec('evals/none.md') });
-    expect((await run(missing, 'inspect', { spec: join(missing, 'in', 'job') })).stderr).toEqual([
-      'inspect: the specification names evals/none.md, which is not in the job folder',
-    ]);
+    expect(
+      (await run(missing, 'inspect', { spec: join(missing, 'in', 'job'), copy: join(missing, 'out', 'copy') })).stderr,
+    ).toEqual(['inspect: the specification names evals/none.md, which is not in the job folder']);
     const linked = await jobFolder({ 'job/spec.json': spec('notes.md'), 'elsewhere.md': 'e' });
     await symlink(join(linked, 'in', 'elsewhere.md'), join(linked, 'in', 'job', 'notes.md'));
-    expect((await run(linked, 'inspect', { spec: join(linked, 'in', 'job') })).stderr).toEqual([
-      'inspect: notes.md is not a regular file',
-    ]);
+    expect(
+      (await run(linked, 'inspect', { spec: join(linked, 'in', 'job'), copy: join(linked, 'out', 'copy') })).stderr,
+    ).toEqual(['inspect: notes.md is not a regular file']);
   });
 
   it('digests a folder: each file’s path, size and sha256 in path order', async () => {
@@ -272,6 +282,12 @@ describe('inspect (R2, R36; Answered 46, 68 and 81)', () => {
     expect((await run(dir, 'inspect', { target: join(dir, 'in', 'input', 'a.md') })).stderr).toEqual([
       `inspect: ${join(dir, 'in', 'input', 'a.md')} is a file: a file is read with an intake, a folder without one`,
     ]);
+    expect((await run(dir, 'inspect', { spec: join(dir, 'in', 'job') })).stderr).toEqual([
+      'inspect: the specification is read with a copy, the folder a collect gives the director',
+    ]);
+    expect(
+      (await run(dir, 'inspect', { target: join(dir, 'in', 'input'), copy: join(dir, 'out', 'copy') })).stderr,
+    ).toEqual(['inspect: a copy is given with the specification alone']);
     expect((await run(dir, 'inspect', { spec: join(dir, 'in', 'job'), other: 'x' })).stderr).toEqual([
       'inspect: an argument it does not take: other',
     ]);

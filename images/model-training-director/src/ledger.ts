@@ -724,7 +724,76 @@ function eventOf(raw: string, n: number): LedgerEvent {
   if (name === 'imported' && carriesMore(line)) throw new Error(`ledger line ${String(n)}: ${NOT_A_MEASUREMENT}`);
   const problem = problemOf(line, form);
   if (problem !== null) throw new Error(`ledger line ${String(n)}: the ${String(name)} event${problem}`);
+  if (name === 'result' || name === 'continued') {
+    const fault = resultLineFault(line.result as string);
+    if (fault !== null)
+      throw new Error(
+        `ledger line ${String(n)}: result ${JSON.stringify(line.result)} is not a result line of R3 (${fault})`,
+      );
+  }
   return line as unknown as LedgerEvent;
+}
+
+/** The most characters of a job's failure that `stopped: block <name> failed (…)` quotes (R3). */
+const FAILURE_QUOTED = 200;
+
+/** A block's or a member's name in a result line: `import-rows`, `defect-hunter`. */
+const NAME = '[a-z][a-z0-9-]*';
+
+/** A detail in parentheses: one line, not empty. */
+const DETAIL = '[^\\n]+';
+
+/**
+ * A block's failure line, its quoted failure captured: matches "stopped: block import-rows failed (result: it
+ * imported 0 rows)", not "stopped: block Train failed (gone)" nor "stopped: block fuse failed ()".
+ */
+const BLOCK_FAILED = new RegExp(`^stopped: block ${NAME} failed \\((${DETAIL})\\)$`);
+
+/**
+ * R3's lines, each a whole-line pattern, so no other text ever ends a run. A detail is one line; a block's quoted
+ * failure is checked for its length apart, so its refusal can say so. In order:
+ * - "release candidate", not "release candidate.";
+ * - "objectives not met: stalled" or "… ceiling", not "… stalled; best iteration 2";
+ * - "objectives not met: budget (GPU hours)", not "… budget (days)";
+ * - "stopped: leak" and the four other bare stops, not "stopped: something else";
+ * - "stopped: parity (530 tensors against 531)", not "stopped: parity ()" nor a detail holding a newline;
+ * - a block's failure, as `BLOCK_FAILED`;
+ * - "stopped: time (score)", not "stopped: time ()";
+ * - "stopped: consult defect-hunter (timeout)", not "stopped: consult strategist (late)";
+ * - "stopped: release check (loop-gate.stop.share)" or "… (chat template)", not "stopped: release check ()".
+ */
+const RESULT_FORMS: readonly RegExp[] = [
+  /^release candidate$/,
+  /^objectives not met: (stalled|ceiling)$/,
+  /^objectives not met: budget \((iterations|wall-clock hours|GPU hours)\)$/,
+  /^stopped: (specification changed|held-out set changed|leak|memory|insufficient resources)$/,
+  new RegExp(`^stopped: (preparation|parity) \\(${DETAIL}\\)$`),
+  BLOCK_FAILED,
+  new RegExp(`^stopped: time \\(${NAME}\\)$`),
+  new RegExp(`^stopped: consult ${NAME} \\((malformed|timeout)\\)$`),
+  /^stopped: release check \((chat template|[a-z][a-z0-9.-]*)\)$/,
+];
+
+/** Why `line` is not one of R3's result lines, or null when it is one. */
+export function resultLineFault(line: string): string | null {
+  if (line === '') return 'is empty';
+  if (!RESULT_FORMS.some((form) => form.test(line))) return 'is none of its forms';
+  const quoted = BLOCK_FAILED.exec(line)?.[1];
+  if (quoted !== undefined && quoted.length > FAILURE_QUOTED)
+    return `quotes a failure of ${String(quoted.length)} characters, past ${String(FAILURE_QUOTED)}`;
+  return null;
+}
+
+/** `text` as one line: each run of whitespace holding a line break made one space, so a detail fits R3's forms. */
+export function oneLine(text: string): string {
+  // Splits on each run of line breaks: "a\r\n  b" gives "a" and "  b"; "a b" is left whole.
+  const parts = text.split(/[\r\n]+/);
+  return parts.length === 1 ? text : parts.map((part) => part.trim()).join(' ');
+}
+
+/** `stopped: block <name> failed (<why>)`, `why` made one line and cut to the 200 characters R3 quotes. */
+export function blockFailedLine(block: string, why: string): string {
+  return `stopped: block ${block} failed (${oneLine(why).slice(0, FAILURE_QUOTED)})`;
 }
 
 /** The ledger's events, in order; every line checked against its event's form, and a fault throws. */

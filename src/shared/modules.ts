@@ -169,11 +169,11 @@ export interface ModuleToolDeclaration {
   readonly parameters: ToolParameters;
 }
 
-/** A tool an engine may build beside its server (docs/plans/model-builds.md R26). */
+/** A tool an engine may build beside its server (docs/plans/archive/model-builds.md R26). */
 type EngineToolName = 'quantize' | 'convert';
 
 /**
- * An engine's id, as `engines/<id>.json` names it (docs/plans/model-builds.md R1): "llama-cpp-1.0.0" matches, "Llama"
+ * An engine's id, as `engines/<id>.json` names it (docs/plans/archive/model-builds.md R1): "llama-cpp-1.0.0" matches, "Llama"
  * and "ggml-org/llama.cpp" do not
  * (https://regex101.com/?regex=%5E%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C63%7D%24&testString=llama-cpp-1.0.0%0ALlama).
  */
@@ -206,7 +206,7 @@ export type CommandArgument = (
    */
   | { readonly type: 'jobs'; readonly command: string; readonly min: number; readonly max: number }
   /**
-   * The absolute path of a tool of an engine the pack or the harness ships (docs/plans/model-builds.md R26): the
+   * The absolute path of a tool of an engine the pack or the harness ships (docs/plans/archive/model-builds.md R26): the
    * daemon supplies it, never a call; a pack's host command only.
    */
   | { readonly type: 'engineTool'; readonly engine: string; readonly tool: EngineToolName }
@@ -718,7 +718,7 @@ function argumentTypes(allowJob: boolean): string {
 }
 
 /**
- * An `engineTool` argument (docs/plans/model-builds.md R26): the engine, by id, and the tool, refused outside a pack.
+ * An `engineTool` argument (docs/plans/archive/model-builds.md R26): the engine, by id, and the tool, refused outside a pack.
  * Which engines it may name is checked where the engines are read (src/daemon/definitions/engines.ts, packEngineTools).
  */
 function engineToolArgument(r: Reader, raw: Obj, field: string, inPack: boolean): CommandArgument {
@@ -909,7 +909,7 @@ function commandDeclaration(
   ];
   const twice = options.find((opt, i) => options.indexOf(opt) !== i);
   if (twice !== undefined) r.fail(`${field}.arguments`, `option ${twice} is declared twice`);
-  // An engineTool argument's value is the daemon's (docs/plans/model-builds.md R26): never required of a call.
+  // An engineTool argument's value is the daemon's (docs/plans/archive/model-builds.md R26): never required of a call.
   const required = o['required'] ?? Object.keys(parsed).filter((k) => parsed[k]?.type !== 'engineTool');
   // Its own keys only: `k in parsed` held for toString, constructor and every name Object.prototype has, so a manifest
   // requiring one parsed and then had every call refused (the cleanup review's R2-DESIGN-024).
@@ -1446,7 +1446,7 @@ function checkJobArguments(r: Reader, commands: readonly TeamPackCommandDeclarat
 }
 
 /**
- * An `engineTool` argument stands only in a `host` environment's command (docs/plans/model-builds.md R26): its value
+ * An `engineTool` argument stands only in a `host` environment's command (docs/plans/archive/model-builds.md R26): its value
  * is a path of this host, which names nothing in a container.
  */
 function checkEngineToolHost(
@@ -1464,12 +1464,12 @@ function checkEngineToolHost(
     );
 }
 
-/** A pack's own engine file and its record (docs/plans/model-builds.md R27): `engines/<id>.json`, `engines/analyses/<id>.md`. */
+/** A pack's own engine file and its record (docs/plans/archive/model-builds.md R27): `engines/<id>.json`, `engines/analyses/<id>.md`. */
 const PACK_ENGINE_FILE = /^engines\/([a-z0-9][a-z0-9._-]{0,63})\.json$/;
 const PACK_ENGINE_RECORD = /^engines\/analyses\/([a-z0-9][a-z0-9._-]{0,63})\.md$/;
 
 /**
- * A pack's `engines/` files (docs/plans/model-builds.md R27): only engine files and their records, each with the
+ * A pack's `engines/` files (docs/plans/archive/model-builds.md R27): only engine files and their records, each with the
  * other, and each engine named by an `engineTool` argument of the pack. The engine files' contents, and which
  * engines an argument may name, are checked where the engines are read (src/daemon/definitions/engines.ts, packEngineTools).
  */
@@ -1932,7 +1932,7 @@ function commandParameters(command: CommandDeclaration): ToolParameters {
         properties[name] = { type: 'string', description: arg.description };
         break;
       case 'engineTool':
-        // Not offered: its value is the daemon's (docs/plans/model-builds.md R26).
+        // Not offered: its value is the daemon's (docs/plans/archive/model-builds.md R26).
         break;
       case 'paths':
       case 'jobs':

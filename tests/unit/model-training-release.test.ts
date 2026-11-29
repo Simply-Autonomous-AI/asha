@@ -308,7 +308,7 @@ describe('model training director: the release check (R16, R18, unit 6, A41 sets
       script: [INSPECTED(sha('e')), scored('support', 0, SUPPORT_0, 70), scored('support', 1, SUPPORT_1, 72)],
     });
     expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
-      'start inspect {"spec":"/roots/job"}',
+      'start inspect {"spec":"/roots/job","copy":"space:measure/spec"}',
       `start score {"base":"${BASE}","set":"${SUPPORT_0}","transcripts":"space:measure/transcripts/1-support.0-2.jsonl"}`,
       `start score {"base":"${BASE}","set":"${SUPPORT_1}","transcripts":"space:measure/transcripts/1-support.1-2.jsonl"}`,
     ]);
@@ -416,7 +416,9 @@ describe('model training director: the release check (R16, R18, unit 6, A41 sets
   it('ends stopped: specification changed when the specification reads another sha256 before the release check', async () => {
     const { events, jobs } = await release({ ledger: candidate(false), script: [INSPECTED(sha('f'))] });
     expect(events.at(-1)).toMatchObject({ result: 'stopped: specification changed' });
-    expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual(['start inspect {"spec":"/roots/job"}']);
+    expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
+      'start inspect {"spec":"/roots/job","copy":"space:measure/spec"}',
+    ]);
   });
 
   it('asks once more on an answer out of its form, and ends stopped: block card failed on a figure of the prose’s own', async () => {

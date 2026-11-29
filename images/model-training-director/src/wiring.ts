@@ -92,6 +92,10 @@ const LEDGER = 'ledger.jsonl';
 const isMissing = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && (error as { readonly code?: unknown }).code === 'ENOENT';
 
+/** A path read through a file as though it were a folder. */
+const isNotFolder = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && (error as { readonly code?: unknown }).code === 'ENOTDIR';
+
 /** Writes `text` at `path`, its folder made first. */
 async function written(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -116,12 +120,20 @@ export function turnPorts(props: {
   const conversation = props.delivery.message.conversation;
   const inChannel = (name: string): string => join(paths.channel, name);
   const measure = (name: string): string => join(paths.spaces, 'measure', name);
+  // A collect answers each write path it copied (resource-scheduler R29): a file, or a folder such as the
+  // specification's copy or the listing's (Answered 83), whose file `path` is read inside it.
   const collected = async (job: string, path: string): Promise<string> => {
     const got = await context.jobs.collect(job);
     if (!got.ok) throw new Error(`the inspect job ${job} could not be collected: ${got.reason}: ${got.detail}`);
-    const file = got.paths.find((p) => p === path || p.endsWith(`/${path}`));
-    if (file === undefined) throw new Error(`the inspect job ${job} collected no ${path}`);
-    return readFile(file, 'utf8');
+    for (const copied of got.paths) {
+      const file = copied === path || copied.endsWith(`/${path}`) ? copied : join(copied, path);
+      try {
+        return await readFile(file, 'utf8');
+      } catch (error) {
+        if (!isMissing(error) && !isNotFolder(error)) throw error;
+      }
+    }
+    throw new Error(`the inspect job ${job} collected no ${path}`);
   };
   const say = async (text: string): Promise<void> => {
     await context.post({ conversation, kind: 'output', text });

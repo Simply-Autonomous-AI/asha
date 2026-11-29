@@ -174,7 +174,7 @@ const MANIFEST: ModuleManifest = parseModuleManifest(
         required: ['out'],
       },
       {
-        // docs/plans/model-builds.md R26: an engineTool argument, whose value is the daemon's path to the tool.
+        // docs/plans/archive/model-builds.md R26: an engineTool argument, whose value is the daemon's path to the tool.
         name: 'quantise',
         description: 'Quantises the source into the output folder.',
         classes: [],
@@ -305,9 +305,11 @@ async function host(
   engineTools?: () => Promise<ReadonlyMap<string, string>>,
   /** The command called in place of `render` (resource-scheduler R11: a laddered one). */
   command?: typeof COMMAND,
+  /** The scratch home's name up to its random tail: the run's temporary folder, unless a test needs a short path under it. */
+  homePrefix: string = join(tmpdir(), 'asha-plugin-host-'),
 ) {
   // Its realpath: the daemon names the call folder by the work folder's (R1-SECURITY-001), and tmpdir() is a link on macOS.
-  const home = await realpath(await mkdtemp(join(tmpdir(), 'asha-plugin-host-')));
+  const home = await realpath(await mkdtemp(homePrefix));
   const modelsDir = await mkdtemp(join(tmpdir(), 'asha-plugin-models-'));
   const checkout = await mkdtemp(join(tmpdir(), 'asha-plugin-checkout-'));
   roots.push(home, modelsDir, checkout);
@@ -1694,6 +1696,10 @@ describe("a failed host call's detail and a host call's text, no host path in th
   };
   /** The bundle id of the fixture's environment, whose sandbox container holds the server's socket. */
   const BUNDLE_ID = hostEnvOf('pack_host', 'mesh').bundleId;
+  /** What an AF_UNIX path may hold on macOS (`sun_path`, `man 4 unix`): one byte more, and Node 24's connect is refused with EINVAL. */
+  const MAX_SOCKET_PATH_BYTES = 104;
+  /** A scratch home of 21 bytes (`/private/tmp/h-` and six), so the socket under it, 81 more, fits. */
+  const SHORT_HOME_PREFIX = '/tmp/h-';
   /** No host path in `text`: neither the scratch home nor any absolute path under /Users, /var or /private. */
   const expectNoHostPath = (text: string, h: { readonly home: string }): void => {
     expect(text).not.toContain(h.home);
@@ -1736,17 +1742,32 @@ describe("a failed host call's detail and a host call's text, no host path in th
 
   it("names the server's socket under the user's home as ~/Library/Containers/…", async () => {
     let socket = '';
-    const h = await host(async () => {
-      socket = sandboxSocketPath(BUNDLE_ID, h.home);
-      // Node's own error for a socket that is not there, wrapped as the server's call wraps it (server.ts).
-      const message = await new Promise<string>((resolve) => {
-        createConnection(socket).on('error', (error) => {
-          resolve(error.message);
+    // The socket's path is the home's plus 81 bytes, and an AF_UNIX path holds 104. Under the run's temporary folder it is
+    // about 180 bytes (GitHub's runner, 2026-11-28): Node 24 refuses such a connect with `EINVAL ... - Local
+    // (undefined:undefined)`, where Node 22 cuts the path off and finds ENOENT. So this home is a short one, and the
+    // path's length is checked, not hoped for.
+    const h = await host(
+      async () => {
+        socket = sandboxSocketPath(BUNDLE_ID, h.home);
+        // Node's own error for a socket that is not there, wrapped as the server's call wraps it (server.ts).
+        const message = await new Promise<string>((resolve) => {
+          createConnection(socket).on('error', (error) => {
+            resolve(error.message);
+          });
         });
-      });
-      throw new PythonServerFailed(`the call to pack_host/mesh failed: ${message}`);
-    });
+        throw new PythonServerFailed(`the call to pack_host/mesh failed: ${message}`);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      SHORT_HOME_PREFIX,
+    );
     const outcome = await h.call();
+    expect(Buffer.byteLength(socket), `the socket ${socket} is over AF_UNIX's path limit`).toBeLessThan(
+      MAX_SOCKET_PATH_BYTES,
+    );
     expect(outcome).toEqual({
       ok: false,
       reason: 'module_unavailable',
@@ -2014,7 +2035,7 @@ describe("asAgentSees: a path the agent gave, kept as given (the code review's R
   });
 });
 
-describe("a host command's engineTool argument (docs/plans/model-builds.md R26, A28)", () => {
+describe("a host command's engineTool argument (docs/plans/archive/model-builds.md R26, A28)", () => {
   const QUANTIZE = '/Users/u/.asha/engines/llama-cpp-1.0.0-b1b770d90d94/bin/llama-quantize';
 
   it("engineTool: the tool's path, checked at the call, is the server's argument at its name, beside the mapped paths", async () => {

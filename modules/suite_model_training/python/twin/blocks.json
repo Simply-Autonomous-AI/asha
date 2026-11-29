@@ -1,1 +1,5010 @@
-{"cases": {}}
+{
+  "cases": {
+    "three-iterations": [
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "parity": [
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 398
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "leak": [
+      {
+        "command": "leak",
+        "fail": "leak: row 17 matches item 4 of positions.0 (12 equal characters)"
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "leak-paraphrase": [
+      {
+        "command": "leak",
+        "fail": "leak: row 3 holds 9 of the 10 tokens of item 2 of positions.0 (Jaccard 0.90)"
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "fuse-identity": [
+      {
+        "command": "fuse",
+        "nth": 1,
+        "fail": "identity: 1 tensor outside the adapter's changed (model.norm.weight)"
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "release-check": [
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "resume": [
+      {
+        "command": "train",
+        "nth": 2,
+        "attempt": 1,
+        "holdMs": 600000
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ],
+    "members-cannot-write": [
+      {
+        "command": "export_rows",
+        "files": {
+          "spaces/train/working/iteration-1.jsonl": "{\"messages\": []}\n"
+        },
+        "result": {
+          "rows": 100
+        }
+      },
+      {
+        "command": "import_rows",
+        "nth": 2,
+        "result": {
+          "rows": 102,
+          "tokens": 20400,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 2,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "\"copy\"",
+        "files": {
+          "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+        },
+        "into": {
+          "copy": {
+            "spec.json": "{\n  \"base\": \"twin-base\",\n  \"objectives\": [\n    {\n      \"measure\": \"loop-gate.stop.share\",\n      \"set\": \"positions\",\n      \"compare\": \"at least\",\n      \"value\": 90\n    }\n  ],\n  \"methods\": [\n    \"lora-sft\"\n  ],\n  \"evals\": {\n    \"supplied\": [\n      {\n        \"id\": \"positions\",\n        \"kind\": \"loop-gate\",\n        \"folder\": \"heldout/positions\"\n      }\n    ],\n    \"update\": [],\n    \"write\": []\n  },\n  \"data\": {\n    \"train\": \"train\",\n    \"licence\": \"apache-2.0\",\n    \"publicLicences\": [\n      \"apache-2.0\"\n    ]\n  },\n  \"release\": {\n    \"name\": \"twin\",\n    \"licence\": \"apache-2.0\",\n    \"branding\": null\n  },\n  \"budget\": {\n    \"iterations\": 10\n  }\n}\n"
+          }
+        },
+        "result": {
+          "bytes": 644,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/train",
+        "result": {
+          "bytes": 17,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/heldout/positions",
+        "result": {
+          "bytes": 292,
+          "count": 1
+        }
+      },
+      {
+        "command": "inspect",
+        "when": "roots/job/input",
+        "result": {
+          "bytes": 0,
+          "count": 0
+        }
+      },
+      {
+        "command": "import_rows",
+        "result": {
+          "rows": 100,
+          "tokens": 20000,
+          "shapes": {
+            "call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-at-start": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "answer-after-result": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "text-and-call": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            },
+            "other": {
+              "added": 0,
+              "removed": 0,
+              "replaced": 0
+            }
+          }
+        }
+      },
+      {
+        "command": "review_data",
+        "result": {
+          "checked": 100,
+          "refused": 0
+        }
+      },
+      {
+        "command": "validate_evals",
+        "files": {
+          "set.jsonl": "{\"id\": \"p-1\", \"position\": 1}\n{\"id\": \"p-2\", \"position\": 2}\n{\"id\": \"p-3\", \"position\": 3}\n{\"id\": \"p-4\", \"position\": 4}\n{\"id\": \"p-5\", \"position\": 5}\n{\"id\": \"p-6\", \"position\": 6}\n{\"id\": \"p-7\", \"position\": 7}\n{\"id\": \"p-8\", \"position\": 8}\n{\"id\": \"p-9\", \"position\": 9}\n{\"id\": \"p-10\", \"position\": 10}\n"
+        },
+        "into": {
+          "dropped": {
+            "dropped.json": "[]\n"
+          }
+        },
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "kind": "loop-gate",
+            "items": 10
+          },
+          "dropped": {},
+          "assertions": {}
+        }
+      },
+      {
+        "command": "leak",
+        "result": {
+          "matches": 0
+        }
+      },
+      {
+        "command": "parity",
+        "result": {
+          "tensors": 399
+        }
+      },
+      {
+        "command": "quantise",
+        "result": {
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+          "quantisation": "q4_k_m",
+          "engine": {
+            "id": "twin",
+            "commit": "0000000"
+          }
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 1
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 2
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 70.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 3
+      },
+      {
+        "command": "train",
+        "result": {
+          "tokens": 20000,
+          "checkpoints": 2
+        }
+      },
+      {
+        "command": "fuse",
+        "result": {
+          "tensors": 399,
+          "chatTemplateSha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361"
+        }
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 4
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 80.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 5
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 6
+      },
+      {
+        "command": "measure",
+        "result": {
+          "set": {
+            "id": "positions",
+            "version": 0,
+            "sha256": "d702ffdb21f852d4ad062e4e7cf74a10c3afe738cc1f7392161950e59d4c59e6",
+            "items": 10
+          },
+          "numbers": {
+            "loop-gate.stop.share": 100.0
+          },
+          "positions": {
+            "passed": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "assertion": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "tokens": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "ms": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "nth": 7
+      },
+      {
+        "command": "screen",
+        "result": {
+          "match": false
+        }
+      },
+      {
+        "command": "card",
+        "files": {
+          "README.md": "# twin\n"
+        },
+        "result": {}
+      }
+    ]
+  }
+}

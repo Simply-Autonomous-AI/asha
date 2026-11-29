@@ -120,7 +120,7 @@ export interface ChatModelEntry extends CatalogueEntryBase {
     readonly audio?: true;
     /**
      * Load flags passed to the entry's engine's server after the harness's own, as flag and value pairs
-     * (docs/plans/model-builds.md R12): only the closed list SERVE_ARGS admits, and only on an entry with an engine.
+     * (docs/plans/archive/model-builds.md R12): only the closed list SERVE_ARGS admits, and only on an entry with an engine.
      */
     readonly args?: readonly string[];
     /** The entry's own wait for its server's health, in place of the model server's 120 s (R25). */
@@ -138,7 +138,7 @@ export interface ChatModelEntry extends CatalogueEntryBase {
     readonly output?: ChatOutputFigure;
   };
   /**
-   * The engine that serves the entry (docs/plans/model-builds.md R2): an id of the harness's own `engines/`, checked
+   * The engine that serves the entry (docs/plans/archive/model-builds.md R2): an id of the harness's own `engines/`, checked
    * where the entry is loaded. Absent: the stock llama-server.
    */
   readonly engine?: string;
@@ -1182,7 +1182,7 @@ export function parseCatalogueEntry(raw: unknown, file: string): CatalogueEntry 
     '',
     ['kind', 'id', 'repo', 'revision', 'weights', 'files', 'license', ...KIND_KEYS[known]],
     // R9: a projector is optional; only a chat entry that declares one serves images. So are toolParameters and an
-    // engine (docs/plans/model-builds.md R2).
+    // engine (docs/plans/archive/model-builds.md R2).
     KIND_KEYS[known].includes('mmproj') ? ['mmproj', 'toolParameters', 'engine'] : [],
   );
   const filesRaw = o['files'];
@@ -1353,7 +1353,7 @@ function checkTrainedContext(
 }
 
 /**
- * An engine id as an entry names one (docs/plans/model-builds.md R1): "llama-cpp-1.0.0" matches, "Llama" does not
+ * An engine id as an entry names one (docs/plans/archive/model-builds.md R1): "llama-cpp-1.0.0" matches, "Llama" does not
  * (https://regex101.com/?regex=%5E%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C63%7D%24&testString=llama-cpp-1.0.0%0ALlama).
  */
 const ENGINE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -1373,7 +1373,7 @@ const BATCH_MAX = 8192;
 const OVERRIDE_TENSOR = /^[A-Za-z0-9_.*]+=CPU$/;
 
 /**
- * The load-time flags a chat entry's `serve.args` may pass its engine's server (docs/plans/model-builds.md R12), each
+ * The load-time flags a chat entry's `serve.args` may pass its engine's server (docs/plans/archive/model-builds.md R12), each
  * with the test its value must pass and the words that name its values. Nothing else: the harness owns every other
  * flag, its listen address and its key among them.
  */
@@ -1392,14 +1392,14 @@ function batchSize(value: string): boolean {
 }
 
 /**
- * A chat entry's `serve.args` (docs/plans/model-builds.md R12): flag and value pairs, each flag one of SERVE_ARGS
+ * A chat entry's `serve.args` (docs/plans/archive/model-builds.md R12): flag and value pairs, each flag one of SERVE_ARGS
  * with a value in its set, none twice, and only on an entry with an engine. Throws naming the flag.
  */
 function serveArgs(raw: unknown, engine: string | undefined, file: string): readonly string[] {
   if (engine === undefined)
     throw new DefinitionError(
       file,
-      "serve.args needs engine: only an engine's server is given load flags (docs/plans/model-builds.md R12)",
+      "serve.args needs engine: only an engine's server is given load flags (docs/plans/archive/model-builds.md R12)",
     );
   if (!Array.isArray(raw) || raw.length % 2 !== 0 || !raw.every((a): a is string => typeof a === 'string'))
     throw new DefinitionError(file, 'serve.args must be a list of flag and value pairs, each a string');
@@ -1410,7 +1410,7 @@ function serveArgs(raw: unknown, engine: string | undefined, file: string): read
     if (rule === undefined)
       throw new DefinitionError(
         file,
-        `serve.args names ${flag}, which is not one of ${Object.keys(SERVE_ARGS).join(', ')} (docs/plans/model-builds.md R12)`,
+        `serve.args names ${flag}, which is not one of ${Object.keys(SERVE_ARGS).join(', ')} (docs/plans/archive/model-builds.md R12)`,
       );
     const value = present(args[i * 2 + 1], "the flag's value");
     if (!rule.ok(value))
@@ -1421,7 +1421,7 @@ function serveArgs(raw: unknown, engine: string | undefined, file: string): read
 }
 
 /**
- * A chat entry's engine and its `serve.args` (docs/plans/model-builds.md R2, R12, R14), each as a field to spread (`{}` when absent): the engine an id by R1's
+ * A chat entry's engine and its `serve.args` (docs/plans/archive/model-builds.md R2, R12, R14), each as a field to spread (`{}` when absent): the engine an id by R1's
  * pattern, whose file the definitions check where the entry is loaded (its peak, required of every chat entry, R6); and args
  * only beside one.
  */
@@ -1435,7 +1435,7 @@ function entryEngine(
   return { engine: engine === undefined ? {} : { engine }, args: args === undefined ? {} : { args } };
 }
 
-/** The least and the most a chat entry's own start bound may be, in ms (docs/plans/model-builds.md R25). */
+/** The least and the most a chat entry's own start bound may be, in ms (docs/plans/archive/model-builds.md R25). */
 const READY_TIMEOUT_MIN_MS = 120_000;
 const READY_TIMEOUT_MAX_MS = 1_800_000;
 /**
@@ -1449,7 +1449,7 @@ const CHAT_BOUND_MIN_MS = 1_000;
 const CHAT_BOUND_MAX_MS = 2_220_000;
 
 /**
- * A chat entry's own serving bounds (docs/plans/model-builds.md R25), each optional: `readyTimeoutMs` from 120,000 to
+ * A chat entry's own serving bounds (docs/plans/archive/model-builds.md R25), each optional: `readyTimeoutMs` from 120,000 to
  * 1,800,000, `firstChunkBoundMs` and `idleBoundMs` each from 1,000 to 2,220,000, all whole numbers. Throws naming the
  * field.
  */
@@ -1463,7 +1463,7 @@ function entryBounds(
     if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max)
       throw new DefinitionError(
         file,
-        `serve.${key} must be a whole number of ms from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')} (docs/plans/model-builds.md R25)`,
+        `serve.${key} must be a whole number of ms from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')} (docs/plans/archive/model-builds.md R25)`,
       );
     return { [key]: v };
   };
@@ -1646,7 +1646,7 @@ function chatSettings(o: Obj, file: string): Record<string, unknown> {
 }
 
 /**
- * The engines of the checkout or installation at `root` (docs/plans/model-builds.md R1, R3, R4): every
+ * The engines of the checkout or installation at `root` (docs/plans/archive/model-builds.md R1, R3, R4): every
  * `engines/<id>.json`, each parsed with its record read from the root; a root with no engines/ has none.
  */
 export async function readEngines(root: string): Promise<ReadonlyMap<string, Engine>> {
@@ -1672,22 +1672,27 @@ export async function readEngines(root: string): Promise<ReadonlyMap<string, Eng
 /** Loads definitions from the repo's checked-in `images/`, `recipes` and `catalogue/`, and from each team pack's
  * folder (docs/plans/nonneural-3d-modeler.md R3): the tree first, then every pack; a name in two roots fails naming both files. */
 export class Definitions {
-  /** The harness's engines, read once (docs/plans/model-builds.md R3). */
+  /** The harness's engines, read once (docs/plans/archive/model-builds.md R3). */
   private enginesRead: Promise<ReadonlyMap<string, Engine>> | undefined;
 
+  /**
+   * `enginesAtStart`, when given, is this root's engines as the daemon's start read them (`loadCheckedPackRoots`), so the
+   * daemon reads its engines/ once, at its start (model-builds R3); without it they are read at the first use.
+   */
   constructor(
     private readonly root: string,
     private readonly packs: readonly PackRoot[] = [],
+    private readonly enginesAtStart?: ReadonlyMap<string, Engine>,
   ) {}
 
   /**
-   * The harness's engines (docs/plans/model-builds.md R1, R3, R4): every `engines/<id>.json` of this root — the checkout
+   * The harness's engines (docs/plans/archive/model-builds.md R1, R3, R4): every `engines/<id>.json` of this root — the checkout
    * or installation the daemon runs from, never a folder an environment variable names — each parsed with its record
-   * and the analysis prompt read from this root, read once and kept. A file refused fails the call, naming it; a root
-   * with no engines/ has none.
+   * and the analysis prompt read from this root, read once and kept: the start's read when the constructor was given
+   * it, else at the first call. A file refused fails the call, naming it; a root with no engines/ has none.
    */
   async engines(): Promise<ReadonlyMap<string, Engine>> {
-    this.enginesRead ??= this.readEngines();
+    this.enginesRead ??= this.enginesAtStart === undefined ? this.readEngines() : Promise.resolve(this.enginesAtStart);
     return this.enginesRead;
   }
 
@@ -1966,11 +1971,11 @@ export class Definitions {
     const raw = await readJson(file, () => new DefinitionError(file, `catalogue entry "${id}" does not exist`));
     const entry = parseCatalogueEntry(raw, file);
     if (entry.id !== id) throw new DefinitionError(file, `id "${entry.id}" does not match its file name "${id}"`);
-    // docs/plans/model-builds.md R2: an entry's engine, in the tree's catalogue or a pack's, is one the harness ships.
+    // docs/plans/archive/model-builds.md R2: an entry's engine, in the tree's catalogue or a pack's, is one the harness ships.
     if (entry.kind === 'chat' && entry.engine !== undefined && !(await this.engines()).has(entry.engine))
       throw new DefinitionError(
         file,
-        `engine "${entry.engine}" is not a file of the harness's engines/ (${join(this.root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/model-builds.md R2)`,
+        `engine "${entry.engine}" is not a file of the harness's engines/ (${join(this.root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/archive/model-builds.md R2)`,
       );
     return { file, entry };
   }

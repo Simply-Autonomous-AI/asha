@@ -1,6 +1,7 @@
-"""The suite pack's `ladder` host server (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28): the
-server of the suite pack's one laddered command, ``rung``, whose call runs beside the GPU job. The standard library
-alone; it loads no model.
+"""The suite pack's `ladder` host server (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28 and 29):
+the server of the suite pack's one laddered command, ``rung``, whose call runs beside the GPU job. It loads no model:
+each rung runs 500 MLX matrix products a step on the GPU, the work a laddered call puts beside a GPU job (R12), with
+the gpu environment's lock (MLX 0.32.5), whose venv it shares.
 
 Launched by the daemon as ``<venv>/Python-<key>.app/Python -I -B serve.py --key-file <path>`` inside the App Sandbox
 bundle (src/daemon/python/server.ts ``launchArgsOf``), with no ``--model``: no rung names a catalogue entry, and any
@@ -10,8 +11,10 @@ Then it binds ``$HOME/python.sock`` 0600 and answers one request at a time:
 
 - ``GET /health`` → ``200 {"ok": true, "sandboxed": true}``;
 - ``POST /call {"command": "rung", "args": {"size"}, "dir"}`` → ``200 {"exit_code": 0, "stdout": <one JSON line>,
-  "stderr": ""}``, the line ``{"pid", "rung", "steps"}``: its pid, the rung called and that rung's steps (the
-  manifest's ladder: small 1, large 2); a size not on the ladder, another command or another body ``400``;
+  "stderr": ""}``, the line ``{"device", "pid", "products", "rung", "steps"}``: MLX's device, its pid, the products
+  run, the rung called and that rung's steps (the manifest's ladder: small 1, large 2), each step PRODUCTS_PER_STEP
+  2048x2048 float32 products, each evaluated; MLX's default device not the GPU answers ``exit_code`` 3 and runs none;
+  a size not on the ladder, another command or another body ``400``;
 - every request carries ``X-Asha-Key`` equal to the key (``hmac.compare_digest``), else ``401``.
 
 The daemon has raised the environment's holder to the rung's peak before the call is posted (R11). The daemon's idle
@@ -35,6 +38,38 @@ COMMANDS = ("rung",)
 # The ladder's rungs and each one's steps, as module.json's `rung` command declares them.
 RUNGS = {"small": 1, "large": 2}
 BOUND = 9  # the loopback port the canary must fail to connect to
+# The products' operands, as the gpu job's: two fixed SIZE x SIZE float32 matrices drawn from a fixed seed.
+SIZE = 2048
+SEED = 0
+PRODUCTS_PER_STEP = 500
+
+
+def load_mlx() -> Any:
+    """MLX's array module, loaded at the first call, so the server answers /health before MLX is imported."""
+    import mlx.core
+
+    return mlx.core
+
+
+def run_rung(size: str) -> dict[str, Any]:
+    """The rung's products on the GPU: its answer, exit 3 and no product when MLX's default device is not the GPU."""
+    mx = load_mlx()
+    device = mx.default_device()
+    if device != mx.gpu:
+        return {"exit_code": 3, "stdout": "", "stderr": f"MLX's default device is {device}, not the GPU\n"}
+    steps = RUNGS[size]
+    mx.random.seed(SEED)
+    a = mx.random.normal((SIZE, SIZE))
+    b = mx.random.normal((SIZE, SIZE))
+    mx.eval(a, b)
+    products = steps * PRODUCTS_PER_STEP
+    for _ in range(products):
+        mx.eval(mx.matmul(a, b))
+    line = json.dumps(
+        {"device": str(device), "pid": os.getpid(), "products": products, "rung": size, "steps": steps},
+        sort_keys=True,
+    )
+    return {"exit_code": 0, "stdout": line + "\n", "stderr": ""}
 
 
 def not_sandboxed() -> str | None:
@@ -106,8 +141,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(size, str) or size not in RUNGS:
             self._answer(400, {"error": f"size must be one of the ladder's rungs, small or large, not {size!r}"})
             return
-        line = json.dumps({"pid": os.getpid(), "rung": size, "steps": RUNGS[size]}, sort_keys=True)
-        self._answer(200, {"exit_code": 0, "stdout": line + "\n", "stderr": ""})
+        self._answer(200, run_rung(size))
 
     def _answer(self, status: int, body: dict[str, Any]) -> None:
         blob = json.dumps(body).encode()

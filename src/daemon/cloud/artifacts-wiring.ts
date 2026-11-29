@@ -1,0 +1,119 @@
+// Cloud Connect 4's uploader built from the daemon's own parts (the web plan cloud-connect-artifacts.md, Harness): the
+// bound cloud's two host routes, the HTTPS `PUT`, the record beside the binding, the five conditions read from the
+// relay token, channels.json and artifacts.json, and a returned file's bytes read through the daemon's own
+// file-serving route on loopback (`GET /v1/channel/files/<id>`, agent-files R12a), with the control credential.
+//
+// The thumbnail's container runner is not built yet (debt D274): until it is, the maker is given no image, so every
+// file is uploaded without a thumbnail and the reason is logged with the code `unavailable` (R30).
+
+import { randomBytes } from 'node:crypto';
+
+import { Routes } from '../../shared/protocol.js';
+import type { Logger } from '../log.js';
+import { timerSchedule, type Schedule } from '../refusal-log/index.js';
+import type { BindingStore } from './binding.js';
+import { HostSigner } from './client.js';
+import type { ChannelSettings } from './channel-settings.js';
+import { HttpsArtifactCloud, HttpsObjectPut, bucketHostPattern } from './artifacts-cloud.js';
+import { ArtifactRecordFile } from './artifacts-record.js';
+import { ArtifactFiles } from './artifacts-settings.js';
+import { FileGone, Uploader } from './artifacts.js';
+import type { Relay } from './relay.js';
+import type { RelayClock } from './relay-socket.js';
+import { makeThumbnail } from './thumbnail.js';
+
+/** How long the daemon's file route may take to answer its head (its body streams until done or aborted). */
+const HEAD_MS = 10_000;
+const OK = 200;
+const NOT_FOUND = 404;
+
+/** A returned file's bytes from the daemon's own file route on loopback; FileGone for an id it holds no file for. */
+function loopbackFile(port: () => number, credential: string, schedule: Schedule) {
+  return async function* read(fileId: string, signal: AbortSignal): AsyncIterable<Uint8Array> {
+    const head = new AbortController();
+    const cancel = schedule(() => {
+      head.abort(new Error(`the daemon's file route did not answer within ${String(HEAD_MS)} ms`));
+    }, HEAD_MS);
+    let response: Response;
+    try {
+      response = await fetch(`http://127.0.0.1:${String(port())}${Routes.channelFiles}/${encodeURIComponent(fileId)}`, {
+        headers: { authorization: `Bearer ${credential}` },
+        signal: AbortSignal.any([signal, head.signal]),
+      });
+    } finally {
+      cancel();
+    }
+    if (response.status === NOT_FOUND) throw new FileGone();
+    if (response.status !== OK || response.body === null)
+      throw new Error(`the daemon's file route answered ${String(response.status)}`);
+    yield* response.body as AsyncIterable<Uint8Array>;
+  };
+}
+
+export interface UploaderParts {
+  readonly clock: RelayClock;
+  readonly logger: Logger;
+  readonly cloudDir: string;
+  readonly store: Pick<BindingStore, 'read'>;
+  readonly relay: () => Relay | undefined;
+  readonly channels: () => Promise<ChannelSettings | undefined>;
+  readonly port: () => number;
+  readonly credential: string;
+  readonly announce: (user: string, body: Readonly<Record<string, unknown>>) => void;
+}
+
+/** The daemon's uploader. */
+export function newUploader(parts: UploaderParts): Uploader {
+  const files = new ArtifactFiles(parts.cloudDir);
+  const hostId = async (): Promise<string | undefined> => (await parts.store.read())?.binding.hostId;
+  return new Uploader({
+    clock: parts.clock,
+    logger: parts.logger,
+    random: randomBytes,
+    cloud: new HttpsArtifactCloud({
+      fetch: globalThis.fetch,
+      schedule: timerSchedule,
+      host: async () => {
+        const host = await parts.store.read();
+        if (host === undefined) throw new Error('the host is no longer bound');
+        return {
+          cloud: host.binding.cloud,
+          signer: new HostSigner(host.key.privateKey, () => parts.clock.now()),
+          token: host.token,
+        };
+      },
+    }),
+    put: new HttpsObjectPut(),
+    bucket: () => {
+      const stage = parts.relay()?.stage;
+      return stage === undefined ? undefined : bucketHostPattern(stage);
+    },
+    inputs: async () => {
+      const relay = parts.relay();
+      const id = await hostId();
+      return {
+        stageArtifacts: relay?.artifactsGranted === true,
+        stageChannels: relay?.channelsGranted === true,
+        channels: await parts.channels(),
+        artifacts: id === undefined ? undefined : await files.stored(id),
+      };
+    },
+    grants: () => parts.relay()?.grants ?? [],
+    read: loopbackFile(parts.port, parts.credential, (run, ms) => parts.clock.schedule(run, ms)),
+    thumbnail: (input) =>
+      makeThumbnail(
+        {
+          image: () => Promise.resolve(null),
+          runner: {
+            run: () => Promise.reject(new Error('the thumbnail runner is not built (debt D274)')),
+          },
+          logger: parts.logger,
+          name: () => `asha-thumb-${randomBytes(8).toString('hex')}`,
+        },
+        input,
+      ),
+    records: new ArtifactRecordFile(parts.cloudDir),
+    hostId,
+    announce: parts.announce,
+  });
+}

@@ -58,6 +58,7 @@
   ],
   "exclude": [
     ".git-blame-ignore-revs",
+    ".qa/",
     "HANDOFF.md",
     "decisions/",
     "docs/film-crew/",
@@ -279,6 +280,7 @@
     "tests/unit/relaunch-log.test.ts",
     "tests/unit/resources-inspect-plan.test.ts",
     "tests/unit/run-block-tree.test.ts",
+    "tests/unit/studio-coding-team-script.test.ts",
     "tests/unit/teams-tree.test.ts",
     "tests/unit/test-daemons-tree.test.ts",
     "tests/unit/video-generation-clip.test.ts",
@@ -295,6 +297,7 @@
     "tools/eval-media/",
     "tools/film-crew/",
     "tools/release/evidence/",
+    "tools/studio/coding-team.sh",
     "workflows/film-crew-fx/",
     "workflows/film-crew/"
   ]

@@ -275,7 +275,7 @@ export interface LlamaCppServerProps {
   /** The clock a model's idle time is measured on (idle-shutdown R1): Date.now in production. */
   readonly now: () => number;
   /**
-   * How an entry's own engine is served (docs/plans/model-builds.md R11). Absent, and not given since by
+   * How an entry's own engine is served (docs/plans/archive/model-builds.md R11). Absent, and not given since by
    * serveEngines: this server serves Homebrew's llama.cpp alone, and an entry naming an engine is refused (the dated
    * tools that serve stock entries only).
    */
@@ -793,7 +793,7 @@ export class LlamaCppServer implements ModelServer {
       engine: engine === undefined ? 'stock' : { id: engine.engine.id, commit: engine.engine.commit },
     });
 
-    // A chat entry's own bound to health, in place of the server's (docs/plans/model-builds.md R25).
+    // A chat entry's own bound to health, in place of the server's (docs/plans/archive/model-builds.md R25).
     const readyMs = (entry.kind === 'chat' ? entry.serve.readyTimeoutMs : undefined) ?? this.props.readyTimeoutMs;
     const ready = this.awaitReady(alias, child, Promise.all([announced, named]), logFile, apiKey, readyMs);
     this.launches += 1;

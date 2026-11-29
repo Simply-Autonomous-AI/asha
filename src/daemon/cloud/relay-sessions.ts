@@ -42,6 +42,7 @@ import {
 import { checkTabToken, type Own, type RelayKeys, type Ring, type End } from './relay-notice.js';
 import type { Lane, LaneHandle, Outcome, RefusalCode, RelayClock } from './relay-socket.js';
 import type { Grant } from './relay-api.js';
+import type { Role } from './channel-content.js';
 
 /** The most sessions a host holds, the most for one caller, and the most rings a minute it acts on from one (R16). */
 export const MAX_SESSIONS = 8;
@@ -100,6 +101,29 @@ export interface SessionsDeps {
   readonly sample: () => Promise<Sample | undefined>;
   /** The number of open sessions changed: the relay's state and the daemon's lifetime follow it (R17). */
   readonly changed: (count: number) => void;
+  /** Cloud Connect 3's channel relay, where the daemon runs one: every session's opening, frames and closing. */
+  readonly channels?: ChannelHook;
+}
+
+/** An open session as Cloud Connect 3's relay sees it: who holds it, and a way to send it a frame. */
+export interface ChannelSession {
+  readonly sid: string;
+  readonly cal: string;
+  readonly role: Role;
+  /** Seals and queues one frame; false when the session is closed or the frame's kind queue closed it. */
+  send(frame: HostFrame): boolean;
+}
+
+/** Cloud Connect 3's relay, told by the sessions (the web plan cloud-connect-live-channels.md R5, R6, R33, R35). */
+export interface ChannelHook {
+  /** A session's `open` was accepted: it may now be sent frames. */
+  opened(session: ChannelSession): void;
+  /** Any frame was accepted from the session's tab (R33's 30 seconds). */
+  heard(sid: string): void;
+  /** A `ch_action` or `ch_ack`, decrypted on the session's own `in`, of its exact form, its role and rate checked (R6). */
+  frame(sid: string, frame: Extract<TabFrame, { readonly kind: 'ch_action' | 'ch_ack' | 'file_req' }>): void;
+  /** The session closed, whatever closed it: its state goes in the same step (R5, R35). */
+  closed(sid: string): void;
 }
 
 /** Why something was dropped or a session closed: counted, and the counts logged when a session closes. */
@@ -389,6 +413,15 @@ export class HostSessions {
       this.close(session, 'bye');
       return;
     }
+    if (frame.kind === 'ch_action' || frame.kind === 'ch_ack' || frame.kind === 'file_req') {
+      if (!session.opened) {
+        this.count('before-open');
+        return;
+      }
+      this.deps.channels?.heard(session.sid);
+      this.deps.channels?.frame(session.sid, frame);
+      return;
+    }
     if (frame.kind === 'open' && session.opened) {
       this.count('bad-frame');
       return;
@@ -398,6 +431,7 @@ export class HostSessions {
       return;
     }
     if (!this.acceptToken(session, frame.token)) return;
+    this.deps.channels?.heard(session.sid);
     if (frame.kind === 'heartbeat') {
       this.send(session, { kind: 'heartbeat_ack' });
       return;
@@ -411,6 +445,12 @@ export class HostSessions {
       caps: { telemetry: this.deps.telemetry(), ...this.deps.caps() },
     });
     this.scheduleSample(session);
+    this.deps.channels?.opened({
+      sid: session.sid,
+      cal: session.cal,
+      role: session.role,
+      send: (sent) => this.sessions.get(session.sid) === session && this.send(session, sent),
+    });
   }
 
   /** R19: a token for this session, unexpired; the session is held to it and to the next heartbeat. */
@@ -456,10 +496,10 @@ export class HostSessions {
     this.scheduleSample(session);
   }
 
-  private send(session: Session, frame: HostFrame): void {
+  private send(session: Session, frame: HostFrame): boolean {
     const event = seal(session.keys.hostToTab, session.counter, session.outChannel, writeHostFrame(frame));
     session.counter += 1;
-    session.lane.enqueue(hostKind(frame.kind), event);
+    return session.lane.enqueue(hostKind(frame.kind), event);
   }
 
   /** An `end` (R25): every session, one caller's or one session, closed at once. */
@@ -489,6 +529,7 @@ export class HostSessions {
     session.timers.clear();
     session.lane.remove();
     if (session.subscribed) this.deps.unsubscribe(session.inChannel);
+    if (session.opened) this.deps.channels?.closed(session.sid);
     this.deps.logger.info('cloud.session_closed', { reason, open: this.sessions.size });
     this.deps.changed(this.sessions.size);
   }

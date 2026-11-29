@@ -619,6 +619,42 @@ describe('runFolderTask: what ends a task early (coding-agent R14, R21, A14, A21
     expect(w.deps.now()).toBeGreaterThanOrEqual(KILL_CONFIRM_MS);
   });
 
+  // The completion review's F7 (2026-11-28): R14's sum budgets each kill and its confirmation 10,000 ms, so one deadline
+  // counts from before the kill; a hung `kill` and the poll after it once took 20,000.
+  it("bounds a kill and its confirmation together by 10,000 ms when the kill itself hangs (R14's sum)", async () => {
+    const w = await world((paths) => happy(paths, TIP, (s) => (s.command === 'kill' ? { hang: true } : undefined)));
+    w.setLeft(() => ['4242']);
+    await expect(w.run()).rejects.toThrow(new TaskProcessesLeft(['4242']).message);
+    expect(w.deps.now()).toBe(KILL_CONFIRM_MS);
+    expect(w.spawned.filter((s) => s.command === 'kill')).toHaveLength(1);
+  });
+
+  it("counts the bound's kill of opencode's held output inside the first kill's 10,000 ms, not beside it (R14's sum)", async () => {
+    const w = await world((paths) =>
+      happy(paths, TIP, (s) => {
+        if (s.command.endsWith('/opencode')) return { hang: true, holdOpen: true };
+        return s.command === 'kill' ? { hang: true } : undefined;
+      }),
+    );
+    w.setLeft(() => ['4242']);
+    await expect(w.run()).rejects.toThrow(new TaskProcessesLeft(['4242']).message);
+    // opencodeBoundMs 60,000, then the bound's kill, hung to its 10,000, which is the first kill's whole budget.
+    expect(w.deps.now()).toBe(BOUNDS.opencodeBoundMs + KILL_CONFIRM_MS);
+    expect(w.spawned.filter((s) => s.command === 'kill')).toHaveLength(1);
+  });
+
+  it('polls no later than the deadline: the last pause is cut to what is left of the 10,000 ms', async () => {
+    const w = await world();
+    let polls = 0;
+    w.setLeft(() => {
+      polls += 1;
+      return ['4242'];
+    });
+    await expect(w.run()).rejects.toThrow(new TaskProcessesLeft(['4242']).message);
+    expect(w.deps.now()).toBe(KILL_CONFIRM_MS);
+    expect(polls).toBe(KILL_CONFIRM_MS / 100 + 1);
+  });
+
   it('removes a result left by an earlier task before the copy-in, so the exclusive copy can be made', async () => {
     const w = await world();
     await writeFile(join(w.paths.result, 'result.bundle'), 'the last task');

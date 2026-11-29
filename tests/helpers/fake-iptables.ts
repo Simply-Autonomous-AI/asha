@@ -282,7 +282,7 @@ export class FakeVm {
     // The VM's own commands (addCommand), first on its PATH.
     await mkdir(join(dir, 'bin'));
     await writeFile(join(dir, 'hosts'), `127.0.0.1 localhost\n${hostAddress} host.lima.internal\n`);
-    // The VM's mount table and boot id, as asha's own VM has them (docs/plans/asha-vm.md R6): no folder of the host.
+    // The VM's mount table and boot id, as asha's own VM has them (docs/plans/archive/asha-vm.md R6): no folder of the host.
     await writeFile(join(dir, 'mounts'), FAKE_VM_MOUNTS);
     await writeFile(join(dir, 'boot_id'), `${FAKE_VM_BOOT_ID}\n`);
     const state = join(dir, 'table.txt');

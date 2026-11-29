@@ -46,11 +46,11 @@ Installed with Homebrew the first time each is needed, never shipped:
 | docker (the CLI) | the containers' commands | Apache-2.0 | Homebrew formula `docker` (29.9.0), <https://www.docker.com/> |
 | llama.cpp (`llama-server`) | serving the models on the host, Metal | MIT | Homebrew formula `llama.cpp` (0.6.0), <https://llama.app> |
 | gitleaks | the secret scan, for the tests only | MIT | Homebrew formula `gitleaks` (8.30.1), <https://gitleaks.io/> |
-| cmake | compiling an engine, at the first launch that needs one (`docs/plans/model-builds.md` R21); a dependency of asha's formula | BSD-3-Clause | Homebrew formula `cmake` (4.5.1, read 2026-11-26), <https://www.cmake.org/> |
+| cmake | compiling an engine, at the first launch that needs one (`docs/plans/archive/model-builds.md` R21); a dependency of asha's formula | BSD-3-Clause | Homebrew formula `cmake` (4.5.1, read 2026-11-26), <https://www.cmake.org/> |
 
 ## Engines
 
-Compiled on the machine from the commit an `engines/<id>.json` pins, at the first launch that needs it, never shipped compiled (`docs/plans/model-builds.md` R21). Each licence is as that tree's own files state it, read at the commit on 2026-11-26 (<https://github.com/ggml-org/llama.cpp/tree/b1b770d90d94cad9e9ea5b993bdbc383a522fb28>) unless its row says otherwise:
+Compiled on the machine from the commit an `engines/<id>.json` pins, at the first launch that needs it, never shipped compiled (`docs/plans/archive/model-builds.md` R21). Each licence is as that tree's own files state it, read at the commit on 2026-11-26 (<https://github.com/ggml-org/llama.cpp/tree/b1b770d90d94cad9e9ea5b993bdbc383a522fb28>) unless its row says otherwise:
 
 | Engine | Repository and commit | Licence | Third-party code compiled into it, from the tree's `vendor/`, each under its own licence |
 |---|---|---|---|
@@ -93,12 +93,13 @@ Downloaded by the user's machine when it stages `images/coding/` or `images/suit
 
 ## Files the coding team's images vendor
 
-Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 14 more bring Python 3 and pip. Read on 2026-11-26 from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
+Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 16 more bring Python 3 and pip, and zsh with its libcap2 (added 2026-11-28). Read on 2026-11-26 (zsh and libcap2 on 2026-11-28) from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
 
 | File | Package | Version | Licence | Source |
 |---|---|---|---|---|
 | `gdbm-1.26-r0.apk` | gdbm | 1.26-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libbz2-1.0.8-r6.apk` | libbz2 | 1.0.8-r6 | bzip2-1.0.6 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libcap2-2.78-r0.apk` | libcap2 | 2.78-r0 | BSD-3-Clause OR GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libffi-3.8.1-r0.apk` | libffi | 3.8.1-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libpanelw-6.6_p20260516-r0.apk` | libpanelw | 6.6_p20260516-r0 | X11 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `mpdecimal-4.0.1-r0.apk` | mpdecimal | 4.0.1-r0 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
@@ -111,6 +112,28 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `python3-pycache-pyc0-3.14.10-r2.apk` | python3-pycache-pyc0 | 3.14.10-r2 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `sqlite-libs-3.53.4-r0.apk` | sqlite-libs | 3.53.4-r0 | blessing | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `xz-libs-5.8.4-r0.apk` | xz-libs | 5.8.4-r0 | GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `zsh-5.9-r7.apk` | zsh | 5.9-r7 | MIT-Modern-Variant AND GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+
+## Files the thumbnail image vendors
+
+The image `images/thumbnailer` makes the small JPEG preview of a picture a server's agents return, for Cloud Connect's file storage, inside a container with no network and no access to any other file (built on the agents' base image above; no operating-system package). Its six npm packages are vendored by their pinned sha256 (`images/thumbnailer/image.json`), each read at the npm registry on 2026-11-28 with its licence from the package's own `license` field:
+
+| Package | Version | Licence | Source |
+|---|---|---|---|
+| `sharp` | 0.35.5 | Apache-2.0 | <https://registry.npmjs.org/sharp/0.35.5> |
+| `@img/sharp-linuxmusl-arm64` | 0.35.5 | Apache-2.0 | <https://registry.npmjs.org/@img/sharp-linuxmusl-arm64/0.35.5> |
+| `@img/sharp-libvips-linuxmusl-arm64` | 1.3.4 | LGPL-3.0-or-later | <https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/1.3.4> |
+| `@img/colour` | 1.1.0 | MIT | <https://registry.npmjs.org/@img/colour/1.1.0> |
+| `detect-libc` | 2.1.2 | Apache-2.0 | <https://registry.npmjs.org/detect-libc/2.1.2> |
+| `semver` | 7.8.6 | ISC | <https://registry.npmjs.org/semver/7.8.6> |
+
+`@img/sharp-libvips-linuxmusl-arm64` is one prebuilt shared library, libvips 8.18.7 with the libraries it is built with. Its own README, read in the package on 2026-11-28, gives them and their licences, and its `versions.json` their versions: aom 3.15.1 (BSD-2-Clause and the Alliance for Open Media Patent License 1.0); cairo 1.18.6 (MPL-1.1); cgif 0.5.4, expat 2.8.5, harfbuzz 14.5.0, lcms 2.19.1, libffi 3.8.0, libnsgif, libultrahdr 2.0.2, libxml2 2.15.4 and pixman 0.46.4 (MIT); fontconfig 2.18.3 (the fontconfig licence), freetype 2.14.3 (the FreeType licence) and libtiff 4.7.2 (the libtiff licence), each BSD-like; fribidi 1.0.17, GLib 2.90.0, libexif 0.6.26, libheif 1.23.5, librsvg 2.63.2, pango 1.58.2, proxy-libintl 0.5 and libvips 8.18.7 (LGPL-3.0, used through the "any later version" clause of LGPL-2.0 or LGPL-2.1); highway 1.4.0 (BSD-3-Clause); libarchive 3.8.9 (BSD-2-Clause); libimagequant 2.4.1 (BSD-2-Clause); libpng 1.6.58 (the libpng licence); libwebp 1.6.0 (BSD-3-Clause); mozjpeg (the zlib, IJG and BSD-3-Clause licences); and zlib-ng 2.3.3 (the zlib licence). The program loads only the JPEG, PNG, GIF and WebP readers among them; every other reader is blocked before it reads a byte.
+
+Three of these licences were admitted by the owner for this sealed thumbnail container alone, on 2026-11-28 (record `web-cc4-sharp-bundle-licences`, option a), each read at its project's own source that day:
+
+- **cairo 1.18.6, MPL-1.1.** Its `COPYING` at tag 1.18.6 (<https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.6/COPYING>) offers cairo under LGPL-2.1 or MPL-1.1, at the user's choice; the bundle names MPL-1.1.
+- **aom 3.15.1, the Alliance for Open Media Patent License 1.0**, beside its BSD-2-Clause `LICENSE`: the `PATENTS` file at tag v3.15.1 (<https://aomedia.googlesource.com/aom/+/refs/tags/v3.15.1/PATENTS>).
+- **libvips 8.18.7 and the GLib family above, LGPL-3.0.** libvips's own `LICENSE` at tag v8.18.7 (<https://raw.githubusercontent.com/libvips/libvips/v8.18.7/LICENSE>) is LGPL-2.1, whose "any later version" clause the bundle's README uses to distribute the whole library under LGPL-3.0.
 
 ## Models
 

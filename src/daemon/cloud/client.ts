@@ -111,6 +111,8 @@ export interface BindStarted {
   readonly relay?: true;
   /** Cloud Connect 3's channels agreement is shown: present only when the answer says `true`. */
   readonly channels?: true;
+  /** Cloud Connect 4's files agreement is shown (its R2): present only when the answer says `true`. */
+  readonly artifacts?: true;
 }
 
 /** `bind/poll`'s answers. */
@@ -292,6 +294,7 @@ function parseStarted(cloud: string): (body: Json) => BindStarted | undefined {
       interval,
       ...(body['relay'] === true ? { relay: true as const } : {}),
       ...(body['channels'] === true ? { channels: true as const } : {}),
+      ...(body['artifacts'] === true ? { artifacts: true as const } : {}),
     };
   };
 }

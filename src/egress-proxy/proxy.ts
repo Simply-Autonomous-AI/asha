@@ -451,6 +451,16 @@ export class EgressProxy {
     client.once('error', () => {
       end('reset');
     });
+    // Relays `chunk` to `to`, and says whether it did. A socket whose peer has ended it (the FIN read, its own `close`
+    // a few turns of the event loop away) is not writable, and the tunnel is closing normally: TLS ends each side with
+    // a close_notify after the other's, so one side's last bytes arrive just then, and a write to such a socket fails
+    // EPIPE, which would be logged `reset` for a close that was clean. Those bytes have no one to go to: not relayed,
+    // not counted; the `close` that follows ends the tunnel `closed`.
+    const relay = (chunk: Buffer, to: Socket): boolean => {
+      if (!to.writable) return false;
+      to.write(chunk);
+      return true;
+    };
     upstream.once('connect', () => {
       cancelConnect?.();
       cancelConnect = undefined;
@@ -458,14 +468,12 @@ export class EgressProxy {
       upstream.write(hello);
       bytesUp += hello.length;
       client.on('data', (chunk: Buffer) => {
-        bytesUp += chunk.length;
         idle();
-        upstream.write(chunk);
+        if (relay(chunk, upstream)) bytesUp += chunk.length;
       });
       upstream.on('data', (chunk: Buffer) => {
-        bytesDown += chunk.length;
         idle();
-        client.write(chunk);
+        if (relay(chunk, client)) bytesDown += chunk.length;
       });
       client.resume();
     });

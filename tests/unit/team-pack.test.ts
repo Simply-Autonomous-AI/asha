@@ -482,7 +482,8 @@ describe('the pack installer checks (R2; A2)', () => {
           lockSha256,
           python: '3.14',
           // Read-only the keg's Homebrew prefix, the venv, the model and the installed pack's python/mesh/; read-write
-          // its work folder: each a realpath ending in /.
+          // its work folder: each a realpath ending in /. The read-only ones are in code-unit order (renderEntitlements),
+          // so where the temp folder's own path falls among them depends on TMPDIR: the order is the rule, not a list.
           entitlements: [
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -492,10 +493,14 @@ describe('the pack installer checks (R2; A2)', () => {
             '\t<true/>',
             '\t<key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>',
             '\t<array>',
-            '\t\t<string>/opt/homebrew/</string>',
-            `\t\t<string>${await realpath(venv)}/</string>`,
-            `\t\t<string>${await realpath(modelDir)}/</string>`,
-            `\t\t<string>${await realpath(join(modulesDir, 'pack_test', 'python', 'mesh'))}/</string>`,
+            ...[
+              '/opt/homebrew/',
+              `${await realpath(venv)}/`,
+              `${await realpath(modelDir)}/`,
+              `${await realpath(join(modulesDir, 'pack_test', 'python', 'mesh'))}/`,
+            ]
+              .sort(byCodeUnit)
+              .map((path) => `\t\t<string>${path}</string>`),
             '\t</array>',
             '\t<key>com.apple.security.temporary-exception.files.absolute-path.read-write</key>',
             '\t<array>',
@@ -985,7 +990,7 @@ describe('the pack installer checks (R2; A2)', () => {
     },
   );
 
-  // docs/plans/model-builds.md R27, A29: a pack's own engine is parsed at the install as at the load; and its file,
+  // docs/plans/archive/model-builds.md R27, A29: a pack's own engine is parsed at the install as at the load; and its file,
   // as every pack file, is refused when its bytes are not the manifest's sha256 (checkDirectoryFiles).
   it("pack engine: a pack's diff-review engine is refused at the install naming the file and the rule, and an engine file of other bytes than its sha256 naming it; nothing is left", async () => {
     const fixtures = join(import.meta.dirname, '..', 'fixtures', 'engines');
@@ -1084,7 +1089,7 @@ describe('the pack installer checks (R2; A2)', () => {
     expect(await readdir(modulesDir).catch((e: unknown) => (e as NodeJS.ErrnoException).code)).toEqual('ENOENT');
   });
 
-  // docs/plans/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: the install signs the
+  // docs/plans/archive/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: the install signs the
   // path each engine tool will have, computed from the engine file, though the engine is first built at a launch.
   it("pack engine: a host environment's bundle is signed with its engine tools' paths, <real home>/engines/<pack>.<id>-<commit12>/bin/llama-quantize and convert/, the engine not built", async () => {
     const fixtures = join(import.meta.dirname, '..', 'fixtures', 'engines');

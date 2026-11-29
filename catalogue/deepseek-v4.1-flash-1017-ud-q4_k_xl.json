@@ -81,7 +81,13 @@
       "--ubatch-size",
       "2048"
     ],
-    "readyTimeoutMs": 400000
+    "readyTimeoutMs": 400000,
+    "output": {
+      "tokens": 262143,
+      "stated": null,
+      "source": "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/blob/dfcee0ec8d6b874c6663eca0fc55d90ab32534c8/README.md",
+      "verified": "2026-11-28"
+    }
   },
   "chat": {
     "temperature": 1,

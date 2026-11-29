@@ -69,6 +69,12 @@ const SEQ_DIGITS = 3;
 /** The signal number SIGKILL, for a command's exit when its bound killed it: 128 + 9 (R17's `exit <code>`). */
 const KILLED_EXIT = 137;
 
+/** The refusal of a TESTS file that is neither form R16 step 1 takes. */
+const NOT_TESTS = 'the TESTS file is not a JSON list of paths, or {tests, testsOnly}';
+
+const isPaths = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((p) => typeof p === 'string');
+
 /** Runs `step` on each item in turn, each awaited before the next; their results in order. */
 function inTurn<T, R>(items: readonly T[], step: (item: T, index: number) => Promise<R>): Promise<R[]> {
   return items.reduce<Promise<R[]>>(
@@ -88,7 +94,7 @@ export interface CommandRun {
   readonly boundHit: boolean;
   /** It left a `.git` or an entry that is no regular file, folder or link (R4): a failed command. */
   readonly failed: boolean;
-  /** Everything under /repo passed 2 GiB at its end (R8). */
+  /** Everything under /repo passed 16 GiB at its end (R8). */
   readonly overSize: boolean;
   readonly output: string;
 }
@@ -206,6 +212,8 @@ class DirectorRun {
   private readonly baseline = new Map<string, CommandRun>();
   private sessionSeq = 0;
   private newTests: readonly string[] = [];
+  /** A tests-only answer's reason: the task changes no source, so R16 step 2's failing check is skipped; else null. */
+  private testsOnly: string | null = null;
   private rounds: RoundsOutcome | undefined;
 
   constructor(
@@ -264,7 +272,8 @@ class DirectorRun {
       this.baseline.set(run.key, run);
     });
     await this.testerStep();
-    await this.coderStep();
+    // A tests-only answer whose tests are green needs no code change: no coder session is asked (R16).
+    if (this.testsOnly === null || !green(await this.runCommand(this.testCommand()))) await this.coderStep();
     const rounds = await this.roundsStep();
     if (rounds.kind !== 'converged' && rounds.kind !== 'capped') return rounds;
     // Every command runs once more, in order; the first that is not green decides the line (R17).
@@ -282,11 +291,11 @@ class DirectorRun {
     });
   }
 
-  /** R13: one command of record within the time left; over 2 GiB ends the run (R8). */
+  /** R13: one command of record within the time left; over 16 GiB ends the run (R8). */
   private async runCommand(command: CommandOfRecord): Promise<CommandRun> {
     this.inTime(command.timeoutMs);
     const run = await this.ports.command(command);
-    if (run.overSize) ended(reason('workspace over 2 GiB'));
+    if (run.overSize) ended(reason('workspace over 16 GiB'));
     return run;
   }
 
@@ -405,7 +414,7 @@ class DirectorRun {
         manifest: this.installed.manifest,
         snapshot: this.installed,
       });
-      if (checked.kind === 'over-size') ended(reason('workspace over 2 GiB'));
+      if (checked.kind === 'over-size') ended(reason('workspace over 16 GiB'));
       sat =
         checked.kind === 'failed'
           ? checked
@@ -445,17 +454,21 @@ class DirectorRun {
 
   /**
    * The tester's answer at R16's steps 1 and 4: a TESTS file holding a JSON list of paths, which may be empty (R12),
-   * kept as the new tests the coder and the test reviewer are told.
+   * or `{tests, testsOnly}`, the list and the reason the task changes no source; kept as the new tests the coder and
+   * the test reviewer are told.
    */
   private readonly testsList = async (answer: TakenAnswer): Promise<string | undefined> => {
-    const list = await this.readTests(answer);
-    if (typeof list === 'string') return list;
-    this.newTests = list;
+    const read = await this.readTests(answer);
+    if (typeof read === 'string') return read;
+    this.newTests = read.tests;
+    this.testsOnly = read.testsOnly;
     return undefined;
   };
 
-  /** A TESTS file's list of paths, or why the answer is not one. */
-  private async readTests(answer: TakenAnswer): Promise<readonly string[] | string> {
+  /** A TESTS file's list of paths and its tests-only reason, or why the answer is not one. */
+  private async readTests(
+    answer: TakenAnswer,
+  ): Promise<{ readonly tests: readonly string[]; readonly testsOnly: string | null } | string> {
     if (answer.kind !== 'file') return 'the tester answers TESTS or BLOCKED';
     let list: unknown;
     try {
@@ -464,9 +477,13 @@ class DirectorRun {
       if (!(error instanceof SyntaxError)) throw error;
       return 'the TESTS file is not JSON';
     }
-    if (!Array.isArray(list) || !list.every((p) => typeof p === 'string'))
-      return 'the TESTS file is not a JSON list of paths';
-    return list;
+    if (isPaths(list)) return { tests: list, testsOnly: null };
+    if (typeof list !== 'object' || list === null || Array.isArray(list)) return NOT_TESTS;
+    const keys = Object.keys(list).sort((a, b) => a.localeCompare(b));
+    const { tests, testsOnly } = list as Record<string, unknown>;
+    if (keys.join() !== 'tests,testsOnly' || !isPaths(tests)) return NOT_TESTS;
+    if (typeof testsOnly !== 'string' || testsOnly.trim() === '') return "the TESTS file's testsOnly is not a reason";
+    return { tests, testsOnly };
   }
 
   /**
@@ -486,6 +503,10 @@ class DirectorRun {
           ...reAsked(refusal),
         ].join('\n');
     await this.twice('tester', 'tests', text(null), this.testsList);
+    if (this.testsOnly !== null) {
+      await this.ports.write('notes/tests-only.txt', `tests only: ${this.testsOnly}\n`);
+      return;
+    }
     if (this.newTests.length === 0) {
       await this.ports.write('notes/no-new-tests.txt', 'no new tests\n');
       return;
@@ -669,7 +690,7 @@ class DirectorRun {
 
   /** R19, R20: the review rounds, each kept in the record; their result. */
   private async roundsStep(): Promise<RunResult> {
-    // A measurement that ends the run (a bound past the deadline, the tree over 2 GiB) throws RunEnded through
+    // A measurement that ends the run (a bound past the deadline, the tree over 16 GiB) throws RunEnded through
     // runRounds, which ends only on its own RoundsEnded, to the run's catch.
     const outcome = await runRounds(
       {
@@ -679,6 +700,8 @@ class DirectorRun {
         testDirs: this.accepted.testDirs,
         rules: await this.ruleTexts(),
         newTests: this.newTests,
+        testsOnly: this.testsOnly,
+        protectedPaths: [...this.protectedPaths().keys()],
       },
       {
         measure: (round) => this.measure(round),

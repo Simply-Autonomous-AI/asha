@@ -177,7 +177,7 @@ export async function videoPreflight(home: string, reads: PreflightReads = {}): 
   const dir = reads.packDir ?? join(REPO, 'modules', 'video_generation');
   const { manifest, needGiB } = videoPack(dir);
   // asha's own VM, made by the daemon's rule when it is missing, counted at its allocation beside every other colima VM
-  // running (docs/plans/asha-vm.md R10, R18); a test's `colimaGiB` is the allocation alone, with no other VM.
+  // running (docs/plans/archive/asha-vm.md R10, R18); a test's `colimaGiB` is the allocation alone, with no other VM.
   const vm =
     reads.colimaGiB === undefined
       ? await ensureAshaVm({

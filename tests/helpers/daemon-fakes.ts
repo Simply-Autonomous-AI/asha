@@ -1471,7 +1471,7 @@ export async function fixtureRoot(
 }
 
 /**
- * colima's listing as a fake answers it (docs/plans/asha-vm.md R10): asha's VM allocated `allocatedGiB` with `cpus`
+ * colima's listing as a fake answers it (docs/plans/archive/asha-vm.md R10): asha's VM allocated `allocatedGiB` with `cpus`
  * CPUs and a 100 GiB disk, and `otherVmsGiB` of other VMs running beside it, none unless given.
  */
 export function fakeVmAllocations(allocatedGiB: number, cpus: number, otherVmsGiB = 0) {

@@ -326,10 +326,10 @@ describe('asha --login (R17–R19, A8)', () => {
       ['cloud=http://example.com'],
       '✗ cloud=: "http://example.com" is not https: the cloud is reached over HTTPS only\n',
     ],
-    [['now'], '--login takes only no-browser, agree and cloud=<address>, each once: "now"\n'],
+    [['now'], '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "now"\n'],
     [
       ['no-browser', 'no-browser'],
-      '--login takes only no-browser, agree and cloud=<address>, each once: "no-browser"\n',
+      '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "no-browser"\n',
     ],
   ])('refuses %j before any request', async (args, message) => {
     const w = await world();
@@ -423,6 +423,28 @@ describe('asha --login (R17–R19, A8)', () => {
       expect(await w.store.readBinding()).toBeUndefined();
     },
   );
+
+  it('a save that fails any other way (EACCES): says the server may now be listed on the website, then fails loudly with the error itself', async () => {
+    const w = await world();
+    w.cloud.polls.push(bound);
+    const eacces = Object.assign(new Error("EACCES: permission denied, open 'cloud/binding.json'"), {
+      code: 'EACCES',
+    });
+    const io: LoginIo = {
+      ...w.io,
+      store: {
+        read: () => w.store.read(),
+        readBinding: () => w.store.readBinding(),
+        readStatus: () => w.store.readStatus(),
+        remove: () => w.store.remove(),
+        save: () => Promise.reject(eacces),
+      },
+    };
+    await expect(login(w.full(), [`cloud=${BETA}`], io)).rejects.toBe(eacces);
+    expect(w.err).toEqual([`${LINES.notSaved}\n`]);
+    expect(w.cloud.routes()).toEqual(['start', 'poll']);
+    expect(await w.store.readBinding()).toBeUndefined();
+  });
 
   it('a browser opener that never exits is killed at 10 s, and the QR code printed', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -614,6 +636,42 @@ describe('every timeout and refusal ends with its next step (the recovery table;
     expect(w.cloud.routes()).toEqual(['start', 'poll', 'unbind', 'start', 'poll']);
     expect((await w.store.read())?.binding.hostId).toBe('BBBBBBBBBBBBBBBBBBBBBB');
   });
+
+  // docs/cli/index.md's recovery table: "off a terminal the binding is kept, exit 1: run asha --logout first".
+  it('a host already bound, off a terminal: keeps the binding, says to run asha --logout first, exit 1, nothing sent (R54)', async () => {
+    const w = await world({ terminal: false });
+    w.cloud.polls.push(bound);
+    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
+    const before = await w.store.read();
+    w.out.length = 0;
+    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.failed);
+    expect(w.text()).toBe(
+      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\n',
+    );
+    expect(w.err).toEqual([
+      '✗ not at a terminal, so the binding is kept: run asha --logout first, then asha --login\n',
+    ]);
+    expect(w.reads.count).toBe(0);
+    expect(w.cloud.routes()).toEqual(['start', 'poll']);
+    expect(await w.store.read()).toEqual(before);
+  });
+
+  // docs/cli/index.md: the binding is kept unless Enter is pressed; an input that ends is no Enter, exit 1.
+  it('a host already bound, the input ending at the question: keeps the binding and says so, exit 1, nothing sent (R54)', async () => {
+    const w = await world({ typed: [] });
+    w.cloud.polls.push(bound);
+    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
+    const before = await w.store.read();
+    w.out.length = 0;
+    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.failed);
+    expect(w.text()).toBe(
+      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\nThe binding to testuser2 is kept.\n',
+    );
+    expect(w.err).toEqual([]);
+    expect(w.reads.count).toBe(1);
+    expect(w.cloud.routes()).toEqual(['start', 'poll']);
+    expect(await w.store.read()).toEqual(before);
+  });
 });
 
 describe('asha --logout (R23, A11)', () => {
@@ -659,6 +717,33 @@ describe('asha --logout (R23, A11)', () => {
     expect(w.text()).toBe(
       "This machine's clock is 4320 minutes off. Set the clock and it will connect. The server stays listed on the website until you remove it there, or until the cloud removes it after 30 days without a check-in.\nRemoved this server's key, token and binding from this machine.\n",
     );
+    expect(await w.store.read()).toBeUndefined();
+  });
+
+  it('a clock the cloud refuses (clock_skew): corrects it and sends the unbind once more, signed at the cloud’s time (R23, R52)', async () => {
+    const w = await world();
+    w.cloud.polls.push(bound);
+    await w.run('login', [`cloud=${BETA}`]);
+    w.out.length = 0;
+    const at = w.clock.now;
+    const ahead = 600_000; // the cloud's clock, 10 minutes ahead of this machine's
+    w.cloud.unbinds.push({ kind: 'clock_skew', serverTime: at + ahead });
+    expect(await w.run('logout')).toBe(EXIT.ok);
+    expect(w.cloud.calls.slice(2)).toEqual([
+      { route: 'unbind', cloud: BETA, body: null, token: BOUND.token, timestamp: String(at / 1000), signed: true },
+      {
+        route: 'unbind',
+        cloud: BETA,
+        body: null,
+        token: BOUND.token,
+        timestamp: String((at + ahead) / 1000),
+        signed: true,
+      },
+    ]);
+    expect(w.text()).toBe(
+      "Unbound: the SimplyAutonomous.AI cloud has removed this server.\nRemoved this server's key, token and binding from this machine.\n",
+    );
+    expect(w.err).toEqual([]);
     expect(await w.store.read()).toBeUndefined();
   });
 

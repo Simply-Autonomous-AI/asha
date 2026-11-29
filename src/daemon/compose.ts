@@ -9,12 +9,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { availableParallelism, homedir, tmpdir, totalmem } from 'node:os';
+import { availableParallelism, homedir, tmpdir, totalmem, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { present } from '../shared/assert-present.js';
 import { VM_MOVED_FILE, ensureHome, insideGitTree, type HarnessPaths } from '../shared/paths.js';
-import type { DaemonFile } from '../shared/protocol.js';
+import { loginNameToUserId, type DaemonFile } from '../shared/protocol.js';
 import { AgentSupervisor } from './agents/index.js';
 import { Channels, FileUserLedger } from './channel/index.js';
 import {
@@ -115,7 +115,7 @@ import { ensureTreeModules, isHostPack } from './modules/auto-install.js';
 import type { ModuleManifest, TeamPackManifest } from '../shared/modules.js';
 import { hostPackMissing, packTeamResidents, servedHostEntries } from './modules/host-catalogue.js';
 import { ladderBudgetGiB, machineMemory } from './modules/ladder.js';
-import { llamaServerVersionOnce } from './modules/model-ladder.js';
+import { llamaServerVersionOnce, servingLlamaServerVersion } from './modules/model-ladder.js';
 import { installCommand, treeModuleIds } from './modules/install-command.js';
 import { interpreterPresent, packRuntime } from './modules/pack-runtime.js';
 import { loadCheckedPackRoots, packReader, withoutRefused, type PackRoot } from './definitions/packs.js';
@@ -157,7 +157,7 @@ export interface DaemonDependencies {
    */
   readonly vmResources: () => Promise<VmResources>;
   /**
-   * What colima's VMs are allocated, read each call from `colima list --json` (docs/plans/asha-vm.md R10): the daemon
+   * What colima's VMs are allocated, read each call from `colima list --json` (docs/plans/archive/asha-vm.md R10): the daemon
    * asks through {@link freshVmAllocations}, which keeps an answer at most 60 s.
    */
   readonly vmAllocations: () => Promise<VmAllocations>;
@@ -175,7 +175,7 @@ export interface DaemonDependencies {
    */
   readonly machine: () => { readonly memoryGiB: number; readonly cpus: number };
   /**
-   * colima's shared VM, for the one sweep of this home's leftovers there (docs/plans/asha-vm.md R11): a runtime of
+   * colima's shared VM, for the one sweep of this home's leftovers there (docs/plans/archive/asha-vm.md R11): a runtime of
    * `SHARED_VM_PROFILE` and this home, asked only to reclaim when colima lists that profile `Running`. The composition
    * root always gives it; absent, as a test's fakes leave it, nothing is swept.
    */
@@ -204,7 +204,7 @@ export interface DaemonDependencies {
    */
   readonly gitEnv: { readonly path: string; readonly xdgConfigHome: string | undefined };
   /**
-   * The engines' store (docs/plans/model-builds.md R7, R11): a LocalEngineStore on the home's engines folder in
+   * The engines' store (docs/plans/archive/model-builds.md R7, R11): a LocalEngineStore on the home's engines folder in
    * production. Absent, with `serveEngines`, in a test's dependencies: its model server serves no engine.
    */
   readonly engineStore?: EngineStore;
@@ -287,7 +287,7 @@ export interface RunningDaemon {
 }
 
 /**
- * The home's record that its leftovers in colima's shared VM are settled (docs/plans/asha-vm.md R11): `profile` null,
+ * The home's record that its leftovers in colima's shared VM are settled (docs/plans/archive/asha-vm.md R11): `profile` null,
  * written by `ensureHome`, for a home that never ran there, else `"default"` with the sweep's three counts. Its keys
  * are this closed list.
  */
@@ -300,7 +300,7 @@ interface VmMoved {
 }
 
 /**
- * The shared VM settled for this home, once (docs/plans/asha-vm.md R11), after `ensureHome` at the start's beginning
+ * The shared VM settled for this home, once (docs/plans/archive/asha-vm.md R11), after `ensureHome` at the start's beginning
  * marked a home with no `staging/` new. A home with `vm-moved.json` is settled: no command. One without it carried
  * `staging/` before this start — it ran in the shared VM before asha had a VM of its own — and the shared VM's runtime
  * reclaims the home's own leftovers there — its rules, containers, network and volumes, and nothing else; never a
@@ -375,7 +375,7 @@ function startTimes(runner: CommandRunner): (pid: number) => Promise<string> {
   };
 }
 
-/** The VMs' allocations as a daemon asks them, and the size check its start makes (docs/plans/asha-vm.md R10, R16). */
+/** The VMs' allocations as a daemon asks them, and the size check its start makes (docs/plans/archive/asha-vm.md R10, R16). */
 export interface DaemonVmAllocations {
   /**
    * What the memory rule and the ladder budget ask (R10): the runtime ensured running, the listing kept at most 60 s.
@@ -396,8 +396,9 @@ export interface DaemonVmAllocations {
 }
 
 /**
- * The VMs' allocations as a daemon asks them (docs/plans/asha-vm.md R10, R16), and its start's size check: the line is
- * logged once per start, by whichever of the check and the first ask answers first. asha never resizes a VM: the
+ * The VMs' allocations as a daemon asks them (docs/plans/archive/asha-vm.md R10, R16), and its start's size check: the line is
+ * logged once per start, by whichever of the check and the first ask answers first. The daemon never resizes a VM (only
+ * `asha --resize-vm` does, R19, with no daemon running): the
  * start goes on with it as it is.
  */
 export function daemonVmAllocations(
@@ -637,6 +638,7 @@ async function loadModulesAndPacks(
   installed: ReadonlyMap<string, InstalledModule>;
   packs: readonly PackRoot[];
   refused: ReadonlyMap<string, DefinitionError>;
+  engines: ReadonlyMap<string, Engine>;
   treeIds: ReadonlySet<string>;
 }> {
   let installed;
@@ -655,8 +657,8 @@ async function loadModulesAndPacks(
     throw error;
   }
   try {
-    const { packs, refused } = await loadCheckedPackRoots(props.root, installed, props.logger);
-    return { installed, packs, refused, treeIds };
+    const { packs, refused, engines } = await loadCheckedPackRoots(props.root, installed, props.logger);
+    return { installed, packs, refused, engines, treeIds };
   } catch (error) {
     props.logger.error('daemon.modules_failed', { error });
     await release();
@@ -740,8 +742,10 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   const daemonStartedAt = new Date().toISOString();
   // Installed modules: only their manifests are read, and only when ASHA_HOME/modules/ exists (extension-modules R3,
   // R38). Before the definitions: a pack's team is one of them (3d-modeler R3).
-  const { installed, packs, refused, treeIds } = await loadModulesAndPacks(props, paths, release);
-  const definitions = new Definitions(props.root, packs);
+  const { installed, packs, refused, engines, treeIds } = await loadModulesAndPacks(props, paths, release);
+  // The harness's engines/ as this start read and checked it, the one read (model-builds R3): a refused engine file
+  // has already failed the start, as daemon.modules_failed, naming it.
+  const definitions = new Definitions(props.root, packs, engines);
   const supervisorEngines = serveEnginesOf(props, definitions);
   // The run's id, drawn first: every transcript line names it (docs/plans/archive/inspectable-logs.md R1), and the channel file
   // spaces' volumes do, so no later run reuses a crashed run's volume (agent-files R10). Logged on daemon.started.
@@ -750,21 +754,23 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // tokens once it exists; the model-server key from the moment it is made, and every module secret as stored now.
   const transcriptSecrets: { credential?: string; supervisor?: AgentSupervisor } = {};
   const moduleSecrets = new SecretValuesNow(paths.secretsDir);
+  // The same list guards what Cloud Connect 3's relay sends (the web plan cloud-connect-live-channels, R29).
+  const harnessSecrets = (): readonly string[] => {
+    const key = dependencies.modelServer.apiKeyMade();
+    return [
+      ...(transcriptSecrets.credential === undefined ? [] : [transcriptSecrets.credential]),
+      ...(key === undefined ? [] : [key]),
+      ...(transcriptSecrets.supervisor?.issuedTokens() ?? []),
+      ...moduleSecrets.values(),
+    ];
+  };
   const transcripts = new TranscriptWriter({
     dir: transcriptsDir(paths.logsDir),
     files: nodeTranscriptFiles,
     clock: () => new Date(),
     logger,
     run: runId,
-    secrets: () => {
-      const key = dependencies.modelServer.apiKeyMade();
-      return [
-        ...(transcriptSecrets.credential === undefined ? [] : [transcriptSecrets.credential]),
-        ...(key === undefined ? [] : [key]),
-        ...(transcriptSecrets.supervisor?.issuedTokens() ?? []),
-        ...moduleSecrets.values(),
-      ];
-    },
+    secrets: harnessSecrets,
     fieldCapBytes: TRANSCRIPT_FIELD_CAP_BYTES,
     fileCapBytes: TRANSCRIPT_FILE_CAP_BYTES,
     totalCapBytes: TRANSCRIPT_TOTAL_CAP_BYTES,
@@ -902,7 +908,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // stage installs it, and a launch granting its tool waits for that stage (host-pack-auto-install R3), refused only
   // when the pack is still not installed and current once it settles, naming the install command (R5 there).
   // A pack whose engines its checked load refused is no grantable module: a grant of it is refused naming the error
-  // (docs/plans/model-builds.md R27; the second short review's R1-RELIABILITY-001), here and once the ensure is adopted.
+  // (docs/plans/archive/model-builds.md R27; the second short review's R1-RELIABILITY-001), here and once the ensure is adopted.
   const moduleSources = withoutRefused(installed, refused);
   for (const pack of packs)
     if (treePackActsInstalled(pack.manifest) && !installed.has(pack.id))
@@ -1283,7 +1289,11 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     vmResources,
     vmAllocations,
     hwMemsizeBytes: dependencies.hwMemsizeBytes,
-    llamaServerVersion: llamaServerVersionOnce(dependencies.commandRunner),
+    // The binary that will serve the rung: an engine build's when the entry names one (model-ladder R7, ML-C1).
+    llamaServerVersion: servingLlamaServerVersion(
+      llamaServerVersionOnce(dependencies.commandRunner),
+      supervisorEngines.engines,
+    ),
     transcript: transcripts,
     folders: repo.folders,
     // A data folder team's launch (model-training-team R21): its folder checked again, run/ made, one run at a time.
@@ -1525,6 +1535,14 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       begin: () => lifetime.begin(),
       agents: () => supervisor.list().length,
       models: () => [...supervisor.modelsInUse()],
+      // Cloud Connect 3: its relay is a client of this daemon's own control API, with the credential, as the portal is.
+      channels: {
+        port: () => port,
+        credential,
+        secrets: harnessSecrets,
+        consequential: (handle, tool) => supervisor.toolMayBeConsequential(handle, tool),
+        loginUser: loginNameToUserId(userInfo().username),
+      },
     },
   });
   // Armed only now that the daemon listens and daemon.json is written: no lifetime stop can come before a stop can run.

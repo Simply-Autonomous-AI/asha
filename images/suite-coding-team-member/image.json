@@ -110,6 +110,17 @@
       }
     },
     {
+      "name": "libcap2",
+      "version": "2.78-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcap2-2.78-r0.apk",
+      "sha256": "e13be383f18b1fcfe895361d816ff7cfd2b3c265e442bb371c4a234b29b0e4a9",
+      "file": "libcap2-2.78-r0.apk",
+      "licence": {
+        "id": "BSD-3-Clause OR GPL-2.0-only",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
       "name": "libcurl",
       "version": "8.23.0-r0",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcurl-8.23.0-r0.apk",
@@ -359,6 +370,17 @@
       "file": "xz-libs-5.8.4-r0.apk",
       "licence": {
         "id": "GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later",
+        "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
+      }
+    },
+    {
+      "name": "zsh",
+      "version": "5.9-r7",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zsh-5.9-r7.apk",
+      "sha256": "e76097433573a22fe9978605ca8867ac0b9fd125c7a53ddb6ce98b5cd7dd4003",
+      "file": "zsh-5.9-r7.apk",
+      "licence": {
+        "id": "MIT-Modern-Variant AND GPL-2.0-only",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
       }
     },

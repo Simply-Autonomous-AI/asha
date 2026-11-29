@@ -2755,6 +2755,38 @@ describe('the exporter bounds its own work under the command’s, so a run past 
       '{\n  "member": "geometry",\n  "failed": "export_failed"\n}\n',
     );
   });
+
+  // The work process's group is set by one call, never two. On macOS two processes calling setpgid for one process at
+  // once (the shell idiom: the parent for the child, and the child for itself) make one of them fail with EPERM about
+  // once in a thousand forks, more under load: the exporter then ended 1 with a PermissionError traceback and no
+  // candidate (the unit case "a spec that does not load" failed once, in a vitest related run under load; reproduced
+  // 2026-11-28 at 1 in 800 loops of four runs under 14 busy processes). The stand-in below is that failure made
+  // deterministic: it refuses, with EPERM, any second call naming a process.
+  it('the work process’s group is set by one setpgid call: a second for the same process is refused with EPERM, as a racing one is on macOS', () => {
+    const root = tempDir().path;
+    const folder = join(root, 'build-1', 'candidates', 'geometry');
+    const marks = join(root, 'setpgid');
+    const prelude = [
+      'import os',
+      '_real_setpgid = os.setpgid',
+      'def _once(pid, pgid):',
+      '    target = pid or os.getpid()',
+      '    try:',
+      `        os.close(os.open(${JSON.stringify(marks)} + "." + str(target), os.O_CREAT | os.O_EXCL))`,
+      '    except FileExistsError:',
+      '        raise PermissionError(1, "Operation not permitted")',
+      '    _real_setpgid(pid, pgid)',
+      'os.setpgid = _once',
+    ];
+    const out = boundedExport(
+      60,
+      [join(CHECKS, 'fixtures', 'good', 'spec.json'), folder, FAKE_MANIFOLD + good],
+      prelude,
+    );
+    expect({ status: out.status, stderr: out.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(readdirSync(root).filter((name) => name.startsWith('setpgid.'))).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))).toMatchObject({ member: 'geometry' });
+  });
 });
 
 // ------------------------------------------------- the exporter's spec (code review cr3, round 3)

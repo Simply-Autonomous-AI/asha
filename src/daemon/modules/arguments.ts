@@ -5,7 +5,7 @@
 // remote value beginning with `file://`, `fileb://` or `@`, by which such tools read a local file, is refused.
 // A `paths` argument (docs/plans/film-crew.md R24b) is a JSON array of channel files, each checked as a read `path`
 // is and each a read path of the call; its option, when it declares one, is repeated before each, in the order given.
-// An `engineTool` argument (docs/plans/model-builds.md R26) is the daemon's: the tool's absolute path, at its place.
+// An `engineTool` argument (docs/plans/archive/model-builds.md R26) is the daemon's: the tool's absolute path, at its place.
 // A `job` or `jobs` argument (docs/plans/resource-scheduler.md R15, R15a) is given at a job's start alone: a job id, or
 // a JSON array of `min` to `max` distinct ones, each kept apart from the argv with its place in the list.
 
@@ -140,7 +140,7 @@ function valueProblem(arg: CommandArgument, value: unknown): string | undefined 
       // A job's argument is given at a job's start (docs/plans/resource-scheduler.md R15, R16), never to a call.
       return 'is a job argument: it is given to a job, started with jobs';
     case 'engineTool':
-      // The daemon supplies its value, the tool's absolute path (docs/plans/model-builds.md R26), never a call.
+      // The daemon supplies its value, the tool's absolute path (docs/plans/archive/model-builds.md R26), never a call.
       return "is an engineTool argument: its value is the daemon's, never a call's (model-builds R26)";
   }
 }
@@ -238,7 +238,7 @@ function jobsArgument(
 
 /**
  * Validates the agent's arguments against the command's schema and builds the argument array (R31). Each `engineTool`
- * argument's value is the absolute path `tools` holds for it (docs/plans/model-builds.md R26), which the daemon
+ * argument's value is the absolute path `tools` holds for it (docs/plans/archive/model-builds.md R26), which the daemon
  * resolves and checks first; one it did not supply is thrown, since no call runs without its tool.
  */
 export function buildArguments(

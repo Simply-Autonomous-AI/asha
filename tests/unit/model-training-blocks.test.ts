@@ -460,7 +460,7 @@ describe("model training blocks: the blocks' arguments (Answered 50)", () => {
       // inspect reads exactly one thing: the job folder for the specification, or one thing of it (Answered 81).
       [
         'inspect',
-        { spec: '/roots/job', target: '/roots/job/train' },
+        { spec: '/roots/job', copy: 'space:measure/spec', target: '/roots/job/train' },
         "inspect's argument spec or target must be given, exactly one: the job folder for the specification, or one thing of it",
       ],
       [
@@ -470,8 +470,19 @@ describe("model training blocks: the blocks' arguments (Answered 50)", () => {
       ],
       [
         'inspect',
-        { spec: '/roots/job', intake: 'space:intake/listing' },
+        { spec: '/roots/job', copy: 'space:measure/spec', intake: 'space:intake/listing' },
         "inspect's argument intake is not given with spec: the specification is read with no intake",
+      ],
+      // The specification's copy, for a collect, which copies write paths alone (Answered 83): with spec, and only then.
+      [
+        'inspect',
+        { spec: '/roots/job' },
+        "inspect's argument copy is given with spec and with spec alone: the folder a collect gives the director the specification in (Answered 83)",
+      ],
+      [
+        'inspect',
+        { target: '/roots/job/train', copy: 'space:measure/spec' },
+        "inspect's argument copy is given with spec and with spec alone: the folder a collect gives the director the specification in (Answered 83)",
       ],
     ];
     for (const [block, given, message] of cases)
@@ -482,7 +493,9 @@ describe("model training blocks: the blocks' arguments (Answered 50)", () => {
     const given = { parity: JOB_B };
     expect(argumentsOf('quantise', given, PROFILES)).toBe(given);
     expect(givenOf('quantise', given)).toEqual({ parity: JOB_B });
-    expect(givenOf('inspect', argumentsOf('inspect', { spec: '/roots/job' }, PROFILES))).toEqual({});
+    expect(
+      givenOf('inspect', argumentsOf('inspect', { spec: '/roots/job', copy: 'space:measure/spec' }, PROFILES)),
+    ).toEqual({});
     expect(argumentsOf('inspect', { target: '/roots/job/input', intake: 'space:intake/listing' }, PROFILES)).toEqual({
       target: '/roots/job/input',
       intake: 'space:intake/listing',
@@ -502,6 +515,7 @@ describe("model training blocks: the blocks' arguments (Answered 50)", () => {
         spec: { type: 'path', mode: 'read', recursive: true },
         target: { type: 'path', mode: 'read', recursive: true },
         intake: { type: 'path', mode: 'write', recursive: false },
+        copy: { type: 'path', mode: 'write', recursive: false },
       },
       required: [],
     });

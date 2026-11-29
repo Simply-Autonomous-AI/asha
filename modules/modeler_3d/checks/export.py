@@ -237,17 +237,26 @@ def _bounded(out_dir: str, work) -> int:
     ``SIGALRM`` handler would not do: the thread needs the interpreter's lock and the handler runs only between
     bytecodes, and a long ``manifold3d`` boolean, one C call, can hold off both. The work's
     exit code is the exporter's, its stdout and stderr the exporter's own descriptors; a work process ended by a
-    signal is ``export_failed``, the signal named."""
+    signal is ``export_failed``, the signal named.
+
+    The work's group is set by one call, the parent's, and the work does not begin until it is made: the shell idiom
+    of both processes calling ``setpgid`` for the child races on macOS, where one of the two calls fails with EPERM
+    about once in a thousand forks (more under load), which ended the run 1 with a traceback and no candidate. The
+    work waits on a pipe whose write end the parent closes once the group is set (or dies without closing: the end of
+    file comes either way), so nothing the source starts can be outside the group the bound kills."""
     import signal
     import threading
 
     sys.stdout.flush()
     sys.stderr.flush()
+    grouped_r, grouped_w = os.pipe()
     pid = os.fork()
     if pid == 0:
         code = 1
         try:
-            os.setpgid(0, 0)
+            os.close(grouped_w)
+            os.read(grouped_r, 1)  # end of file only: the parent has set this process's group
+            os.close(grouped_r)
             code = work()
         except BaseException:  # noqa: BLE001 - the work's own traceback, as an unforked run printed it, exit 1
             import traceback
@@ -259,10 +268,13 @@ def _bounded(out_dir: str, work) -> int:
                 sys.stderr.flush()
             finally:
                 os._exit(code)
+    os.close(grouped_r)
     try:
         os.setpgid(pid, pid)
     except ProcessLookupError:
-        pass  # the work has already ended (and set its group itself): the wait below reaps it
+        pass  # the work was killed from outside before it began: the wait below reaps it
+    finally:
+        os.close(grouped_w)
     status: list[int] = []
     waiter = threading.Thread(target=lambda: status.append(os.waitpid(pid, 0)[1]), name="export-work", daemon=True)
     waiter.start()

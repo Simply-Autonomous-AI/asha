@@ -1,4 +1,4 @@
-// The engine store (docs/plans/model-builds.md R7–R10, R22, R23, R26, R27): builds an engine — a llama.cpp commit named by
+// The engine store (docs/plans/archive/model-builds.md R7–R10, R22, R23, R26, R27): builds an engine — a llama.cpp commit named by
 // an `engines/<id>.json` — once on this machine, from its commit's own tree, into `ASHA_HOME/engines/<id>-<commit12>/`,
 // and checks that folder before every use. Every command goes through the injected runner with an exact environment and
 // a group kill (R24), each tool named by its absolute path; the source is checked before anything of it is checked out

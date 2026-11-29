@@ -240,6 +240,17 @@ vi.mock('../../src/daemon/channel/index.js', async (original) => {
   return { ...actual, Channels: RecordedChannels };
 });
 
+/**
+ * The host's sizes the composition root's `hostMachine` reads: the real ones unless a test sets a machine, so a test of
+ * the composed runtime's create sizes its VM the same on every host (the public runner has 7 GiB and 3 CPUs, under
+ * the 9 GiB floor and the base set's 4 CPUs).
+ */
+const hostSizes = vi.hoisted(() => ({ machine: undefined as { memoryGiB: number; cpus: number } | undefined }));
+vi.mock('../../src/daemon/container-runtime/vm.js', async (original) => {
+  const actual = await original<typeof import('../../src/daemon/container-runtime/vm.js')>();
+  return { ...actual, hostMachine: () => hostSizes.machine ?? actual.hostMachine() };
+});
+
 vi.mock('../../src/daemon/files/index.js', async (original) => {
   const actual = await original<typeof import('../../src/daemon/files/index.js')>();
   class RecordedChannelFileSpaces extends actual.ChannelFileSpaces {
@@ -727,6 +738,36 @@ describe("the start's failures: each logged, then thrown, daemon.lock released o
     const refused = new Error(`${file} does not read as JSON: ${parse}`, { cause: new SyntaxError(parse) });
     expect(failure).toStrictEqual(refused);
     expect((failure as Error).cause).toStrictEqual(new SyntaxError(parse));
+    expect(s.logger.entries).toEqual([{ level: 'error', event: 'daemon.modules_failed', fields: { error: refused } }]);
+    expect([await exists(s.paths.daemonLock), await exists(s.paths.daemonFile), s.runtime.calls]).toEqual([
+      false,
+      false,
+      [],
+    ]);
+    expect(doubles(s.runtime, s.modelServer, s.store)).toEqual(UNTOUCHED);
+  });
+
+  // docs/plans/archive/model-builds.md R3 and its Enforcement row: the harness's engines/ is read once, at the daemon's start,
+  // so a refused engine file fails the start naming it, not the first launch or entry load that touches it.
+  it('an engine file of the tree that parseEngine refuses fails the start with daemon.modules_failed naming the file, daemon.lock released, the runtime untouched (model-builds R3)', async () => {
+    const root = await fixtureRoot();
+    const file = join(root, 'engines', 'broken.json');
+    await mkdir(join(root, 'engines'));
+    await writeFile(file, '{');
+    const s = await setUp({ root });
+
+    const failure = await startDaemon(s.props).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // The file named, and the parse's own words (V8's for '{', Node 22.13.1).
+    const refused = new DefinitionError(
+      file,
+      "not valid JSON: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    );
+    expect(failure).toStrictEqual(refused);
+    // Read by the start's checked pack load (loadCheckedPackRoots), whose failure is the modules' (R27, cb2a2d97).
     expect(s.logger.entries).toEqual([{ level: 'error', event: 'daemon.modules_failed', fields: { error: refused } }]);
     expect([await exists(s.paths.daemonLock), await exists(s.paths.daemonFile), s.runtime.calls]).toEqual([
       false,
@@ -1727,7 +1768,7 @@ describe('the module sources and the host executor, as the composition root wire
     }
   });
 
-  // docs/plans/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: every start computes the
+  // docs/plans/archive/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: every start computes the
   // engine tools' paths from the pack's engine files, as the install signed them, and renders them though no engine is
   // built — so the signed list and every start's are the same.
   it("a host environment's engine tools: each engineTool argument's <real home>/engines/<pack>.<id>-<commit12>/bin/llama-quantize or convert/, rendered read-only before the engine is built, the same at every start", async () => {
@@ -2542,6 +2583,9 @@ describe("an engine's serving, composed at the daemon's start (model-builds R11;
       expect(built.supervisorEngines.at(-1)).toStrictEqual({ store: engineStore, find: serving.find });
       // The tree's engine, whole, for its id (compose.ts serveEnginesOf's find).
       const engine = present((await new Definitions(s.root).engines()).get('llama-cpp-1.0.0'), 'the engine file');
+      // R3: engines/ is read once, at the daemon's start: a file changed after the start, before any lookup, is not
+      // read again — the lookup answers the engine the start parsed.
+      await writeFile(join(s.root, 'engines', 'llama-cpp-1.0.0.json'), '{');
       expect([engine.id, await serving.find('llama-cpp-1.0.0')]).toStrictEqual(['llama-cpp-1.0.0', engine]);
       // An id the tree's engines/ does not hold is refused, naming it.
       await expect(serving.find('llama-cpp-0.0.0')).rejects.toThrow(
@@ -2595,7 +2639,7 @@ describe('productionDependencies: the adapters `asha --server` is given', () => 
     const llamaCpp = present(built.llamaCpp[0], "LlamaCppServer's props");
     const huggingFace = present(built.huggingFace[0], "HuggingFaceModelStore's props");
     expect([built.colima.length, built.llamaCpp.length, built.huggingFace.length]).toEqual([2, 1, 1]);
-    // asha's own VM (docs/plans/asha-vm.md R1), created from the sizing record's sets when it is missing (R8, R17).
+    // asha's own VM (docs/plans/archive/asha-vm.md R1), created from the sizing record's sets when it is missing (R8, R17).
     expect(colima).toStrictEqual({
       runner: expect.any(ExecCommandRunner) as unknown,
       launcher: new SpawnProcessLauncher(),
@@ -2760,7 +2804,7 @@ const listedVm = (name: string, status: string, memory: number, cpus = 4, disk =
   `${JSON.stringify({ name, status, arch: 'aarch64', cpus, memory, disk, runtime: 'docker' })}\n`;
 const LIST_CALL = { command: 'colima', args: ['list', '--json'], options: { timeoutMs: 30_000 } };
 
-describe("colima VMs counted by allocation, from colima's listing (docs/plans/asha-vm.md R10; A16)", () => {
+describe("colima VMs counted by allocation, from colima's listing (docs/plans/archive/asha-vm.md R10; A16)", () => {
   it("colima VMs: asha's at 9,663,676,416 bytes counts 9 and one other Running at 8,589,934,592 counts 8", async () => {
     const runner = new FakeRunner().on(
       'colima list',
@@ -2873,7 +2917,7 @@ describe("colima VMs counted by allocation, from colima's listing (docs/plans/as
   });
 });
 
-describe("the shared VM's one sweep of a home's leftovers, settled once (docs/plans/asha-vm.md R11; A17)", () => {
+describe("the shared VM's one sweep of a home's leftovers, settled once (docs/plans/archive/asha-vm.md R11; A17)", () => {
   const AT = new Date('2026-11-26T18:00:00.000Z');
   /**
    * A root of the CLI's own for cliContext, which reads its package.json and fingerprints its dist/: never this
@@ -3083,6 +3127,8 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
     const home = await mkdtemp(join(tmpdir(), 'asha-start-'));
     const runner = runningDefault();
     const s = await setUp();
+    // A host roomy enough for the base set, whatever this one is: the create below is sized from it.
+    hostSizes.machine = { memoryGiB: 64, cpus: 8 };
     try {
       const deps = productionDependencies(harnessPaths({ ASHA_HOME: home }), new RecordingLogger());
       const composed = present(built.colima[0], "ColimaRuntime's props").runner;
@@ -3124,6 +3170,7 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
       const stdin = String(runner.calls[2]?.options.stdin);
       expect([stdin.includes(RECLAIM_SUMMARY), stdin.includes(`asha-${s.paths.homeId}`)]).toEqual([true, true]);
     } finally {
+      hostSizes.machine = undefined;
       await rm(home, { recursive: true, force: true });
       await rm(s.home, { recursive: true, force: true });
     }
@@ -3421,11 +3468,29 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
       .on('colima list', ok(listedVm('default', 'Running', 8 * 2 ** 30)))
       .on('colima status', ok(RUNNING))
       .on('colima ssh', fail(1, 'ssh: the VM did not answer'));
-    const s = await setUp();
+    // One order log of the home's own reclaim (FakeRuntime's) and the sweep's colima lines (the runner's), so the test
+    // sees which came first (the short review's R1-SEM-001).
+    const runtime = new FakeRuntime('127.0.0.1');
+    const order: string[] = [];
+    let merged = 0;
+    const mergeLines = (): void => {
+      order.push(...runner.lines().slice(merged));
+      merged = runner.calls.length;
+    };
+    const ownReclaim = runtime.reclaim.bind(runtime);
+    runtime.reclaim = () => {
+      mergeLines();
+      order.push('runtime.reclaim');
+      return ownReclaim();
+    };
+    const s = await setUp({ runtime });
     try {
       await mkdir(s.paths.stagingDir, { recursive: true });
       await agreeToLicences(s.home, s.root);
       await startAndStop(s, runner);
+      mergeLines();
+      // The start's reclaim of the home's own, then the sweep's three lines, then the stop's reclaim.
+      expect(order).toEqual(['runtime.reclaim', ...SWEPT, 'runtime.reclaim']);
       const events = s.logger.entries.map((e) => e.event);
       expect(events.indexOf('vm.shared_reclaim_failed')).toBeGreaterThan(-1);
       expect(events.indexOf('daemon.started')).toBeGreaterThan(events.indexOf('vm.shared_reclaim_failed'));
@@ -3435,9 +3500,76 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
       await rm(s.home, { recursive: true, force: true });
     }
   });
+
+  /** A start of an old home with `sweep` as the shared VM's runtime; what it rejected with. */
+  async function failedStart(
+    s: Awaited<ReturnType<typeof setUp>>,
+    sweep: Pick<ColimaRuntime, 'reclaimIfRunning'>,
+  ): Promise<unknown> {
+    try {
+      await startDaemon({ ...s.props, dependencies: { ...s.props.dependencies, sharedVmSweep: { runtime: sweep } } });
+    } catch (error) {
+      return error;
+    }
+    throw new Error('the start resolved');
+  }
+
+  it("shared VM: a marker that cannot be read (its stat fails with anything but ENOENT) fails startDaemon with daemon.start_failed naming vm-moved.json, daemon.lock released and no sweep run (the short review's R1-SEM-002)", async () => {
+    const runner = new FakeRunner();
+    const s = await setUp();
+    try {
+      await mkdir(s.paths.stagingDir, { recursive: true });
+      await agreeToLicences(s.home, s.root);
+      const marker = join(s.home, 'vm-moved.json');
+      // A link to itself: its stat fails ELOOP, which is no "not yet written".
+      await symlink('vm-moved.json', marker);
+      const failure = await failedStart(s, sharedVmOn(runner, s.logger, s.paths.homeId));
+      expect(failure).toMatchObject({ code: 'ELOOP' });
+      expect(s.logger.entries).toEqual([
+        { level: 'error', event: 'daemon.start_failed', fields: { path: marker, error: failure } },
+      ]);
+      expect([await exists(s.paths.daemonLock), await exists(s.paths.daemonFile), runner.calls]).toEqual([
+        false,
+        false,
+        [],
+      ]);
+      expect(s.runtime.calls).toEqual(['reclaim']);
+    } finally {
+      await rm(s.home, { recursive: true, force: true });
+    }
+  });
+
+  it("shared VM: a marker that cannot be written fails startDaemon with daemon.start_failed naming vm-moved.json, after vm.shared_reclaimed, daemon.lock released (the short review's R1-SEM-002)", async () => {
+    const s = await setUp();
+    const marker = join(s.home, 'vm-moved.json');
+    const counts = { rules: 2, containers: 1, network: true, volumes: 3, networks: 0 };
+    const sweep: Pick<ColimaRuntime, 'reclaimIfRunning'> = {
+      // The reclaim answers, and a folder that is not empty now holds the marker's path, so its rename fails.
+      reclaimIfRunning: async () => {
+        await mkdir(join(marker, 'held'), { recursive: true });
+        return counts;
+      },
+    };
+    try {
+      await mkdir(s.paths.stagingDir, { recursive: true });
+      await agreeToLicences(s.home, s.root);
+      const failure = await failedStart(s, sweep);
+      expect(failure).toMatchObject({ code: 'EISDIR' });
+      expect(s.logger.entries).toEqual([
+        { level: 'info', event: 'vm.shared_reclaimed', fields: { homeId: s.paths.homeId, ...counts } },
+        { level: 'error', event: 'daemon.start_failed', fields: { path: marker, error: failure } },
+      ]);
+      expect([await exists(s.paths.daemonLock), await exists(s.paths.daemonFile)]).toEqual([false, false]);
+      // The write's temporary file did not outlive it: the home holds only the folder in the marker's place.
+      expect((await readdir(s.home)).filter((name) => name.includes('vm-moved'))).toEqual(['vm-moved.json']);
+      expect(s.runtime.calls).toEqual(['reclaim']);
+    } finally {
+      await rm(s.home, { recursive: true, force: true });
+    }
+  });
 });
 
-describe("a VM whose sizes are not the rule's is said once and left as it is (docs/plans/asha-vm.md R16; A13)", () => {
+describe("a VM whose sizes are not the rule's is said once and left as it is (docs/plans/archive/asha-vm.md R16; A13)", () => {
   const SOCKET = 'unix:///Users/u/.colima/asha/docker.sock';
   const SETS = { full: { cpus: 16, memoryGiB: 48, diskGiB: 300 }, base: { cpus: 4, memoryGiB: 9, diskGiB: 100 } };
   const GIB = 2 ** 30;
@@ -3479,6 +3611,23 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
     return { runner, logger, vm, ask: vm.ask };
   }
   const warned = (logger: RecordingLogger) => logger.entries.filter((e) => e.level !== 'info');
+  /**
+   * The rule's machine adapter, and a promise it resolves when the size check calls it. The start's check is
+   * unawaited (R16), so a test awaits this signal, never the clock (the short review's R1-LAT-001).
+   */
+  function signalledMachine(machine: () => { memoryGiB: number; cpus: number }) {
+    let called: () => void = () => undefined;
+    const checked = new Promise<void>((resolve) => {
+      called = resolve;
+    });
+    return {
+      checked,
+      machine: () => {
+        called();
+        return machine();
+      },
+    };
+  }
 
   it('size differs: a VM listed at 4 CPUs, 8 GiB and 100 GiB on a machine whose rule gives {16, 48, 300} logs one vm.size_differs at warn with both sets, and the start goes on', async () => {
     const t = daemonOn({ cpus: 4, memoryGiB: 8, diskGiB: 100 }, true);
@@ -3585,6 +3734,7 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
   it("size differs: at a daemon's start, before anything asks the allocations, the listing is read once and vm.size_differs logged; the start goes on", async () => {
     const s = await setUp();
     const reads: string[] = [];
+    const { checked, machine } = signalledMachine(() => ({ memoryGiB: 512, cpus: 32 }));
     const daemon = await startDaemon({
       ...s.props,
       dependencies: {
@@ -3593,20 +3743,20 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
           reads.push('listing');
           return Promise.resolve({ allocatedGiB: 8, otherVmsGiB: 0, sizes: { cpus: 4, memoryGiB: 8, diskGiB: 100 } });
         },
-        vmSizeRule: { machine: () => ({ memoryGiB: 512, cpus: 32 }), sets: SETS },
+        vmSizeRule: { machine, sets: SETS },
       },
     });
     try {
       await daemon.bootEnsured;
-      await vi.waitFor(() => {
-        expect(s.logger.entries.filter((e) => e.event === 'vm.size_differs')).toEqual([
-          {
-            level: 'warn',
-            event: 'vm.size_differs',
-            fields: { vm: { cpus: 4, memoryGiB: 8, diskGiB: 100 }, rule: { cpus: 16, memoryGiB: 48, diskGiB: 300 } },
-          },
-        ]);
-      });
+      // The comparison logs in the same turn as its call of the machine, so the line is there once this resolves.
+      await checked;
+      expect(s.logger.entries.filter((e) => e.event === 'vm.size_differs')).toEqual([
+        {
+          level: 'warn',
+          event: 'vm.size_differs',
+          fields: { vm: { cpus: 4, memoryGiB: 8, diskGiB: 100 }, rule: { cpus: 16, memoryGiB: 48, diskGiB: 300 } },
+        },
+      ]);
       // Read once, by the start: no launch or install asked the allocations.
       expect(reads).toEqual(['listing']);
       const started = s.logger.entries.findIndex((e) => e.event === 'daemon.started');
@@ -3626,6 +3776,7 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
     };
     process.on('unhandledRejection', onUnhandled);
     const reads: string[] = [];
+    const { checked, machine } = signalledMachine(() => ({ memoryGiB: 12, cpus: 8 }));
     const daemon = await startDaemon({
       ...s.props,
       dependencies: {
@@ -3634,7 +3785,7 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
           reads.push('listing');
           return Promise.resolve({ allocatedGiB: 9, otherVmsGiB: 0, sizes: { cpus: 4, memoryGiB: 9, diskGiB: 100 } });
         },
-        vmSizeRule: { machine: () => ({ memoryGiB: 12, cpus: 8 }), sets: SETS },
+        vmSizeRule: { machine, sets: SETS },
       },
     });
     try {
@@ -3647,9 +3798,9 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
           reason: "this machine has 12 GiB of memory; asha's VM needs 9",
         },
       };
-      await vi.waitFor(() => {
-        expect(s.logger.entries.filter((e) => e.event.startsWith('vm.size'))).toEqual([unruled]);
-      });
+      // The refusal is caught and logged in the same turn as the machine's call, so the line is there once this resolves.
+      await checked;
+      expect(s.logger.entries.filter((e) => e.event.startsWith('vm.size'))).toEqual([unruled]);
       expect(reads).toEqual(['listing']);
       const started = s.logger.entries.findIndex((e) => e.event === 'daemon.started');
       const said = s.logger.entries.findIndex((e) => e.event === 'vm.size_unruled');
@@ -3674,28 +3825,26 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
     };
     process.on('unhandledRejection', onUnhandled);
     const fault = new TypeError('machine unreadable');
+    const { checked, machine } = signalledMachine(() => {
+      throw fault;
+    });
     const daemon = await startDaemon({
       ...s.props,
       dependencies: {
         ...s.props.dependencies,
         vmAllocations: () =>
           Promise.resolve({ allocatedGiB: 9, otherVmsGiB: 0, sizes: { cpus: 4, memoryGiB: 9, diskGiB: 100 } }),
-        vmSizeRule: {
-          machine: () => {
-            throw fault;
-          },
-          sets: SETS,
-        },
+        vmSizeRule: { machine, sets: SETS },
       },
     });
     try {
       await daemon.bootEnsured;
-      await vi.waitFor(() => {
-        expect(s.logger.entries.filter((e) => e.event.startsWith('vm.size'))).toEqual([
-          { level: 'error', event: 'vm.size_check_failed', fields: { error: fault } },
-        ]);
-      });
+      await checked;
+      // The fault reaches the start's catch through promise reactions alone; a macrotask runs after every one of them.
       await new Promise((resolve) => setImmediate(resolve));
+      expect(s.logger.entries.filter((e) => e.event.startsWith('vm.size'))).toEqual([
+        { level: 'error', event: 'vm.size_check_failed', fields: { error: fault } },
+      ]);
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -3722,7 +3871,7 @@ describe("a VM whose sizes are not the rule's is said once and left as it is (do
   });
 });
 
-describe("the VM's report, read through the socket (docs/plans/asha-vm.md R9; A15)", () => {
+describe("the VM's report, read through the socket (docs/plans/archive/asha-vm.md R9; A15)", () => {
   it("VM's report: docker info with DOCKER_HOST the socket given, 9,347,000,000 bytes read as 8 GiB, and no --context", async () => {
     const runner = new FakeRunner().on('docker info', ok('9347000000 6\n'));
     expect(await readVmReport(runner, () => ASHA_SOCKET)).toEqual({ memoryGiB: 8, cpus: 6 });

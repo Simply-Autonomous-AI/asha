@@ -1,4 +1,4 @@
-// A pack command's `engineTool` argument (docs/plans/model-builds.md R26, R27; A28, A29): what the manifest's parser
+// A pack command's `engineTool` argument (docs/plans/archive/model-builds.md R26, R27; A28, A29): what the manifest's parser
 // admits and refuses — the argument itself, where it may stand, and a pack's own `engines/` files — and how
 // buildArguments places the absolute path the daemon supplies, refusing a call that supplies one. Which engines an
 // argument may name, and the engine files' own rules, are read where the engines are (tests/unit/engines.test.ts).

@@ -115,18 +115,6 @@ export function appendConfig(repo: string, text: string): void {
 }
 
 /**
- * Check 9's link case (the short review of b2b2919a, R1-SECURITY-001): `cfg/plugin/p.js` committed, then a tracked
- * symbolic link `.opencode` -> `cfg` (mode 120000). A clone recreates the link, so opencode's discovery of
- * `/work/.opencode/plugin/` would load the plugin through it.
- */
-export function linkedOpencodeRepo(): string {
-  const repo = makeRepo({ 'cfg/plugin/p.js': 'export default {};\n' });
-  symlinkSync('cfg', join(repo, '.opencode'));
-  commitAll(repo, 'link');
-  return repo;
-}
-
-/**
  * R23's link cases (the finding of ef915fdd's fixer): a repository whose base tracks `files` and the symbolic links
  * `links` (each path to its target, mode 120000), so a task can change a path through a link the base already tracks,
  * or add, retarget or remove one. A target may loop or leave the tree: plain git commits it as it is. `links` may be
@@ -163,15 +151,6 @@ export function stageLinks(work: string, links: Readonly<Record<string, string>>
     return `120000 ${blob}\t${path}\n`;
   });
   plainGit(work, ['update-index', '--add', '--index-info'], lines.join(''));
-}
-
-/** A repository tracking a gitlink (mode 160000) named `.opencode`, with no `.gitmodules`. */
-export function gitlinkOpencodeRepo(): string {
-  const repo = makeRepo();
-  const head = plainGit(repo, ['rev-parse', 'HEAD']).trim();
-  plainGit(repo, ['update-index', '--add', '--cacheinfo', `160000,${head},.opencode`]);
-  plainGit(repo, ['commit', '-q', '-m', 'gitlink']);
-  return repo;
 }
 
 /** A folder for sentinels: each planted program touches `<folder>/<its key>`. */

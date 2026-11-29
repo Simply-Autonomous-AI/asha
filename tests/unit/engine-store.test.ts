@@ -1,4 +1,4 @@
-// The engine store (docs/plans/model-builds.md R7–R10, R13's store half, R22, R23, R26, R27; A8–A11, A24,
+// The engine store (docs/plans/archive/model-builds.md R7–R10, R13's store half, R22, R23, R26, R27; A8–A11, A24,
 // A25, A28's and A29's store halves): LocalEngineStore over a scripted runner that answers each build command as git, cmake,
 // otool and the built binary would, writing the files they would write, in a temporary home. No network, no compiler.
 

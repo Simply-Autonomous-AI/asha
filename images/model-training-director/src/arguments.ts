@@ -50,8 +50,11 @@ const OPERATIONS = ['add-rows', 'remove-rows', 'replace-rows'] as const;
  * from 1 ({@link givenOf}).
  */
 export const BLOCK_ARGUMENTS: Readonly<Record<Block, Declared>> = {
-  // The specification is read as the job folder whole, `spec` (Answered 81); anything else of it as `target`.
-  inspect: { arguments: { spec: read, target: read, intake: write }, required: [] },
+  // The specification is read as the job folder whole, `spec` (Answered 81); anything else of it as `target`. `copy`,
+  // given with `spec` alone, is the folder the specification and the files it names are also written to, so that a
+  // collect, which copies a job's write paths and nothing else (resource-scheduler R29), gives the director them to
+  // read (Answered 83).
+  inspect: { arguments: { spec: read, target: read, intake: write, copy: write }, required: [] },
   'import-rows': {
     arguments: {
       rows: read,
@@ -206,10 +209,27 @@ const LAB_ARGUMENTS: Declared = {
 const declarationOf = (block: Command): Declared => (block === 'lab' ? LAB_ARGUMENTS : BLOCK_ARGUMENTS[block]);
 
 /**
+ * Why an `inspect` start's arguments do not fit, as the argument and the reason, or null: exactly one of `spec` and
+ * `target`, never `spec` with `intake`, and `copy` with `spec` and only then (Answered 81, 83).
+ */
+function inspectFault(has: (name: string) => boolean): readonly [string, string] | null {
+  if (has('spec') === has('target'))
+    return ['spec', 'or target must be given, exactly one: the job folder for the specification, or one thing of it'];
+  if (has('spec') && has('intake'))
+    return ['intake', 'is not given with spec: the specification is read with no intake'];
+  if (has('spec') !== has('copy'))
+    return [
+      'copy',
+      'is given with spec and with spec alone: the folder a collect gives the director the specification in (Answered 83)',
+    ];
+  return null;
+}
+
+/**
  * The arguments of one start of `block`, checked against its declaration (Answered 50) before any start: every
  * required one given, none undeclared, a `job` value one job id and never a path (R27), a `jobs` value 1 to 64 distinct
  * ids, a `path` value a path, an `enum` value one of its values, `engineTool` never given (the daemon supplies it,
- * model-builds R26), an `inspect` given exactly one of `spec` and `target` and never `spec` with `intake`, a `quantise` given exactly one of `fused` and `parity`, an `export-evals` exactly one of
+ * model-builds R26), an `inspect` given exactly one of `spec` and `target`, never `spec` with `intake`, and `copy` with `spec` alone (Answered 83), a `quantise` given exactly one of `fused` and `parity`, an `export-evals` exactly one of
  * `supplied` and `set`, and a `measure` at most one of `adapter` and `fused` (the base alone at `parity`). Throws naming the block and the
  * argument: a director that builds another is a defect, not a run's result.
  */
@@ -232,13 +252,8 @@ export function argumentsOf(
   const has = (name: string): boolean => Object.hasOwn(given, name);
   if (block === 'quantise' && has('fused') === has('parity'))
     throw wrong('fused', "or parity must be given, exactly one: an iteration's fused file or parity's empty fuse");
-  if (block === 'inspect' && has('spec') === has('target'))
-    throw wrong(
-      'spec',
-      'or target must be given, exactly one: the job folder for the specification, or one thing of it',
-    );
-  if (block === 'inspect' && has('spec') && has('intake'))
-    throw wrong('intake', 'is not given with spec: the specification is read with no intake');
+  const inspect = block === 'inspect' ? inspectFault(has) : null;
+  if (inspect !== null) throw wrong(inspect[0], inspect[1]);
   if (block === 'export-evals' && has('supplied') === has('set'))
     throw wrong('supplied', 'or set must be given, exactly one: a supplied set or a frozen set');
   if (block === 'lab' && LAB_JOBS.filter(has).length !== 1)

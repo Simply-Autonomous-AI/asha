@@ -7,7 +7,7 @@
 import { argumentsOf, type ArgumentValue, type Command } from './arguments.js';
 import { failureLine } from './blocks.js';
 import { chunksOf } from './collect.js';
-import { endedWith, type LedgerEvent } from './ledger.js';
+import { blockFailedLine, endedWith, type LedgerEvent } from './ledger.js';
 import { changeOf, RECIPE_FIELDS, type Change, type Trained } from './vocabulary.js';
 
 /** R24's wait bound: the director waits for a job in calls of at most this (R25 here). */
@@ -18,8 +18,6 @@ const MIN_BOUND_MS = 600_000;
 const BOUND_FACTOR = 2.5;
 /** R6: a block may end `stopped_low_memory` this many times and still be started again. */
 const LOW_MEMORY_RESTARTS = 3;
-/** R3: a job's failure is quoted in a result line at most this long. */
-const FAILURE_CHARS = 200;
 /** R7: a lab result holds at most this many keys. */
 const LAB_KEYS = 256;
 /** R7: a lab result's key. Matches "m001", not "m1" or "tool_gate"; tester:
@@ -118,10 +116,8 @@ const TERMINAL: ReadonlySet<JobState> = new Set([
 
 const isRefusal = (answer: object): answer is JobRefusal => 'ok' in answer && answer.ok === false;
 
-const cut = (text: string): string => text.slice(0, FAILURE_CHARS);
-
-/** A block's failure line (R3), its quoted reason at most 200 characters. */
-const failed = (block: string, why: string): string => `stopped: block ${block} failed (${cut(why)})`;
+/** A block's failure line (R3), its quoted reason one line of at most 200 characters. */
+const failed = blockFailedLine;
 
 /** What a terminal state asks of `runBlock`: an end, or a start again (with `resume`, or afresh when undefined). */
 type Next =

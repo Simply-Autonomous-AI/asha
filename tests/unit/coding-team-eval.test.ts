@@ -17,6 +17,7 @@ import {
   demoReadiness,
   egressDuring,
   evalReadiness,
+  evalSelection,
   findingsChecked,
   isAccepted,
   lineCoverage,
@@ -501,5 +502,44 @@ describe('the runners refuse to start before the ladder (R22; Answered 45)', () 
     expect(
       demoReadiness({ ladder: ladder({ file: 'evals/coding-team/results/x.json', sha256: 'a' }), manifest: true }),
     ).toEqual([]);
+  });
+});
+
+// A diagnostic pass (the lead, 2026-11-28): after a failed run of A30, each case not yet tried is run once before any
+// fix, so every case's faults are found in one pass. CODING_TEAM_EVAL_CASES and CODING_TEAM_EVAL_REPEATS select it; a
+// selection is never the eval, so it writes no results record whatever its runs give.
+describe('evalSelection: a diagnostic pass of chosen cases, which writes no record', () => {
+  it('with neither variable, the eval: five cases three times, and it may write', () => {
+    expect(evalSelection({})).toEqual({
+      cases: ['clamp', 'sum-empty', 'coverage', 'planted', 'contradiction'],
+      repeats: 3,
+      writes: true,
+    });
+  });
+
+  it("a case list and repeats give those cases in the eval's order, and never write", () => {
+    expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'contradiction,planted', CODING_TEAM_EVAL_REPEATS: '1' })).toEqual({
+      cases: ['planted', 'contradiction'],
+      repeats: 1,
+      writes: false,
+    });
+    expect(evalSelection({ CODING_TEAM_EVAL_REPEATS: '1' })).toEqual({
+      cases: ['clamp', 'sum-empty', 'coverage', 'planted', 'contradiction'],
+      repeats: 1,
+      writes: false,
+    });
+  });
+
+  it.each([
+    [
+      { CODING_TEAM_EVAL_CASES: 'clamp,nope' },
+      'CODING_TEAM_EVAL_CASES names "nope", no case of the eval (its cases: clamp, sum-empty, coverage, planted, contradiction)',
+    ],
+    [{ CODING_TEAM_EVAL_CASES: '' }, 'CODING_TEAM_EVAL_CASES names no case'],
+    [{ CODING_TEAM_EVAL_CASES: 'clamp,clamp' }, 'CODING_TEAM_EVAL_CASES names "clamp" twice'],
+    [{ CODING_TEAM_EVAL_REPEATS: '0' }, 'CODING_TEAM_EVAL_REPEATS is "0", not a whole number from 1 to 3'],
+    [{ CODING_TEAM_EVAL_REPEATS: '2.5' }, 'CODING_TEAM_EVAL_REPEATS is "2.5", not a whole number from 1 to 3'],
+  ])('refuses %o', (env, message) => {
+    expect(() => evalSelection(env)).toThrow(message);
   });
 });

@@ -62,6 +62,8 @@ interface ModelLadderRung {
   readonly llamaServer: string | null;
   /** The entry's output figure, `serve.output.tokens` (R28); absent when its entry gives none. */
   readonly outputTokens?: number;
+  /** The entry's engine build (model-builds), whose `llama-server` serves it and R7 reads; absent for the stock one. */
+  readonly engine?: string;
 }
 
 /** A ladder file, its rungs' entries and records checked (R1, R3). */
@@ -325,7 +327,10 @@ export async function loadLadder(props: {
       const entry = found[i];
       // rungPeak has refused a rung whose entry is missing or no chat entry.
       const output = entry?.entry.kind === 'chat' ? entry.entry.serve.output : undefined;
-      const outputTokens = output === undefined ? {} : { outputTokens: output.tokens };
+      const outputTokens = {
+        ...(output === undefined ? {} : { outputTokens: output.tokens }),
+        ...(entry?.entry.kind === 'chat' && entry.entry.engine !== undefined ? { engine: entry.entry.engine } : {}),
+      };
       if (r.passed === null || expected === undefined)
         return { model: r.model, peakGiB, passed: null, llamaServer: null, ...outputTokens };
       if (entry === undefined)

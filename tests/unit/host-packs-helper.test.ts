@@ -16,7 +16,7 @@ import { bundlesNow, coldHostCache, runHostCache } from '../helpers/host-packs.j
 import { internalOnly } from '../helpers/oss-tree.js';
 
 const REPO = join(import.meta.dirname, '..', '..');
-/** The jobs suite's pack: its jobs, sandbox and ladder environments share one lock that pins nothing, gpu's pins MLX; no model (resource-scheduler A21, step 6). */
+/** The jobs suite's pack: its jobs and sandbox environments share one lock that pins nothing, gpu's and ladder's one that pins MLX; no model (resource-scheduler A21, step 6). */
 const JOBS_PACK = join(REPO, 'modules', 'suite_jobs');
 /** A venv's folder name holds this many hex of its lock's sha256 (nonneural-3d-modeler R7). */
 const VENV_HEX = 12;
@@ -88,8 +88,8 @@ describe('coldHostCache (R11)', () => {
       `pack suite_jobs's environment gpu has no venv at ${gpuVenv}`,
       // The sandbox environment's lock is the jobs environment's, byte for byte, so the one venv (step 6).
       `pack suite_jobs's environment sandbox has no venv at ${jobsVenv}`,
-      // So is the ladder environment's, step 6's laddered call (Answered 28).
-      `pack suite_jobs's environment ladder has no venv at ${jobsVenv}`,
+      // The ladder environment's lock is the gpu environment's, byte for byte, so gpu's venv (Answered 29).
+      `pack suite_jobs's environment ladder has no venv at ${gpuVenv}`,
       // The model training twin's job-only environment shares suite_jobs' lock, so the one venv (Answered 61).
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,
@@ -103,8 +103,8 @@ describe('coldHostCache (R11)', () => {
       `pack suite_jobs's environment gpu has no venv at ${gpuVenv}`,
       // The sandbox environment's lock is the jobs environment's, byte for byte, so the one venv (step 6).
       `pack suite_jobs's environment sandbox has no venv at ${jobsVenv}`,
-      // So is the ladder environment's, step 6's laddered call (Answered 28).
-      `pack suite_jobs's environment ladder has no venv at ${jobsVenv}`,
+      // The ladder environment's lock is the gpu environment's, byte for byte, so gpu's venv (Answered 29).
+      `pack suite_jobs's environment ladder has no venv at ${gpuVenv}`,
       // The model training twin's job-only environment shares suite_jobs' lock, so the one venv (Answered 61).
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,

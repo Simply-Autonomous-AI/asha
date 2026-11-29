@@ -117,7 +117,7 @@ For each unit-test file, in path order, read it whole, line by line, together wi
 - **Gate 1** comes from the measurements.
 - **Gates 2–6:** an affirmative **PASS** or a negative **FAIL**. "Not applicable", "unknown" and "partly" are not verdicts. Gate 6 fails for any test of this file that failed or was skipped in the measurements.
 - **Every cell gets an *examined* statement**, pass or fail: concretely what you looked at and why the verdict holds. A pass with a vague statement is not a pass.
-- **Every defect is a finding** with: gate; severity by the rubric; a title; `location` (the repository-relative file the defect lives in, the test file, or a source file when production code is wrong) and line; the test's full name; a description of what is wrong and why it matters; **evidence** a skeptic can check in a minute; and a concrete recommendation. When one defect repeats across many tests in a file, report it once and list every affected test and line.
+- **Every defect is a finding** with: gate; severity by the rubric; a title; `location` (the repository-relative file the defect lives in: the test file, or a source file only when production code is wrong; a missing, weak or wrong test lives in the test file, or the test file it belongs in, never in the source it should cover, since the location names the file whose change fixes the defect) and line; the test's full name; a description of what is wrong and why it matters; **evidence** a skeptic can check in a minute; and a concrete recommendation. When one defect repeats across many tests in a file, report it once and list every affected test and line.
 
 A cell nobody answers is **unchecked**, and unchecked is never a pass.
 

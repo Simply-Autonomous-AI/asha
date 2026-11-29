@@ -1042,7 +1042,7 @@ describe("POST /agent/v1/traces: the agent's spans, OTLP/HTTP JSON (otel-traces 
 
 describe('POST /agent/v1/chat/completions and GET /agent/v1/models: OpenAI-compatible (openai-compatible-endpoint)', () => {
   const MODEL = 'qwen3-8b-q4_k_m';
-  const BOUNDS = { model: MODEL, maxTokens: 4096 };
+  const BOUNDS = { model: MODEL, maxTokens: 4096, thinking: false };
   const CALL_SPAN = '00f067aa0ba902b7';
   const COMPLETION_ID = `chatcmpl-${CALL_SPAN}`;
   /** The wall clock the route reads for `created`: 2026-11-03T12:00:00Z. */
@@ -1127,9 +1127,40 @@ describe('POST /agent/v1/chat/completions and GET /agent/v1/models: OpenAI-compa
     expect(isAgentToken.mock.calls).toEqual([[TOKEN]]);
     expect(chatBounds.mock.calls).toEqual([[TOKEN]]);
     // Not streamed: no sink; the request-closed signal, still open once answered.
-    expect(chatCall.mock.calls).toEqual([[TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), undefined]]);
+    expect(chatCall.mock.calls).toEqual([[TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), undefined, 0]]);
     expect(chatCall.mock.calls[0]?.[3].aborted).toBe(false);
     expect(h.logger.entries).toEqual([]);
+  });
+
+  it("an earlier assistant turn's reasoning_content, dropped while thinking is off, reaches chatCall as its count (R7)", async () => {
+    const chatCall = calling({ ok: true, text: 'Hello', toolCalls: [] });
+    h = await serverHarness({ isAgentToken: tokenCheck(), chatBounds: bounds(), chatCall });
+    const sent = {
+      model: MODEL,
+      messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hm', reasoning_content: 'a thought' },
+        { role: 'user', content: 'go on' },
+      ],
+    };
+    expect((await answered(await asAgent(Routes.agentChatCompletions, sent, inTrace))).status).toBe(200);
+    expect(chatCall.mock.calls).toEqual([
+      [
+        TOKEN,
+        {
+          messages: [
+            { role: 'user', content: 'hi' },
+            { role: 'assistant', content: 'hm' },
+            { role: 'user', content: 'go on' },
+          ],
+          maxTokens: 4096,
+        },
+        PARENT,
+        expect.any(AbortSignal),
+        undefined,
+        1,
+      ],
+    ]);
   });
 
   it('200 chat.completion with tool calls from a provider: content null, finish_reason tool_calls (R12)', async () => {
@@ -1199,7 +1230,9 @@ describe('POST /agent/v1/chat/completions and GET /agent/v1/models: OpenAI-compa
         'data: [DONE]\n\n',
       ].join(''),
     });
-    expect(chatCall.mock.calls).toEqual([[TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), expect.any(Function)]]);
+    expect(chatCall.mock.calls).toEqual([
+      [TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), expect.any(Function), 0],
+    ]);
     expect(h.logger.entries).toEqual([]);
   });
 
@@ -1220,7 +1253,9 @@ describe('POST /agent/v1/chat/completions and GET /agent/v1/models: OpenAI-compa
         'data: [DONE]\n\n',
       ].join(''),
     });
-    expect(chatCall.mock.calls).toEqual([[TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), expect.any(Function)]]);
+    expect(chatCall.mock.calls).toEqual([
+      [TOKEN, TRANSLATED, PARENT, expect.any(AbortSignal), expect.any(Function), 0],
+    ]);
     expect(h.logger.entries).toEqual([]);
   });
 

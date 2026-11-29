@@ -19,7 +19,7 @@
     "record": "engines/analyses/fixture-review.md",
     "reviewed": "2026-11-25",
     "verified": "2026-11-25",
-    "reviewer": { "model": "fixture-model", "promptSha256": "60b500f397dec69452e458f7e596318e73032f984d19c7776ae6ee9f40acd559" },
+    "reviewer": { "model": "fixture-model", "promptSha256": "deed779a5377b53bfee68ec57843c097490751fdab4dc6c47ea2efeb6c98b6f0" },
     "findings": { "high": 0, "medium": 0, "low": 1 }
   }
 }

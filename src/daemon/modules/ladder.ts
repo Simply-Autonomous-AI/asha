@@ -27,7 +27,7 @@ export interface MemoryContributor {
 
 /**
  * The machine's figures the memory rule reads: `hw.memsize`, the allocation of the colima VM asha runs in, and that of
- * every other colima VM running beside it (docs/plans/asha-vm.md R10; from a listing at most 60 s old).
+ * every other colima VM running beside it (docs/plans/archive/asha-vm.md R10; from a listing at most 60 s old).
  */
 export interface MachineMemory {
   readonly hwMemsizeBytes: number;

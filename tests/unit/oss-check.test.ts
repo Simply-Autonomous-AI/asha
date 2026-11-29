@@ -19,8 +19,10 @@ import {
 } from '../../tools/oss/check.mjs';
 
 describe("oss:check's decisions (oss-release R16, R30; A7, A13)", () => {
-  it("runs in the fresh clone every npm step CI runs, in CI's order, and the build", () => {
+  it("runs in the fresh clone every npm step CI runs, in CI's order, and the build and the unit and integration tests", () => {
     // The first public push ran only the tests and the build in the clone, and CI failed on lint:unused (2026-10-18).
+    // CI keeps only the checks that do not depend on the machine (the owner, 2026-11-29), so the tests run only here
+    // and in the gate before a publish: the clone runs them, and it is what proves them for the exported tree.
     const RUN_NPM = '- run: npm ';
     const workflow = readFileSync(join(import.meta.dirname, '..', '..', '.github', 'workflows', 'check.yml'), 'utf8');
     const ci = workflow
@@ -30,8 +32,10 @@ describe("oss:check's decisions (oss-release R16, R30; A7, A13)", () => {
       .map((l) => l.slice(RUN_NPM.length))
       .filter((c) => c !== 'ci');
     const clone = CLONE_COMMANDS.map((c) => c.args.join(' '));
-    expect(clone.filter((c) => c !== 'run build')).toEqual(ci);
-    expect(clone).toContain('run build');
+    const onlyHere = ['run build', 'test', 'run test:integration'];
+    expect(ci).toEqual(['run lint', 'run lint:unused', 'run format:check', 'run typecheck', 'run scan:secrets']);
+    expect(clone.filter((c) => !onlyHere.includes(c))).toEqual(ci);
+    expect(clone.filter((c) => onlyHere.includes(c))).toEqual(['run build', 'test', 'run test:integration']);
   });
 
   it("runs the clone's npm steps with CI=true, as on GitHub's runners, the rest of the environment unchanged", () => {

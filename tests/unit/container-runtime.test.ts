@@ -950,7 +950,7 @@ describe("asha's VM: found in colima's listing, then created or started with the
 
     expect(await rejection(runtime.ensureRunning())).toEqual(
       runtimeError(
-        'colima profile asha does not exist and this runtime was given no size sets to create it with (docs/plans/asha-vm.md R8, R17)',
+        'colima profile asha does not exist and this runtime was given no size sets to create it with (docs/plans/archive/asha-vm.md R8, R17)',
       ),
     );
     expect(runner.calls).toEqual([...ASHA_PROBES, COLIMA_LIST]);

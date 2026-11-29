@@ -10,11 +10,13 @@
 //   pico-v2-q8_0, on a channel of its own) answers the suite's requests for 10 minutes, one after another; the job is
 //   then cancelled (`asha --cancel-job`, R25). Its rate over the seconds that ended in that window is the rate beside.
 //   Once the window has opened, before its requests, one laddered call of the suite pack runs beside the job: the
-//   runner's `run the laddered call`, the `ladder` environment's `rung` on its small rung (Answered 28), which must
-//   answer exit 0 with its rung and steps.
+//   runner's `run the laddered call`, the `ladder` environment's `rung` on its small rung (Answered 28), which runs
+//   500 MLX products on the GPU (Answered 29) and must answer exit 0 on Device(gpu, 0) with its rung, steps and
+//   products. The daemon's log, where the ladder server's stderr is relayed, is searched for the hang string too.
 //
-// R12 stands when neither the job's log nor either server's holds kIOGPUCommandBufferCallbackErrorHang and the rate
-// beside is at least half the rate alone (tests/agents/jobs-sandbox-gpu.ts); otherwise this file is red and R12 gains
+// R12 stands when none of the job's log, either model server's log or the daemon's log (where the ladder server's
+// stderr is relayed) holds kIOGPUCommandBufferCallbackErrorHang and the rate beside is at least half the rate alone
+// (tests/agents/jobs-sandbox-gpu.ts); otherwise this file is red and R12 gains
 // the step's rule, the finding put to the owner as a decision record. The sandbox rules before it (R17's job beside its
 // environment's running server, R36's second environment writing into the first's job folder and ASHA_HOME/jobs/) are
 // jobs-sandbox-rules.studio.test.ts's (Answered 26).
@@ -166,7 +168,7 @@ describe("step 6's GPU half · the suite's GPU job beside a chat model — modul
         title: 'gpu-beside: the gpu job, one laddered call, and hello-world answering the suite for 10 minutes',
         agents: [RUNNER, 'hewo-1'],
         expectation:
-          "runner-1 starts gpu for 1,800 s; after 10 of its seconds hello-world answers its first request, runner-1's laddered call (rung, small) answers exit 0, and hello-world answers one request after another for 10 minutes; the job is cancelled. No log holds kIOGPUCommandBufferCallbackErrorHang and the job's rate in the window is at least half the rate alone: R12 stands.",
+          "runner-1 starts gpu for 1,800 s; after 10 of its seconds hello-world answers its first request, runner-1's laddered call (rung, small: 500 MLX products on the GPU) answers exit 0, and hello-world answers one request after another for 10 minutes; the job is cancelled. No log holds kIOGPUCommandBufferCallbackErrorHang and the job's rate in the window is at least half the rate alone: R12 stands.",
       });
       const alone = present(aloneRate, 'the rate alone, from gpu-alone');
       const job = await startGpu(context, BESIDE_S);
@@ -196,8 +198,13 @@ describe("step 6's GPU half · the suite's GPU job beside a chat model — modul
       expect(laddered.code, laddered.stderr).toBe(0);
       const tool = JSON.parse(laddered.stdout) as { exit_code: number; stdout: string };
       expect(tool.exit_code, laddered.stdout).toBe(0);
-      const rung = JSON.parse(tool.stdout) as { rung: string; steps: number; pid: number };
-      expect([rung.rung, rung.steps], tool.stdout).toEqual(['small', 1]);
+      const rung = JSON.parse(tool.stdout) as { device: string; products: number; rung: string; steps: number };
+      expect([rung.device, rung.rung, rung.steps, rung.products], tool.stdout).toEqual([
+        'Device(gpu, 0)',
+        'small',
+        1,
+        500,
+      ]);
       expect(recordOf(job).state, jobLog(job)).toBe('running');
       let answered = 0;
       while (Date.now() / MS_PER_S - opened < WINDOW_MS / MS_PER_S) {
@@ -228,7 +235,7 @@ describe("step 6's GPU half · the suite's GPU job beside a chat model — modul
       const logs = readdirSync(join(suite.home, 'logs'));
       expect(SERVER_LOGS.filter((name) => !logs.includes(name))).toEqual([]);
       const hangs = hangsIn(
-        [`job-${job}.log`, ...SERVER_LOGS].map((name) => ({
+        [`job-${job}.log`, ...SERVER_LOGS, 'daemon.jsonl'].map((name) => ({
           name,
           text: readFileSync(join(suite.home, 'logs', name), 'utf8'),
         })),

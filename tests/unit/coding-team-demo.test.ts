@@ -139,7 +139,9 @@ function runTestCommand(cwd: string): { status: number | null; stdout: string } 
   const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as { scripts: { test: string } };
   const [program, ...args] = pkg.scripts.test.split(' ');
   expect(program).toBe('node');
-  const run = spawnSync(process.execPath, args, {
+  // The tap reporter named, since the assertions read its summary lines: Node 22 prints tap when stdout is not a
+  // terminal, but Node 24 prints spec (24.22.3 on the public check runner, runs of 2026-11-28).
+  const run = spawnSync(process.execPath, ['--test-reporter=tap', ...args], {
     cwd,
     env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin' },
     encoding: 'utf8',

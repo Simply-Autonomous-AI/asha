@@ -1269,8 +1269,13 @@ describe('the daemon over HTTP', () => {
           expect([response.status, response.headers.get('content-type')]).toEqual([200, 'text/event-stream']);
           const events = (await response.text()).split('\n\n').filter((e) => e !== '');
           expect(events.at(-1)).toBe('data: [DONE]');
+          // A tool call's argument fragments write a keep-alive comment, at most one a second (R20, amended
+          // 2026-11-28): no chunk, which no client parses, so the one the model's single fragment gives is named and
+          // set aside before the chunks are read.
+          expect(events.filter((e) => e.startsWith(':'))).toEqual([': keep-alive']);
           const chunks = events
             .slice(0, -1)
+            .filter((e) => !e.startsWith(':'))
             .map((e) => JSON.parse(e.replace(/^data: /, '')) as Record<string, unknown>);
           // The tool call whole, then the finish, then the usage chunk with no choices.
           expect(chunks.map((c) => c['choices'])).toEqual([

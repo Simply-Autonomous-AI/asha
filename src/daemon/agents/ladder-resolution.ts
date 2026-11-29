@@ -38,7 +38,11 @@ export interface LadderResolutionProps {
   readonly chatModel: (id: string) => Promise<ChatModelEntry>;
   readonly installed: ReadonlyMap<string, InstalledModule>;
   readonly machine: () => Promise<MachineMemory>;
-  readonly llamaServerVersion: () => Promise<LlamaServerVersion>;
+  /** The version of the binary that will serve a rung: its engine build's when it names one (R7). */
+  readonly llamaServerVersion: (rung: {
+    readonly model: string;
+    readonly engine?: string;
+  }) => Promise<LlamaServerVersion>;
   readonly logger: Logger;
   readonly phase: (phase: OnlinePhase, detail: string) => void;
 }
@@ -112,7 +116,10 @@ async function fixedContributors(
 /** R7's comparison with this machine's llama.cpp: a refusal throws, a newer version is said; the detail to print. */
 async function compared(props: LadderResolutionProps, ladder: ModelLadder, chosen: ChosenRung): Promise<string> {
   if (chosen.llamaServer === null) return chosen.detail;
-  const result = engineComparison(ladder, chosen, await props.llamaServerVersion());
+  const rung = ladder.rungs.find((r) => r.model === chosen.model);
+  if (rung === undefined) throw new Error(`compared: ${chosen.model} is no rung of ladder ${ladder.id}`);
+  const served = rung.engine === undefined ? { model: rung.model } : { model: rung.model, engine: rung.engine };
+  const result = engineComparison(ladder, chosen, await props.llamaServerVersion(served));
   if (result === undefined) return chosen.detail;
   const fields = { ladder: ladder.id, model: chosen.model, evaluated: result.evaluated, machine: result.machine };
   if (result.outcome === 'newer') {

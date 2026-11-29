@@ -142,7 +142,7 @@ describe('the README (oss-release R18–R21; A15–A17)', () => {
       'pass on their pinned models,** in their recorded runs; they are not claimed for any other model',
       'Small local models misroute,** and some demos pass only around what the model cannot do',
       'full gate needs a Mac with its GPU,** about 45 minutes',
-      'continuous integration runs only the checks that need neither',
+      'continuous integration runs only the checks that do not depend on the machine',
       'cloud modules are optional and have never been called live',
       // oss-release R19 as amended 2026-11-27 (asha-vm step 7): asha's own VM, and what an escape still reaches.
       "run in asha's own colima VM,** the profile `asha`, which mounts no folder of the host",

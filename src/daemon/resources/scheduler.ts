@@ -7,7 +7,14 @@ import { present } from '../../shared/assert-present.js';
 import type { JobRecord } from '../jobs/record.js';
 import type { Logger } from '../log.js';
 import { SYSTEM_MEMORY_GIB } from '../modules/ladder.js';
-import { COLIMA_LIST, type MemoryReader, type MemoryReading, type ProcessSample, type VmProcesses } from './reader.js';
+import {
+  COLIMA_LIST,
+  measuredFreeGiB,
+  type MemoryReader,
+  type MemoryReading,
+  type ProcessSample,
+  type VmProcesses,
+} from './reader.js';
 import { processKey, type Tenant, type TenantMatcher, TenantsUnreadable } from './tenants.js';
 
 /** How long a request may wait for the decisions ahead of it (R6). */
@@ -600,7 +607,7 @@ export class Scheduler implements ResourceScheduler {
     const claimed = foreign.reduce((n, f) => n + f.GiB, 0);
     const accounting =
       reading.totalGiB - SYSTEM_MEMORY_GIB - allocations.allocatedGiB - allocations.otherVmsGiB - now - claimed;
-    const measured = reading.totalGiB - reading.wiredGiB - reading.anonymousGiB - reading.compressorGiB;
+    const measured = measuredFreeGiB(reading);
     return {
       ok: true,
       freeGiB: floorTenth(Math.min(accounting, measured)),
@@ -725,7 +732,7 @@ export class Scheduler implements ResourceScheduler {
     const accounting =
       reading.totalGiB - SYSTEM_MEMORY_GIB - allocations.allocatedGiB - allocations.otherVmsGiB - held - claimed;
     const unfilled = this.holders.reduce((n, h) => n + Math.max(0, h.promiseGiB - h.rssNowGiB), 0);
-    const measured = reading.totalGiB - reading.wiredGiB - reading.anonymousGiB - reading.compressorGiB - unfilled;
+    const measured = measuredFreeGiB(reading) - unfilled;
     return {
       freeGiB: floorTenth(Math.min(accounting, measured)),
       accountingGiB: floorTenth(accounting),

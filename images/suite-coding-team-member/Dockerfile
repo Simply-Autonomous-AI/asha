@@ -1,6 +1,6 @@
 # TEST-ONLY IMAGE — never shipped (images/suite-* are left out of every release). The coding team's member image for
 # its twin pack's agent suite (docs/plans/coding-team.md R29): images/coding-team-member/Dockerfile's lines, but for
-# opencode's, so its 31 Alpine files and no opencode; opencode's program path is a script (the plan's fake-opencode.sh,
+# opencode's, so its 33 Alpine files and no opencode; opencode's program path is a script (the plan's fake-opencode.sh,
 # written here as images/suite-coding/ writes its own), which runs this image's stand-in, src/stand-in.ts, by main.js.
 #
 # Base pinned by digest (node:22-alpine, read from the local image 2026-09-26), coding-agent R5's.

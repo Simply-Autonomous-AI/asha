@@ -1,4 +1,4 @@
-// The DeepSeek entry served by asha on the studio (docs/plans/model-builds.md R18–R20, step 9; A21, and A19's grep).
+// The DeepSeek entry served by asha on the studio (docs/plans/archive/model-builds.md R18–R20, step 9; A21, and A19's grep).
 //
 // The plan named `tests/studio/deepseek-serve.studio.test.ts`; it is here, a file outside that folder, by the
 // owner's answer (b) to `resource-scheduler-sandbox-test-location` (2026-11-27, `f76a1cbd`), "A new file outside that

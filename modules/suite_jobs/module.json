@@ -9,9 +9,9 @@
     "python/jobs/job.py": "19376c28da6e68739e4f80a8d731e7da2067085642b83e07ef94d65951972296",
     "python/jobs/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/jobs/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
-    "python/ladder/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
-    "python/ladder/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
-    "python/ladder/serve.py": "2c4e57abfb685b8db4a6333cdcf6a4c22c1fcccf4389c05deddae86daa8acf0b",
+    "python/ladder/licences.json": "9598e714c7a692561f5739aabff0cf9a4e90b22f7d862f9f44e524da97dde21c",
+    "python/ladder/requirements.lock": "b968c7b1bd5980e32aeea305ca2e556e290cd2f567610960e2bc818b9f9b4ced",
+    "python/ladder/serve.py": "13fa8a9eaba555e93ffd1a2ef37906ee0a5d09c8065d7cc0590afceaa34ff77e",
     "python/sandbox/job.py": "31b23b984637538359f55ddadca1f362fd37ec0f361899015b37da91020104df",
     "python/sandbox/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/sandbox/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
@@ -216,7 +216,7 @@
     {
       "name": "rung",
       "env": "ladder",
-      "description": "Step 6's laddered call (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28): the ladder environment's server answers the rung called, its steps and its pid, one JSON line, loading no model; run beside the gpu job. The daemon raises the environment's holder to the rung's peak before the call (R11).",
+      "description": "Step 6's laddered call (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28 and 29): the ladder environment's server runs 500 MLX matrix products a step on the GPU and answers its device, pid, products, rung and steps, one JSON line, loading no model; run beside the gpu job. The daemon raises the environment's holder to the rung's peak before the call (R11).",
       "classes": [],
       "timeoutMs": 60000,
       "prefix": [],
@@ -243,7 +243,7 @@
             "peakGiB": 0.5,
             "benchmarkSeconds": 1,
             "steps": 1,
-            "summary": "The suite's small rung: loads no model, answers its rung, steps and pid",
+            "summary": "The suite's small rung: 500 MLX products on the GPU, no model",
             "models": []
           },
           {
@@ -251,7 +251,7 @@
             "peakGiB": 1,
             "benchmarkSeconds": 1,
             "steps": 2,
-            "summary": "The suite's large rung: loads no model, answers its rung, steps and pid",
+            "summary": "The suite's large rung: 1,000 MLX products on the GPU, no model",
             "models": []
           }
         ]

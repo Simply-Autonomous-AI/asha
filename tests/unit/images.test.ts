@@ -401,7 +401,9 @@ describe("every image's model-call bound (decision record chat-margin-default-im
     const root = resolve(import.meta.dirname, '../../images');
     const found: [string, string][] = [];
     const names = (await readdir(root, { withFileTypes: true }))
-      .filter((e) => e.isDirectory() && shipsPublicly(`images/${e.name}/`))
+      // thumbnailer is no agent and has no client: the daemon's one-shot thumbnail image (web plan
+      // cloud-connect-artifacts R42), bounded by its container's 10 s instead (tests/unit/cloud-thumbnail.test.ts).
+      .filter((e) => e.isDirectory() && shipsPublicly(`images/${e.name}/`) && e.name !== 'thumbnailer')
       .map((e) => e.name);
     for (const name of names.toSorted(byCodeUnit)) {
       const main = join(root, name, 'src', 'main.ts');

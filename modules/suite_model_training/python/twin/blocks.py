@@ -11,7 +11,8 @@
 # of its command in that case, counted in <work>/marks/<case>.json), `attempt` and `when` (a text its args.json
 # holds), each when given, match; so the twin keeps no state but those marks, and a resumed attempt keeps its place.
 # A row then, in this order: holds for `holdMs` (a case that stops the daemon mid-job); fails with `fail` on stderr,
-# exit 1; or writes its `files` into out/, copies its `copy` ({"model": <id>, "file": <name>, "as": <name>}) from that
+# exit 1; or writes its `files` into out/, its `into` ({<argument>: {<path>: <text>}}) under the folder that write path
+# argument names in args.json, always inside out/ (the specification's `copy`, which a collect copies; Answered 83), copies its `copy` ({"model": <id>, "file": <name>, "as": <name>}) from that
 # hosted entry's folder into out/ (the `served` case's GGUF, Answered 62), then out/twin.json ({"job": <its id>}),
 # then out/result.json last: the block's common fields — `block` the command with `-` for `_`, `version` "1",
 # `given` read from each job argument's copy of out/twin.json, the row's `peakGiB` (0.5 when it gives none) — and the
@@ -31,7 +32,7 @@ BLOCKS = (
     "validate_evals", "parity", "train", "fuse", "quantise", "measure", "score", "defects", "influence", "delta",
     "card",
 )
-ROW_FIELDS = {"command", "nth", "attempt", "when", "peakGiB", "holdMs", "fail", "files", "copy", "result"}
+ROW_FIELDS = {"command", "nth", "attempt", "when", "peakGiB", "holdMs", "fail", "files", "into", "copy", "result"}
 DEFAULT_PEAK_GIB = 0.5
 
 
@@ -175,6 +176,18 @@ def answer(given, models):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
+    for argument, files in sorted(row.get("into", {}).items()):
+        folder = arguments.get(argument)
+        if not isinstance(folder, str):
+            raise Refused(f"twin: the row writes into {argument}, which the job was not given")
+        base = os.path.normpath(os.path.abspath(folder))
+        if not base.startswith(out + os.sep):
+            raise Refused(f"twin: {argument} is not a write path inside out/")
+        for name, text in sorted(files.items()):
+            path = inside(base, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
     if "copy" in row:
         copy = row["copy"]
         if copy["model"] not in models:

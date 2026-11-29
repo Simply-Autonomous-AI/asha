@@ -2,7 +2,7 @@
 // <modelsDir>/sha256-<tree digest>/, where the tree digest covers every file's
 // path and sha256. Only this module writes there. Downloads land in the entry's
 // resume folder, `.resume-<the cache folder>`, written only under that folder's
-// lock (docs/plans/model-builds.md R16): each file to `<path>.part`, renamed to
+// lock (docs/plans/archive/model-builds.md R16): each file to `<path>.part`, renamed to
 // `<path>` once it is whole and verified, so a verified file survives a failure,
 // a kill or a power loss, and a part file is continued by a ranged request. The
 // folder is promoted by one atomic rename — so a cache folder that exists is

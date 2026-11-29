@@ -63,7 +63,7 @@ export interface BundlePaths {
   /** Read-write: `<ASHA_HOME>/python-work/<pack>/<env>/`. */
   readonly readWrite: readonly string[];
   /**
-   * Read-only too: the environment's engine tools (docs/plans/model-builds.md R26), each
+   * Read-only too: the environment's engine tools (docs/plans/archive/model-builds.md R26), each
    * `<real ASHA_HOME>/engines/<engine folder>/bin/llama-quantize` or `.../convert/`, computed from its pack's engine
    * files at the install and at every start, so the same list each time. They are not asked to exist: an engine is
    * compiled at the first launch that needs it, after the bundle is signed (the owner's answer (d) to

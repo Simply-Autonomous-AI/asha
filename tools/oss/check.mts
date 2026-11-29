@@ -76,8 +76,10 @@ export function runSteps(steps: readonly Step[], log: (record: StepRecord) => vo
 
 /**
  * The npm commands the fresh clone runs after `npm ci`, in order, each with its bound in minutes: every npm step of CI
- * (`.github/workflows/check.yml`), so a published tree that would fail CI fails here first, and the build. The first
- * public push ran only the tests and the build here, and CI failed on `lint:unused` (2026-10-18, PRINCIPLES §21).
+ * (`.github/workflows/check.yml`), so a published tree that would fail CI fails here first, the build, and the unit and
+ * integration tests, which CI does not run (they depend on the machine, the owner, 2026-11-29) and which this check and
+ * the gate prove before a publish. The first public push ran only the tests and the build here, and CI failed on
+ * `lint:unused` (2026-10-18, PRINCIPLES §21).
  */
 export const CLONE_COMMANDS: readonly { readonly args: readonly string[]; readonly minutes: number }[] = [
   { args: ['run', 'lint'], minutes: 15 },

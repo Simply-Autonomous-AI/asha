@@ -3,9 +3,8 @@
   "description": "The coding team's models, best first.",
   "eval": "evals/coding-team",
   "evalRuns": 15,
-  "minContextSize": 114688,
+  "minContextSize": 262144,
   "rungs": [
-    { "model": "gpt-oss-120b-mxfp4", "passed": null },
-    { "model": "gemma-4-12b-it-q8_0", "passed": null }
+    { "model": "deepseek-v4.1-flash-1017-ud-q4_k_xl", "passed": null }
   ]
 }

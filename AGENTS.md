@@ -47,7 +47,9 @@ built (PRINCIPLES §19).
 ## 2 · Scope of the principles
 
 - **§1** — no deploy path; commit and push freely. **The gate is
-  `npm run check`**, and work is not done until it is green; its steps and suites:
+  `npm run check`**, run whole only before a release or publish, or once after
+  several plans finish together; a change is done when the tests it affects are
+  green (the owner, 2026-11-28); its steps and suites:
   [rules/gate-and-tests.md](rules/gate-and-tests.md). **An agent runs it as
   `npm run -s check:quiet`** (a line per step, only a failure's digest); people use `npm run check`.
 - **§2** — origin is a private server, only sometimes reachable (`git remote get-url origin`).
@@ -96,7 +98,8 @@ One line each; the full text and history are in the linked file.
   [rules/gate-and-tests.md](rules/gate-and-tests.md).
 - **Every hand-run `docker` command names asha's own VM** (`docker --context colima-asha …`)
   and never changes the current context or touches another colima profile; touch
-  only what you created and labelled, and never stop colima, but for the owner's
+  only what you created and labelled, and never stop colima, but by `asha --resize-vm`
+  (asha's own VM alone; the owner, 2026-11-28) and for the owner's
   recorded exception of 2026-11-27 for two commands only: asha-vm's A5, A22 and
   A23 may delete asha's own VM and list, read-only, the `asha.home` containers in
   the shared one —

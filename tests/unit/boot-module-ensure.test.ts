@@ -238,7 +238,7 @@ describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () 
     expect([ensure.calls.map((c) => c.which), doubles(u)]).toEqual([['others', 'hosts'], STOPPED]);
   });
 
-  // docs/plans/model-builds.md R26, Answered 15: the boot's check compares the engine tools' paths the bundle was signed
+  // docs/plans/archive/model-builds.md R26, Answered 15: the boot's check compares the engine tools' paths the bundle was signed
   // for with the ones the pack's engine files give now, computed as every start computes them, so an engine bumped
   // under the same id, or a bundle signed before tools were signed, is installed again rather than failing each start.
   it('installs a host pack again whose bundle is signed for other engine tools than its engine files give: a bumped engine commit, or one signed before tools were (model-builds R26)', async () => {

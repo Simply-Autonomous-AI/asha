@@ -4,7 +4,7 @@
 // and no link followed. It is then checked in a temporary bare repository under ASHA_HOME, never the user's: base.bundle
 // fetched in, then the result, git's own fsck on both (the shape's -c fetch.fsckObjects and transfer.fsckObjects), and
 // the bundle refused whole unless it verifies, its only prerequisite is the base, its only ref is the base's branch, the
-// tip descends from the base, the tip's tree has at most 10,000 entries and the fetched objects take at most 2 GiB.
+// tip descends from the base, the tip's tree has at most 100,000 entries and the fetched objects take at most 2 GiB.
 // R23's flagged paths are judged by name, folded as APFS compares names, and, so that a change made through a symbolic
 // link is judged as what it changes, through the links the base and the tip track, read from git's own trees (ls-tree,
 // cat-file), never the file system, from the folder's real path; the search is bounded by steps and by the deadline.
@@ -682,7 +682,7 @@ export async function checkResult(props: CheckProps): Promise<CheckedResult> {
     if (descends.code !== 0) throw new CopyOutRefused('the tip does not descend from the base', descends.stderr);
     const tipTree = await treeEntries(props, temp, tip, 'tip');
     if (tipTree.size > TREE_MAX_ENTRIES)
-      throw new CopyOutRefused(`the tip's tree has more than 10,000 entries (${String(tipTree.size)})`);
+      throw new CopyOutRefused(`the tip's tree has more than 100,000 entries (${String(tipTree.size)})`);
     if (after - before > (props.fetchedMaxBytes ?? FETCHED_MAX_BYTES))
       throw new CopyOutRefused(`the fetched objects take more than 2 GiB (${String(after - before)} bytes)`);
     const count = await inTemp(props, temp, ['rev-list', '--count', `${task.base}..${tip}`]);

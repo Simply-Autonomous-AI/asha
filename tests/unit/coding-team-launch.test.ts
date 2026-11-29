@@ -236,20 +236,10 @@ describe("a workspace team's launch runs R11 before any container (coding-team R
       const calls = gitCalls(rig.runner);
       expect(calls.slice(0, CLEAN_PREFLIGHT.length)).toEqual(CLEAN_PREFLIGHT);
       expect(calls.slice(CLEAN_PREFLIGHT.length, TWICE)).toEqual(CLEAN_PREFLIGHT);
-      // The copy-in's own calls after its preflight: the bundle of the branch into the run's folder, then its scan.
+      // The copy-in's own call after its preflight, as this runner records them: the bundle of the branch into the
+      // run's folder, and no path scan (R12 withdrew it, the owner 2026-11-28).
       expect(calls.slice(TWICE)).toEqual([
         ['bundle', 'create', '-q', join(rig.h.home, TEAM_RUNS_FOLDER, RUN, 'base.bundle'), 'refs/heads/main'],
-        [
-          'log',
-          '--no-ext-diff',
-          '--no-textconv',
-          '-z',
-          '--name-status',
-          '--no-renames',
-          '-m',
-          '--format=%H',
-          'refs/heads/main',
-        ],
       ]);
     },
     CASE_MS,

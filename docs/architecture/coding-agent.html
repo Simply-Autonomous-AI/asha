@@ -159,7 +159,7 @@
 </section>
 <section id="preflight">
 <h2>The preflight and its inert keys</h2>
-<p><code>preflight</code> in <a href="../../src/daemon/repo/preflight.ts">preflight.ts</a> runs before each copy-in and at each launch, and refuses the folder, naming the first rule that fails. <strong>It runs the checks in the order 1, 2, 3, 8, 9, 5, 6, 7, 4.</strong> <code>status</code> runs the clean filters that <code>.git/config</code> defines, so nothing but <code>--version</code>, <code>rev-parse</code>, check 8's config read, <code>ls-files</code>, <code>ls-tree</code>, <code>check-attr</code> and <code>cat-file</code> runs before check 8 has passed.</p>
+<p><code>preflight</code> in <a href="../../src/daemon/repo/preflight.ts">preflight.ts</a> runs before each copy-in and at each launch, and refuses the folder, naming the first rule that fails. <strong>It runs the checks in the order 1, 2, 3, 8, 5, 6, 7, 4.</strong> <code>status</code> runs the clean filters that <code>.git/config</code> defines, so nothing but <code>--version</code>, <code>rev-parse</code>, check 8's config read, <code>ls-files</code>, <code>ls-tree</code>, <code>check-attr</code> and <code>cat-file</code> runs before check 8 has passed.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th>Check</th><th>Refused unless</th></tr></thead>
@@ -169,10 +169,10 @@
 <tr><td>2b</td><td>the repository is not bare, keeps its git directory as the real folder <code>.git</code>, has no second linked worktree and no <code>objects/info/alternates</code></td></tr>
 <tr><td>3</td><td><code>HEAD</code> is a branch that resolves to a commit</td></tr>
 <tr><td>8</td><td><code>.git/config</code>, read with <code>config --file .git/config --no-includes --list --null</code>, holds only inert or overridden keys, <code>core.repositoryformatversion</code> is 0, <code>core.bare</code> is false, and <code>.git/config.worktree</code> does not exist: <code>the repository&#39;s setting &lt;key&gt; may run a program; remove it to give asha this folder</code></td></tr>
-<tr><td>9</td><td><code>HEAD</code>'s tree has no <code>.opencode</code> entry of any mode, and no <code>opencode.json</code> or <code>opencode.jsonc</code>, at any depth: <code>the repository holds opencode configuration (&lt;path&gt;), which would run in the agent</code></td></tr>
+<tr><td>9</td><td>Withdrawn by the owner, 2026-11-28 (&quot;It should work without restrictions. Fix the rules.&quot;): a repository's own opencode configuration and plugins run inside the member's container, which has no host mount and reaches models only through the harness; an added one is still flagged at the copy-out</td></tr>
 <tr><td>5</td><td>no merge, cherry-pick, revert, bisect, rebase or sequence is in progress (each state file located with <code>rev-parse --git-path</code>)</td></tr>
 <tr><td>6</td><td>the repository is not shallow, and <code>HEAD</code>'s tree has no <code>.gitmodules</code> and no <code>filter=lfs</code> attribute</td></tr>
-<tr><td>7</td><td><code>HEAD</code>'s tree has at most 10,000 entries (<code>TREE_MAX_ENTRIES</code>)</td></tr>
+<tr><td>7</td><td><code>HEAD</code>'s tree has at most 100,000 entries (<code>TREE_MAX_ENTRIES</code>)</td></tr>
 <tr><td>4</td><td><code>status --porcelain=v2 --untracked-files=all</code>, with your ignore file, prints nothing; <code>ls-files -v</code> shows no skip-worktree or assume-unchanged entry</td></tr>
 </tbody>
 </table>
@@ -195,7 +195,7 @@
 <ol>
 <li>runs R11 in full;</li>
 <li>makes <code>git bundle create</code> of <code>refs/heads/&lt;branch&gt;</code> alone into <code>ASHA_HOME/folder-results/&lt;recipe or team&gt;/&lt;delivery id&gt;/base.bundle</code>, refused over 1 GiB (<code>BUNDLE_MAX_BYTES</code>);</li>
-<li>refuses a path in any commit of the branch that is on the credential deny list (<code>log -z --name-status --no-renames -m</code>), naming the path and the commit;</li>
+<li><em>(withdrawn by the owner, 2026-11-28: a path the credential deny list names, such as the harness's own <code>src/shared/credentials.ts</code>, is no longer refused; the scan for a stored secret value below still runs)</em>;</li>
 <li>refuses an object reachable from the branch that holds a stored secret value: blobs, and commit and tag messages, read with <code>rev-list --objects</code> and <code>cat-file --batch</code>, which applies no filter, each scanned by the daemon's <code>SecretScanner</code>;</li>
 <li>copies the bundle into the container as <code>/bundle/base.bundle</code> within 120,000 ms (<code>COPY_BOUND_MS</code>). The copy is a one-entry ustar archive, owned by root at 0444, streamed through <code>docker cp -a -</code> from a file opened without following a link (<code>copyBundleIn</code>, <code>bundleArchive</code> in <a href="../../src/daemon/container-runtime/archive.ts">container-runtime/archive.ts</a>).</li>
 </ol>
@@ -214,7 +214,7 @@
 <h2>The copy-out</h2>
 <p>When opencode ends, however it ends, the task does this:</p>
 <ol>
-<li><strong>Kills every uid-1001 process.</strong> <code>kill -9 -1</code>, run as uid 1001, then <code>/proc</code> polled every 100 ms for up to 10,000 ms (<code>killAndConfirm</code>). If one is left, the reply is <code>could not stop the task&#39;s processes; nothing delivered</code>, and the agent exits with no copy-out.</li>
+<li><strong>Kills every uid-1001 process.</strong> <code>kill -9 -1</code>, run as uid 1001, then <code>/proc</code> polled every 100 ms, the kill and the polls within one 10,000 ms (<code>killAndConfirm</code>, its deadline counted from before the kill, or from the bound's own kill when <code>opencodeBoundMs</code> ended a read held open). If one is left, the reply is <code>could not stop the task&#39;s processes; nothing delivered</code>, and the agent exits with no copy-out.</li>
 <li><strong>Resets the clone's settings as root.</strong> <code>/work/.git</code> must be a real folder of uid 1001. Its <code>config</code> is replaced, with exclusive create and no link followed, by a root-owned 0444 file holding only <code>core.repositoryformatversion</code> 0, <code>core.filemode</code> true and <code>core.bare</code> false. <code>config.worktree</code>, <code>info/attributes</code>, <code>commondir</code>, <code>objects/info/alternates</code> and <code>hooks/</code> are removed (<code>resetGitSettings</code>). A filter, hook or signing setting that the task planted runs nothing.</li>
 <li><strong>Records the changes as uid 1001</strong>, within 240,000 ms, with <code>-c core.hooksPath=/dev/null -c core.fsmonitor=false</code>. Anything left uncommitted becomes one commit, <code>asha: changes the task left uncommitted</code>. When the tip is not the base, <code>git bundle create /tmp/opencode-task/result.bundle &lt;base&gt;..&lt;branch&gt;</code>. The kill runs again, whether or not a git step failed.</li>
 <li><strong>Copies the result as root.</strong> <code>/tmp/opencode-task</code> must be a real folder. <code>result.bundle</code> is opened with <code>O_NOFOLLOW|O_NONBLOCK</code>, so a link or a FIFO is refused, never followed or waited on. It must be a regular file of at most 1 GiB, and is copied to <code>/result/result.bundle</code> with exclusive create, root's at 0400 (<code>copyResult</code>).</li>
@@ -269,7 +269,7 @@
 <li>lists the flagged paths first, after <code>Read these before you apply it: another program may run them:</code>;</li>
 <li>then <code>Kept outside the repository: &lt;reason&gt;.</code>, <code>The result: &lt;path&gt;</code> and <code>Next step: &lt;command&gt;</code>.</li>
 </ul>
-<p><a href="../cli/index.html#folders">The CLI page</a> gives each reason's next step. After a fast-forward, the reply gives the base and the tip, and says <code>Review these commits before you run anything in the folder; git reset --keep &lt;base&gt; undoes them.</code></p>
+<p><a href="../cli/index.html#folders">The CLI page</a> gives each reason's next step. After a fast-forward, the reply gives the base and the tip, and says <code>Review these commits before you run anything in the folder; `git reset --keep &lt;base&gt;` undoes them.</code></p>
 </section>
 <section id="acceptance">
 <h2>The acceptance</h2>

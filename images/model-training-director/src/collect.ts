@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 
 import type { ModelClient } from '../../../src/agent-sdk/index.js';
 import type { ChatMessage, ChatRequest, ChatResponse } from '../../../src/shared/protocol.js';
+import { blockFailedLine } from './ledger.js';
 
 /** The token cap of every `served` kind, the Pico V3 gate's ([the measures](#notes-measures)). */
 export const SERVED_TOKEN_CAP = 4_096;
@@ -254,7 +255,7 @@ function failedOutcome(
   return {
     ok: false,
     void: false,
-    result: `stopped: block collect failed (${set} item ${String(position)}: ${answer.reason})`,
+    result: blockFailedLine('collect', `${set} item ${String(position)}: ${answer.reason}`),
     detail: `item ${String(position)} (${id}) failed twice: ${answer.reason}: ${answer.detail}${firstWhy}`,
   };
 }

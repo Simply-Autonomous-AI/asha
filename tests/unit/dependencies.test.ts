@@ -477,6 +477,7 @@ describe('the dependency guard (R8)', () => {
       'images/suite-files/Dockerfile',
       'images/suite-jobs/Dockerfile',
       'images/suite-model-training-members/Dockerfile',
+      'images/thumbnailer/Dockerfile',
       'modules/aws_cli/Dockerfile',
     ]);
   });

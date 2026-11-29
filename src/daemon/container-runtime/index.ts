@@ -260,7 +260,7 @@ export type ListSpaceRun =
 /**
  * What a reclaim removed, as the reclaim script counts it: the home's rules, containers, network, volumes (agent-files
  * R10a) and module networks. The daemon reports the volumes beyond its own log line, and the shared VM's one sweep
- * records the counts in the home's `vm-moved.json` (docs/plans/asha-vm.md R11).
+ * records the counts in the home's `vm-moved.json` (docs/plans/archive/asha-vm.md R11).
  */
 export interface Reclaimed {
   readonly rules: number;
@@ -865,7 +865,7 @@ export interface ColimaRuntimeProps {
    */
   readonly pruneRepository?: RegExp;
   /**
-   * The machine's memory in GiB (`hw.memsize`, rounded down) and its CPU count (docs/plans/asha-vm.md R8): what a VM
+   * The machine's memory in GiB (`hw.memsize`, rounded down) and its CPU count (docs/plans/archive/asha-vm.md R8): what a VM
    * this runtime creates is sized from. Asked only when a VM is created.
    */
   readonly machine: () => { readonly memoryGiB: number; readonly cpus: number };
@@ -978,7 +978,7 @@ export class ColimaRuntime implements ContainerRuntime {
   }
 
   /**
-   * The reclaim, only when `colima list --json` lists this runtime's profile `Running` (docs/plans/asha-vm.md R11: the
+   * The reclaim, only when `colima list --json` lists this runtime's profile `Running` (docs/plans/archive/asha-vm.md R11: the
    * shared VM's one sweep of a home's leftovers); undefined, and no other command run, when it lists it otherwise or
    * not at all. Never starts a VM. A listing that fails, or a reclaim that does, rejects; so does a status that fails
    * after the listing said `Running`, ContainerIsolationFailed — never a reclaim of nothing, which would mark the home
@@ -1453,7 +1453,7 @@ export class ColimaRuntime implements ContainerRuntime {
   private createSizes(): VmSizes {
     if (this.props.sizeSets === undefined)
       throw new ContainerRuntimeError(
-        `colima profile ${this.props.profile} does not exist and this runtime was given no size sets to create it with (docs/plans/asha-vm.md R8, R17)`,
+        `colima profile ${this.props.profile} does not exist and this runtime was given no size sets to create it with (docs/plans/archive/asha-vm.md R8, R17)`,
       );
     return vmSizes(this.props.machine(), this.props.sizeSets);
   }
@@ -3101,7 +3101,7 @@ export class ColimaRuntime implements ContainerRuntime {
   }
 
   /**
-   * The Docker socket of this runtime's VM, as `DOCKER_HOST` takes it (docs/plans/asha-vm.md R9): what the VM's report
+   * The Docker socket of this runtime's VM, as `DOCKER_HOST` takes it (docs/plans/archive/asha-vm.md R9): what the VM's report
    * is read through, never a Docker context's name. Throws before a readiness check has succeeded.
    */
   dockerSocket(): string {
@@ -3258,7 +3258,7 @@ export interface VmResources {
 }
 
 /**
- * The VM's memory and CPU count as it reports them (docs/plans/asha-vm.md R9): `docker info` through the socket the
+ * The VM's memory and CPU count as it reports them (docs/plans/archive/asha-vm.md R9): `docker info` through the socket the
  * runtime holds for its profile (`DOCKER_HOST`), never a Docker context's name — MemTotal in bytes, floored to GiB,
  * and NCPU. It decides whether a pack environment's limits fit; the memory rule counts the VM's allocation instead
  * ({@link readVmAllocations}).
@@ -3637,7 +3637,7 @@ ${mode === 'install' ? 'echo "asha-egress: ready inserted=$inserted"' : 'echo "a
 }
 
 /**
- * The rule install's first step in asha's own VM (docs/plans/asha-vm.md R6 (b)), before its lock and so before any rule
+ * The rule install's first step in asha's own VM (docs/plans/archive/asha-vm.md R6 (b)), before its lock and so before any rule
  * is read or written: for the first line of the VM's mount table whose type is `virtiofs`, `9p` or `fuse.*`, a line
  * `asha-isolation: host-mount <mount point> <type>` on standard error and a non-zero exit; with none, the VM's boot id
  * on standard output. Only the three families: a type outside the VM-local list is the daemon's whole-table read's

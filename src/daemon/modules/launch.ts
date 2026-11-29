@@ -104,7 +104,7 @@ export interface ModuleChecksProps {
   /** A tree module's failure at the boot's latest install of it (R5 there), undefined when none. */
   readonly installFailure: (id: string) => Error | undefined;
   /**
-   * The error a pack's checked load refused it with at this daemon's start (docs/plans/model-builds.md R27,
+   * The error a pack's checked load refused it with at this daemon's start (docs/plans/archive/model-builds.md R27,
    * loadCheckedPackRoots), undefined for any other module: such a pack is no grantable module.
    */
   readonly loadRefusal: (id: string) => Error | undefined;

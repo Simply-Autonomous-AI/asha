@@ -167,6 +167,24 @@ async function clientHello(name: string): Promise<Buffer> {
   return bytes;
 }
 
+/**
+ * An upstream whose own shutdown, which a stream starts when its peer ends, waits until the test releases it: so the
+ * window between the peer's end and this socket's `close` (a few turns of the event loop, in which a real socket's
+ * order of events changes with the machine) lasts exactly as long as the test needs.
+ */
+class HeldShutdownSocket extends Socket {
+  /** Lets the held shutdown go. */
+  release: () => void = () => undefined;
+  private readonly held = new Promise<void>((resolve) => {
+    this.release = resolve;
+  });
+  override _final(callback: (error?: Error | null) => void): void {
+    void this.held.then(() => {
+      super._final(callback);
+    });
+  }
+}
+
 describe('the allowed path, end to end (R6 (b), (c), (e); A6)', () => {
   it('carries an allowlisted CONNECT to a local TLS server, and logs the connection with its bytes and duration', async () => {
     const tls: TlsServer = createTlsServer(cert, (s) => s.end('pong'));
@@ -223,6 +241,68 @@ describe('the allowed path, end to end (R6 (b), (c), (e); A6)', () => {
       'host',
       'module',
       'outcome',
+    ]);
+  });
+
+  it("ends 'closed', never 'reset', when the client's last bytes arrive after the upstream has ended and before its socket closes", async () => {
+    // The upstream answers the ClientHello and ends its side, still reading, as a TLS server does around its
+    // close_notify. The client then sends its own (here, 'tail'): on GitHub's runner (2026-11-28, run 46162674460) that
+    // came between the proxy's upstream socket reading the end and closing, and the write to it failed EPIPE, so a normal
+    // close was logged 'reset'. The window is held open here, and the tail sent inside it.
+    const server = createServer({ allowHalfOpen: true }, (s) => {
+      s.on('error', () => undefined);
+      s.once('data', () => s.end('pong'));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(
+      () =>
+        new Promise((resolve) =>
+          server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const upstream = new HeldShutdownSocket();
+    closers.push(() => {
+      upstream.release();
+      return Promise.resolve();
+    });
+    const ended = new Promise<void>((resolve) => upstream.once('end', resolve));
+    const time = new ManualTime();
+    const { records, port } = await proxyFor({
+      hosts: [HOST],
+      resolve4: () => Promise.resolve(['127.0.0.1']),
+      refused: REFUSED_RANGES.filter((r) => r !== '127.0.0.0/8'),
+      dial: () => upstream.connect({ host: '127.0.0.1', port: (server.address() as { port: number }).port }),
+      time,
+    });
+    const { socket } = await ask(port, `CONNECT ${HOST}:443 HTTP/1.1\r\nHost: ${HOST}:443\r\n\r\n`);
+    let received = '';
+    socket.on('data', (chunk: Buffer) => (received += chunk.toString('latin1')));
+    const hello = await clientHello(HOST);
+    socket.write(hello);
+    await until(() => received.includes('pong'));
+    // The upstream socket has read the server's end; its own shutdown, and so its close, waits for the release below.
+    await ended;
+    const armed = time.timers.length;
+    socket.write('tail');
+    // The proxy has taken the tail: each chunk it relays re-arms its idle timer first.
+    await until(() => time.timers.length > armed);
+    expect(records).toEqual([]);
+    upstream.release();
+    await until(() => records.length > 0);
+    expect(records).toEqual([
+      {
+        event: 'egress.connection',
+        module: 'mod',
+        host: HOST,
+        address: '127.0.0.1',
+        durationMs: 0,
+        // What reached the server and the client: the ClientHello and 'pong'; the tail reached no one.
+        bytesUp: hello.length,
+        bytesDown: 4,
+        outcome: 'closed',
+      },
     ]);
   });
 });

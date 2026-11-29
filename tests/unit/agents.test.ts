@@ -445,7 +445,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("a launch's engine and download events (docs/plans/model-builds.md R9, R13, R17)", () => {
+describe("a launch's engine and download events (docs/plans/archive/model-builds.md R9, R13, R17)", () => {
   /** The tree's engine files, copied into a fixture root, and its tiny model made to name llama-cpp-1.0.0. */
   async function withEngine(root: string): Promise<Engine> {
     await cp(fileURLToPath(new URL('../../engines', import.meta.url)), join(root, 'engines'), { recursive: true });
@@ -599,10 +599,10 @@ describe("a launch's engine and download events (docs/plans/model-builds.md R9, 
   });
 });
 
-// docs/plans/model-builds.md R13, R26, R27 (A23's launch case, A28's call, A29's launch half): a launch granting a pack
+// docs/plans/archive/model-builds.md R13, R26, R27 (A23's launch case, A28's call, A29's launch half): a launch granting a pack
 // command with engineTool arguments ensures each argument's engine in its engine phase, the harness's by ensure and
 // the pack's own by ensurePack; each call checks the tools again, its paths reaching the host server.
-describe("a launch's and a call's engineTool engines (docs/plans/model-builds.md R13, R26, R27)", () => {
+describe("a launch's and a call's engineTool engines (docs/plans/archive/model-builds.md R13, R26, R27)", () => {
   const FIXTURES = fileURLToPath(new URL('../fixtures/engines', import.meta.url));
   const fixture = async (name: string): Promise<Record<string, unknown>> =>
     JSON.parse(await readFile(join(FIXTURES, name), 'utf8')) as Record<string, unknown>;
@@ -6148,6 +6148,19 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
     expect(t.runtime.plugins).toEqual([]);
   });
 
+  it("toolMayBeConsequential: a granted tool's classes decide, and an unknown agent or tool counts as one (Cloud Connect 3, R29)", async () => {
+    const plain = await toolSetup();
+    const held = await toolSetup(CONSEQUENTIAL);
+    expect([
+      plain.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__lookup'),
+      held.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__lookup'),
+      plain.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__other'),
+      plain.supervisor.toolMayBeConsequential('nobody-1', 'fixture_tool__lookup'),
+    ]).toEqual([false, true, true, true]);
+    await plain.supervisor.stopAll('test done');
+    await held.supervisor.stopAll('test done');
+  });
+
   it('a consequential call is held for approval: approval_required, a channel notice, GET reads it back by id', async () => {
     const t = await toolSetup(CONSEQUENTIAL);
     const notices = harnessNotices(t.main);
@@ -6841,6 +6854,8 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
       expect(t.supervisor.chatBounds(t.token())).toEqual({
         model: 'fixture_provider/small',
         maxTokens: DEFAULT_MAX_TOKENS,
+        // A hosted model's template is not asha's to read: taken as thinking (openai-compatible-endpoint R7).
+        thinking: true,
       });
       const outputs: unknown[] = [];
       const chat = t.supervisor.chatCall(t.token(), CHAT, t.parent, OPEN, (delta, call) => outputs.push([delta, call]));
@@ -7088,10 +7103,17 @@ describe('a chat streams its output to the conversation and the channel (model-s
     const order: string[] = [];
     s.t.main.watchAll(() => order.push('channel'));
     const outputs: unknown[] = [];
-    const done = await s.t.supervisor.chatCall(s.t.token(), CHAT, s.parent, OPEN, (delta, call) => {
-      order.push('output');
-      outputs.push([delta, call]);
-    });
+    const done = await s.t.supervisor.chatCall(
+      s.t.token(),
+      CHAT,
+      s.parent,
+      OPEN,
+      (delta, call) => {
+        order.push('output');
+        outputs.push([delta, call]);
+      },
+      2,
+    );
     const call = present(
       s.t.spans.find((r) => r.name === 'asha.chat'),
       "span named 'asha.chat'",
@@ -7111,7 +7133,10 @@ describe('a chat streams its output to the conversation and the channel (model-s
     // begin first (R20); each delta is published first, then handed on; model_done last, to the channel alone.
     expect(order).toEqual(['output', 'channel', 'output', 'channel', 'output', 'channel']);
     await storeSettled();
-    expect(logged(s.t.logger, 'model.chat').map((e) => e.fields['model'])).toEqual(['tiny-model']);
+    // The route's count of dropped reasoning_content rides on the call's line (openai-compatible-endpoint R7).
+    expect(logged(s.t.logger, 'model.chat').map((e) => [e.fields['model'], e.fields['reasoningDropped']])).toEqual([
+      ['tiny-model', 2],
+    ]);
   });
 
   it('chatCall, progress signal (openai-compatible-endpoint R20, A9): begin once its checks pass, then each progress chunk in order with the deltas, to onOutput alone', async () => {
@@ -7178,13 +7203,34 @@ describe('a chat streams its output to the conversation and the channel (model-s
     });
   });
 
-  it("chatBounds (R5, R6): the agent's model as model.chat names it and its recipe's bound, the default when it names none; online only", async () => {
+  it("chatBounds (R5, R6, R7): the agent's model as model.chat names it, its recipe's bound, the default when it names none, and its thinking from the merged chat settings; online only", async () => {
     const s = await streaming({ content: ['x'] });
-    expect(s.t.supervisor.chatBounds(s.t.token())).toEqual({ model: 'tiny-model', maxTokens: DEFAULT_MAX_TOKENS });
+    expect(s.t.supervisor.chatBounds(s.t.token())).toEqual({
+      model: 'tiny-model',
+      maxTokens: DEFAULT_MAX_TOKENS,
+      thinking: false,
+    });
     const bounded = await setup({ ...FIXTURE_RECIPE, maxTokens: 16 });
     bounded.connectOnStart();
     await bounded.supervisor.ensureOnline('greeter', bounded.main, bounded.sink);
-    expect(bounded.supervisor.chatBounds(bounded.token())).toEqual({ model: 'tiny-model', maxTokens: 16 });
+    expect(bounded.supervisor.chatBounds(bounded.token())).toEqual({
+      model: 'tiny-model',
+      maxTokens: 16,
+      thinking: false,
+    });
+    // The recipe's chat settings win over the entry's enable_thinking false, as the gateway merges them.
+    const thinking = await setup({
+      ...FIXTURE_RECIPE,
+      chat: { temperature: 0, chat_template_kwargs: { enable_thinking: true } } as (typeof FIXTURE_RECIPE)['chat'],
+    });
+    thinking.connectOnStart();
+    await thinking.supervisor.ensureOnline('greeter', thinking.main, thinking.sink);
+    expect(thinking.supervisor.chatBounds(thinking.token())).toEqual({
+      model: 'tiny-model',
+      maxTokens: DEFAULT_MAX_TOKENS,
+      thinking: true,
+    });
+    await thinking.supervisor.stopAll('test done');
     expect(() => s.t.supervisor.chatBounds('f'.repeat(64))).toThrow(
       new AgentRequestInvalid('token is not a running agent'),
     );
@@ -10813,7 +10859,7 @@ describe('a model ladder at a launch (docs/plans/model-ladder.md R4, R5, R7, R8;
     t.connectOnStart();
     const agent = await t.supervisor.ensureOnline('greeter', t.main, t.sink);
     expect([agent.recipe.model, agent.recipe.maxTokens, agent.maxTokens]).toEqual(['mid-model', 50_000, 50_000]);
-    expect(t.supervisor.chatBounds(t.token())).toEqual({ model: 'mid-model', maxTokens: 50_000 });
+    expect(t.supervisor.chatBounds(t.token())).toEqual({ model: 'mid-model', maxTokens: 50_000, thinking: false });
     const ask = (maxTokens: number) =>
       t.supervisor.chat(t.token(), { messages: [{ role: 'user', content: 'hi' }], maxTokens }, t.delivered(), OPEN);
     expect(await ask(50_001).catch((e: unknown) => e)).toStrictEqual(

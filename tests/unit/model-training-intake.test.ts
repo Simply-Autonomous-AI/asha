@@ -673,7 +673,7 @@ describe('model training: the intake in the director turns (A39, R35, R36, Answe
       ].join('\n'),
     ]);
     expect(jobs.calls.filter((c) => c.startsWith('start ') || c.startsWith('collect '))).toEqual([
-      `start inspect {"spec":"/roots/job"}`,
+      `start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`,
       'start inspect {"target":"/roots/job/input","intake":"space:intake/listing"}',
       `collect ${jid(2)}`,
       `start import_rows {"rows":"/roots/job/input/a-rows.jsonl","sha256":"${sha('1')}","base":"${BASE}"}`,

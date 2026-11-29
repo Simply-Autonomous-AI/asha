@@ -160,7 +160,7 @@ describe('the copy-in (R12)', () => {
           fields: { recipe: 'coding', delivery: 'd-1', base: head, branch: 'main', bytes: statSync(copied).size },
         },
       ]);
-      expect(r.runner.commands().slice(-5)).toEqual(['ls-files', 'bundle', 'log', 'rev-list', 'cat-file']);
+      expect(r.runner.commands().slice(-4)).toEqual(['ls-files', 'bundle', 'rev-list', 'cat-file']);
       expect(await copyInRepository(r.props)).toEqual({
         ok: false,
         reason: 'the copy-in was already asked for in this delivery',
@@ -171,10 +171,18 @@ describe('the copy-in (R12)', () => {
   );
 
   it(
-    'refuses a deny-listed path in HEAD, and a stored secret in a deleted blob, a commit message and a merged tag',
+    'passes a repository tracking files the credential deny list names (the owner, 2026-11-28)',
     async () => {
-      const denied = makeRepo({ 'config/.env': 'X=1\n' });
-      const deniedHead = plainGit(denied, ['rev-parse', 'HEAD']).trim();
+      const named = makeRepo({ 'src/shared/credentials.ts': 'export {};\n', 'config/.env': 'X=1\n' });
+      const head = plainGit(named, ['rev-parse', 'HEAD']).trim();
+      expect(await copyInRepository(rig(named).props)).toEqual({ ok: true, base: head, branch: 'main' });
+    },
+    CASE_MS,
+  );
+
+  it(
+    'refuses a stored secret in a deleted blob, a commit message and a merged tag',
+    async () => {
       const deleted = makeRepo({ 'a.txt': `key ${SECRET}\n` });
       const blob = plainGit(deleted, ['rev-parse', 'HEAD:a.txt']).trim();
       const holding = plainGit(deleted, ['rev-parse', 'HEAD']).trim();
@@ -194,10 +202,6 @@ describe('the copy-in (R12)', () => {
       plainGit(tagged, ['merge', '-q', '--no-ff', '--no-edit', 'v1']);
       const merge = plainGit(tagged, ['rev-parse', 'HEAD']).trim();
       const cases: readonly (readonly [string, string])[] = [
-        [
-          denied,
-          `the branch holds config/.env, on the credential deny list (a file named .env), in commit ${deniedHead}`,
-        ],
         [deleted, `the object ${blob} (a.txt) holds a stored secret value, in commit ${holding}`],
         [message, `the commit ${messageHead}'s message holds a stored secret value`],
         [tagged, `the commit ${merge}'s message holds a stored secret value`],

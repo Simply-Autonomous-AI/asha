@@ -28,6 +28,7 @@ import { CommandNotFound, CommandTimedOut, type CommandRunner } from '../../src/
 import { present } from '../../src/shared/assert-present.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import type { PackRoot } from '../../src/daemon/definitions/packs.js';
+import type { Engine } from '../../src/daemon/definitions/engines.js';
 import type { ModuleManifest } from '../../src/shared/modules.js';
 import { parsePointer, StateStoreCorrupt } from '../../src/daemon/state/index.js';
 import { entryIdentity, loadLadder, type FoundEntry, type ModelLadder } from '../../src/daemon/definitions/ladders.js';
@@ -38,6 +39,7 @@ import {
   chooseRung,
   compareVersions,
   llamaServerVersionOnce,
+  servingLlamaServerVersion,
   llamaVersion,
   versionText,
   type LlamaServerVersion,
@@ -1072,6 +1074,7 @@ function resolution(
   const logger = new RecordingLogger();
   const phases: [string, string][] = [];
   const reads: string[] = [];
+  const versionsFor: { readonly model: string; readonly engine?: string }[] = [];
   const props: LadderResolutionProps = {
     ladder: (id) => {
       reads.push(`ladder ${id}`);
@@ -1087,14 +1090,15 @@ function resolution(
       reads.push('machine');
       return Promise.resolve(over.machine ?? machine(96, 9));
     },
-    llamaServerVersion: () => {
+    llamaServerVersion: (rung) => {
       reads.push('version');
+      versionsFor.push(rung);
       return Promise.resolve(over.version ?? { ok: true, line: VERSION_LINE, version: [0, 7, 0] });
     },
     logger,
     phase: (p, detail) => phases.push([p, detail]),
   };
-  return { props, logger, phases, reads };
+  return { props, logger, phases, reads, versionsFor };
 }
 
 const CODING = { coding: asLoaded(three()) };
@@ -1141,6 +1145,8 @@ describe('resolution (R4, R5, R7): every recipe of a launch given its model', ()
       },
     ]);
     expect(r.reads).toEqual(['machine', 'ladder coding', 'version']);
+    // The version asked for is the chosen rung's binary's (R7, ML-C1): mid-model names no engine, so the stock one.
+    expect(r.versionsFor).toEqual([{ model: 'mid-model' }]);
   });
 
   it("counts a fixed member's model in the ladder's budget, once (R4)", async () => {
@@ -1430,6 +1436,15 @@ describe("llama.cpp version (R7, A25): this machine's against the rung's", () =>
     [new CommandTimedOut('llama-server', ['--version'], 5_000), 'no answer in 5,000 ms'],
   ])('gives the reason it cannot be read: %s', async (result, reason) => {
     expect(await llamaServerVersionOnce(runner(result).run)()).toEqual({ ok: false, reason });
+  });
+
+  it('reads each binary once, by its path: the stock one on PATH, an engine build by its own', async () => {
+    const r = runner({ code: 0, stdout: VERSION_LINE });
+    const read = llamaServerVersionOnce(r.run);
+    await read('/engines/e-b72050d03ae1/bin/llama-server');
+    await read();
+    await read('/engines/e-b72050d03ae1/bin/llama-server');
+    expect(r.calls.map((c) => c.command)).toEqual(['/engines/e-b72050d03ae1/bin/llama-server', 'llama-server']);
   });
 
   it('rejects when llama-server is not on PATH', async () => {
@@ -1818,5 +1833,59 @@ describe('silence bounds (R25, A28)', () => {
     expect(silenceRecord({ file, record: { longestFirstChunkMs: 1, longestGapMs: 1 } })).toEqual({
       problem: `${file}: no entry {id, sha256}`,
     });
+  });
+});
+
+// ML-C1 (the completion review of 2026-11-28): the version R7 compares is the binary's that will serve the rung — an
+// entry's engine build when it names one, never Homebrew's beside it.
+describe('servingLlamaServerVersion (R7): the binary that will serve the rung', () => {
+  const ENGINE = { id: 'llama-cpp-deepseek41-draft', commit: 'b'.repeat(40) } as unknown as Engine;
+  const reading = () => {
+    const read: string[] = [];
+    const versions = (binary = 'llama-server'): Promise<LlamaServerVersion> => {
+      read.push(binary);
+      return Promise.resolve(
+        binary === 'llama-server'
+          ? { ok: true, line: 'version: 0.5.0', version: [0, 5, 0] }
+          : { ok: true, line: 'version: 0.7.0', version: [0, 7, 0] },
+      );
+    };
+    return { read, versions };
+  };
+  const engines = (built: boolean) => ({
+    find: (id: string) => (id === ENGINE.id ? Promise.resolve(ENGINE) : Promise.reject(new Error(`no engine ${id}`))),
+    store: {
+      locate: (engine: Engine) =>
+        built
+          ? Promise.resolve(`/opt/engines/${engine.id}-bbbbbbbbbbbb/bin/llama-server`)
+          : Promise.reject(new Error(`${engine.id} is not built`)),
+    },
+  });
+
+  it("a stock rung reads llama-server on PATH; an engine rung its engine's build, whose version differs", async () => {
+    const r = reading();
+    const version = servingLlamaServerVersion(r.versions, engines(true));
+    expect([await version({ model: 'small-model' }), await version({ model: 'big-model', engine: ENGINE.id })]).toEqual(
+      [
+        { ok: true, line: 'version: 0.5.0', version: [0, 5, 0] },
+        { ok: true, line: 'version: 0.7.0', version: [0, 7, 0] },
+      ],
+    );
+    expect(r.read).toEqual(['llama-server', '/opt/engines/llama-cpp-deepseek41-draft-bbbbbbbbbbbb/bin/llama-server']);
+  });
+
+  it('an engine the store cannot locate is unreadable, naming it; an engine rung with no engines given throws', async () => {
+    const r = reading();
+    expect(
+      await servingLlamaServerVersion(r.versions, engines(false))({ model: 'big-model', engine: ENGINE.id }),
+    ).toEqual({
+      ok: false,
+      reason:
+        'its engine llama-cpp-deepseek41-draft cannot be located on this machine (llama-cpp-deepseek41-draft is not built)',
+    });
+    await expect(
+      servingLlamaServerVersion(r.versions, undefined)({ model: 'big-model', engine: ENGINE.id }),
+    ).rejects.toThrow('big-model names the engine llama-cpp-deepseek41-draft, and this daemon has no engine store');
+    expect(r.read).toEqual([]);
   });
 });

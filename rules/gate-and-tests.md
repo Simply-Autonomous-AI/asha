@@ -5,8 +5,14 @@ The detail behind [AGENTS.md](../AGENTS.md) §2 (§1, §3) and §3.
 ## The gate
 
 The gate is `npm run check`, thirteen steps (lint → unused code → format check → typecheck → secret scan →
-unit → integration → build → demo selection → agents → the film crew team → eval → routing); work is
-not done until it is green. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
+unit → integration → build → demo selection → agents → the film crew team → eval → routing). **It runs whole
+only before a release or publish, and may be run selectively once after several plans are completed together; a
+change is otherwise done when the tests it affects are green** (the owner, 2026-11-28: *"You should run full gate only
+before a release or publish, and you may selectively do it after completing multiple plans together."*, record
+`gate-affected-tests-default`). The affected tests are the unit tests related to the changed files
+(`vitest related <files>`), the static checks on those files, and any integration, agent or eval suite whose own
+code, recipe or image changed, on the studio when it loads a model. A plan's whole-gate step is met by the one
+shared gate run after the plans finished with it. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
 fixture suites (`film-crew-fixture`, `video-generation-fixture`) under a 310 min bound, three times their 103 min in
 studio run 24, and `test:agents` leaves them out (the owner's answer of 2026-11-26, record `crew-suites-gate-bound`, option (a)). An agent runs it as `npm run -s check:quiet` (`-s` leaves out npm's banner): a line
 per step and, for a failure, its digest and the path of its log. A person runs `npm run check`, which streams every
@@ -26,6 +32,15 @@ preparer, kept after the retired team (`tests/unit/modeler-3d-checks.test.ts`) �
 Pillow in Homebrew's own site-packages (`brew install numpy pillow`; `-I` ignores the user site, so a
 `pip install --user` does not count) — a test of that file names the formulae when either is missing. The demo selection, `npm run demos:select`, records
 which pattern demos a change repeats (docs/testing/index.html#selection).
+
+**GitHub's job runs none of these suites** *(the owner, 2026-11-29)*. The public repository's
+`.github/workflows/check.yml` runs only the checks that do not depend on the machine — `npm run lint`,
+`npm run lint:unused`, `npm run format:check`, `npm run typecheck` and `npm run scan:secrets`, none of which needs
+Python, a browser, a GPU or a model (oss-release R26). The unit and integration tests, which on 0.2.8's first runs
+failed 37 and 48 of 12,186 on GitHub's runner (3 CPUs, 7 GiB, a fresh home folder, Node 24) for its memory, its speed and
+its missing tools, run only here: in the gate before every publish, and in `oss:check`'s clone. A test that
+reads the machine's memory, home folder, load or installed tools is made hermetic (an injected figure or path), never
+tuned to a runner.
 
 The linter and the formatter, `npm run lint` and `npm run format:check`
 (docs/quality/index.html#lint), are the gate's first links (since

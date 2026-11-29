@@ -1,4 +1,4 @@
-// Warms asha's own colima VM (docs/plans/asha-vm.md R15): pulls into it every base image a Dockerfile under images/ or
+// Warms asha's own colima VM (docs/plans/archive/asha-vm.md R15): pulls into it every base image a Dockerfile under images/ or
 // harness-images/ names in a `FROM <name>@sha256:<digest>` line, so the first image build there finds its base. A new
 // VM holds no image, and no gate step pulls: this is run by hand, once on a machine, after its VM is created and
 // before the first agent suite there, with the network.

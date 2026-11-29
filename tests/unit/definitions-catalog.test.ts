@@ -113,7 +113,7 @@ describe('Definitions.catalog() (portal-scene-chat R13, A16)', () => {
   });
 });
 
-describe("a catalogue entry's engine is one of the harness's engines/ (docs/plans/model-builds.md R2, A2)", () => {
+describe("a catalogue entry's engine is one of the harness's engines/ (docs/plans/archive/model-builds.md R2, A2)", () => {
   const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
   const FIXTURES = join(REPO_ROOT, 'tests', 'fixtures', 'engines');
   const fixture = (path: string): string => readFileSync(join(FIXTURES, path), 'utf8');
@@ -202,7 +202,7 @@ describe("a catalogue entry's engine is one of the harness's engines/ (docs/plan
     expect(error).toEqual(
       new DefinitionError(
         join(root, 'catalogue', 'lost.json'),
-        `engine "no-such-engine" is not a file of the harness's engines/ (${join(root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/model-builds.md R2)`,
+        `engine "no-such-engine" is not a file of the harness's engines/ (${join(root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/archive/model-builds.md R2)`,
       ),
     );
   });
@@ -243,7 +243,7 @@ describe("a catalogue entry's engine is one of the harness's engines/ (docs/plan
     expect(error).toEqual(
       new DefinitionError(
         join(root, 'modules', 'pack_x', 'catalogue', 'own.json'),
-        `engine "pack-engine" is not a file of the harness's engines/ (${join(root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/model-builds.md R2)`,
+        `engine "pack-engine" is not a file of the harness's engines/ (${join(root, 'engines')}); a model is served only by an engine the harness ships (docs/plans/archive/model-builds.md R2)`,
       ),
     );
     expect(await definitions.model('shared')).toEqual(chatEntry('shared', 'fixture-release'));

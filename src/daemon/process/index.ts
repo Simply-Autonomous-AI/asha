@@ -44,7 +44,7 @@ export interface RunOptions {
    */
   readonly signal?: AbortSignal;
   /**
-   * The command's environment is `env` and nothing of the daemon's (docs/plans/model-builds.md R24: an engine's build
+   * The command's environment is `env` and nothing of the daemon's (docs/plans/archive/model-builds.md R24: an engine's build
    * runs in an environment asha writes whole). Absent: `env` is added to the daemon's, as always.
    */
   readonly exactEnv?: boolean;
@@ -221,7 +221,7 @@ function runEnvironment(options: RunOptions): NodeJS.ProcessEnv {
 }
 
 /**
- * A run with `killGroup` (docs/plans/model-builds.md R24): as `run`, but spawned as the leader of a process group of
+ * A run with `killGroup` (docs/plans/archive/model-builds.md R24): as `run`, but spawned as the leader of a process group of
  * its own — Node's execFile passes no `detached` to its spawn (probed on Node v22.13.1, 2026-11-26: its child kept
  * the daemon's group) — and its whole group is sent SIGKILL once, when the leader exits or at its bound, its abort or
  * its output's bound, whichever comes first (R24, and the lead's call of 2026-11-26: a signal to the group's id after

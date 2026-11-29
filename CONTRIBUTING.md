@@ -20,11 +20,24 @@ npm install && npm run build
   launcher, with numpy and Pillow beside it (`brew install numpy pillow`), for the modeler_3d checker's and
   preparer's tests (`python3.14 -I` ignores the user site, so `pip install --user` does not count), and Playwright's pinned browsers (`npx playwright-core install --no-remove chromium-headless-shell firefox`),
   for the portal's tests.
-- **What continuous integration runs** on every push and pull request, on macOS: the typecheck, `npm test` (the unit
-  tests), `npm run test:integration` and `npm run scan:secrets`. They need no GPU and no model.
-- **What only a Mac with its GPU runs:** the whole gate, `npm run check`, which also runs the linter and the format
-  check, builds, and runs the agent suite, the eval and the routing check — real agents in colima on the real models,
-  about 45 minutes on an Apple M4 Pro, after their models are downloaded. A change is done only when it is green.
+- **What continuous integration runs** on every push and pull request, on macOS, are the checks that do not depend on
+  the machine: `npm run lint`, `npm run lint:unused`, `npm run format:check`, `npm run typecheck` and
+  `npm run scan:secrets`. The unit tests (`npm test`) and the integration tests (`npm run test:integration`) are not
+  among them: their timings, memory figures and installed tools are a Mac's, so they run on yours, and in the full
+  gate before every release.
+- **What only a Mac with its GPU runs:** the whole gate, `npm run check`, which also builds, runs the unit and
+  integration tests, and runs the agent suite, the eval and the routing check — real agents in colima on the real
+  models, about 45 minutes on an Apple M4 Pro, after their models are downloaded. A change is done only when it is
+  green.
+- **What an agent changing the code runs, and you may too:** `npm run test:affected`, the unit tests related to the
+  changed files, then ESLint and Prettier on them. It fails when any of the three fails, and when a changed file under
+  `src/` has no unit test that imports it. In the coding team's container it reads the run's changed paths from the
+  file `ASHA_CHANGED_PATHS` names; without that variable it takes the diff against `origin/main` and the untracked
+  files, and says so.
+- **The commands of a coding team's run on this repository** (its director runs them in a container of 4 GiB, where
+  the whole unit suite does not pass and `npm run lint` does not fit, D277): test, `npm run test:affected`; lint, none
+  of its own, since `npm run test:affected` lints and formats the changed files; typecheck, `npm run typecheck`;
+  coverage, none yet.
 
 ## What a change carries
 

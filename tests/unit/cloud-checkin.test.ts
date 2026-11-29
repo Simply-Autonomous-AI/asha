@@ -325,48 +325,58 @@ describe('a failure inside a tick backs off and is recorded (quality 1, 3)', () 
     ]);
   });
 
+  const lastUseUnreadable = new Error('last-use: EACCES');
+  const lockHeld = new Error('cloud.lock is held by live process 9');
   it.each([
     [
       'the last-use time cannot be read',
       (real: SchedulerStore): Partial<SchedulerStore> => ({
-        readLastUse: () => Promise.reject(new Error('last-use: EACCES')),
+        readLastUse: () => Promise.reject(lastUseUnreadable),
         renew: real.renew,
       }),
       [] as string[],
+      lastUseUnreadable,
     ],
     [
       'the renewal cannot be stored',
       (): Partial<SchedulerStore> => ({
-        renew: () => Promise.reject(new Error('cloud.lock is held by live process 9')),
+        renew: () => Promise.reject(lockHeld),
       }),
       ['checkin'],
+      lockHeld,
     ],
-  ])('%s: cloud.checkin_failed, a 60 s then 120 s backoff, and a failed status', async (_what, override, calls) => {
-    const w = await world({ override });
-    const renewal = { token: 'host.token.second', expiresAt: '2026-12-27T12:00:00.000Z' };
-    w.cloud.checkins.push(
-      { kind: 'ok', value: { interval: 3600, renewal } },
-      { kind: 'ok', value: { interval: 3600, renewal } },
-    );
-    w.scheduler.start();
-    await w.scheduler.idle();
-    expect(w.cloud.routes()).toEqual(calls);
-    expect(w.schedule.pending()).toEqual([60_000]);
-    expect(w.logger.entries.at(-1)).toEqual({
-      level: 'error',
-      event: 'cloud.checkin_failed',
-      fields: { error: expect.any(Error) as unknown, retryInMs: 60_000 },
-    });
-    expect(await STATUS(w.home)).toEqual({
-      hostId: HOST_ID,
-      at: '2026-11-26T12:00:00.000Z',
-      result: 'failed',
-      detail: "the check-in stopped on an unexpected error; the daemon's log has it (cloud.checkin_failed)",
-      nextAt: '2026-11-26T12:01:00.000Z',
-    });
-    await w.fire();
-    expect(w.schedule.pending()).toEqual([120_000]);
-  });
+  ])(
+    '%s: cloud.checkin_failed, a 60 s then 120 s backoff, and a failed status',
+    async (_what, override, calls, thrown) => {
+      const w = await world({ override });
+      const renewal = { token: 'host.token.second', expiresAt: '2026-12-27T12:00:00.000Z' };
+      w.cloud.checkins.push(
+        { kind: 'ok', value: { interval: 3600, renewal } },
+        { kind: 'ok', value: { interval: 3600, renewal } },
+      );
+      w.scheduler.start();
+      await w.scheduler.idle();
+      expect(w.cloud.routes()).toEqual(calls);
+      expect(w.schedule.pending()).toEqual([60_000]);
+      const last = w.logger.entries.at(-1);
+      expect(last).toEqual({
+        level: 'error',
+        event: 'cloud.checkin_failed',
+        fields: { error: thrown, retryInMs: 60_000 },
+      });
+      // The very error the store threw, not one with the same message.
+      expect(last?.fields['error']).toBe(thrown);
+      expect(await STATUS(w.home)).toEqual({
+        hostId: HOST_ID,
+        at: '2026-11-26T12:00:00.000Z',
+        result: 'failed',
+        detail: "the check-in stopped on an unexpected error; the daemon's log has it (cloud.checkin_failed)",
+        nextAt: '2026-11-26T12:01:00.000Z',
+      });
+      await w.fire();
+      expect(w.schedule.pending()).toEqual([120_000]);
+    },
+  );
 
   it('a status that cannot be written: cloud.status_failed, and the loop goes on at the interval', async () => {
     const w = await world({

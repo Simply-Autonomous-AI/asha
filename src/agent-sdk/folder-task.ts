@@ -382,13 +382,17 @@ export class Task<P extends { readonly taskDir: string } = FolderTaskPaths> {
     return ran.stdout;
   }
 
-  /** `kill -9 -1` as the task's uid, then `/proc` polled until none is left (R14); throws when one is. */
-  async killAndConfirm(): Promise<void> {
-    await this.run('kill', ['-9', '-1'], KILL_CONFIRM_MS);
-    const start = this.deps.now();
+  /**
+   * `kill -9 -1` as the task's uid, then `/proc` polled until none is left (R14); throws when one is. The kill and its
+   * confirmation share one deadline, KILL_CONFIRM_MS from `since` (now, or when an earlier kill of the same stop began),
+   * so a stop takes at most the 10,000 ms R14's sum budgets it, a hung `kill` included.
+   */
+  async killAndConfirm(since = this.deps.now()): Promise<void> {
+    const remaining = (): number => KILL_CONFIRM_MS - (this.deps.now() - since);
+    if (remaining() > 0) await this.run('kill', ['-9', '-1'], remaining());
     let left = await this.deps.processesLeft();
-    while (left.length > 0 && this.deps.now() - start < KILL_CONFIRM_MS) {
-      await this.deps.sleep(KILL_POLL_MS);
+    while (left.length > 0 && remaining() > 0) {
+      await this.deps.sleep(Math.min(KILL_POLL_MS, remaining()));
       left = await this.deps.processesLeft();
     }
     if (left.length > 0) throw new TaskProcessesLeft(left);
@@ -500,7 +504,13 @@ export async function runOpencode(
   >,
   modelId: string,
   session: OpencodeSession,
-): Promise<{ readonly end: CopyOutRequest['opencode']; readonly lastText: string; readonly durationMs: number }> {
+): Promise<{
+  readonly end: CopyOutRequest['opencode'];
+  readonly lastText: string;
+  readonly durationMs: number;
+  /** When the bound's kill of every process of the task's uid began, if it ran: the first kill's deadline counts from it. */
+  readonly killedAt?: number;
+}> {
   const { deps, paths } = task;
   const delivery = { deliveryId: session.id };
   const base = opencodeEnvironment(
@@ -572,14 +582,22 @@ export async function runOpencode(
     const read = Promise.all([lines(child.stdout, 'stdout'), lines(child.stderr, 'stderr')]).then(
       () => 'read' as const,
     );
+    let killedAt: number | undefined;
     if ((await Promise.race([read, passed])) === 'past') {
       reading = false;
       deps.log.warn('opencode.output_unclosed', { delivery: delivery.deliveryId, boundMs: bounds.opencodeBoundMs });
-      // Every process of the task's uid, so that none keeps the output open; the confirmation is the next step's.
+      // Every process of the task's uid, so that none keeps the output open; the confirmation is the next step's, inside
+      // the same 10,000 ms (killAndConfirm's `since`).
+      killedAt = deps.now();
       await task.run('kill', ['-9', '-1'], KILL_CONFIRM_MS);
     }
     const { code, signal } = await end;
-    return { end: { exit: code, signal, pastBound }, lastText, durationMs: deps.now() - start };
+    return {
+      end: { exit: code, signal, pastBound },
+      lastText,
+      durationMs: deps.now() - start,
+      ...(killedAt === undefined ? {} : { killedAt }),
+    };
   } finally {
     cancel();
   }
@@ -680,7 +698,7 @@ export async function runFolderTask(
     durationMs: opencode.durationMs,
     calls,
   });
-  await stopOrReply(task, reply);
+  await stopOrReply(task, reply, opencode.killedAt);
 
   const recorded = await recordChanges(task, copied, reply);
   const bundle = recorded.tip !== copied.base && recorded.reason === '';
@@ -755,9 +773,9 @@ async function recordChanges(
 }
 
 /** The kill and its confirmation; when a process is left, the reply R14 gives, then the throw that ends the agent. */
-async function stopOrReply(task: Task, reply: (body: string) => Promise<void>): Promise<void> {
+async function stopOrReply(task: Task, reply: (body: string) => Promise<void>, since?: number): Promise<void> {
   try {
-    await task.killAndConfirm();
+    await task.killAndConfirm(since);
   } catch (error) {
     if (error instanceof TaskProcessesLeft) await reply(NOT_STOPPED);
     throw error;

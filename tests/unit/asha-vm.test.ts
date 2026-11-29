@@ -1,4 +1,4 @@
-// asha's own colima VM, its pure half (docs/plans/asha-vm.md R1–R3, R5, R8, R17; A8, A11, A14): the two profile names, the
+// asha's own colima VM, its pure half (docs/plans/archive/asha-vm.md R1–R3, R5, R8, R17; A8, A11, A14): the two profile names, the
 // create and start commands word for word as the probe ran them, what counts as a host mount in a VM's mount table —
 // on the two tables the probe recorded and on each family — colima's listing of its profiles, the sizes a machine's
 // VM is created with, on fixture sets, and the two sets `vm.ts` holds against the sizing record (A14).

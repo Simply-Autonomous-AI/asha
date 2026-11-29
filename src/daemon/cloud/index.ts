@@ -18,6 +18,12 @@ import { relayTokenRequest } from './relay-api.js';
 import { RelayFiles } from './relay-settings.js';
 import type { RelayClock, SocketLike } from './relay-socket.js';
 import { Relay } from './relay.js';
+import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../transcripts/index.js';
+import { ChannelRelay } from './channel-relay.js';
+import { LoopbackControl } from './channel-control.js';
+import { ChannelFiles, channelHistory, type ChannelSettings } from './channel-settings.js';
+import type { Uploader } from './artifacts.js';
+import { newUploader } from './artifacts-wiring.js';
 import { CheckinScheduler } from './scheduler.js';
 
 /** This machine's platform as the cloud is told it: `darwin arm64`. */
@@ -71,6 +77,17 @@ interface RelayHooks {
   readonly agents: () => number;
   /** The loaded models' catalogue ids. */
   readonly models: () => readonly string[];
+  /** Cloud Connect 3's live channels (the web plan cloud-connect-live-channels): what its relay needs of the daemon. */
+  readonly channels: {
+    /** The control API's loopback port. */
+    readonly port: () => number;
+    readonly credential: string;
+    /** What no relayed text may hold: the transcripts' secrets (R29). */
+    readonly secrets: () => readonly string[];
+    readonly consequential: (handle: string, tool: string) => boolean;
+    /** The user a binding with no stored fields is read with; never posted as, since its mode is off (R1). */
+    readonly loginUser: string;
+  };
 }
 
 /** The check-in of a daemon already stopping: none. */
@@ -88,7 +105,7 @@ export interface CloudCheckin {
 export function startCloud(props: StartCloudProps): CloudCheckin {
   if (props.stopping?.() === true) return NOT_STARTED;
   const store = bindingStore(props.paths, props.logger, props.pid, props.isAlive, props.insideGitTree);
-  let relay: Relay | undefined;
+  const box: { relay?: Relay } = {};
   const scheduler = new CheckinScheduler({
     store,
     client: new HttpsCloudClient({ fetch: globalThis.fetch, schedule: timerSchedule, now: () => Date.now() }),
@@ -100,28 +117,39 @@ export function startCloud(props: StartCloudProps): CloudCheckin {
     lastActivity: props.lastActivity,
     ...(props.relay === undefined
       ? {}
-      : { state: () => relay?.checkinState() ?? 'off', afterCheckin: () => relay?.atCheckin() }),
+      : { state: () => box.relay?.checkinState() ?? 'off', afterCheckin: () => box.relay?.atCheckin() }),
   });
-  if (props.relay !== undefined) {
-    relay = newRelay(props, props.relay, store, () => {
-      scheduler.checkNow();
-    });
-    void startRelay(relay, props.logger);
+  if (props.relay === undefined) {
+    scheduler.start();
+    return scheduler;
   }
+  const made = newRelay(props, props.relay, store, () => {
+    scheduler.checkNow();
+  });
+  box.relay = made.relay;
+  void startRelay(made, props.logger);
   scheduler.start();
-  const started = relay;
-  if (started === undefined) return scheduler;
   return {
     stop: async () => {
-      await Promise.all([scheduler.stop(), started.stop()]);
+      made.channels.stop();
+      made.uploader.stop();
+      await Promise.all([scheduler.stop(), made.relay.stop()]);
     },
   };
 }
 
-/** The relay's start, its failure logged: it never stops the check-in. */
-async function startRelay(relay: Relay, logger: Logger): Promise<void> {
+/**
+ * The relay's start, the channel relay's first (its mode is read before any session opens), its failure logged: it
+ * never stops the check-in.
+ */
+async function startRelay(
+  made: { readonly relay: Relay; readonly channels: ChannelRelay; readonly uploader: Uploader },
+  logger: Logger,
+): Promise<void> {
   try {
-    await relay.start();
+    await made.channels.start();
+    await made.uploader.start();
+    await made.relay.start();
   } catch (error) {
     logger.error('cloud.relay_failed', { error });
   }
@@ -135,7 +163,7 @@ function newRelay(
   hooks: RelayHooks,
   store: ReturnType<typeof bindingStore>,
   checkinNow: () => void,
-): Relay {
+): { readonly relay: Relay; readonly channels: ChannelRelay; readonly uploader: Uploader } {
   const mac = platform() === 'darwin';
   const sources: MetricSources = {
     memorySource: mac ? 'vm_stat' : 'os',
@@ -162,7 +190,44 @@ function newRelay(
     models: hooks.models,
   };
   const metrics = new HostMetrics(sources, CLOCK, props.logger);
-  return new Relay({
+  const folder = new TranscriptFolder({ dir: transcriptsDir(props.paths.logsDir), files: nodeTranscriptFiles });
+  const channelFiles = new ChannelFiles(props.paths.cloudDir);
+  const holder: { relay?: Relay; channels?: ChannelRelay } = {};
+  const readSettings = async (): Promise<ChannelSettings | undefined> => {
+    const host = await store.read();
+    return host === undefined ? undefined : channelFiles.settings(host.binding.hostId, hooks.channels.loginUser);
+  };
+  const uploader = newUploader({
+    clock: CLOCK,
+    logger: props.logger,
+    cloudDir: props.paths.cloudDir,
+    store,
+    relay: () => holder.relay,
+    channels: readSettings,
+    port: hooks.channels.port,
+    credential: hooks.channels.credential,
+    announce: (user, body) => {
+      holder.channels?.announce(user, body);
+    },
+  });
+  const channels = new ChannelRelay({
+    clock: CLOCK,
+    logger: props.logger,
+    api: new LoopbackControl({
+      port: hooks.channels.port,
+      credential: hooks.channels.credential,
+      fetch: globalThis.fetch,
+    }),
+    readSettings,
+    stageAllows: () => holder.relay?.channelsGranted === true,
+    grants: () => holder.relay?.grants ?? [],
+    history: (channel) => channelHistory(folder, channel),
+    secrets: hooks.channels.secrets,
+    consequential: hooks.channels.consequential,
+    files: uploader,
+  });
+  holder.channels = channels;
+  const relay = new Relay({
     clock: CLOCK,
     logger: props.logger,
     readHost: () => store.read(),
@@ -174,5 +239,8 @@ function newRelay(
     begin: hooks.begin,
     caps: () => ({ memory: sources.memorySource, unified: mac && arch() === 'arm64' }),
     sample: () => metrics.take(),
+    channels,
   });
+  holder.relay = relay;
+  return { relay, channels, uploader };
 }

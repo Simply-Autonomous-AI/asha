@@ -105,7 +105,7 @@ export async function insideGitTree(path: string): Promise<boolean> {
 }
 
 /**
- * The home's record that its leftovers in colima's shared VM are settled (docs/plans/asha-vm.md R11): `profile` null
+ * The home's record that its leftovers in colima's shared VM are settled (docs/plans/archive/asha-vm.md R11): `profile` null
  * for a home that never ran there, else `"default"` with the sweep's three counts.
  */
 export const VM_MOVED_FILE = 'vm-moved.json';
@@ -114,7 +114,7 @@ export const VM_MOVED_FILE = 'vm-moved.json';
  * Creates the home, when it does not exist, readable by this user only (0700),
  * since it holds the daemon's credential. An existing home keeps its mode.
  *
- * Then settles a new home at once (docs/plans/asha-vm.md R11): a home with no `vm-moved.json` and no `staging/` gets the
+ * Then settles a new home at once (docs/plans/archive/asha-vm.md R11): a home with no `vm-moved.json` and no `staging/` gets the
  * marker, `profile` null, 0600. `staging/` is the one evidence that a home ran in colima's shared VM: every daemon's
  * start has made it, before it touched colima, since the first slice, and a module install's image build is made in
  * it; nothing else asha writes says so, and no log's age is read. Every path that makes or first writes a home — the

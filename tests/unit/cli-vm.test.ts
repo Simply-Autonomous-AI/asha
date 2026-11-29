@@ -1,11 +1,11 @@
-// `asha --create-vm` (docs/plans/asha-vm.md R8; A12): the create command run with the three numbers given, through
+// `asha --create-vm` (docs/plans/archive/asha-vm.md R8; A12): the create command run with the three numbers given, through
 // the dependencies' runner; each value outside its range refused naming the range, with nothing run; and the command
 // refused, with no `colima start`, when colima already lists asha's VM.
 
 import { describe, expect, it } from 'vitest';
 
 import { runCli, type CliContext } from '../../src/cli/commands.js';
-import { createVmSizes } from '../../src/cli/vm.js';
+import { createVmSizes, resizeVmCommand } from '../../src/cli/vm.js';
 import { MACHINE_KEEPS_GIB, VM_MEMORY_FLOOR_GIB, vmSizes } from '../../src/daemon/container-runtime/vm.js';
 import { CommandTimedOut } from '../../src/daemon/process/index.js';
 import { EXIT } from '../../src/shared/lines.js';
@@ -207,6 +207,204 @@ describe('asha --create-vm (asha-vm R8, A12)', () => {
       { sizes: { cpus: 4, memoryGiB: 12, diskGiB: 100 } },
       { problem: 'cpus must be a whole number from 1 to 4' },
       { problem: 'memory must be a whole number from 9 to 12' },
+    ]);
+  });
+});
+
+// `asha --resize-vm cpus=<n> memoryGiB=<n>` (asha-vm R19, the owner's answer to coding-team-asha-vm-resize, 2026-11-28):
+// asha's own VM alone stopped and started again at new CPUs and memory, its disk kept; refused while a daemon or a
+// container runs; the old sizes started again when the new start fails; the new sizes read back from the listing.
+const GIB_BYTES = 2 ** 30;
+const listed = (status: string, cpus: number, memoryGiB: number, diskGiB = 100) =>
+  ok(
+    '{"name":"default","status":"Running","cpus":24,"memory":68719476736,"disk":429496729600}\n' +
+      `{"name":"asha","status":"${status}","cpus":${String(cpus)},"memory":${String(memoryGiB * GIB_BYTES)},"disk":${String(diskGiB * GIB_BYTES)},"runtime":"docker"}\n`,
+  );
+const STATUS = { command: 'colima', args: ['status', '--profile', 'asha', '--json'], options: { timeoutMs: 30_000 } };
+const PS = {
+  command: 'docker',
+  args: ['ps', '-q'],
+  options: { timeoutMs: 30_000, env: { DOCKER_HOST: 'unix:///home/u/.colima/asha/docker.sock' } },
+};
+const STOP = { command: 'colima', args: ['stop', '--profile', 'asha'], options: { timeoutMs: 300_000 } };
+const startAt = (cpus: string, memory: string) => ({
+  command: 'colima',
+  args: [
+    'start',
+    '--profile',
+    'asha',
+    '--cpus',
+    cpus,
+    '--memory',
+    memory,
+    '--mount',
+    'none',
+    '--activate=false',
+    '--ssh-config=false',
+  ],
+  options: { timeoutMs: 600_000 },
+});
+const RESIZE_USAGE = 'usage: asha --resize-vm cpus=<n> memoryGiB=<n>\n';
+
+/** Runs `asha --resize-vm <args>` on `runner`, with `daemon` saying whether a daemon runs for the home. */
+async function resizeVm(args: readonly string[], runner: FakeRunner, daemon = false) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const logger = new RecordingLogger();
+  const ctx = {
+    env: { ASHA_HOME: '/nonexistent/asha-cli-vm' },
+    stdout: (text: string) => out.push(text),
+    stderr: (text: string) => err.push(text),
+    terminal: { stdout: false, stderr: false },
+    createLogger: () => logger,
+    dependencies: () => ({ commandRunner: runner, machine: () => MACHINE }),
+  } as unknown as Parameters<typeof resizeVmCommand>[0];
+  const code = await resizeVmCommand(ctx, args, () => Promise.resolve(daemon));
+  return { code, out: out.join(''), err: err.join(''), calls: runner.calls, log: logger.entries };
+}
+
+describe('asha --resize-vm (asha-vm R19)', () => {
+  const running = () =>
+    new FakeRunner()
+      .on('colima status', ok('{"docker_socket":"unix:///home/u/.colima/asha/docker.sock"}'))
+      .on('docker ps', ok(''))
+      .on('colima stop', ok());
+
+  it('stops asha’s VM alone, starts it at the new CPUs and memory with no disk named, and reads them back', async () => {
+    const runner = running()
+      .on('colima list', listed('Running', 4, 9), listed('Running', 16, 40))
+      .on('colima start', ok());
+    const ran = await resizeVm(['cpus=16', 'memoryGiB=40'], runner);
+    expect(ran).toMatchObject({
+      code: EXIT.ok,
+      out: "asha's VM is resized: cpus 4 to 16, memory 9 to 40 GiB, its disk of 100 GiB kept\n",
+      err: '',
+      calls: [LIST, STATUS, PS, STOP, startAt('16', '40'), LIST],
+    });
+    expect(ran.log).toEqual([
+      {
+        level: 'info',
+        event: 'vm.resize_started',
+        fields: { from: { cpus: 4, memoryGiB: 9 }, to: { cpus: 16, memoryGiB: 40 } },
+      },
+      { level: 'info', event: 'vm.resized', fields: { cpus: 16, memoryGiB: 40, diskGiB: 100 } },
+    ]);
+  });
+
+  it('runs no stop when the VM is stopped, and the CLI names the command', async () => {
+    const runner = new FakeRunner()
+      .on('colima list', listed('Stopped', 4, 9), listed('Running', 8, 20))
+      .on('colima start', ok());
+    expect((await resizeVm(['memoryGiB=20', 'cpus=8'], runner)).calls).toEqual([LIST, startAt('8', '20'), LIST]);
+    expect(
+      await runCli(['--resize-vm'], {
+        env: { ASHA_HOME: '/nonexistent/asha-cli-vm' },
+        stdout: () => undefined,
+        stderr: () => undefined,
+        terminal: { stdout: false, stderr: false },
+        createLogger: () => new RecordingLogger(),
+        dependencies: () => ({ commandRunner: new FakeRunner(), machine: () => MACHINE }),
+      } as unknown as CliContext),
+    ).toBe(EXIT.usage);
+  });
+
+  it('changes nothing when the sizes are already the VM’s', async () => {
+    const runner = new FakeRunner().on('colima list', listed('Running', 16, 40));
+    expect(await resizeVm(['cpus=16', 'memoryGiB=40'], runner)).toMatchObject({
+      code: EXIT.ok,
+      out: "asha's VM is already cpus 16, memory 40 GiB; nothing changed\n",
+      calls: [LIST],
+    });
+  });
+
+  it.each([
+    ['cpus=0', ['cpus=0', 'memoryGiB=40'], 'cpus must be a whole number from 1 to 32'],
+    ['memoryGiB=8', ['cpus=16', 'memoryGiB=8'], 'memoryGiB must be a whole number from 9 to 124'],
+    ['memoryGiB=125', ['cpus=16', 'memoryGiB=125'], 'memoryGiB must be a whole number from 9 to 124'],
+    ['a disk', ['cpus=16', 'memoryGiB=40', 'disk=200'], 'unrecognized argument: disk=200'],
+    ['a word left out', ['cpus=16'], 'memoryGiB must be a whole number from 9 to 124'],
+  ])('refuses %s, naming it, and runs nothing', async (_, args, message) => {
+    expect(await resizeVm(args, new FakeRunner())).toMatchObject({
+      code: EXIT.usage,
+      err: `${message}\n${RESIZE_USAGE}`,
+      calls: [],
+    });
+  });
+
+  it('is refused while a daemon runs for the home, running nothing', async () => {
+    expect(await resizeVm(['cpus=16', 'memoryGiB=40'], new FakeRunner(), true)).toMatchObject({
+      code: EXIT.failed,
+      err: "✗ an asha daemon is running for this home; stop it first (asha --stop): a resize stops asha's VM\n",
+      calls: [],
+    });
+  });
+
+  it('is refused while a container runs in asha’s VM, stopping nothing', async () => {
+    const runner = new FakeRunner()
+      .on('colima list', listed('Running', 4, 9))
+      .on('colima status', ok('{"docker_socket":"unix:///home/u/.colima/asha/docker.sock"}'))
+      .on('docker ps', ok('3f2a\n9b1c\n'));
+    expect(await resizeVm(['cpus=16', 'memoryGiB=40'], runner)).toMatchObject({
+      code: EXIT.failed,
+      err: "✗ 2 containers run in asha's VM (3f2a, 9b1c); stop what runs them first; nothing changed\n",
+      calls: [LIST, STATUS, PS],
+    });
+  });
+
+  it('is refused when asha’s VM does not exist, naming --create-vm', async () => {
+    const runner = new FakeRunner().on('colima list', ok('{"name":"default","status":"Running","cpus":4}\n'));
+    expect(await resizeVm(['cpus=16', 'memoryGiB=40'], runner)).toMatchObject({
+      code: EXIT.failed,
+      err: "✗ asha's VM does not exist; asha --create-vm makes it\n",
+      calls: [LIST],
+    });
+  });
+
+  it('starts the old sizes again when the new start fails, logs it, and exits 1', async () => {
+    const runner = running()
+      .on('colima list', listed('Running', 4, 9))
+      .on('colima start', fail(1, 'FATA not enough memory'), ok());
+    const ran = await resizeVm(['cpus=16', 'memoryGiB=40'], runner);
+    expect(ran).toMatchObject({
+      code: EXIT.failed,
+      err: "✗ colima start --profile asha at cpus 16, memory 40 GiB failed:\nFATA not enough memory\nasha's VM was started again at cpus 4, memory 9 GiB\n",
+      calls: [LIST, STATUS, PS, STOP, startAt('16', '40'), STOP, startAt('4', '9')],
+    });
+    expect(ran.log.map((e) => [e.level, e.event])).toEqual([
+      ['info', 'vm.resize_started'],
+      ['error', 'vm.resize_failed'],
+      ['info', 'vm.resize_restored'],
+    ]);
+  });
+
+  it('says so when the old sizes do not start either', async () => {
+    const runner = running()
+      .on('colima list', listed('Running', 4, 9))
+      .on('colima start', fail(1, 'FATA one'), fail(1, 'FATA two'));
+    const ran = await resizeVm(['cpus=16', 'memoryGiB=40'], runner);
+    expect(ran).toMatchObject({
+      code: EXIT.failed,
+      err: '✗ colima start --profile asha at cpus 16, memory 40 GiB failed:\nFATA one\n✗ and the start at the old sizes, cpus 4, memory 9 GiB, failed too:\nFATA two\n',
+    });
+    expect(ran.log.map((e) => [e.level, e.event])).toEqual([
+      ['info', 'vm.resize_started'],
+      ['error', 'vm.resize_failed'],
+      ['error', 'vm.resize_restore_failed'],
+    ]);
+  });
+
+  it('fails when the listing after the start does not show the new sizes or the old disk', async () => {
+    const runner = running()
+      .on('colima list', listed('Running', 4, 9), listed('Running', 16, 9, 100))
+      .on('colima start', ok());
+    const ran = await resizeVm(['cpus=16', 'memoryGiB=40'], runner);
+    expect(ran).toMatchObject({
+      code: EXIT.failed,
+      err: "✗ asha's VM lists cpus 16, memory 9 GiB, disk 100 GiB after the resize, not cpus 16, memory 40 GiB, disk 100 GiB\n",
+    });
+    expect(ran.log.map((e) => [e.level, e.event])).toEqual([
+      ['info', 'vm.resize_started'],
+      ['error', 'vm.resize_unverified'],
     ]);
   });
 });

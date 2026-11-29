@@ -32,7 +32,7 @@ import { transcriptCommand } from './transcript.js';
 import { setDataFolderCommand, setFolderCommand, unsetDataFolderCommand, unsetFolderCommand } from './folders.js';
 import { cancelJobCommand, resourcesCommand } from './jobs.js';
 import { setTenantCommand, unsetTenantCommand } from './tenants.js';
-import { createVmCommand } from './vm.js';
+import { createVmCommand, resizeVmCommand } from './vm.js';
 import { cloudCommand, loginCommand, logoutCommand } from './login.js';
 import {
   approveCommand,
@@ -51,10 +51,10 @@ import {
   withinBounds,
   type AttachRequest,
 } from './files.js';
+import { defaultUserOf } from './default-user.js';
 import type { ShutdownSignals } from './signals.js';
 import {
   AGENT_CHAT_TIMEOUT_MS,
-  loginNameToUserId,
   userIdProblem,
   budgetOfText,
   NAME_PATTERN,
@@ -305,6 +305,10 @@ usage:
                    no folder of this machine) at these sizes; not needed: asha
                    creates it at sizes it works out from this machine the
                    first time it runs anything. Refused when the VM exists
+  asha --resize-vm cpus=<n> memoryGiB=<n>
+                   stop asha's own VM and start it again at these CPUs and
+                   memory, its disk kept; refused while an asha daemon runs
+                   or a container runs in the VM
   asha --set-tenant name=<name> path=<absolute executable path> claimGiB=<n>
                    tell asha of a server on this machine that is not asha's:
                    while a process of that executable runs, asha counts it at
@@ -332,22 +336,32 @@ usage:
                    is, holds or lies in a coding folder
   asha --unset-data-folder team=<id>
                    forget the data folder set with --set-data-folder
-  asha --login [no-browser] [agree] [cloud=<address>]
+  asha --login [no-browser] [agree] [user=<id>] [cloud=<address>]
                    bind this server to your SimplyAutonomous.AI account: it
                    is named after this computer, you confirm its code on the
                    website (a browser opens, or scan the code shown) and
                    approve from the email sent to you; its daemon then checks
                    in about once an hour. Run it as the user the daemon runs as.
-                   agree: off a terminal, let the account see this server's
-                   load where the cloud offers it
+                   Where the cloud offers it, it first shows what the
+                   account's browser may read and write, and asks you to
+                   agree; agree: agree without being asked. user=<id>: the
+                   user the website's messages are posted as (your login
+                   name by default)
   asha --logout    unbind this server and remove its key from this machine
   asha --cloud status
                    whether this server is bound, to whom, its last and next
-                   check-in, and its live connection and telemetry
+                   check-in, its live connection, telemetry, channels and
+                   file storage
   asha --cloud live on|off
                    let the website open live sessions with this server, or not
   asha --cloud telemetry on|off
                    let a live session see this server's load, or not
+  asha --cloud channels off|watch|on [user=<id>] [agree]
+                   let the account's browser read and write this server's
+                   channels (on), only read them (watch), or neither (off)
+  asha --cloud artifacts on [agree]|off
+                   copy files agents return in relayed conversations to the
+                   website for 7 days (on, after its agreement), or stop (off)
   asha --help      this text
 
   --verbose        with any command: also print progress on stderr (the
@@ -435,6 +449,7 @@ const MODES = [
   '--enable-module',
   '--approve',
   '--create-vm',
+  '--resize-vm',
   '--set-tenant',
   '--unset-tenant',
   '--cancel-job',
@@ -526,6 +541,13 @@ const SIMPLE_COMMANDS: Readonly<Record<string, (ctx: Ctx, args: readonly string[
   '--enable-module': enableCommand,
   '--approve': approveCommand,
   '--create-vm': createVmCommand,
+  // A daemon of this home, running or stopping, refuses the resize (asha-vm R19).
+  '--resize-vm': (ctx, args) =>
+    resizeVmCommand(
+      ctx,
+      args,
+      async () => (await findDaemon(ctx, { warnStale: false, stopping: true })).kind !== 'absent',
+    ),
   '--set-tenant': setTenantCommand,
   '--unset-tenant': unsetTenantCommand,
   '--cancel-job': cancelJobCommand,
@@ -784,26 +806,14 @@ export function notEventStream(ctx: Pick<Ctx, 'stderr'>, response: Response, wha
  * Undefined once the refusal has been printed.
  */
 function defaultUser(ctx: Ctx): string | undefined {
-  let name: string;
-  try {
-    name = ctx.loginName();
-  } catch (error) {
-    ctx.stderr(
-      `✗ cannot read your login name: ${error instanceof Error ? error.message : String(error)}; type user=<id> to choose one\n`,
-    );
-    return undefined;
-  }
-  const converted = loginNameToUserId(name);
-  const problem = userIdProblem(converted, { isDefault: true });
-  if (problem !== undefined) {
-    ctx.stderr(
-      `✗ your login name "${name}" converts to "${converted}", which cannot be a user ID: ${problem}; type user=<id> to choose one\n`,
-    );
+  const resolved = defaultUserOf(ctx.loginName);
+  if ('refusal' in resolved) {
+    ctx.stderr(`✗ ${resolved.refusal}\n`);
     return undefined;
   }
   // Not progress: the owner's answer promises this line with no condition (record login-name-refused).
-  if (converted !== name) ctx.stderr(`› your login name "${name}" is sent as user ID "${converted}"\n`);
-  return converted;
+  if (resolved.note !== undefined) ctx.stderr(`› ${resolved.note}\n`);
+  return resolved.user;
 }
 
 /**

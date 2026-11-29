@@ -1,4 +1,4 @@
-// Warming asha's VM (docs/plans/asha-vm.md R12, R15; A21's unit half): the base images tools/vm/warm.mts derives from
+// Warming asha's VM (docs/plans/archive/asha-vm.md R12, R15; A21's unit half): the base images tools/vm/warm.mts derives from
 // the tree's Dockerfiles — every FROM line of the tree is in its list, seen to fail on a fixture tree given one more —
 // its pulls, each through the VM's own socket and bounded, stopping at the first that fails; and ashaDockerHost, the
 // one place a suite or a tool reads that socket.

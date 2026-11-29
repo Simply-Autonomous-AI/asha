@@ -1,4 +1,4 @@
-// asha's own colima VM, for a process that reaches real containers with no daemon of its own (docs/plans/asha-vm.md
+// asha's own colima VM, for a process that reaches real containers with no daemon of its own (docs/plans/archive/asha-vm.md
 // R12): the suites, and the tools that run beside them. The profile is ASHA_VM_PROFILE; the socket is read from
 // colima's status of it, never written out as a path and never taken from a Docker context's name.
 

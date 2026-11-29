@@ -5,7 +5,7 @@
   "prompt": "you are the coding team's tester; follow the document you are given.",
   "modelLadder": "coding",
   "startupTimeoutMs": 60000,
-  "messageTimeoutMs": 690000,
+  "messageTimeoutMs": 1290000,
   "chat": {},
   "tools": [
     "list_files",
@@ -21,7 +21,7 @@
   ],
   "memberTask": {
     "callLimit": 120,
-    "opencodeBoundMs": 660000,
+    "opencodeBoundMs": 1260000,
     "memoryGiB": 2,
     "cpus": 3
   }

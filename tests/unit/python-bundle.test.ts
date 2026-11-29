@@ -145,7 +145,7 @@ describe('the host bundle (R7, B7; A7)', () => {
     );
   });
 
-  // docs/plans/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: an engine tool's path,
+  // docs/plans/archive/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: an engine tool's path,
   // computed at the install before the engine is built, is admitted whether it exists or not — the probe
   // evals/probes/model-builds-2026-11-26/sandbox-path/ showed the sandbox honours such an exception once the file is made.
   it('engine tools: the tool paths are admitted read-only whether they exist or not, never asked of present, sorted among the read-only paths', async () => {

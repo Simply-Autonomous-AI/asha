@@ -1,0 +1,77 @@
+{
+  "tools": [],
+  "vendor": [
+    {
+      "name": "sharp",
+      "version": "0.35.5",
+      "url": "https://registry.npmjs.org/sharp/-/sharp-0.35.5.tgz",
+      "sha256": "3b6bbbe6b308f5c383938ca4a31926cd5d79c4651ed8c5fda16a97da2014a9ac",
+      "sha512": "Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==",
+      "file": "sharp-0.35.5.tgz",
+      "licence": {
+        "id": "Apache-2.0",
+        "source": "https://registry.npmjs.org/sharp/0.35.5"
+      }
+    },
+    {
+      "name": "@img/sharp-linuxmusl-arm64",
+      "version": "0.35.5",
+      "url": "https://registry.npmjs.org/@img/sharp-linuxmusl-arm64/-/sharp-linuxmusl-arm64-0.35.5.tgz",
+      "sha256": "876ec01b5233eeed051a621acda8bf9d67d65447d198617bddf52ac3779a04b1",
+      "sha512": "9HbMclmI1zlNkFRs3z9/eBtDjfD0sGlrX1z6b1qwmiFY5ElDLh4BC0LPBdVp7z1DXFiKlIcznf+ZlsuZzLxQqg==",
+      "file": "sharp-linuxmusl-arm64-0.35.5.tgz",
+      "licence": {
+        "id": "Apache-2.0",
+        "source": "https://registry.npmjs.org/@img/sharp-linuxmusl-arm64/0.35.5"
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-linuxmusl-arm64",
+      "version": "1.3.4",
+      "url": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/-/sharp-libvips-linuxmusl-arm64-1.3.4.tgz",
+      "sha256": "d98395f7aa0f73e5f7306bdff30af7c310d15d9e003addbc36efb3c6613bfa59",
+      "sha512": "hvulFwtjUcagsis6BBxHwGFwWoNZjgYmULGVrZcyfNbjA8hKILbRxGg15/7w5HDyXHXUos/j6baAWqnCyQ2DWA==",
+      "file": "sharp-libvips-linuxmusl-arm64-1.3.4.tgz",
+      "licence": {
+        "id": "LGPL-3.0-or-later",
+        "source": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/1.3.4"
+      }
+    },
+    {
+      "name": "@img/colour",
+      "version": "1.1.0",
+      "url": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
+      "sha256": "6c2df3ac33d4b8647191ad8942a579e6004be00c25846677eab85f04702d85b1",
+      "sha512": "Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==",
+      "file": "colour-1.1.0.tgz",
+      "licence": {
+        "id": "MIT",
+        "source": "https://registry.npmjs.org/@img/colour/1.1.0"
+      }
+    },
+    {
+      "name": "detect-libc",
+      "version": "2.1.2",
+      "url": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+      "sha256": "270dec0fc06cff86481da8af2dd8f18dee6b602790b14ef0e1c2c18d7da39427",
+      "sha512": "Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==",
+      "file": "detect-libc-2.1.2.tgz",
+      "licence": {
+        "id": "Apache-2.0",
+        "source": "https://registry.npmjs.org/detect-libc/2.1.2"
+      }
+    },
+    {
+      "name": "semver",
+      "version": "7.8.6",
+      "url": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
+      "sha256": "c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf",
+      "sha512": "9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+      "file": "semver-7.8.6.tgz",
+      "licence": {
+        "id": "ISC",
+        "source": "https://registry.npmjs.org/semver/7.8.6"
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// An engine file (docs/plans/model-builds.md R1, R3, R4, R6): parseEngine over the two fixture engines of
+// An engine file (docs/plans/archive/model-builds.md R1, R3, R4, R6): parseEngine over the two fixture engines of
 // tests/fixtures/engines/ — an upstream release and a diff review — and each refusal naming the file and the key;
 // the analysis prompt's nine headings; the harness's own engines/, read from the root alone whatever the environment
 // says; and every run-time parser refusing a key or option named `engine`.
@@ -419,14 +419,15 @@ describe('parseEngine: the analysis (R4, A4)', () => {
 
   it('every committed engine parses', async () => {
     // Each one in engines/ is parsed as the daemon reads it; llama-cpp-1.0.0 is there from step 4, and
-    // llama-cpp-deepseek41-draft from the owner's answer to model-builds-engine-b-mirror, its M1 accepted.
+    // llama-cpp-deepseek41-draft from the owner's answer to model-builds-engine-b-mirror, its M1 accepted by name
+    // in the owner's answer (a) to model-builds-engine-b-m1, 2026-11-28 (the plan's R4 and Answered 20).
     const engines = await new Definitions(REPO_ROOT).engines();
     expect([...engines.keys()].sort(byCodeUnit)).toEqual(['llama-cpp-1.0.0', 'llama-cpp-deepseek41-draft']);
     for (const [id, engine] of engines) expect(engine.id).toBe(id);
     expect(engines.get('llama-cpp-deepseek41-draft')?.analysis).toMatchObject({
       basis: 'diff-review',
       findings: { high: 0, medium: 1, low: 2 },
-      accepted: [{ finding: 'M1', decision: 'model-builds-engine-b-mirror', date: '2026-11-27' }],
+      accepted: [{ finding: 'M1', decision: 'model-builds-engine-b-m1', date: '2026-11-28' }],
     });
   });
 });

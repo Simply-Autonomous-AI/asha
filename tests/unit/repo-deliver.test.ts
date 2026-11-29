@@ -425,7 +425,6 @@ describe('the fast-forward (R24)', () => {
         'status',
         'ls-files',
         'bundle',
-        'log',
         'rev-parse',
         'rev-parse',
       ]);

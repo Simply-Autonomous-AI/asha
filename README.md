@@ -284,8 +284,9 @@ pattern, shows a real transcript and its recorded video, and says what limits it
 - **Small local models misroute,** and some demos pass only around what the model cannot do: each page's limits
   section says which, and the maintainers track every such model limit as a known shortcoming.
 - **The full gate needs a Mac with its GPU,** about 45 minutes on the tested Mac, since the agent suites run real
-  agents on the real models; continuous integration runs only the checks that need neither — the typecheck, the unit
-  and integration tests and the secret scan.
+  agents on the real models; continuous integration runs only the checks that do not depend on the machine — the
+  linter, the unused-code and format checks, the typecheck and the secret scan — and the unit and integration tests
+  run in the full gate before every publish.
 - **The cloud modules are optional and have never been called live:** the reference modules for Amazon Bedrock and
   Tavily are tested against recorded and documented responses only.
 - **Agent containers run in asha's own colima VM,** the profile `asha`, which mounts no folder of the host and is

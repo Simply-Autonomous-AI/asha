@@ -1,4 +1,4 @@
-// An engine (docs/plans/model-builds.md R1, R4): a file `engines/<id>.json` of the checkout or installation the daemon
+// An engine (docs/plans/archive/model-builds.md R1, R4): a file `engines/<id>.json` of the checkout or installation the daemon
 // runs from, naming a llama.cpp repository and commit that asha builds once on the machine, with the security analysis
 // on record that lets it be built. Checked here, where it is loaded, with its record and the analysis prompt read
 // through the reader it is given: a file whose analysis does not match its commit, or reports a high finding or a

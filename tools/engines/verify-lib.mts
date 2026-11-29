@@ -1,4 +1,4 @@
-// The decisions of tools/engines/verify.mts (docs/plans/model-builds.md R5), as functions of what its git commands and
+// The decisions of tools/engines/verify.mts (docs/plans/archive/model-builds.md R5), as functions of what its git commands and
 // GitHub's API answered: whether an engine still matches upstream as it is now, the first thing that differs if not,
 // and the record header `--write` gives it. verify.mts runs the commands; these decide, so that a unit test can feed
 // them scripted answers (tests/unit/engines-verify.test.ts). Node built-ins only, as verify.mts is, so that it runs
@@ -283,7 +283,7 @@ export function upstreamRecord(
   ]);
   return `${header}
 
-The record of an upstream release (docs/plans/model-builds.md R4, R5), written by \`tools/engines/verify.mts ${engine.id} --write\`: upstream's tag \`${analysis.tag}\` is the object above and peels to \`${engine.commit}\`, that commit is an ancestor of upstream's default branch, the release of that tag is published and is neither a draft nor a pre-release, and \`LICENSE\` at that commit has the sha256 above. No one has read this commit's code for asha: it is trusted as upstream's released code, as Homebrew's stock llama.cpp is.
+The record of an upstream release (docs/plans/archive/model-builds.md R4, R5), written by \`tools/engines/verify.mts ${engine.id} --write\`: upstream's tag \`${analysis.tag}\` is the object above and peels to \`${engine.commit}\`, that commit is an ancestor of upstream's default branch, the release of that tag is published and is neither a draft nor a pre-release, and \`LICENSE\` at that commit has the sha256 above. No one has read this commit's code for asha: it is trusted as upstream's released code, as Homebrew's stock llama.cpp is.
 `;
 }
 

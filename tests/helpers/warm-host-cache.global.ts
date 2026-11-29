@@ -33,7 +33,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   // The cache the suites' daemons use, never one under ASHA_HOME (the code review's R2-DESIGN-002).
   const { modelsDir, keepHomes } = runHostCache(process.env);
   // The install's budget as the daemon reckons it (src/daemon/modules/pack-runtime.ts): this machine, asha's VM at its
-  // allocation and every other colima VM running (docs/plans/asha-vm.md R10), less the pack's own team's chat models —
+  // allocation and every other colima VM running (docs/plans/archive/asha-vm.md R10), less the pack's own team's chat models —
   // the VM made sure of, by the daemon's own rule when it is missing (R18), only for a laddered pack, and once.
   const runner = new ExecCommandRunner();
   let vm: Promise<AshaVmFigures> | undefined;

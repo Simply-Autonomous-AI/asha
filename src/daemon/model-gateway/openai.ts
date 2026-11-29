@@ -19,10 +19,15 @@ export class OpenAiRequestInvalid extends Error {
   }
 }
 
-/** What the calling agent's recipe fixes: its chat model's id and its bound on generated tokens (R5, R6). */
+/**
+ * What the calling agent's recipe fixes: its chat model's id, its bound on generated tokens (R5, R6), and whether the
+ * model runs with its thinking on (R7): true unless a local entry's merged chat settings turn it off, since a hosted
+ * model's template is not asha's to read.
+ */
 export interface ChatBounds {
   readonly model: string;
   readonly maxTokens: number;
+  readonly thinking: boolean;
 }
 
 /** A translated request: the asha chat body, unvalidated (parseChatRequest validates it, R2), and how to answer. */
@@ -30,6 +35,8 @@ export interface OpenAiChat {
   readonly body: Readonly<Record<string, unknown>>;
   readonly stream: boolean;
   readonly includeUsage: boolean;
+  /** How many assistant turns' `reasoning_content` were taken and dropped (R7), for the call's log line. */
+  readonly reasoningDropped: number;
 }
 
 /** The request keys this route takes (R4); any other is unsupported_parameter. */
@@ -56,14 +63,14 @@ function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Refuses any key of `o` outside `allowed`, naming each, as unsupported_parameter (R4, R7, R9). */
-function onlyKeys(o: Json, allowed: readonly string[], where: string): void {
+/** Refuses any key of `o` outside `allowed`, naming each, as unsupported_parameter (R4, R7, R9); `why` follows the names. */
+function onlyKeys(o: Json, allowed: readonly string[], where: string, why = ''): void {
   const extra = Object.keys(o).filter((k) => !allowed.includes(k));
   if (extra.length > 0)
     throw new OpenAiRequestInvalid(
       400,
       'unsupported_parameter',
-      `${where}unsupported parameter(s): ${extra.join(', ')}; this route takes ${allowed.join(', ')}`,
+      `${where}unsupported parameter(s): ${extra.join(', ')}${why}; this route takes ${allowed.join(', ')}`,
     );
 }
 
@@ -87,7 +94,7 @@ export function parseOpenAiChat(raw: unknown, bounds: ChatBounds): OpenAiChat {
   const includeUsage = streamOptions(raw['stream_options'], stream);
   const messages = raw['messages'];
   if (!Array.isArray(messages)) throw invalid('messages must be a non-empty array');
-  const { turns, images } = translateMessages(messages);
+  const { turns, images, reasoningDropped } = translateMessages(messages, bounds.thinking);
   return {
     body: {
       messages: turns,
@@ -98,6 +105,7 @@ export function parseOpenAiChat(raw: unknown, bounds: ChatBounds): OpenAiChat {
     },
     stream,
     includeUsage,
+    reasoningDropped,
   };
 }
 
@@ -149,9 +157,13 @@ function translateTools(raw: unknown): unknown {
 }
 
 /** The messages as asha turns, and the `/channel/…` paths of the last user message's image parts (R7, R8). */
-function translateMessages(raw: readonly unknown[]): { readonly turns: unknown[]; readonly images: unknown[] } {
+function translateMessages(
+  raw: readonly unknown[],
+  thinking: boolean,
+): { readonly turns: unknown[]; readonly images: unknown[]; readonly reasoningDropped: number } {
   const lastUser = raw.map((m) => isObject(m) && m['role'] === 'user').lastIndexOf(true);
   const images: unknown[] = [];
+  let reasoningDropped = 0;
   const turns = raw.map((message: unknown, i) => {
     const where = `messages[${String(i)}]: `;
     if (!isObject(message)) throw invalid(`${where}a message must be an object`);
@@ -164,7 +176,8 @@ function translateMessages(raw: readonly unknown[]): { readonly turns: unknown[]
         onlyKeys(message, ['role', 'content'], where);
         return { role: 'user', content: textOf(message['content'], where, i === lastUser ? images : null) };
       case 'assistant':
-        return assistantTurn(message, where);
+        if (message['reasoning_content'] !== undefined && !thinking) reasoningDropped++;
+        return assistantTurn(message, where, thinking);
       case 'tool':
         onlyKeys(message, ['role', 'tool_call_id', 'content'], where);
         return {
@@ -176,12 +189,33 @@ function translateMessages(raw: readonly unknown[]): { readonly turns: unknown[]
         throw invalid(`${where}role must be system, developer, user, assistant or tool`);
     }
   });
-  return { turns, images };
+  return { turns, images, reasoningDropped };
 }
 
-/** An assistant message: its text (empty for null or absent) and its function tool calls, arguments parsed (R7). */
-function assistantTurn(message: Json, where: string): unknown {
-  onlyKeys(message, ['role', 'content', 'tool_calls'], where);
+const ASSISTANT_KEYS = ['role', 'content', 'tool_calls'];
+
+/**
+ * An assistant message: its text (empty for null or absent) and its function tool calls, arguments parsed (R7). A
+ * `reasoning_content` text is taken and dropped while the model's thinking is off, when its chat template renders no
+ * earlier turn's thinking, so the model sees the same prompt; while it is on, it is refused until the Coding Team
+ * backlog's B1 and B2 carry it.
+ */
+function assistantTurn(message: Json, where: string, thinking: boolean): unknown {
+  if (thinking)
+    onlyKeys(
+      message,
+      ASSISTANT_KEYS,
+      where,
+      'reasoning_content' in message
+        ? " (reasoning_content is not carried while the model's thinking is on: the Coding Team backlog's B1 and B2)"
+        : '',
+    );
+  else {
+    onlyKeys(message, [...ASSISTANT_KEYS, 'reasoning_content'], where);
+    const reasoning = message['reasoning_content'];
+    if (reasoning !== undefined && typeof reasoning !== 'string')
+      throw invalid(`${where}reasoning_content must be a string`);
+  }
   const content = message['content'] ?? '';
   const turn = { role: 'assistant', content: textOf(content, where, undefined) };
   const calls = message['tool_calls'];
@@ -415,12 +449,15 @@ export interface CompletionSink {
 
 /** An SSE comment: no chunk, so no client parses it, and every byte of it says only that the call is alive (R20). */
 const KEEP_ALIVE = ': keep-alive\n\n';
+/** At most one keep-alive in this many ms for a tool call's argument fragments (R20, amended 2026-11-28). */
+const TOOL_ARGS_KEEP_ALIVE_MS = 1_000;
 
 /**
  * One streamed answer (R13): reply text as the gateway parses it, then — once the call has succeeded — the tool
  * calls whole, the finish, the usage when asked for, and `[DONE]`; or one error event. The route writes the head at
  * `begin`, once its checks have passed and before the model call begins, and a keep-alive comment for each
- * prompt-reading progress signal and piece of thinking from then on (R20); so a model failure of a streamed call is
+ * prompt-reading progress signal and piece of thinking from then on, and one a second at most while a tool call's
+ * argument fragments arrive (R20); so a model failure of a streamed call is
  * an error event, and only a refusal before `begin` keeps its status (R14).
  */
 export class CompletionStream {
@@ -428,11 +465,15 @@ export class CompletionStream {
   /** Whether a chunk has gone: the first carries the role (R13), whether or not the head went before it. */
   private chunked = false;
   private text = '';
+  /** When the last keep-alive for a tool call's argument fragments went, on `now`'s clock; none yet. */
+  private toolArgsAliveAt: number | undefined;
 
   constructor(
     private readonly sink: CompletionSink,
     private readonly model: string,
     private readonly created: number,
+    /** The clock that spaces the tool-call keep-alives; a test passes its own. */
+    private readonly now: () => number = Date.now,
   ) {}
 
   /**
@@ -467,14 +508,24 @@ export class CompletionStream {
 
   /**
    * A delta of call `span`: reply text goes out at once; a piece of thinking is a keep-alive, none of its text sent
-   * (R13, R20); a tool-call fragment is nothing.
+   * (R13, R20); a tool-call fragment is a keep-alive at most once a second, none of its text sent, driven by the
+   * fragments alone, so a model that stalls mid-call still goes silent to the client's idle bound (R20, amended
+   * 2026-11-28: DeepSeek's long answer-file calls were silent past opencode's chunkTimeout).
    */
   delta(delta: ModelDelta, span: string): void {
     if (delta.part === 'thinking') {
       if (delta.text !== '') this.keepAlive();
       return;
     }
-    if (delta.part !== 'text' || delta.text === '') return;
+    if (delta.part === 'tool_args') {
+      const at = this.now();
+      if (delta.text === '' || !this.headed) return;
+      if (this.toolArgsAliveAt !== undefined && at - this.toolArgsAliveAt < TOOL_ARGS_KEEP_ALIVE_MS) return;
+      this.toolArgsAliveAt = at;
+      this.keepAlive();
+      return;
+    }
+    if (delta.text === '') return;
     // Kept whether or not it is sent, so the check at the end compares the whole text the gateway parsed.
     this.text += delta.text;
     if (this.sink.open()) this.send(span, { content: delta.text });

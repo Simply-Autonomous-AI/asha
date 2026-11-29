@@ -456,7 +456,7 @@ function slowChatCalls(calls: readonly ModelCallRecord[]): ModelCallRecord[] {
 /** The colima VM's docker socket, as ColimaRuntime uses it (the default profile). */
 
 /**
- * asha's VM's Docker socket, for a suite's own `docker` commands (docs/plans/asha-vm.md R12): read from
+ * asha's VM's Docker socket, for a suite's own `docker` commands (docs/plans/archive/asha-vm.md R12): read from
  * `ashaDockerHost()` before a suite's first `./asha` run, so it is set before any container of the suite exists.
  * Imported as a live binding by tests/studio/film-eval-support.ts. Until then it names no socket that exists, so a
  * `docker` run with it fails, saying so, rather than reaching the CLI's current context.

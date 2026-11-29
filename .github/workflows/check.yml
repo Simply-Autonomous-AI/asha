@@ -1,7 +1,9 @@
-# The checks that need no GPU and no model (docs/plans/oss-release.md R26): the typecheck, the unit and integration
-# tests and the secret scan, on macOS on Apple silicon. They run only in a public repository, where GitHub's
-# standard runners cost nothing; the agent suite, the eval and the routing check need a Mac's GPU and run in the full
-# gate, npm run check. Every action is pinned by its full commit sha.
+# The checks that do not depend on the machine (docs/plans/oss-release.md R26): the linter, the unused-code check, the
+# format check, the typecheck and the secret scan, on macOS on Apple silicon. They run only in a public repository,
+# where GitHub's standard runners cost nothing. The unit, integration, agent and eval suites do not run here: their
+# timings, memory figures, home folders and installed tools are those of the machine, and GitHub's runner (3 CPUs, 7 GiB)
+# is not the Mac they are written for. They run in the full gate, npm run check, before every publish (the owner,
+# 2026-11-29). Every action is pinned by its full commit sha.
 name: check
 
 on:
@@ -19,8 +21,7 @@ jobs:
     steps:
       # actions/checkout v7.0.1. Its persist-credentials defaults to true (its action.yml at this sha, read 2026-10-23 by
       # the cleanup review, R2-SECURITY-002), which leaves the job's GITHUB_TOKEN set for git in every later step, npm
-      # ci's install scripts and the suites among them. No later step needs it: no dependency is fetched by git, and the
-      # tests' git pushes go to bare repositories in temporary folders. So it is not kept.
+      # ci's install scripts among them. No later step needs it: no dependency is fetched by git. So it is not kept.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -32,13 +33,6 @@ jobs:
       - run: npm run lint
       - run: npm run lint:unused
       - run: npm run format:check
-      - run: brew install gitleaks
-      # The decision model's interpreter, which tests/unit/dependencies.test.ts compiles decider/launch.py under
-      # (rules/gate-and-tests.md).
-      - run: brew install python@3.14
       - run: npm run typecheck
-      - run: npm test
-      # playwright-core's pinned headless Chromium and Firefox, as tests/helpers/browser.ts names them
-      - run: npx playwright-core install --no-remove chromium-headless-shell firefox
-      - run: npm run test:integration
+      - run: brew install gitleaks
       - run: npm run scan:secrets

@@ -26,8 +26,6 @@ import {
   excludesIn,
   filterRepo,
   gitArguments,
-  gitlinkOpencodeRepo,
-  linkedOpencodeRepo,
   makeRepo,
   mark,
   plainGit,
@@ -333,30 +331,14 @@ describe('preflight: check 8, the repository settings are inert', () => {
   );
 });
 
-describe('preflight: check 9, no opencode configuration in the tree', () => {
+describe("preflight: a repository's own opencode configuration (check 9, withdrawn by the owner, 2026-11-28)", () => {
   it(
-    'refuses a tracked .opencode/plugin/p.js, opencode.json and sub/opencode.jsonc, each alone',
+    'passes a tree with a root opencode.json and a .opencode/plugin/x.js',
     async () => {
-      for (const path of ['.opencode/plugin/p.js', 'opencode.json', 'sub/opencode.jsonc']) {
-        const r = await run(makeRepo({ [path]: '{}\n' }));
-        expect(refusal(r)).toEqual({
-          check: '9',
-          reason: `the repository holds opencode configuration (${path}), which would run in the agent`,
-        });
-      }
-    },
-    CASE_MS,
-  );
-
-  it(
-    'refuses a tracked .opencode whatever its mode: a symbolic link to cfg/ holding plugin/p.js, and a gitlink',
-    async () => {
-      for (const repo of [linkedOpencodeRepo(), gitlinkOpencodeRepo()]) {
-        expect(refusal(await run(repo))).toEqual({
-          check: '9',
-          reason: 'the repository holds opencode configuration (.opencode), which would run in the agent',
-        });
-      }
+      const r = await run(
+        makeRepo({ 'opencode.json': '{"instructions": ["PRINCIPLES.md"]}\n', '.opencode/plugin/x.js': '\n' }),
+      );
+      expect(r.result.ok).toBe(true);
     },
     CASE_MS,
   );
@@ -406,20 +388,27 @@ describe('preflight: check 6, not shallow, no submodules, no LFS', () => {
   );
 });
 
-describe('preflight: check 7, at most 10,000 entries', () => {
+describe('preflight: check 7, at most 100,000 entries', () => {
+  /** A repository whose HEAD's tree has makeRepo's README.md and `extra` more entries, not in the work tree. */
+  function wideRepo(extra: number): string {
+    const repo = makeRepo();
+    const blob = plainGit(repo, ['hash-object', '-w', '--stdin'], 'x\n').trim();
+    const entries = Array.from({ length: extra }, (_, i) => `100644 ${blob}\tf${String(i)}\n`).join('');
+    plainGit(repo, ['update-index', '--index-info'], entries);
+    plainGit(repo, ['commit', '-q', '-m', 'many']);
+    return repo;
+  }
+
   it(
-    'refuses a tree of 10,001 entries',
+    'passes a tree of 100,000 entries and refuses one of 100,001',
     async () => {
-      const repo = makeRepo();
-      const blob = plainGit(repo, ['hash-object', '-w', '--stdin'], 'x\n').trim();
-      // makeRepo's README.md and 10,000 more: 10,001 entries, one past the bound.
-      const entries = Array.from({ length: TREE_MAX_ENTRIES }, (_, i) => `100644 ${blob}\tf${String(i)}\n`).join('');
-      plainGit(repo, ['update-index', '--index-info'], entries);
-      plainGit(repo, ['commit', '-q', '-m', 'many']);
+      expect(TREE_MAX_ENTRIES).toBe(100_000);
+      // 100,000 entries: check 7 passes, so the next check, 4, sees the work tree lacks the files.
+      expect(refusal(await run(wideRepo(99_999))).check).toBe('4');
       // The work tree lacks the files, which check 4 would see; check 7 runs first.
-      expect(refusal(await run(repo))).toEqual({
+      expect(refusal(await run(wideRepo(100_000)))).toEqual({
         check: '7',
-        reason: "HEAD's tree has more than 10,000 entries (10001)",
+        reason: "HEAD's tree has more than 100,000 entries (100001)",
       });
     },
     CASE_MS,
@@ -487,7 +476,7 @@ describe('preflight: check 4, the folder is clean', () => {
 
 describe('preflight: a clean repository passes', () => {
   it(
-    'passes with an ignored file and every inert key set, in the order 1, 2, 3, 8, 9, 5, 6, 7, 4',
+    'passes with an ignored file and every inert key set, in the order 1, 2, 3, 8, 5, 6, 7, 4',
     async () => {
       const folder = sentinelFolder();
       const repo = makeRepo({ '.gitignore': 'build/\n', '.gitattributes': '*.txt filter=x\n', 'a.txt': 'a\n' });

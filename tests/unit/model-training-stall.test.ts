@@ -642,6 +642,13 @@ describe("model training: the readings' hours (R32)", () => {
     l.push({ event: 'reading', at: AT, iteration: 0, numbers: { [GAP]: 40 }, wallClockHours: 12.5, gpuHours: 1 });
     expect(runEnd(l, NOW, TRAINED)).toEqual({ result: 'objectives not met: budget (wall-clock hours)', best: 1 });
   });
+
+  it('ends the run on the budget of GPU hours when the wall-clock hours are within theirs (A24: every line reached)', () => {
+    const l = ran();
+    l.push({ event: 'reading', at: AT, iteration: 0, numbers: { [GAP]: 40 }, wallClockHours: 11, gpuHours: 10.5 });
+    expect([used(l, false, TRAINED).wallClockHours, used(l, false, TRAINED).gpuHours]).toEqual([18.5, 18]);
+    expect(runEnd(l, NOW, TRAINED)).toEqual({ result: 'objectives not met: budget (GPU hours)', best: 1 });
+  });
 });
 
 describe('model training: number keys and the launch time', () => {

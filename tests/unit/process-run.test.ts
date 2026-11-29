@@ -2,7 +2,7 @@
 // that cannot run and one past its bound, each thrown as its own error; and its standard input, written whole and
 // closed, an exit 0 that did not read all of it a failure. Real processes, but over a fake execFile where Node's own
 // timer, or which of a command's exit and its input's write comes first, would decide the outcome. And its two options
-// (docs/plans/model-builds.md R24): an exact environment, and a process group killed whole at the bound or an abort.
+// (docs/plans/archive/model-builds.md R24): an exact environment, and a process group killed whole at the bound or an abort.
 
 import type { ChildProcess, ExecFileException, ExecFileOptions, SpawnOptions } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
@@ -57,7 +57,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>();
   return {
     ...real,
-    // A run with `killGroup` spawns (docs/plans/model-builds.md R24): the real spawn, each child recorded.
+    // A run with `killGroup` spawns (docs/plans/archive/model-builds.md R24): the real spawn, each child recorded.
     spawn: (file: string, args: readonly string[], options: SpawnOptions) => {
       const started = real.spawn(file, args, options);
       armed.spawned.push({ options, child: started });
@@ -345,7 +345,7 @@ function groupKills(
   return kill.mock.calls.filter(([pid]) => leader !== undefined && pid === -leader);
 }
 
-describe('ExecCommandRunner.run, its two options (docs/plans/model-builds.md R24, A26)', () => {
+describe('ExecCommandRunner.run, its two options (docs/plans/archive/model-builds.md R24, A26)', () => {
   it("exact environment: the command's environment is `env` and nothing of the daemon's", async () => {
     const before = process.env['B'];
     process.env['B'] = '2';
