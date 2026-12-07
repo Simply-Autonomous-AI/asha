@@ -1,4 +1,4 @@
-// The coding image's task (docs/plans/coding-agent.md R8, R9, R12's clone, R14, R16's agent records, R21's busy reply,
+// The coding image's task (docs/plans/archive/coding-agent.md R8, R9, R12's clone, R14, R16's agent records, R21's busy reply,
 // R25's agent half): R8's environment and `OPENCODE_CONFIG_CONTENT`, R9's refusal to start when /channel or
 // /workspace is writable by others, and the task loop, `runFolderTask`, the build notes' nine steps, every program of a
 // task spawned as uid 1001 and the SDK itself running no git. The task's folders are under /tmp/opencode-task/, inside
@@ -89,7 +89,7 @@ export class WritableByOthers extends Error {
     mode: number,
   ) {
     super(
-      `${path} is writable by others (mode ${(mode & 0o7777).toString(8).padStart(4, '0')}): the coding agent does not start (docs/plans/coding-agent.md R9)`,
+      `${path} is writable by others (mode ${(mode & 0o7777).toString(8).padStart(4, '0')}): the coding agent does not start (docs/plans/archive/coding-agent.md R9)`,
     );
     this.name = 'WritableByOthers';
   }

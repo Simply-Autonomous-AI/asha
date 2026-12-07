@@ -19,9 +19,12 @@ import { stopDaemon } from '../../src/daemon/compose.js';
 import { PendingRecord } from '../../src/daemon/state/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import type { Delivery } from '../../src/shared/protocol.js';
-import { assetTar, harness, until, type Harness } from '../helpers/persistence.js';
+import { assetTar, harness, until, type Harness, DISK_LOAD_TIMEOUT_MS } from '../helpers/persistence.js';
 import { MemoryStateFs } from '../helpers/state-fakes.js';
 import { NO_BOOT_ENSURE } from '../helpers/daemon-fakes.js';
+
+// Real writes and fsyncs: the timeout of disk load (tests/helpers/persistence.ts).
+vi.setConfig({ testTimeout: DISK_LOAD_TIMEOUT_MS });
 
 const S = 0;
 const IDENTITY = { channel: 'main', team: null, name: 'keeper' };

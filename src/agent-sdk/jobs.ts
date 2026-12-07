@@ -1,4 +1,4 @@
-// `context.jobs` (docs/plans/resource-scheduler.md R32): a scripted image's client of the jobs routes — start, status,
+// `context.jobs` (docs/plans/archive/resource-scheduler.md R32): a scripted image's client of the jobs routes — start, status,
 // wait, cancel, collect and discard — each request bounded as R32 bounds it. A 200 is the route's answer, a refusal
 // among them; a 400, a 403 and a 503 are refusals too, `bad_request`, the 403's own reason (`module_forbidden`, the
 // start's ungranted command) and the 503's (`stopping`, `space_busy`); any other status, or a body that is not JSON,

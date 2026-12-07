@@ -228,6 +228,32 @@ const FILES_RETURNED_FILE = 'files-returned.json';
 const FILES_LEFT_FILE = 'files-left.json';
 /** A channel's resume record, in its identity directory beside `current.json` (film-crew R29a). */
 const RESUME_FILE = 'resume.json';
+/** A channel's deleted returned files, beside `current.json` (docs/plans/files-delete-rename.md R17). */
+const FILES_DELETED_FILE = 'files-deleted.json';
+
+/**
+ * A returned file deleted while its channel's saved state held it (docs/plans/files-delete-rename.md R17): every id of
+ * it that went, its place below `/channel`, the deleted record's size and sha256, and when (ISO 8601).
+ */
+export interface FilesDeletedEntry {
+  readonly ids: readonly string[];
+  readonly path: string;
+  readonly size: number;
+  readonly sha256: string;
+  readonly at: string;
+}
+
+/**
+ * R17's last sentence: the entries the returned files still hold one id of; an entry none of whose ids is held is
+ * never applied again, since a new file of its name is not the one deleted.
+ */
+export function filesDeletedHeld(
+  entries: readonly FilesDeletedEntry[],
+  returned: readonly SavedReturnedFile[],
+): FilesDeletedEntry[] {
+  const held = new Set(returned.map((r) => r.id));
+  return entries.filter((entry) => entry.ids.some((id) => held.has(id)));
+}
 /** A team space's files in a generation (model-training-team R29): its whole tar, or its index and delta. */
 const spaceTarFile = (name: string): string => `space.${name}.tar`;
 const spaceIndexFile = (name: string): string => `space.${name}.index.json`;
@@ -313,6 +339,8 @@ export class StateStore {
    * agent launches, so a launch's waits are sized from it with no read of their own.
    */
   private readonly increments = new Map<string, SavedIncrements>();
+  /** Each channel's last change of its deleted returned files (R17): the next waits for it. */
+  private readonly deletedChains = new Map<string, Promise<void>>();
 
   constructor(private readonly props: StateStoreProps) {}
 
@@ -329,6 +357,19 @@ export class StateStore {
   /** A channel's identity directory, `channels/<channel>/` (R2). */
   channelDir(channel: string): string {
     return join(this.props.dir, 'channels', channel);
+  }
+
+  /**
+   * The channels with an identity directory under `channels/` (R2), in code-unit order: each may hold a promoted
+   * pointer. A name that is not a channel's, or an entry that is not a directory, is not one (`list` names them).
+   */
+  async savedChannels(): Promise<string[]> {
+    await this.guard();
+    const entries = (await this.props.fs.list(join(this.props.dir, 'channels'))) ?? [];
+    return entries
+      .filter((e) => e.kind === 'directory' && NAME_PATTERN.test(e.name))
+      .map((e) => e.name)
+      .sort(byCodeUnit);
   }
 
   /** Refuses every operation, with StateInsideGitTree, when ASHA_HOME/state is in a git tree (R2). Asked once a run. */
@@ -526,10 +567,14 @@ export class StateStore {
   }
 
   /**
-   * A stored JSON file of the channel's promoted generation, parsed (helper of the readers below): missing, or not
-   * JSON, is StateStoreCorrupt.
+   * A stored JSON file of the channel's promoted generation, parsed, with its path and its bytes' sha256 (helper of the
+   * readers below): missing, or not JSON, is StateStoreCorrupt.
    */
-  private async readGenerationJson(dir: string, pointer: ChannelPointer, name: string): Promise<[string, unknown]> {
+  private async readGenerationJson(
+    dir: string,
+    pointer: ChannelPointer,
+    name: string,
+  ): Promise<[string, unknown, string]> {
     const path = join(dir, `gen-${pointer.generation.toString()}`, name);
     const raw = await this.props.fs.readFile(path);
     if (raw === undefined)
@@ -537,11 +582,13 @@ export class StateStore {
         path,
         `the pointer names it (generation ${pointer.generation.toString()}) and it is missing`,
       );
+    let parsed: unknown;
     try {
-      return [path, JSON.parse(raw.toString('utf8'))];
+      parsed = JSON.parse(raw.toString('utf8'));
     } catch (error) {
       throw new StateStoreCorrupt(path, `not JSON (${(error as Error).name})`);
     }
+    return [path, parsed, createHash('sha256').update(raw).digest('hex')];
   }
 
   /**
@@ -557,14 +604,24 @@ export class StateStore {
     return parsed as SavedFilesIndex;
   }
 
-  /** A channel's saved returned files (R32a, R34): exactly their fields a record, else StateStoreCorrupt; none when not saved. */
+  /**
+   * A channel's saved returned files (R32a, R34): its bytes the sha256 its pointer records and exactly their fields a
+   * record, else StateStoreCorrupt; none when not saved. The sha256 is checked here, not only by `verify` before a
+   * restore, since the saved files' download reads the list with no restore (image-generation R39; the short review of
+   * 2026-12-06, low 5): a list changed on disk is never trusted to say which bytes a file is.
+   */
   async readFilesReturned(dir: string, pointer: ChannelPointer): Promise<SavedReturnedFile[]> {
     if (pointer.filesReturned === undefined) return [];
-    const [path, parsed] = await this.readGenerationJson(dir, pointer, FILES_RETURNED_FILE);
+    const [path, parsed, sha256] = await this.readGenerationJson(dir, pointer, FILES_RETURNED_FILE);
     if (!Array.isArray(parsed) || !parsed.every(isSavedReturned))
       throw new StateStoreCorrupt(
         path,
         'not a list of returned files: expected [{id, name, size, sha256, conversation, folder?}]',
+      );
+    if (sha256 !== pointer.filesReturned.sha256)
+      throw new StateStoreCorrupt(
+        path,
+        `its sha256 ${sha256} is not the ${pointer.filesReturned.sha256} its pointer records`,
       );
     return parsed;
   }
@@ -600,6 +657,75 @@ export class StateStore {
     if (!isResumeRecord(parsed))
       throw new StateStoreCorrupt(path, 'not a resume record: expected {resume, user, conversation, message, at}');
     return parsed;
+  }
+
+  /**
+   * A channel's deleted returned files (docs/plans/files-delete-rename.md R17): none when it has no `files-deleted.json`;
+   * one that is not such a list is StateStoreCorrupt.
+   */
+  async readFilesDeleted(channel: string): Promise<FilesDeletedEntry[]> {
+    await this.guard();
+    const path = join(this.channelDir(channel), FILES_DELETED_FILE);
+    const raw = await this.props.fs.readFile(path);
+    if (raw === undefined) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch (error) {
+      throw new StateStoreCorrupt(path, `not JSON (${(error as Error).name})`);
+    }
+    if (!Array.isArray(parsed) || !parsed.every(isFilesDeletedEntry))
+      throw new StateStoreCorrupt(
+        path,
+        'not a list of deleted returned files: expected [{ids, path, size, sha256, at}]',
+      );
+    return parsed;
+  }
+
+  /**
+   * Changes a channel's deleted returned files (R17), one change at a time for each channel in this store: `change` is
+   * given the entries as they are and answers them as they are to be. Written as `writeResume` writes, beside
+   * `current.json` and never in the channel's file space; none removes the file. Answers the entries written.
+   */
+  updateFilesDeleted(
+    channel: string,
+    change: (
+      entries: readonly FilesDeletedEntry[],
+    ) => readonly FilesDeletedEntry[] | Promise<readonly FilesDeletedEntry[]>,
+  ): Promise<readonly FilesDeletedEntry[]> {
+    const run = (this.deletedChains.get(channel) ?? Promise.resolve()).then(async () => {
+      const before = await this.readFilesDeleted(channel);
+      const after = (await change(before)).map(({ ids, path, size, sha256, at }) => ({ ids, path, size, sha256, at }));
+      if (JSON.stringify(after) !== JSON.stringify(before)) await this.writeFilesDeleted(channel, after);
+      return after;
+    });
+    // The next change waits for this one, whether it failed or not; its caller is told of its failure.
+    this.deletedChains.set(
+      channel,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
+  }
+
+  /** `files-deleted.json` replaced whole by `entries`, or removed for none (helper of {@link updateFilesDeleted}). */
+  private async writeFilesDeleted(channel: string, entries: readonly FilesDeletedEntry[]): Promise<void> {
+    const dir = this.channelDir(channel);
+    if (entries.length === 0) {
+      await this.props.fs.remove(join(dir, FILES_DELETED_FILE));
+      await this.props.fs.fsyncDir(dir);
+      return;
+    }
+    await this.ensureDir(dir);
+    await this.props.fs.replaceFile(join(dir, FILES_DELETED_FILE), `${JSON.stringify(entries)}\n`);
+  }
+
+  /** One returned file deleted from a channel's saved state (R17), at the store's clock. */
+  addFilesDeleted(channel: string, entry: Omit<FilesDeletedEntry, 'at'>): Promise<readonly FilesDeletedEntry[]> {
+    const at = this.props.clock().toISOString();
+    return this.updateFilesDeleted(channel, (entries) => [...entries, { ...entry, at }]);
   }
 
   /** The agent's record of unsaved deliveries (R9 (a)). */
@@ -1456,12 +1582,38 @@ function isResumeRecord(value: unknown): value is ResumeRecord {
   );
 }
 
+/** Whether `value` is a deleted returned file's entry (files-delete-rename R17): exactly its five fields. */
+function isFilesDeletedEntry(value: unknown): value is FilesDeletedEntry {
+  if (!isRecordObject(value) || Object.keys(value).sort(byCodeUnit).join() !== 'at,ids,path,sha256,size') return false;
+  const { ids, path, size, sha256, at } = value;
+  return (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.every((id) => typeof id === 'string' && RETURNED_FILE_ID.test(id)) &&
+    typeof path === 'string' &&
+    path !== '' &&
+    isWhole(size, 0) &&
+    typeof sha256 === 'string' &&
+    SHA256.test(sha256) &&
+    typeof at === 'string' &&
+    at !== ''
+  );
+}
+
 /** Whether a stored value is a whole number from `least`. */
 function isWhole(value: unknown, least: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= least;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * A returned file's id (agent-files R12a): what a reply's file record carries, 32 lowercase hex, drawn from 16 random
+ * bytes. `0123456789abcdef0123456789abcdef` matches; `../files.tar`, `0123ABCD…` and 31 or 33 hex do not
+ * (https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B32%7D%24). The one pattern the saved record, the space's download
+ * and the saved files' download check (the short review of 2026-12-06, low 9: it was written three times).
+ */
+export const RETURNED_FILE_ID = /^[0-9a-f]{32}$/;
 
 /** Whether `value` is one saved returned file: exactly its fields, `folder` optional. */
 function isSavedReturned(value: unknown): value is SavedReturnedFile {
@@ -1470,7 +1622,7 @@ function isSavedReturned(value: unknown): value is SavedReturnedFile {
   return (
     Object.keys(value).every((key) => allowed.includes(key)) &&
     typeof value['id'] === 'string' &&
-    /^[0-9a-f]{32}$/.test(value['id']) &&
+    RETURNED_FILE_ID.test(value['id']) &&
     typeof value['name'] === 'string' &&
     isWhole(value['size'], 0) &&
     typeof value['sha256'] === 'string' &&
@@ -1667,6 +1819,15 @@ function checkSpaceFields(
   for (const [name, saved] of Object.entries(spaces)) checkSavedSpace(name, saved, incremental, bad);
 }
 
+/**
+ * Where a file list of a channel pointer may be saved: `filesLeft`, what a stop left unsaved, only in increments
+ * (film-crew R34); `filesReturned` beside the files whole too (image-generation R39, the owner, 2026-12-06).
+ */
+function savedBeside(key: string, incremental: boolean, files: boolean, bad: (what: string) => never): void {
+  if (key === 'filesLeft' && !incremental) bad(`${key} is saved only beside filesIncrements`);
+  if (!files) bad(`${key} is saved only beside files`);
+}
+
 /** A channel pointer's fields for files saved in increments (film-crew R34): each well formed, and only beside files. */
 function checkIncrementFields(
   pointer: Record<string, unknown>,
@@ -1697,7 +1858,7 @@ function checkIncrementFields(
       !SHA256.test(record['sha256'])
     )
       bad(`${key} must be {bytes, files, sha256}`);
-    if (increments === undefined) bad(`${key} is saved only beside filesIncrements`);
+    savedBeside(key, increments !== undefined, assets['files'] !== undefined, bad);
   }
 }
 

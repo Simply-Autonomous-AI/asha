@@ -1,0 +1,34 @@
+{
+  "kind": "chat",
+  "id": "ministral-3-8b-instruct-2512-q8_0",
+  "repo": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+  "revision": "0102285ad796bd99af90f58de616092e5630e970",
+  "weights": "Ministral-3-8B-Instruct-2512-Q8_0.gguf",
+  "files": [
+    {
+      "path": "Ministral-3-8B-Instruct-2512-Q8_0.gguf",
+      "size": 9029392800,
+      "sha256": "bd0ca58473b64618df4d08c1410cc25c910ca84e647833ebaf099e0fc0523b45"
+    },
+    {
+      "path": "README.md",
+      "size": 3165,
+      "sha256": "edf52a7d939a3a7368258e3d81a2c7224134e04a22f820ad6d97ec213be20fd5"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/blob/0102285ad796bd99af90f58de616092e5630e970/README.md",
+    "verified": "2026-12-01"
+  },
+  "serve": {
+    "contextSize": 32768,
+    "trainedContext": 262144,
+    "contextReason": "Served at 32,768 tokens a slot, the window docs/plans/model-training-team.md's profile notes give a base's servedAs entry; it serves no agent, only a run's own files of this base (R33).",
+    "residentPeakGiB": 25.7
+  },
+  "chat": {
+    "temperature": 0
+  },
+  "toolCallStart": "[TOOL_CALLS]"
+}

@@ -49,6 +49,12 @@ function fetchOverHttp(agent: Agent, input: string | URL | Request, init?: Reque
     return Promise.reject(new TypeError(`harnessFetch speaks http only, not ${url.protocol}`));
   if (signal?.aborted === true) return Promise.reject(signal.reason as Error);
   const headers = new Headers(init?.headers);
+  // A body is framed by its length in bytes on every method, unless the caller gave one: node:http chunks only a POST
+  // or a PUT by default, and sends a DELETE's (a GET's, an OPTIONS') body unframed, which the server reads as a
+  // malformed next request and answers with a bare 400 (the studio gate of 2026-11-30: the director's
+  // `DELETE /agent/v1/run-models`, `HTTP 400: `, on Node 22 and 24 alike).
+  if (typeof body === 'string' && !headers.has('content-length'))
+    headers.set('content-length', String(Buffer.byteLength(body)));
   return new Promise<Response>((resolve, reject) => {
     const options = { method: init?.method ?? 'GET', headers: Object.fromEntries(headers), agent };
     const req = httpRequest(url, options, (res) => {

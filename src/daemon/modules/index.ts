@@ -197,8 +197,12 @@ export function createModuleServices(props: ModuleServicesProps): ModuleServices
     servedModels: async (plugin, envId) => {
       const manifest = plugin.manifest;
       if (manifest.kind !== 'TeamPack') throw new Error(`servedModels(${manifest.id}): not a TeamPack`);
-      const entries = await servedHostEntries(plugin.dir, manifest, envId, () =>
-        props.installBudgetGiB(plugin.dir, manifest),
+      const entries = await servedHostEntries(
+        plugin.dir,
+        manifest,
+        envId,
+        () => props.installBudgetGiB(plugin.dir, manifest),
+        props.root,
       );
       const cached = await Promise.all(entries.map((entry) => isModelCached(props.paths.modelsDir, entry)));
       return new Set(entries.filter((_, i) => cached[i]).map((entry) => entry.id));

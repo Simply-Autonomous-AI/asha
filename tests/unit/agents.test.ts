@@ -1,3 +1,43 @@
+// `AgentSupervisor` (`ensureOnline`, lifecycle, the `asha.chat` and `asha.embed` spans and the `traceparent` check),
+// `parseChatRequest`, `classify`; a chat's deltas and `model_done` on the conversation and the channel, its stream
+// figures in the log, and the request-closed race (model-streaming A3, A6); each local model call on a lease
+// (`docs/plans/archive/idle-shutdown.md` R2): a model unloaded idle started again by the next call and its new server
+// given its own prompt store, a store whose server is gone skipped without starting one, a model that cannot start
+// again `unavailable`, the lease released however the call ends, the wait for a start bounded by the queue bound and
+// cut short by the request closing or the agent's exit, a late lease released and a late failure logged; since
+// demo-scene-refresh, a launcher's status as a granted launch begins, before the new agent joins, and its second when
+// the launch fails while it is on the channel; none from a launcher down for its restart; an agent's own post of a
+// status only the harness posts refused; a launcher down for its restart, or on a channel stopping, launching nothing;
+// a `ToolModule` tool's integer above its manifest's maximum answered `400` naming the tool and the bound, never
+// reaching the module; `parseChatRequest`'s bounds taken at their limits, `maxTokens` 1 and sixteen tools, and refused
+// one past each, with a `maxTokens` of 0 or one that is not an integer and assistant tool calls that are not an array
+// refused; `classify`'s mapping of eleven more refusals, each by its message; a channel stream refused for a token no
+// running agent holds; an agent joined as a channel member carrying its recipe's `singleConsult`
+// (`docs/plans/nonneural-3d-modeler.md` R15a); a launch granting a pack command readying the runtime before its
+// environment image is looked up (R4, R19); the launch's memory rule (R11) — peaks that fit, one byte over, the
+// reference Mac's 33.9 and 45.9 GiB, a solo launch refused before anything starts, and a team summed as one launch: two
+// models that each fit alone refused together naming the member whose start takes the sum over, two members on one
+// model counted once at exactly the bound, and the reference Mac's team refused at 45.9 once a member grants a 12 GiB
+// host environment; a launch granting a pack command acquiring no module slot — no network, egress proxy or module
+// container (R4–R6); a launch waiting at the boot's tree-module ensure before its module checks, the ensure's progress
+// among its events, the checks run only once it settles, and one arriving after it settles not waiting at all
+// (`docs/plans/boot-module-ensure.md` R2); `chatCall` and `chatBounds` for the OpenAI-compatible route
+// (`openai-compatible-endpoint.md` R2, R5, R12): the span id, the figures and llama-server's finish reason, a
+// provider's none; each delta to the route's sink after the channel's watchers.; a module tool call's `tool_start` and
+// `tool_done` on the channel's watchers — an ok call, a module's `{ok: false}`, a plugin command, a reservation
+// refused, an approved consequential call's empty summary — and none for a call refused before it is made
+// (`docs/plans/portal-agent-activity.md` A3, A4); a laddered pack command (`docs/plans/image-generation.md` R4–R6;
+// A2–A5): the offer's ladder whole, its budget on fake machine sizes solo and over a team, a container environment's
+// its `limits.memoryGiB`, a rung whose models are absent or the install did not take offered `fits: false`, a call over
+// the budget refused `insufficient_resources` with R5's detail and logged once, nothing run, one not downloaded refused
+// `module_unavailable`, and the memory rule at the floor one byte either side; a laddered call's `tool_start` carrying
+// its rung's `seconds` and its server's steps as `tool_progress`, at most one a second, none after its `tool_done`
+// (`docs/plans/image-generation.md` R25, A20); the transcript's model exchange — an answered call's thinking and finish
+// reason, a failed one's streamed text, thinking and tool arguments — and its module calls
+// (`docs/plans/archive/inspectable-logs.md` R2, R3; A2, A3) A recipe that names no model (the web plan stage-e2e.md,
+// G3): refused on an image that is not scripted, before any container starts; on a scripted one launched with no model
+// fetched or served and its model shown `none`; its agent's chat call and chat bounds refused, naming the recipe.
+
 import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -132,6 +172,7 @@ import {
   type LogEntry,
 } from '../helpers/fakes.js';
 import { LicenceAgreementInvalid, LicencesNotAgreed } from '../../src/daemon/licences/index.js';
+import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import { agreeToLicences } from '../helpers/licences.js';
 import { writeFixtureLadder } from '../helpers/ladders.js';
 import type { LlamaServerVersion } from '../../src/daemon/modules/model-ladder.js';
@@ -230,6 +271,7 @@ async function setup(
     modules?: string[];
     singleConsult?: true;
     selfDelivery?: true;
+    progressBound?: true;
     maxTokens?: number;
   } = FIXTURE_RECIPE,
   manifest: unknown = { tools: [] },
@@ -1325,8 +1367,10 @@ describe('AgentSupervisor.ensureOnline', () => {
     const volume = 'asha-abcd1234-0123abcd-main';
     expect(t.runtime.calls).toEqual(firstLaunchCalls('main', spec));
     expect(t.runtime.stops).toEqual([]);
-    // Every line the launch logged, whole and in order, and none at warn or error. The staging's time is 0 on the
-    // file's fake clock; the host's load when it staged is os.loadavg()'s three averages, the host's own.
+    // Every line the launch logged, whole and in order, and none at warn or error. The staging's time and each of
+    // its phases' is 0 on the file's fake clock; the host's load when it staged is os.loadavg()'s three averages, the
+    // host's own; the daemon's event-loop delay and garbage collection over the staging are its own, and the fakes
+    // stage no agent packages (debt D322).
     expect(t.logger.entries).toEqual([
       { level: 'info', event: 'channel.user_online', fields: { channel: 'main', user: 'user-1' } },
       {
@@ -1335,6 +1379,10 @@ describe('AgentSupervisor.ensureOnline', () => {
         fields: {
           image: 'greeter-image',
           ms: 0,
+          phasesMs: { sources: 0, digest: 0, materialize: 0 },
+          agentPackages: { files: 0, bytes: 0 },
+          eventLoopDelayMs: { max: expect.any(Number) as number, mean: expect.any(Number) as number },
+          gc: { count: expect.any(Number) as number, ms: expect.any(Number) as number },
           loadavg: [expect.any(Number), expect.any(Number), expect.any(Number)],
         },
       },
@@ -1725,13 +1773,15 @@ describe('AgentSupervisor.ensureOnline', () => {
 
 describe('AgentSupervisor lifecycle', () => {
   it.each([
-    ['names singleConsult', { ...FIXTURE_RECIPE, singleConsult: true as const }, true, false],
-    ['does not name it', FIXTURE_RECIPE, false, false],
+    ['names singleConsult', { ...FIXTURE_RECIPE, singleConsult: true as const }, true, false, false],
+    ['does not name it', FIXTURE_RECIPE, false, false, false],
     // docs/plans/film-crew.md R3a: the member record carries selfDelivery, as it carries singleConsult.
-    ['names selfDelivery', { ...FIXTURE_RECIPE, selfDelivery: true as const }, false, true],
+    ['names selfDelivery', { ...FIXTURE_RECIPE, selfDelivery: true as const }, false, true, false],
+    // docs/plans/coding-team.md R27: and progressBound, so its statuses restart its bound.
+    ['names progressBound', { ...FIXTURE_RECIPE, progressBound: true as const }, false, false, true],
   ])(
     'joins an agent whose recipe %s as a channel member with that flag, beside nestedCalls, and describes it so (3d-modeler R15a)',
-    async (_, recipe, singleConsult, selfDelivery) => {
+    async (_, recipe, singleConsult, selfDelivery, progressBound) => {
       const t = await setup(recipe);
       const join = vi.spyOn(t.main, 'join');
       t.connectOnStart();
@@ -1747,6 +1797,7 @@ describe('AgentSupervisor lifecycle', () => {
             nestedCalls: false,
             singleConsult,
             selfDelivery,
+            progressBound,
             noPass: false,
           },
           { held: false },
@@ -1825,7 +1876,7 @@ describe('AgentSupervisor lifecycle', () => {
       tools: [],
       guidance: [],
       modules: [],
-      // Its chat model's window, which its welcome carries (docs/plans/coding-agent.md R4).
+      // Its chat model's window, which its welcome carries (docs/plans/archive/coding-agent.md R4).
       contextSize: 8192,
     });
     expect(t.supervisor.list()).toEqual([
@@ -4236,9 +4287,12 @@ describe("a pack team's run-models right at its launch (model-training-team R33)
       const conversation = (models[0] as { conversation: string }).conversation;
       const base = { type: 'model_delta', handle: 'greet-1', conversation, call, part: 'text' };
       expect(models).toEqual([
+        // applications R125: the call begun, to the channel's watchers, before its first piece; image-generation R45:
+        // its start and end name the run model it reaches.
+        { type: 'model_start', handle: 'greet-1', conversation, call, model: RUN },
         { ...base, seq: 0, text: 'hel' },
         { ...base, seq: 1, text: 'lo' },
-        { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'ok' },
+        { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'ok', model: RUN },
       ]);
     });
 
@@ -4264,8 +4318,15 @@ describe("a pack team's run-models right at its launch (model-training-team R33)
       expect(
         events
           .filter((e) => (e as { type: string }).type.startsWith('model_'))
-          .map((e) => [(e as { type: string }).type, (e as { outcome?: string }).outcome]),
-      ).toEqual([['model_done', 'upstream_error']]);
+          .map((e) => [
+            (e as { type: string }).type,
+            (e as { outcome?: string }).outcome,
+            (e as { model: string }).model,
+          ]),
+      ).toEqual([
+        ['model_start', undefined, RUN],
+        ['model_done', 'upstream_error', RUN],
+      ]);
       expect(
         logged(t.logger, 'model.chat_failed').map((e) => [e.level, e.fields['model'], e.fields['reason']]),
       ).toEqual([['error', RUN, 'upstream_error']]);
@@ -6152,13 +6213,28 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
     const plain = await toolSetup();
     const held = await toolSetup(CONSEQUENTIAL);
     expect([
-      plain.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__lookup'),
-      held.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__lookup'),
-      plain.supervisor.toolMayBeConsequential('greet-1', 'fixture_tool__other'),
-      plain.supervisor.toolMayBeConsequential('nobody-1', 'fixture_tool__lookup'),
+      plain.supervisor.toolMayBeConsequential('main', 'greet-1', 'fixture_tool__lookup'),
+      held.supervisor.toolMayBeConsequential('main', 'greet-1', 'fixture_tool__lookup'),
+      plain.supervisor.toolMayBeConsequential('main', 'greet-1', 'fixture_tool__other'),
+      plain.supervisor.toolMayBeConsequential('main', 'nobody-1', 'fixture_tool__lookup'),
     ]).toEqual([false, true, true, true]);
     await plain.supervisor.stopAll('test done');
     await held.supervisor.stopAll('test done');
+  });
+
+  it('toolMayBeConsequential matches the channel as well as the handle: greet-1 on two channels, granted differently (the security review of 2026-11-30, L2)', async () => {
+    const t = await toolSetup();
+    // The same handle on another channel, from the recipe without the tool: launched after main's, so a lookup by
+    // handle alone would find main's record first and judge the other channel's call by main's grant.
+    await writeFile(join(t.root, 'recipes', 'greeter.json'), JSON.stringify({ ...FIXTURE_RECIPE, modules: [] }));
+    const other = await t.supervisor.launchNew('greeter', t.channels.get('other'), t.quiet);
+    expect([other.handle, other.channel]).toEqual(['greet-1', 'other']);
+    expect([
+      t.supervisor.toolMayBeConsequential('main', 'greet-1', 'fixture_tool__lookup'),
+      t.supervisor.toolMayBeConsequential('other', 'greet-1', 'fixture_tool__lookup'),
+      t.supervisor.toolMayBeConsequential('nowhere', 'greet-1', 'fixture_tool__lookup'),
+    ]).toEqual([false, true, true]);
+    await t.supervisor.stopAll('test done');
   });
 
   it('a consequential call is held for approval: approval_required, a channel notice, GET reads it back by id', async () => {
@@ -7064,10 +7140,22 @@ describe('a chat streams its output to the conversation and the channel (model-s
       { ...base, seq: 0, part: 'thinking', text: 'Hm' },
       { ...base, seq: 1, part: 'tool_args', index: 0, name: 'reply', text: '{"text":' },
       { ...base, seq: 2, part: 'tool_args', index: 0, name: 'reply', text: `"${SECRET}"}` },
-      { type: 'model_done', handle: 'greet-1', conversation: s.input.conversation, call, outcome: 'ok' },
+      // image-generation R45: the call's end names the agent's chat model, as its start does.
+      {
+        type: 'model_done',
+        handle: 'greet-1',
+        conversation: s.input.conversation,
+        call,
+        outcome: 'ok',
+        model: 'tiny-model',
+      },
     ];
     expect(s.conversation).toEqual(expected);
-    expect(s.channel).toEqual(expected);
+    // The channel's watchers hear the call begun first (applications R125); the conversation's stream does not.
+    expect(s.channel).toEqual([
+      { type: 'model_start', handle: 'greet-1', conversation: s.input.conversation, call, model: 'tiny-model' },
+      ...expected,
+    ]);
     await storeSettled();
     // The one chat, whole, then the recipe's prompt store: nothing else reached the model server.
     expect(s.modelFetch.requests.map((r) => r.url)).toEqual([MODEL_CHAT_URL, MODEL_TOKENIZE_URL, MODEL_STORE_URL]);
@@ -7130,8 +7218,9 @@ describe('a chat streams its output to the conversation and the channel (model-s
       [{ part: 'text', text: 'Hel' }, call],
       [{ part: 'text', text: 'lo' }, call],
     ]);
-    // begin first (R20); each delta is published first, then handed on; model_done last, to the channel alone.
-    expect(order).toEqual(['output', 'channel', 'output', 'channel', 'output', 'channel']);
+    // begin first (R20), then the call begun to the channel (applications R125); each delta is published first, then
+    // handed on; model_done last, to the channel alone.
+    expect(order).toEqual(['output', 'channel', 'channel', 'output', 'channel', 'output', 'channel']);
     await storeSettled();
     // The route's count of dropped reasoning_content rides on the call's line (openai-compatible-endpoint R7).
     expect(logged(s.t.logger, 'model.chat').map((e) => [e.fields['model'], e.fields['reasoningDropped']])).toEqual([
@@ -7157,12 +7246,20 @@ describe('a chat streams its output to the conversation and the channel (model-s
       [{ part: 'thinking', text: 'Hm' }, call],
       [{ part: 'text', text: 'Hi' }, call],
     ]);
-    // The channel's watchers hear the output alone: no begin, no progress.
+    // The channel's watchers hear the call begun (applications R125) and the output: no begin, no progress.
     const base = { type: 'model_delta', handle: 'greet-1', conversation: s.input.conversation, call };
     expect(s.channel).toEqual([
+      { type: 'model_start', handle: 'greet-1', conversation: s.input.conversation, call, model: 'tiny-model' },
       { ...base, seq: 0, part: 'thinking', text: 'Hm' },
       { ...base, seq: 1, part: 'text', text: 'Hi' },
-      { type: 'model_done', handle: 'greet-1', conversation: s.input.conversation, call, outcome: 'ok' },
+      {
+        type: 'model_done',
+        handle: 'greet-1',
+        conversation: s.input.conversation,
+        call,
+        outcome: 'ok',
+        model: 'tiny-model',
+      },
     ]);
     await storeSettled();
   });
@@ -7281,9 +7378,14 @@ describe('a chat streams its output to the conversation and the channel (model-s
     const call = '0000000000000003';
     const streamed = [
       { type: 'model_delta', handle: 'greet-1', conversation, call, seq: 0, part: 'text', text: 'noted' },
-      { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'ok' },
+      { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'ok', model: 'tiny-model' },
     ];
-    expect(s.channel).toEqual([answer, ...streamed]);
+    // The channel's watchers hear the call begun first (applications R125); the conversation's do not.
+    expect(s.channel).toEqual([
+      answer,
+      { type: 'model_start', handle: 'greet-1', conversation, call, model: 'tiny-model' },
+      ...streamed,
+    ]);
     // The conversation's own watchers see the answer with who is still working on it — nobody — and that status.
     expect(s.conversation).toEqual([
       { ...answer, working: [] },
@@ -7330,8 +7432,9 @@ describe('a chat streams its output to the conversation and the channel (model-s
     ).spanId;
     const conversation = s.input.conversation;
     expect(s.channel).toEqual([
+      { type: 'model_start', handle: 'greet-1', conversation, call, model: 'tiny-model' },
       { type: 'model_delta', handle: 'greet-1', conversation, call, seq: 0, part: 'text', text: SECRET },
-      { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'bad_response' },
+      { type: 'model_done', handle: 'greet-1', conversation, call, outcome: 'bad_response', model: 'tiny-model' },
     ]);
     // The failure whole: the stream's figures as far as it got — the opening, one content and the finish, and no usage —
     // its duration and first chunk 0 on the file's fake clock, its reason and the failure itself.
@@ -7394,13 +7497,21 @@ describe('a chat streams its output to the conversation and the channel (model-s
         },
       },
     ]);
-    // No delta, and the one model_done, whole: timeout, under the asha.chat span's id.
+    // The call begun, no delta, and the one model_done, whole: timeout, under the asha.chat span's id.
     const call = present(
       s.t.spans.find((r) => r.name === 'asha.chat'),
       "span named 'asha.chat'",
     ).spanId;
     expect(s.channel).toEqual([
-      { type: 'model_done', handle: 'greet-1', conversation: s.input.conversation, call, outcome: 'timeout' },
+      { type: 'model_start', handle: 'greet-1', conversation: s.input.conversation, call, model: 'tiny-model' },
+      {
+        type: 'model_done',
+        handle: 'greet-1',
+        conversation: s.input.conversation,
+        call,
+        outcome: 'timeout',
+        model: 'tiny-model',
+      },
     ]);
   });
 
@@ -8461,9 +8572,11 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
     );
   });
 
-  it('the Image Generation team: refused on the 48 GiB reference Mac naming the sum, accepted on the 512 GiB studio, the boundary one byte (text-to-image R8; A8)', () => {
-    // The team's resident set: the writer's and the director's 8B (one server), the critic's vision model, and the
-    // pack's images host environment at its recorded memoryGiB 50 (P1's ru_maxrss 49.68 GiB), as the launch names them.
+  it('two model servers beside a 50 GiB host environment: refused on the 48 GiB reference Mac naming the sum, accepted on the 512 GiB studio, the boundary one byte (text-to-image R8; A8)', () => {
+    // A resident set of three: two chat servers (an 8B at 14.9 GiB and a vision model at 19) and a host environment at
+    // memoryGiB 50 (text-to-image P1's ru_maxrss 49.68 GiB), as the launch names them. This was the text-to-image team's
+    // first set; the Image Generation team's own today (its floor 27 beside one resident at 19, 58 GiB) is read from its
+    // pack in agents-tree.test.ts (image-generation A2).
     const team = [
       { name: 'qwen3-8b-q4_k_m', peakGiB: 14.9 },
       { name: 'qwen3-vl-8b-instruct-q4_k_m', peakGiB: 19 },
@@ -8654,7 +8767,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
     expect(error).toEqual(
       new DefinitionError(
         entryFile,
-        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
       ),
     );
     expect(error).toBeInstanceOf(DefinitionError);
@@ -9036,9 +9149,16 @@ describe('the licence agreement at every launch (docs/plans/licence-agreement.md
   const only = (model: ReturnType<typeof card>) => ({ licences: [{ id: 'apache-2.0', models: [model] }], notices: [] });
   const TINY_EMBED = card('tiny-embed', 'Org/Tiny-Embed-GGUF', 'e'.repeat(40));
   const TINY_MODEL = card('tiny-model', 'Org/Tiny-GGUF', 'a'.repeat(40));
-  /** Every item the fixture tree knows (R2), written out, with its digest computed once by hand. */
-  const EVERY = { licences: [{ id: 'apache-2.0', models: [TINY_EMBED, TINY_MODEL] }], notices: [] };
-  const EVERY_DIGEST = 'a3754c4c23005ba8562aa4c25e76d7310225cc8c1563f1b6e9b9de1167bc9cdc';
+  /**
+   * Every item the fixture tree knows (R2), written out: its two models and the harness's own thumbnail container
+   * notice (licence-agreement R11); the digest computed once by hand, by a script of its own on 2026-11-29 (it gave
+   * a3754c4c… for the lists without the notice).
+   */
+  const EVERY = {
+    licences: [{ id: 'apache-2.0', models: [TINY_EMBED, TINY_MODEL] }],
+    notices: [THUMBNAILER_NOTICE],
+  };
+  const EVERY_DIGEST = '2a095cf24bd75ff9ff172c831301dd5ce2e4c0e202608b0b7e7ff0636ab90fb6';
   /** new-model, a copy of tiny-model added after the home agreed, alone; and its digest, computed by hand. */
   const NEW_MODEL = only(card('new-model', 'Org/Tiny-GGUF', 'a'.repeat(40)));
   const NEW_MODEL_DIGEST = 'b364c7e193bafa591a75632eb09530c0f264e031a63dfbdfdb57eabc1f5f56c8';
@@ -9571,16 +9691,21 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     name: string,
     rungs: readonly { value: string; peakGiB: number; models: string[] }[],
     env = 'o1',
+    classes: readonly string[] = [],
   ) => ({
     name,
     description: `The ${name} command.`,
-    classes: [],
+    classes,
     timeoutMs: 60_000,
     env,
     prefix: [],
     arguments: {
       pipeline: { type: 'enum', values: rungs.map((r) => r.value), description: 'The rung.' },
       out: { type: 'path', mode: 'write', description: 'The output folder.' },
+      // A command that sends local content off the machine reads a path (extension-modules R15).
+      ...(classes.includes('egress')
+        ? { src: { type: 'path', mode: 'read', recursive: true, description: 'A folder it sends.' } }
+        : {}),
     },
     ladder: {
       argument: 'pipeline',
@@ -9595,7 +9720,7 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
    * A TeamPack installed into `home`: `generate` (small 9.6, mid 20, big 51 GiB) and `edit` (esmall 14.2 GiB) in its
    * `o1` host environment, whose floor is ceil(max(9.6, 14.2)) = 15.
    */
-  const ladderPack = (home: string, jobOnly = false): Promise<InstalledModule> => {
+  const ladderPack = (home: string, jobOnly = false, classes: readonly string[] = []): Promise<InstalledModule> => {
     const lock = `torch==2.9.0 \\\n  --hash=sha256:${'a'.repeat(64)}\n`;
     const licences = [
       {
@@ -9630,11 +9755,16 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
           },
         ],
         commands: [
-          laddered('generate', [
-            { value: 'small', peakGiB: 9.6, models: ['m-small'] },
-            { value: 'mid', peakGiB: 20, models: ['m-mid'] },
-            { value: 'big', peakGiB: 51, models: ['m-big'] },
-          ]),
+          laddered(
+            'generate',
+            [
+              { value: 'small', peakGiB: 9.6, models: ['m-small'] },
+              { value: 'mid', peakGiB: 20, models: ['m-mid'] },
+              { value: 'big', peakGiB: 51, models: ['m-big'] },
+            ],
+            'o1',
+            classes,
+          ),
           laddered('edit', [{ value: 'esmall', peakGiB: 14.2, models: ['m-esmall'] }]),
         ].map((c) => (jobOnly ? { ...c, job: { gpu: false, resumable: false, diskGiB: 1, floorGiB: 1 } } : c)),
       },
@@ -9672,9 +9802,10 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     pythonServer?: PythonCaller,
     resources?: AgentSupervisorProps['resources'],
     jobOnly = false,
+    generateClasses: readonly string[] = [],
   ) {
     const home = await mkdtemp(join(tmpdir(), 'asha-ladder-'));
-    const pack = await ladderPack(home, jobOnly);
+    const pack = await ladderPack(home, jobOnly, generateClasses);
     await cache(
       home,
       MODELS.filter((m) => !uncached.includes(m)),
@@ -10113,7 +10244,7 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     env: string,
     memoryGiB: number,
     command: string,
-    rungs: readonly { value: string; peakGiB: number }[],
+    rungs: readonly { value: string; peakGiB: number; modelFree?: true }[],
   ): Promise<InstalledModule> =>
     installedModule(
       home,
@@ -10139,7 +10270,7 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
         commands: [
           laddered(
             command,
-            rungs.map((r) => ({ ...r, models: [`m-${r.value}`] })),
+            rungs.map(({ modelFree, ...r }) => ({ ...r, models: modelFree === true ? [] : [`m-${r.value}`] })),
             env,
           ),
         ],
@@ -10159,7 +10290,9 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
         ]),
         [`python/${env}/serve.py`]: 'serve',
         ...Object.fromEntries(
-          rungs.map((r) => [`catalogue/m-${r.value}.json`, JSON.stringify(hostedEntry(`m-${r.value}`, env))]),
+          rungs
+            .filter((r) => r.modelFree !== true)
+            .map((r) => [`catalogue/m-${r.value}.json`, JSON.stringify(hostedEntry(`m-${r.value}`, env))]),
         ),
       },
     );
@@ -10176,6 +10309,8 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     const video = await hostPack(home, 'video_generation', 'video', 199, 'extend', [
       { value: 'svi', peakGiB: 199 },
       { value: 'vace', peakGiB: 312 },
+      // A model-free rung, as video_generation's `cpu`: it loads nothing and leaves the pipeline resident.
+      { value: 'cpu', peakGiB: 199, modelFree: true },
     ]);
     const installed = new Map([
       ['image_generation', image],
@@ -10279,7 +10414,14 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
 
     expect(await call('image_generation__edit', 'joyai-image-edit')).toEqual(ok);
     expect(holdings.held()).toEqual([
-      { env: 'image_generation/images', rung: 'joyai-image-edit', peakGiB: 95.9, floorGiB: 27 },
+      {
+        env: 'image_generation/images',
+        rung: 'joyai-image-edit',
+        peakGiB: 95.9,
+        floorGiB: 27,
+        command: 'edit',
+        name: 'joyai-image-edit',
+      },
     ]);
     // 325 − (95.9 − 27) = 256.1 < 312: refused, nothing run.
     expect(await call('video_generation__extend', 'vace')).toEqual({
@@ -10304,8 +10446,15 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     // 199 ≤ 256.1: admitted beside it. Its own rung is then held too, and never counted against its own next call.
     expect(await call('video_generation__extend', 'svi')).toEqual(ok);
     expect(holdings.held()).toEqual([
-      { env: 'image_generation/images', rung: 'joyai-image-edit', peakGiB: 95.9, floorGiB: 27 },
-      { env: 'video_generation/video', rung: 'svi', peakGiB: 199, floorGiB: 199 },
+      {
+        env: 'image_generation/images',
+        rung: 'joyai-image-edit',
+        peakGiB: 95.9,
+        floorGiB: 27,
+        command: 'edit',
+        name: 'joyai-image-edit',
+      },
+      { env: 'video_generation/video', rung: 'svi', peakGiB: 199, floorGiB: 199, command: 'extend', name: 'svi' },
     ]);
     // The image server exits: 325 ≥ 312, admitted; the welcome's offer was never changed.
     holdings.exited('image_generation/images');
@@ -10318,7 +10467,9 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     // Each call's rung was recorded after it returned, never before: during the first nothing was held, during the
     // second only the image server's, during the third the video server's own earlier rung.
     expect(heldDuring).toEqual([[], ['image_generation/images joyai-image-edit'], ['video_generation/video svi']]);
-    expect(holdings.held()).toEqual([{ env: 'video_generation/video', rung: 'vace', peakGiB: 312, floorGiB: 199 }]);
+    expect(holdings.held()).toEqual([
+      { env: 'video_generation/video', rung: 'vace', peakGiB: 312, floorGiB: 199, command: 'extend', name: 'vace' },
+    ]);
     expect(t.logger.entries.filter((e) => e.event === 'module.insufficient_resources')).toHaveLength(1);
     expect(t.logger.events('error')).toEqual([]);
 
@@ -10340,7 +10491,9 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
       },
     });
     expect(served).toHaveLength(3);
-    expect(holdings.held()).toEqual([{ env: 'video_generation/video', rung: 'vace', peakGiB: 312, floorGiB: 199 }]);
+    expect(holdings.held()).toEqual([
+      { env: 'video_generation/video', rung: 'vace', peakGiB: 312, floorGiB: 199, command: 'extend', name: 'vace' },
+    ]);
     expect(await call('image_generation__edit', 'joyai-image-edit')).toEqual({
       status: 200,
       body: {
@@ -10356,7 +10509,16 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
       status: 200,
       body: { ok: true, result: { exit_code: 2, stdout: '', stderr: '' } },
     });
-    expect(holdings.held()).toEqual([{ env: 'video_generation/video', rung: 'svi', peakGiB: 199, floorGiB: 199 }]);
+    expect(holdings.held()).toEqual([
+      { env: 'video_generation/video', rung: 'svi', peakGiB: 199, floorGiB: 199, command: 'extend', name: 'svi' },
+    ]);
+    // A model-free rung's call the server answered leaves what it holds as it was (web plan cloud-connect-wake-telemetry
+    // R28 as amended 2026-12-06): it loaded nothing, so svi is still the pipeline resident and the one the sample names.
+    expect(await call('video_generation__extend', 'cpu')).toEqual(ok);
+    expect(served.at(-1)).toBe('video_generation/video extend cpu');
+    expect(holdings.held()).toEqual([
+      { env: 'video_generation/video', rung: 'svi', peakGiB: 199, floorGiB: 199, command: 'extend', name: 'svi' },
+    ]);
   });
 
   /**
@@ -10406,7 +10568,15 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     const ids = { handle: 'greet-1', conversation: 'm2', call, module: 'pack_test', tool: 'generate' };
     expect(events).toEqual([
       // The rung's first run on this host: no estimate — never the studio's benchmark (30 s) — and so none at step 1.
-      { type: 'tool_start', ...ids, summary: 'pipeline small, out /channel/', at: at(0), firstRunHere: true },
+      // Its rung, whole, the model it runs on (image-generation R39).
+      {
+        type: 'tool_start',
+        ...ids,
+        summary: 'pipeline small, out /channel/',
+        at: at(0),
+        firstRunHere: true,
+        rung: 'small',
+      },
       { type: 'tool_progress', ...ids, step: 1, total: 4, elapsedMs: 1_500, at: at(1_500) },
       // The rate since the first step: 1.1 s ÷ 2 steps × 1 step left.
       { type: 'tool_progress', ...ids, step: 3, total: 4, elapsedMs: 2_600, leftMs: 550, at: at(2_600) },
@@ -10416,6 +10586,50 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     expect(JSON.parse(await readFile(harnessPaths({ ASHA_HOME: t.home }).timingsFile, 'utf8'))).toEqual({
       modules: { pack_test: { generate: { small: [2_600] } } },
     });
+  });
+
+  it("a consequential laddered call's tool_start carries no rung and an empty summary: its arguments stay off the channel (image-generation R42; portal-agent-activity R4)", async () => {
+    const { server } = steppingServer();
+    // A pack lists no host, so none of its commands is classed consequential (R11); one is consequential by R15: in a
+    // recipe granting an untrusted-input tool, a call that reads a local path and carries egress.
+    const t = await ladderSetup(64, 51, [], server, undefined, false, ['egress', 'untrusted-input']);
+    t.connectOnStart();
+    await t.supervisor.launchNew('greeter', t.main, t.quiet);
+    const parent = t.delivered();
+    const starts: ToolStartEvent[] = [];
+    t.main.watchAll((e) => {
+      if (e.type === 'tool_start') starts.push(e);
+    });
+    const response = await t.supervisor.moduleCall(
+      t.token(),
+      { tool: 'pack_test__generate', arguments: { pipeline: 'small', out: '/channel/', src: '/channel/' } },
+      parent,
+    );
+    if (response.status !== 200 || response.body.ok) throw new Error('expected a held approval');
+    // Held: no call is made, so none is told.
+    expect(starts).toEqual([]);
+    const approved = t.supervisor.approve(response.body.detail.slice('approval '.length));
+    if (!approved.ok) throw new Error('expected ok');
+    const begun = Date.now();
+    expect(await approved.perform()).toEqual({
+      ok: true,
+      result: { exit_code: 0, stdout: 'GENERATED 64x64 3s\n', stderr: '' },
+    });
+    const call = present(starts[0], 'the start').call;
+    // Whole: no summary, no rung — the rung is the call's `pipeline` argument. Its timing hint stays (L6, debt).
+    expect(starts).toEqual([
+      {
+        type: 'tool_start',
+        handle: 'greet-1',
+        conversation: 'm2',
+        call,
+        module: 'pack_test',
+        tool: 'generate',
+        summary: '',
+        at: new Date(begun).toISOString(),
+        firstRunHere: true,
+      },
+    ]);
   });
 
   it("a rung that has run here carries this host's estimate: the next call's tool_start the median, its first step that estimate's share (R26; A21)", async () => {
@@ -11058,7 +11272,7 @@ describe('a model ladder at a launch (docs/plans/model-ladder.md R4, R5, R7, R8;
   });
 });
 
-// docs/plans/coding-agent.md R13, R14, A9, A14: a recipe on a folder image with loopTools names its folderTask; its
+// docs/plans/archive/coding-agent.md R13, R14, A9, A14: a recipe on a folder image with loopTools names its folderTask; its
 // container is given the task's memory and CPUs, its welcome carries the task; a launch whose task does not fit the VM,
 // or whose image is not a loop folder image, is refused before anything starts.
 describe("a recipe's datasets key at launch (model-training-team R20)", () => {
@@ -11073,6 +11287,47 @@ describe("a recipe's datasets key at launch (model-training-team R20)", () => {
     scripted.connectOnStart();
     await scripted.supervisor.ensureOnline('greeter', scripted.main, scripted.quiet);
     expect(scripted.runtime.starts).toHaveLength(1);
+  });
+});
+
+// The web repository's plan stage-e2e.md, G3: a recipe that names no model launches only on a scripted image, and
+// then fetches, builds and serves none; its agent's chat calls are refused, naming the recipe.
+describe('a recipe that names no model (stage-e2e G3)', () => {
+  const NO_MODEL_RECIPE = Object.fromEntries(
+    Object.entries(FIXTURE_RECIPE).filter(([key]) => key !== 'model'),
+  ) as unknown as typeof FIXTURE_RECIPE;
+
+  it('is refused on an image that is not scripted, before any container starts or model is fetched', async () => {
+    const t = await setup(NO_MODEL_RECIPE, { tools: [] });
+    await expect(t.supervisor.ensureOnline('greeter', t.main, t.quiet)).rejects.toStrictEqual(
+      new ModuleRefused(
+        `${join(t.root, 'recipes', 'greeter.json')}: it names no model, and its image greeter-image is not scripted: only a scripted image's agent, which makes no chat call, may run with none`,
+      ),
+    );
+    expect([t.runtime.starts, t.store.ensured, t.modelServer.served]).toEqual([[], [], []]);
+  });
+
+  it('launches on a scripted image with no model fetched or served, and shows its model as none', async () => {
+    const t = await setup(NO_MODEL_RECIPE, { tools: [], scripted: true });
+    t.connectOnStart();
+    const agent = await t.supervisor.ensureOnline('greeter', t.main, t.sink);
+    expect([agent.recipe.model, agent.recipe.ladder]).toEqual([null, null]);
+    expect([t.runtime.starts.length, t.store.ensured, t.modelServer.served]).toEqual([1, [], []]);
+    expect(t.phases.filter(([phase]) => phase === 'model' || phase === 'model_server')).toEqual([]);
+    expect(agent.contextSize).toBeUndefined();
+    expect(t.supervisor.telemetryAgents(t.main).map((a) => a.model)).toEqual(['none']);
+  });
+
+  it("refuses its agent's chat call and its chat bounds, naming the recipe, and asks no model", async () => {
+    const t = await setup(NO_MODEL_RECIPE, { tools: [], scripted: true });
+    t.connectOnStart();
+    await t.supervisor.ensureOnline('greeter', t.main, t.quiet);
+    const refusal = new AgentRequestInvalid('recipe greeter names no model: its agent makes no chat call');
+    await expect(
+      t.supervisor.chat(t.token(), { messages: [{ role: 'user', content: 'hi' }] }, t.delivered(), OPEN),
+    ).rejects.toStrictEqual(refusal);
+    expect(() => t.supervisor.chatBounds(t.token())).toThrow(refusal);
+    expect([t.modelFetch.requests, t.store.ensured, t.modelServer.served]).toEqual([[], [], []]);
   });
 });
 
@@ -11175,7 +11430,7 @@ describe('a folder task at launch (coding-agent R13, R14)', () => {
       folders: OPEN_GATE,
     });
     await expect(t.supervisor.ensureOnline('greeter', t.main, t.quiet)).rejects.toThrow(
-      "recipes/greeter.json: folderTask asks for memoryGiB 8 and cpus 1, over the colima VM's 7 GiB and 4 CPUs (docs/plans/coding-agent.md R14)",
+      "recipes/greeter.json: folderTask asks for memoryGiB 8 and cpus 1, over the colima VM's 7 GiB and 4 CPUs (docs/plans/archive/coding-agent.md R14)",
     );
     expect(t.runtime.starts).toEqual([]);
   });
@@ -11183,19 +11438,19 @@ describe('a folder task at launch (coding-agent R13, R14)', () => {
   it("refuses a folderTask on an image that is not a loop folder image, and a loop folder image's recipe with none", async () => {
     const plain = await setup(CODER, { tools: [] });
     await expect(plain.supervisor.ensureOnline('greeter', plain.main, plain.quiet)).rejects.toThrow(
-      'recipes/greeter.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "greeter-image" does not (docs/plans/coding-agent.md R14)',
+      'recipes/greeter.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "greeter-image" does not (docs/plans/archive/coding-agent.md R14)',
     );
     const bare = await setup({ ...CODER, folderTask: undefined } as unknown as typeof FIXTURE_RECIPE, LOOP_IMAGE, {
       folders: OPEN_GATE,
     });
     await expect(bare.supervisor.ensureOnline('greeter', bare.main, bare.quiet)).rejects.toThrow(
-      'recipes/greeter.json: names no folderTask: its image "greeter-image" says "folder": true and declares loopTools (docs/plans/coding-agent.md R14)',
+      'recipes/greeter.json: names no folderTask: its image "greeter-image" says "folder": true and declares loopTools (docs/plans/archive/coding-agent.md R14)',
     );
     expect([plain.runtime.starts, bare.runtime.starts]).toEqual([[], []]);
   });
 });
 
-// docs/plans/coding-agent.md R10, R11, A10's launch half, known gap 15: a folder member's launch fails naming
+// docs/plans/archive/coding-agent.md R10, R11, A10's launch half, known gap 15: a folder member's launch fails naming
 // --set-folder when it has no folder and on a supervisor with no folder gate, before any container starts; while one
 // launch holds the folder a second launch naming it is refused naming the first, until the first is gone; and the
 // repository routes see the agent's container, its exit, the deliveries it holds and its folder.

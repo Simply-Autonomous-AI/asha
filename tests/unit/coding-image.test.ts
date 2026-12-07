@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R5, R7, R8, R9 (A5's file checks, A8, A9's start refusal): the coding images as committed —
+// docs/plans/archive/coding-agent.md R5, R7, R8, R9 (A5's file checks, A8, A9's start refusal): the coding images as committed —
 // their loop tools, their vendored files against the plan's pins and THIRD_PARTY_LICENSES.md, none of them in the
 // repository, their Dockerfiles, opencode's managed configuration, a task's OPENCODE_CONFIG_CONTENT and the SDK's
 // refusal to start when /channel or /workspace is writable by others. The plan's own pins are checked by the internal
@@ -301,7 +301,7 @@ describe("the SDK's start refused when a shared path is writable by others (codi
     const { error, asked } = await refusal({ '/channel': 0o40777, '/workspace': 0o40755 });
     expect([error?.constructor, error?.message, asked]).toEqual([
       WritableByOthers,
-      '/channel is writable by others (mode 0777): the coding agent does not start (docs/plans/coding-agent.md R9)',
+      '/channel is writable by others (mode 0777): the coding agent does not start (docs/plans/archive/coding-agent.md R9)',
       ['/channel'],
     ]);
   });
@@ -310,7 +310,7 @@ describe("the SDK's start refused when a shared path is writable by others (codi
     const { error, asked } = await refusal({ '/channel': 0o40755, '/workspace': 0o40777 });
     expect([error?.constructor, error?.message, asked]).toEqual([
       WritableByOthers,
-      '/workspace is writable by others (mode 0777): the coding agent does not start (docs/plans/coding-agent.md R9)',
+      '/workspace is writable by others (mode 0777): the coding agent does not start (docs/plans/archive/coding-agent.md R9)',
       ['/channel', '/workspace'],
     ]);
   });
@@ -327,7 +327,7 @@ describe("the SDK's start refused when a shared path is writable by others (codi
     const error = await refuseWritableByOthers([dir]).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       WritableByOthers,
-      `${dir} is writable by others (mode 0777): the coding agent does not start (docs/plans/coding-agent.md R9)`,
+      `${dir} is writable by others (mode 0777): the coding agent does not start (docs/plans/archive/coding-agent.md R9)`,
     ]);
     await chmod(dir, 0o755);
     await expect(refuseWritableByOthers([dir])).resolves.toBeUndefined();

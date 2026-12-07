@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fileTools } from '../../src/agent-sdk/index.js';
 import { present } from '../../src/shared/assert-present.js';
@@ -67,23 +67,36 @@ function failLstat(path: string, n: number, code: string): void {
 }
 
 describe('list_files', () => {
-  it('leaves out a file removed since the listing', async () => {
-    const root = await workspace();
-    await writeFile(join(root, 'gone.txt'), 'x');
-    await writeFile(join(root, 'kept.txt'), 'xy');
-    // Its walk's lstats name the root; only the entry's size names the file.
-    failLstat(join(root, 'gone.txt'), 1, 'ENOENT');
-    expect(await run(root, 'list_files', { path: '.' })).toEqual({
-      ok: true,
-      value: { entries: [{ name: 'kept.txt', type: 'file', size: 2 }] },
+  // These two stage the lstat of an entry's size by its name, which only the read by name makes: off Linux, as on the
+  // macOS the daemon runs on. On Linux the folder is read through its descriptor (the block below), so they run there
+  // with the platform given as darwin, as the Linux block runs here with it given as linux.
+  describe('by name, where the platform is not Linux', () => {
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     });
-  });
 
-  it("fails with any other error of an entry's size, its reason by its code", async () => {
-    const root = await workspace();
-    await writeFile(join(root, 'locked.txt'), 'x');
-    failLstat(join(root, 'locked.txt'), 1, 'EACCES');
-    expect(await run(root, 'list_files', { path: '.' })).toEqual({ ok: false, reason: 'not_permitted' });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('leaves out a file removed since the listing', async () => {
+      const root = await workspace();
+      await writeFile(join(root, 'gone.txt'), 'x');
+      await writeFile(join(root, 'kept.txt'), 'xy');
+      // Its walk's lstats name the root; only the entry's size names the file.
+      failLstat(join(root, 'gone.txt'), 1, 'ENOENT');
+      expect(await run(root, 'list_files', { path: '.' })).toEqual({
+        ok: true,
+        value: { entries: [{ name: 'kept.txt', type: 'file', size: 2 }] },
+      });
+    });
+
+    it("fails with any other error of an entry's size, its reason by its code", async () => {
+      const root = await workspace();
+      await writeFile(join(root, 'locked.txt'), 'x');
+      failLstat(join(root, 'locked.txt'), 1, 'EACCES');
+      expect(await run(root, 'list_files', { path: '.' })).toEqual({ ok: false, reason: 'not_permitted' });
+    });
   });
 
   describe('on Linux, where agents run', () => {

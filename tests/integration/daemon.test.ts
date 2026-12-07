@@ -39,6 +39,8 @@ import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
 import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
+import { runModelRoutes } from '../../images/model-training-director/src/wiring.js';
+import { createHarnessFetch, harnessHttpAgent } from '../../src/agent-sdk/http-fetch.js';
 import {
   FIXTURE_CHAT_DEFAULTS,
   FIXTURE_RECIPE,
@@ -53,6 +55,7 @@ import {
   assertNoAgentFailed,
   fixtureRoot,
   REAL_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { llamaChunks, scriptOf, sseText } from '../helpers/llama-stream.js';
@@ -288,6 +291,7 @@ async function start(existingHome?: string): Promise<Harness> {
     logger,
     dependencies: {
       ...REAL_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer,
       store: new FakeStore(),
@@ -569,6 +573,17 @@ describe('the daemon over HTTP', () => {
     expect(after.agents).toEqual([{ handle: 'hewo-1', channel: 'main', recipe: 'greeter', image: 'greeter-image' }]);
   });
 
+  // docs/plans/archive/idle-shutdown.md R8, A8: the real daemon's health read by --start, which spawns nothing (the
+  // context's spawnServer rejects) and opens nothing.
+  it('asha --start against the running daemon: one line with its pid and version, exit 0', async () => {
+    const result = await h.cli(['--start']);
+    expect(result).toEqual({
+      code: EXIT.ok,
+      out: `asha is running (pid ${String(process.pid)}, version 0.0.0-test)\n`,
+      err: '',
+    });
+  });
+
   it('a conversation brings the agent online, routes its model call through the harness, and prints the reply', async () => {
     const result = await converse();
 
@@ -758,8 +773,9 @@ describe('the daemon over HTTP', () => {
           text: (e['message'] as { text: string }).text,
         };
       }
-      // A model event names its conversation, from the call's trace, and its call, the asha.chat span (model-streaming R3, R4).
-      if (e.type === 'model_delta' || e.type === 'model_done') {
+      // A model event names its conversation, from the call's trace, and its call, the asha.chat span (model-streaming R3,
+      // R4); model_start too, before the call's first delta (applications R125).
+      if (e.type === 'model_start' || e.type === 'model_delta' || e.type === 'model_done') {
         expect([e['conversation'], e['call']]).toEqual([conversation, call]);
         const rest = { ...e };
         delete rest['conversation'];
@@ -774,7 +790,10 @@ describe('the daemon over HTTP', () => {
       { type: 'agent_joined', agent: 'hewo-1' },
       { type: 'message', from: 'hewo-1', kind: 'status', text: 'Hi' },
       { type: 'message', from: 'olga', kind: 'input', text: 'Please say: Hello World.' },
-      // The model's output as it streamed, the reply tool's arguments in two fragments, then the call's end.
+      // The call begun (applications R125), the model's output as it streamed, the reply tool's arguments in two
+      // fragments, then the call's end.
+      // image-generation R45: its start and end name the model it runs on.
+      { type: 'model_start', handle: 'hewo-1', model: 'tiny-model' },
       {
         type: 'model_delta',
         handle: 'hewo-1',
@@ -793,7 +812,7 @@ describe('the daemon over HTTP', () => {
         name: 'reply',
         text: 'lo World!"}',
       },
-      { type: 'model_done', handle: 'hewo-1', outcome: 'ok' },
+      { type: 'model_done', handle: 'hewo-1', outcome: 'ok', model: 'tiny-model' },
       { type: 'message', from: 'hewo-1', kind: 'status', text: 'ok' },
       { type: 'message', from: 'hewo-1', kind: 'output', text: 'Hello World!' },
     ]);
@@ -1191,6 +1210,30 @@ describe('the daemon over HTTP', () => {
         );
       });
 
+      // As the model-training director sends it: its own runModelRoutes over the SDK's createHarnessFetch, whose DELETE
+      // body node:http sent unframed until 2026-11-30, the daemon answering a bare 400 (the studio gate's served,
+      // new-set, too-easy and preparation). This agent is no pack's runModels member: the service's caller refusal.
+      it("DELETE /agent/v1/run-models through the director's routes and the SDK's fetch answers the service at 200 (model-training-team R33)", async () => {
+        const agent = harnessHttpAgent();
+        try {
+          const routes = runModelRoutes({
+            harnessUrl: h.base,
+            agentToken: token,
+            fetch: createHarnessFetch(agent),
+            postTimeoutMs: 5_000,
+            deleteTimeoutMs: 5_000,
+          });
+          expect(await routes.delete('run-1')).toEqual({
+            ok: false,
+            reason: 'invalid_arguments',
+            field: 'caller',
+            detail: "only the member its pack's runModels names may serve a run's file",
+          });
+        } finally {
+          agent.destroy();
+        }
+      });
+
       it('POST /agent/v1/model/chat answers through the model server', async () => {
         const response = await post(
           '/agent/v1/model/chat',
@@ -1534,6 +1577,7 @@ describe('the daemon over HTTP', () => {
         logger: new RecordingLogger(),
         dependencies: {
           ...REAL_PROCESSES,
+          datasetHost: NO_DATASET_HOST,
           runtime: new FakeRuntime(),
           modelServer: new FakeModelServer('x'),
           store: new FakeStore(),
@@ -1609,6 +1653,7 @@ describe('the daemon over HTTP', () => {
       path === Routes.stop ||
       path === Routes.channelStop ||
       path === Routes.portalErrors ||
+      path === Routes.appsRun ||
       path === JOB_CANCEL
         ? 'POST'
         : 'GET';
@@ -1659,7 +1704,9 @@ describe('the daemon over HTTP', () => {
     it('refuses every /v1/ route without the right credential, sent only as Authorization: Bearer, and takes no action (A1)', async () => {
       // The portal's three control routes (docs/plans/archive/portal.md R6, R10, R14; its A7) are entries of Routes, so this covers
       // them, portal-scene-chat's two read routes (R13, R16), portal-demo-stop's channel stop (R1), and the workflows
-      // listing (docs/plans/archive/workflows.md R2).
+      // listing (docs/plans/archive/workflows.md R2), and `asha --cloud status`'s models in use (the web plan
+      // cloud-connect-wake-telemetry R28), and the applications' listing and run (docs/plans/applications.md R58 to R60:
+      // the run's launch, POST, the one sent).
       expect(CONTROL).toEqual([
         '/v1/health',
         '/v1/conversations',
@@ -1668,6 +1715,7 @@ describe('the daemon over HTTP', () => {
         '/v1/channel/files',
         '/v1/jobs/9f3c2a7b1d4e5f60/cancel',
         '/v1/resources',
+        '/v1/models-in-use',
         '/v1/approvals',
         '/v1/modules/enable',
         '/v1/licences',
@@ -1682,6 +1730,8 @@ describe('the daemon over HTTP', () => {
         '/v1/definitions',
         '/v1/demos',
         '/v1/workflows',
+        '/v1/apps',
+        '/v1/apps/run',
         '/v1/x',
       ]);
       const wrongSameLength = h.credential.replace(/./, (c) => (c === 'a' ? 'b' : 'a'));
@@ -1860,6 +1910,7 @@ describe('the daemon over HTTP', () => {
         logger,
         dependencies: {
           ...REAL_PROCESSES,
+          datasetHost: NO_DATASET_HOST,
           runtime,
           modelServer: h.modelServer,
           store: new FakeStore(),
@@ -2358,7 +2409,7 @@ describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
         modules: [],
         // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
         bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/archive/coding-agent.md R4).
         contextSize: 8_192,
       });
       expect(Object.keys(present(h.runtime.starts[0], 'h.runtime.starts[0]').env).sort(byCodeUnit)).toEqual([
@@ -2402,7 +2453,7 @@ describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
         modules: [],
         // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
         bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/archive/coding-agent.md R4).
         contextSize: 8_192,
         singleConsult: true,
         noPass: true,
@@ -2448,7 +2499,7 @@ describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
         modules: [],
         // Its channel space's bounds as it joins: the defaults, no allowance having sized it (film-crew R32).
         bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/coding-agent.md R4).
+        // Its chat model's serve.contextSize, the fixture catalogue's 8,192 (docs/plans/archive/coding-agent.md R4).
         contextSize: 8_192,
         answerSchema,
       });
@@ -3704,7 +3755,14 @@ describe('streamed model output over SSE (docs/plans/archive/model-streaming.md 
         name: 'reply',
         text: 'lo World!"}',
       },
-      { type: 'model_done', handle: 'hewo-1', conversation: conversation.conversation, call, outcome: 'ok' },
+      {
+        type: 'model_done',
+        handle: 'hewo-1',
+        conversation: conversation.conversation,
+        call,
+        outcome: 'ok',
+        model: 'tiny-model',
+      },
       expect.objectContaining({
         type: 'message',
         message: expect.objectContaining({ kind: 'status', text: 'ok' }) as { kind: string; text: string },
@@ -4147,6 +4205,7 @@ describe("the daemon's lifetime, wired (docs/plans/archive/idle-shutdown.md R1, 
       logger,
       dependencies: {
         ...REAL_PROCESSES,
+        datasetHost: NO_DATASET_HOST,
         runtime: new FakeRuntime(),
         modelServer,
         store: new FakeStore(),
@@ -4170,24 +4229,18 @@ describe("the daemon's lifetime, wired (docs/plans/archive/idle-shutdown.md R1, 
   }
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  it('arms its checks once it has started; idle past its bound it stops itself through the one trigger, every check cleared', async () => {
-    const d = await lone({ modelIdleMs: 900_000, idleExitMs: 50 });
-    expect(d.schedule.pending().sort((a, b) => a - b)).toEqual([50, 60_000]);
-    // A request keeps it: the idle clock restarts when the request ends (the server counts it).
-    await pause(60);
+  it('arms its model check once it has started; its checks, before and after a request, never stop it (idle-shutdown R3 as amended 2026-12-05)', async () => {
+    const d = await lone({ modelIdleMs: 50 });
+    expect(d.schedule.pending()).toEqual([50]);
     await d.health();
     d.schedule.fire();
-    expect(d.stopsRequested()).toEqual([]);
     await pause(60);
     d.schedule.fire();
-    await d.daemon.stopped;
-    const [requested] = d.stopsRequested();
-    expect(requested).toMatchObject({ source: 'idle' });
-    expect(present(requested, 'the stop request')['idleMs']).toBeGreaterThanOrEqual(50);
-    // The model check ran twice, with its bound; nothing is left to fire.
-    expect(d.modelServer.unloadCalls).toEqual([900_000, 900_000]);
-    expect(d.schedule.pending()).toEqual([]);
-    expect(d.logger.events()).toContain('daemon.stopped');
+    expect(d.stopsRequested()).toEqual([]);
+    // The model check ran twice, with its bound, and is armed again.
+    expect([d.modelServer.unloadCalls, d.schedule.pending()]).toEqual([[50, 50], [50]]);
+    await d.daemon.stop();
+    expect([d.stopsRequested(), d.schedule.pending()]).toEqual([[{ source: 'call' }], []]);
   });
 
   it('stops itself with source parent_exited once the process it exits with has ended', async () => {
@@ -4201,7 +4254,7 @@ describe("the daemon's lifetime, wired (docs/plans/archive/idle-shutdown.md R1, 
     expect(d.stopsRequested()).toEqual([{ source: 'parent_exited', pid }]);
   });
 
-  it('without an idle bound or a process to exit with, arms the model check alone, and a stop clears it', async () => {
+  it('without a process to exit with, arms the model check alone, and a stop clears it', async () => {
     const d = await lone({ modelIdleMs: 900_000 });
     expect(d.schedule.pending()).toEqual([60_000]);
     await d.daemon.stop();

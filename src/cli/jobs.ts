@@ -1,9 +1,10 @@
-// `asha --cancel-job id=<id>` (docs/plans/resource-scheduler.md R25) and `asha --resources` (R33): any channel's job stopped as R20 stops one,
+// `asha --cancel-job id=<id>` (docs/plans/archive/resource-scheduler.md R25) and `asha --resources` (R33): any channel's job stopped as R20 stops one,
 // through the running daemon's control route; a job already ended is answered as it is, nothing changed. With no
 // daemon there is no job running to stop.
 
 import { JOB_ID_PATTERN } from '../daemon/jobs/record.js';
 import { formatResources, type ResourcesView } from '../daemon/resources/scheduler.js';
+import { boundedSignal } from '../shared/abort.js';
 import { daemonRefusedLine, EXIT } from '../shared/lines.js';
 import { Routes } from '../shared/protocol.js';
 import { findDaemonAfterStop, type Ctx } from './commands.js';
@@ -38,7 +39,7 @@ export async function cancelJobCommand(ctx: Ctx, argv: readonly string[]): Promi
     method: 'POST',
     headers: { authorization: `Bearer ${found.credential}`, 'content-type': 'application/json' },
     body: '{}',
-    signal: AbortSignal.timeout(REQUEST_MS),
+    signal: boundedSignal(REQUEST_MS),
   });
   const text = await response.text();
   if (response.status !== OK) {
@@ -68,7 +69,7 @@ export async function resourcesCommand(ctx: Ctx, argv: readonly string[]): Promi
   }
   const response = await ctx.fetch(`http://127.0.0.1:${String(found.port)}${Routes.resources}`, {
     headers: { authorization: `Bearer ${found.credential}` },
-    signal: AbortSignal.timeout(REQUEST_MS),
+    signal: boundedSignal(REQUEST_MS),
   });
   const text = await response.text();
   if (response.status !== OK) {

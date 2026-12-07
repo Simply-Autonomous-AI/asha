@@ -1,4 +1,10 @@
 // No published page gives a Homebrew tap command but the one public tap's (docs/plans/oss-release.md R31, A24; debt
+// D12): every Markdown file the export ships is read, and any other install from a tap, or a command that adds or
+// creates a tap, fails, named by file and line.
+
+// The header above is the Testing page's row (tools/docs/unit-table.mts), so it names no forbidden example; the detail:
+//
+// No published page gives a Homebrew tap command but the one public tap's (docs/plans/oss-release.md R31, A24; debt
 // D12): on a Mac without the tap a `brew install <account>/tap/<formula>` installs whatever holds that name on GitHub, so
 // only a name the owner holds may be given. Since the owner's answer `console-public-tap-release` (a), 2026-11-27, that
 // is exactly `brew install simply-autonomous-ai/tap/asha` (the organization Simply-Autonomous-AI, its repository

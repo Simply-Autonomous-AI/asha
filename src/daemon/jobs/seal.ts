@@ -1,4 +1,4 @@
-// A job's output, sealed (docs/plans/resource-scheduler.md R22, R35): its `out/result.json` read, then `out/` renamed
+// A job's output, sealed (docs/plans/archive/resource-scheduler.md R22, R35): its `out/result.json` read, then `out/` renamed
 // out of the sandbox's reach to `ASHA_HOME/jobs/<channel>/<id>/out/` and each file's path, size and sha256 recorded,
 // sorted by path, bounded at 1,800,000 ms.
 

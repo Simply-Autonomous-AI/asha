@@ -3,7 +3,18 @@
 // member per consult, the gather ending each turn), the pack's two commands through the module-call route, and
 // reply_with_files. Every judgment stays a model's: the analyst's reading of the request, the writer's caption or edit
 // instruction and its quality word, the image model's picture, the critic's look and verdict. The script holds only
-// the sequence, as the 3D modeler's designer does (images/modeler-designer/), from whose shape this is copied:
+// the sequence, as the 3D modeler's designer does (images/modeler-designer/), from whose shape this is copied.
+//
+// Two members run this image (docs/plans/image-generation.md R37, the owner's request of 2026-12-05), each delivery
+// dispatched by the recipe id its handle carries: the director, which only directs — it consults the analyst, the
+// writer, the artist and the critic and assembles the reply, holding no image command and no ladder — and the artist,
+// which alone holds `generate` and `edit`, the ladders, the pipeline choice and the build number. The director asks
+// the artist for a build (`generate` or `edit`, artistAsk) after the writer, and to `finish` it (finishAsk) after the
+// critic: the critic's one edit goes through the artist too. The artist answers `drew b<n> <rungs>` or `failed: <line>`,
+// and to a finish `kept`, `edited` or `unedited` with the edit's refusals and the user's command's ladder as data
+// (finishAnswer), from which the director writes the reply's pipeline lines (reportLines) after its own: a call's answer
+// is at most CALL_MAX_ANSWER_CHARS, 1,000, and the lines themselves are longer (the studio's eval, 2026-12-05, 1,074). What follows says "the director" for the sequence as a whole; each command, rung and build
+// number below is the artist's turn:
 //
 //   the analyst (R27, R28) — after the two checks that run nothing (two images attached; no text), the director's first
 //   consult for every message: `classify`, the channel's builds from their records (R23, by name, never a path), its
@@ -60,7 +71,14 @@
 // first's files.)
 
 import { TurnBudget, type DeliveryHandler } from '../../../src/agent-sdk/index.js';
-import type { Attachment, Delivery, ModuleToolOffer, OfferedLadder, ToolCall } from '../../../src/shared/protocol.js';
+import {
+  CALL_MAX_ANSWER_CHARS,
+  type Attachment,
+  type Delivery,
+  type ModuleToolOffer,
+  type OfferedLadder,
+  type ToolCall,
+} from '../../../src/shared/protocol.js';
 
 type Context = Parameters<DeliveryHandler>[1];
 
@@ -68,6 +86,7 @@ type Context = Parameters<DeliveryHandler>[1];
 const ANALYST = 'analyst';
 const WRITER = 'writer';
 const CRITIC = 'critic';
+const ARTIST = 'artist';
 
 /** The critic's ACCEPT, as images/modeler-designer/src/protocol.ts reads it: capitals only. Copied, not imported:
  * images never import each other (R7). Matches "ok. ACCEPT"; rejects "ACCEPTED" and "accept". Tester:
@@ -99,7 +118,7 @@ export function commandNames(tools: readonly string[]): CommandNames {
     const found = tools.filter((name) => name.endsWith(suffix));
     if (found.length !== 1)
       throw new Error(
-        `the director needs exactly one tool ending ${suffix}, and its tools hold ${found.length === 0 ? 'none' : found.join(', ')}`,
+        `the artist needs exactly one tool ending ${suffix}, and its tools hold ${found.length === 0 ? 'none' : found.join(', ')}`,
       );
     return found[0] as string;
   };
@@ -125,7 +144,7 @@ export function laddersOf(offers: readonly ModuleToolOffer[], names: CommandName
   const one = (name: string): OfferedLadder => {
     const ladder = offers.find((offer) => offer.name === name)?.ladder;
     if (ladder === undefined)
-      throw new Error(`the director needs ${name}'s offer to carry a ladder (image-generation R4), and it has none`);
+      throw new Error(`the artist needs ${name}'s offer to carry a ladder (image-generation R4), and it has none`);
     return ladder;
   };
   return { generate: one(names.generate), edit: one(names.edit) };
@@ -171,6 +190,20 @@ export function stepDownReason(content: string): string | undefined {
 }
 
 const lastLine = (text: string): string => text.trim().split('\n').at(-1) ?? '';
+
+/** The most of a failure an answer of the artist's carries (R37 (d)), so the answer stays within a call's 1,000
+ * characters: a build's (`failed: …`, its only line) and the critic's edit's (`edit failed: …`, beside the ladder). A
+ * longer one is cut, ending `…`. */
+const FAILED_MAX = 600;
+const EDIT_WHY_MAX = 120;
+
+/** `text` cut to `max` code units, its last `…` when cut. */
+const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** Why a command failed, as the user is told: its last line on stderr, else on stdout, else its exit, cut to FAILED_MAX. */
+function failureLine(result: { readonly stdout: string; readonly stderr: string; readonly exit_code: number }): string {
+  return cut(lastLine(result.stderr) || lastLine(result.stdout) || `exit ${String(result.exit_code)}`, FAILED_MAX);
+}
 
 /** A command's last line when it succeeded (R10): its verb and seconds. Matches "GENERATED 2048x2048 99s" and
  * "EDITED 1x1 1.5s"; rejects "GENERATED 2048x2048" (no seconds). Tester:
@@ -747,12 +780,12 @@ async function runLaddered(
   const content = await tool(context, name, { ...args, [ladder.argument]: rung.value });
   const reason = stepDownReason(content);
   if (reason === undefined) return { ran: { rung, content }, refused };
-  context.log.warn('director.rung_refused', { tool: name, pipeline: rung.value, reason });
+  context.log.warn('artist.rung_refused', { tool: name, pipeline: rung.value, reason });
   return runLaddered(context, name, ladder, pick, args, [...refused, { value: rung.value, reason }]);
 }
 
 /** Why a laddered call ran nothing: no rung fits, or each that did was refused. */
-function noRungLeft(command: string, ladder: OfferedLadder, refused: readonly Refusal[]): string {
+function noRungLeft(command: string, ladder: Pick<OfferedLadder, 'budgetGiB'>, refused: readonly Refusal[]): string {
   const why = refused.map((r) => `${r.value} ${r.reason}`).join(', ');
   return refused.length === 0
     ? `no ${command} pipeline fits this machine (${String(ladder.budgetGiB)} GiB for it)`
@@ -1387,7 +1420,6 @@ async function checkedBase(
   context: Context,
   analysis: Extract<Analysis, { readonly base: string }>,
   root: readonly ListedFile[],
-  ladders: Ladders,
   message: string,
 ): Promise<Checked> {
   const value = analysis.base;
@@ -1411,11 +1443,9 @@ async function checkedBase(
   const canonical = corrected.analysis;
   // Held by construction: the corrected base is `name` or the b<n> whose record was read into `records`.
   const record = records.get(canonical.base) as BaseRecord;
-  const command = record.command;
-  const rung = {
-    ...(ladders[command].rungs.some((r) => r.value === record.pipeline) ? { pipeline: record.pipeline } : {}),
-    ...(canonical.model === 'other' ? { from: record.pipeline } : {}),
-  };
+  // The base's rung rides on every redo: the artist, which holds the ladders, keeps it only when its command's ladder
+  // still holds it (R29, R37 (a)).
+  const rung = { pipeline: record.pipeline, ...(canonical.model === 'other' ? { from: record.pipeline } : {}) };
   if (record.command === 'generate')
     return {
       ok: true,
@@ -1442,13 +1472,12 @@ async function checkedBase(
 async function checkedAnalysis(
   context: Context,
   analysis: Analysis,
-  ladders: Ladders,
   message: string,
   attached: readonly string[],
 ): Promise<Checked> {
   if (analysis.case === 'new') return { ok: true, plan: { analysis } };
   const root = await channelFiles(context);
-  if (!('image' in analysis)) return checkedBase(context, analysis, root, ladders, message);
+  if (!('image' in analysis)) return checkedBase(context, analysis, root, message);
   const taken = attachedEdit(analysis, attached, message);
   taken.corrections.forEach((c) => {
     context.log.info(c.event, c.fields);
@@ -1692,18 +1721,17 @@ export function lookBodyOf(text: string): LookBody {
  * https://regex101.com/?regex=%5E(%3F%3Adefault%7Cfaster%7Chigher%7Chighest%7Cnone)%24&testString=none%0Ahigh */
 const QUALITY_TOKEN = /^(?:default|faster|higher|highest|none)$/;
 
-/** The critic's consult line: `look b<n>` and one or more `key=value` tokens. Matches
- * "look b1 edit=x s=9 quality=none"; rejects "look b1". Tester:
- * https://regex101.com/?regex=%5Elook%20b(%5Cd%2B)((%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B)%2B)%24&testString=look%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Alook%20b1 */
-const LOOK_LINE = /^look b(\d+)((?: [a-z]+=\S+)+)$/;
+/** A consult's step line: `look b<n>` (the critic's) or `finish b<n>` (the artist's, R37) and one or more `key=value`
+ * tokens. Matches "look b1 edit=x s=9 quality=none" and "finish b1 edit=x s=9 quality=none"; rejects "look b1". Tester:
+ * https://regex101.com/?regex=%5E(%3F%3Alook%7Cfinish)%20b(%5Cd%2B)((%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B)%2B)%24&testString=look%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Afinish%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Alook%20b1 */
+const STEP_TOKENS = /^(look|finish) b(\d+)((?: [a-z]+=\S+)+)$/;
 
-/** The critic's consult line, read back (rungTokens' inverse). Throws on a line the director did not write. */
-export function lookOf(requests: readonly { readonly text: string }[]): Look {
-  const line = (requests[0]?.text ?? '').split('\n')[0] ?? '';
-  const head = LOOK_LINE.exec(line);
-  // Unreachable: the critic is consulted only by lookAsk, and a guessed n would reply with another build's files.
-  if (head === null) throw new Error("the critic's gather names no build: the director's look consult is missing");
-  const tokens = (head[2] ?? '')
+/** A `look` or `finish` line read back (rungTokens' inverse): undefined when it is not `step`'s, or its tokens lack
+ * the edit rung, the seconds or a quality word. */
+function stepLineOf(line: string, step: 'look' | 'finish'): Look | undefined {
+  const head = STEP_TOKENS.exec(line);
+  if (head?.[1] !== step) return undefined;
+  const tokens = (head[3] ?? '')
     .trim()
     .split(' ')
     .map((token) => {
@@ -1721,13 +1749,13 @@ export function lookOf(requests: readonly { readonly text: string }[]): Look {
   const seconds = fields.get('s');
   const quality = fields.get('quality');
   if (edit === undefined || seconds === undefined || quality === undefined || !QUALITY_TOKEN.test(quality))
-    throw new Error(`the critic's consult line is not the director's: ${line}`);
+    return undefined;
   const generate = fields.get('generate');
   const asked = fields.get('asked');
   const other = fields.get('other');
   const instead = fields.get('instead');
   return {
-    n: Number(head[1]),
+    n: Number(head[2]),
     ...(generate === undefined ? {} : { generate }),
     edit,
     seconds,
@@ -1737,6 +1765,17 @@ export function lookOf(requests: readonly { readonly text: string }[]): Look {
     ...(instead === undefined ? {} : { instead }),
     refused,
   };
+}
+
+/** The critic's consult line, read back (rungTokens' inverse). Throws on a line the director did not write. */
+export function lookOf(requests: readonly { readonly text: string }[]): Look {
+  const line = (requests[0]?.text ?? '').split('\n')[0] ?? '';
+  // Unreachable: the critic is consulted only by lookAsk, and a guessed n would reply with another build's files.
+  if (!/^look b\d+ /.test(line))
+    throw new Error("the critic's gather names no build: the director's look consult is missing");
+  const look = stepLineOf(line, 'look');
+  if (look === undefined) throw new Error(`the critic's consult line is not the director's: ${line}`);
+  return look;
 }
 
 /** The critic's verdict: REVISE with its instruction, ACCEPT, or none — an answer with neither word. */
@@ -1809,7 +1848,7 @@ interface OtherRung {
  * when that edit ran on it the line says so; otherwise it says how to ask for it — an edit of the image the reply
  * returns, or a new picture.
  */
-function otherLine(other: OtherRung, used: string, edited: ReplyProps['edited']): string {
+function otherLine(other: OtherRung, used: string, edited: { readonly used: string } | undefined): string {
   const { value } = other;
   if (other.command === 'edit')
     return `${value} is a generate pipeline: it draws a picture from scratch and cannot change one, so this edit was made with ${used}. To use ${value}, ask for a new picture, naming no image and attaching none.`;
@@ -1866,12 +1905,8 @@ export function switchLine(analysis: Analysis, used: string, instead: string): s
   return `${generated ? 'Drawn' : 'Edited'} again on ${used} instead of ${instead}, ${noChange(analysis) ? kept : 'same seed, with the change.'}`;
 }
 
-/** What the reply says (R15) beyond its first lines. */
-interface ReplyProps {
-  /** How the request was read (R31), the reply's first line. */
-  readonly readAs: string;
-  /** The critic's SEEN line, or what stands in for it. */
-  readonly first: string;
+/** What the artist's lines of the reply say (R15, R37 (d)): its pipeline, time and memory, and the others'. */
+interface ReportProps {
   /** The ladder of the command the user asked for, and the rung its build ran on with its seconds. */
   readonly ladder: OfferedLadder;
   readonly used: string;
@@ -1883,10 +1918,6 @@ interface ReplyProps {
   readonly asked?: string;
   /** Every rung refused on the way, the build's and the critic's edit's. */
   readonly refused: readonly Refusal[];
-  /** A rung of the other command's ladder the message named (R24). */
-  readonly other?: OtherRung;
-  /** A redo on another model's switch (R32): its reading and the pipeline its base ran on. */
-  readonly switched?: { readonly analysis: Analysis; readonly instead: string };
 }
 
 /**
@@ -1902,13 +1933,12 @@ function timeWords(rung: Rung): string {
 }
 
 /**
- * The reply's text (R15): how the request was read (R31); R24's line when the message named a rung of the other
- * command's; the first line; the rung used, its steps, its seconds and its peak; the critic's edit's; why another rung
- * than the one asked for ran, and a missing quality line; then every other rung of the user's command in rank order
- * with its tradeoffs, its time on this host or that it has none beside the studio's benchmark (R26), and whether it
- * can run here.
+ * The artist's lines of the reply (R15, R37 (d)), after the lines the director writes: the rung used, its steps, its
+ * seconds and its peak; the critic's edit's; each refusal; why another rung than the one asked for ran, and a missing
+ * quality line; then every other rung of the user's command in rank order with its tradeoffs, its time on this host or
+ * that it has none beside the studio's benchmark (R26), and whether it can run here.
  */
-function replyLines(props: ReplyProps): string {
+function reportLines(props: ReportProps): string[] {
   const { ladder } = props;
   const used = rungOf(ladder, props.used);
   const asked = props.asked === undefined ? undefined : rungOf(ladder, props.asked);
@@ -1918,10 +1948,6 @@ function replyLines(props: ReplyProps): string {
       ? [`No rung is faster than the default, ${ladder.default}, so it was used.`]
       : [];
   return [
-    props.readAs,
-    ...(props.switched === undefined ? [] : [switchLine(props.switched.analysis, used.value, props.switched.instead)]),
-    ...(props.other === undefined ? [] : [otherLine(props.other, used.value, props.edited)]),
-    props.first,
     `Made with ${used.value} (${String(used.steps)} steps) in ${props.seconds} s; it holds about ${String(used.peakGiB)} GiB of memory.`,
     ...(props.edited === undefined
       ? []
@@ -1940,11 +1966,433 @@ function replyLines(props: ReplyProps): string {
           ),
           'Say "higher quality" or "faster", or name one, to use another.',
         ]),
+  ];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The artist's consults (R37): what the director asks it, and what it answers.
+
+/** A generate build's caption, as the writer gave it or a redo on another model kept it (R32). */
+interface Drawing {
+  readonly prompt: string;
+  readonly aspect: Aspect;
+  readonly quality: Quality;
+  readonly stated: boolean;
+}
+
+/** An edit build's instruction, as the writer gave it or a redo on another model kept it (R32). */
+interface Editing {
+  readonly instruction: string;
+  readonly quality: Quality;
+  readonly stated: boolean;
+}
+
+/** What the director asks the artist to make (R37 (c)): a picture from a caption, or an edit of an image. */
+type Work =
+  { readonly command: 'generate'; readonly drawing: Drawing } | { readonly command: 'edit'; readonly editing: Editing };
+
+/** The artist's `generate` or `edit` consult, as the director writes it and reads it back: the plan, the message and
+ * the work. */
+export interface ArtistAsk extends WriterAsk {
+  readonly work: Work;
+}
+
+/** The lines of the artist's consults, each a key and its value; a free text's value is one JSON string, so a caption,
+ * an instruction or a message of many lines rides on one line and is read back exactly. */
+const SHAPE_KEY = 'Shape: ';
+const CAPTION_KEY = 'Caption: ';
+const INSTRUCTION_KEY = 'Instruction: ';
+const MESSAGE_KEY = 'Message: ';
+const IMAGE_KEY = 'Image: ';
+const VERDICT_KEY = 'Verdict: ';
+const SEEN_KEY = 'Seen: ';
+
+/** A quality and whether the writer stated it, as one token: the word, or `none` when it gave no line (R13). */
+const qualityToken = (quality: Quality, stated: boolean): Quality | 'none' => (stated ? quality : 'none');
+
+/**
+ * The artist's consult for a build (R37 (c)): its command with the writer's quality and a redo's `seed=`, `pipeline=`
+ * and `from=`; a generate's shape and caption, or an edit's image and instruction; the message; then the analyst's
+ * lines after their header, last.
+ */
+export function artistAsk(ask: ArtistAsk): string {
+  const { work } = ask;
+  const said = work.command === 'generate' ? work.drawing : work.editing;
+  // Unreachable: an edit's plan always has its image (checkedImage, checkedBase).
+  if (work.command === 'edit' && ask.image === undefined) throw new Error("the artist's edit consult names no image");
+  const tokens = [
+    `quality=${qualityToken(said.quality, said.stated)}`,
+    ...(ask.redo === undefined ? [] : [`seed=${String(ask.redo.seed)}`]),
+    ...(ask.redo?.pipeline === undefined ? [] : [`pipeline=${ask.redo.pipeline}`]),
+    ...(ask.redo?.from === undefined ? [] : [`from=${ask.redo.from}`]),
+  ];
+  const body =
+    work.command === 'generate'
+      ? [`${SHAPE_KEY}${work.drawing.aspect}`, `${CAPTION_KEY}${JSON.stringify(work.drawing.prompt)}`]
+      : [`${IMAGE_KEY}${ask.image ?? ''}`, `${INSTRUCTION_KEY}${JSON.stringify(work.editing.instruction)}`];
+  return [
+    [work.command, ...tokens].join(' '),
+    ...body,
+    `${MESSAGE_KEY}${JSON.stringify(ask.message)}`,
+    ANALYST_HEADER,
+    ...analysisLines(ask.analysis),
+  ].join('\n');
+}
+
+/** A step line's `key=value` tokens, by key. */
+function tokenMap(tokens: string): Map<string, string> {
+  return new Map(
+    tokens
+      .trim()
+      .split(' ')
+      .filter((t) => t !== '')
+      .map((t) => [t.slice(0, t.indexOf('=')), t.slice(t.indexOf('=') + 1)]),
+  );
+}
+
+/** One `key` line's JSON string, or undefined when the line is not that key's or its value is not one JSON string. */
+function jsonValue(line: string | undefined, key: string): string | undefined {
+  if (line?.startsWith(key) !== true) return undefined;
+  try {
+    const value: unknown = JSON.parse(line.slice(key.length));
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The artist's consult's step line: its command and its `key=value` tokens. Matches "generate quality=none" and
+ * "edit quality=higher seed=2"; rejects "generate" and "finish b1 edit=x". Tester:
+ * https://regex101.com/?regex=%5E(generate%7Cedit)((%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B)%2B)%24&testString=generate%20quality%3Dnone%0Aedit%20quality%3Dhigher%20seed%3D2%0Agenerate%0Afinish%20b1%20edit%3Dx */
+const ARTIST_STEP = /^(generate|edit)((?: [a-z]+=\S+)+)$/;
+
+/** A quality token read back: the writer's word and whether it stated one (qualityToken's inverse). */
+function qualityRead(token: string | undefined): { readonly quality: Quality; readonly stated: boolean } | undefined {
+  if (token === undefined || !QUALITY_TOKEN.test(token)) return undefined;
+  return token === 'none' ? { quality: 'default', stated: false } : { quality: token as Quality, stated: true };
+}
+
+/** The analyst's lines after their header, from `at`, read as an analysis; undefined when they are not one. */
+function analysisAfter(lines: readonly string[], at: number): Analysis | undefined {
+  if (lines[at] !== ANALYST_HEADER) return undefined;
+  const read = analysisOf(lines.slice(at + 1).join('\n'));
+  return read.ok ? read.analysis : undefined;
+}
+
+/** A consult's redo notes, read back: present exactly on a redo, `from` exactly on a redo on another model (R32). */
+function redoNotes(analysis: Analysis, notes: ReadonlyMap<string, string>): Redo | undefined | null {
+  const seed = notes.get('seed');
+  const pipeline = notes.get('pipeline');
+  const from = notes.get('from');
+  const seeded = seed !== undefined && Number.isSafeInteger(Number(seed));
+  if (isRedo(analysis.case) !== seeded || (!seeded && pipeline !== undefined)) return null;
+  if ((from !== undefined) !== ('model' in analysis && analysis.model === 'other')) return null;
+  if (!seeded) return undefined;
+  return {
+    seed: Number(seed),
+    ...(pipeline === undefined ? {} : { pipeline }),
+    ...(from === undefined ? {} : { from }),
+  };
+}
+
+/**
+ * The artist's consult read back (artistAsk's inverse), strictly: the step line and its tokens, the work's two lines,
+ * the message and the analyst's lines, which must read as an analysis whose case is the command's (a caption's for
+ * generate, an instruction's for edit). Throws on a text the director did not write.
+ */
+export function artistAskOf(text: string): ArtistAsk {
+  // Unreachable: the artist is consulted only by artistAsk, and a guessed build would draw another request.
+  const fail = (): never => {
+    throw new Error(`the artist's consult is not the director's: ${text.slice(0, SHOWN)}`);
+  };
+  const lines = text.split('\n');
+  const head = ARTIST_STEP.exec(lines[0] ?? '') ?? fail();
+  const command = head[1] as Work['command'];
+  const notes = tokenMap(head[2] ?? '');
+  const said = qualityRead(notes.get('quality')) ?? fail();
+  const message = jsonValue(lines[3], MESSAGE_KEY) ?? fail();
+  const analysis = analysisAfter(lines, 4) ?? fail();
+  if ((stepOf(analysis) === 'caption') !== (command === 'generate')) fail();
+  const redo = redoNotes(analysis, notes);
+  if (redo === null) return fail();
+  const plan = { analysis, ...(redo === undefined ? {} : { redo }), message };
+  if (command === 'generate') {
+    const aspect = lines[1]?.startsWith(SHAPE_KEY) === true ? lines[1].slice(SHAPE_KEY.length) : '';
+    if (!ASPECTS.includes(aspect)) fail();
+    const prompt = jsonValue(lines[2], CAPTION_KEY) ?? fail();
+    return { ...plan, work: { command, drawing: { prompt, aspect: aspect as Aspect, ...said } } };
+  }
+  const image = lines[1]?.startsWith(IMAGE_KEY) === true ? lines[1].slice(IMAGE_KEY.length) : '';
+  if (image === '') fail();
+  const instruction = jsonValue(lines[2], INSTRUCTION_KEY) ?? fail();
+  return { ...plan, image, work: { command, editing: { instruction, ...said } } };
+}
+
+/** The critic's verdict as the artist's `finish` consult carries it (R37 (c)). */
+const VERDICTS = ['accept', 'none', 'revise'] as const;
+
+/** The artist's `finish` consult (R37 (c)): the critic's look line's build and rungs, its verdict and SEEN line, and
+ * the build's body — the message, the analyst's reading and an edit's image — for the record and the reply. */
+export interface FinishAsk {
+  readonly look: Look;
+  readonly verdict: Verdict;
+  readonly seen?: string;
+  readonly body: LookBody;
+}
+
+/**
+ * The artist's `finish` consult: `finish b<n> <tokens>` (the look line's), the verdict, a REVISE's instruction, the
+ * critic's SEEN line, an edit's image, the message, then the analyst's lines, last.
+ */
+export function finishAsk(ask: FinishAsk): string {
+  const { look, verdict, body } = ask;
+  return [
+    `finish b${String(look.n)} ${rungTokens(look)}`,
+    `${VERDICT_KEY}${verdict.kind}`,
+    ...(verdict.kind === 'revise' ? [`${INSTRUCTION_KEY}${JSON.stringify(verdict.instruction)}`] : []),
+    ...(ask.seen === undefined ? [] : [`${SEEN_KEY}${JSON.stringify(ask.seen)}`]),
+    ...(body.edited === undefined ? [] : [`${IMAGE_KEY}${body.edited}`]),
+    `${MESSAGE_KEY}${JSON.stringify(body.message)}`,
+    ANALYST_HEADER,
+    ...analysisLines(body.analysis),
+  ].join('\n');
+}
+
+/** The artist's `finish` consult read back (finishAsk's inverse), strictly. Throws on a text the director did not
+ * write. */
+export function finishAskOf(text: string): FinishAsk {
+  // Unreachable: the artist is consulted for a finish only by finishAsk, and a guessed build would reply with another.
+  const fail = (): never => {
+    throw new Error(`the artist's finish consult is not the director's: ${text.slice(0, SHOWN)}`);
+  };
+  const lines = text.split('\n');
+  const look = stepLineOf(lines[0] ?? '', 'finish') ?? fail();
+  let at = 1;
+  const kind = lines[at]?.startsWith(VERDICT_KEY) === true ? lines[at]?.slice(VERDICT_KEY.length) : undefined;
+  if (kind === undefined || !(VERDICTS as readonly string[]).includes(kind)) return fail();
+  at += 1;
+  let verdict: Verdict = kind === 'accept' ? { kind: 'accept' } : { kind: 'none' };
+  if (kind === 'revise') {
+    const instruction = jsonValue(lines[at], INSTRUCTION_KEY) ?? fail();
+    verdict = { kind: 'revise', instruction };
+    at += 1;
+  }
+  const seen = jsonValue(lines[at], SEEN_KEY);
+  if (seen !== undefined) at += 1;
+  const edited = lines[at]?.startsWith(IMAGE_KEY) === true ? lines[at]?.slice(IMAGE_KEY.length) : undefined;
+  if (edited !== undefined) at += 1;
+  const message = jsonValue(lines[at], MESSAGE_KEY) ?? fail();
+  const analysis = analysisAfter(lines, at + 1) ?? fail();
+  return {
+    look,
+    verdict,
+    ...(seen === undefined ? {} : { seen }),
+    body: { message, analysis, ...(edited === undefined || edited === '' ? {} : { edited }) },
+  };
+}
+
+/** The artist's answer to a `generate` or `edit` consult, as the director reads it (R37 (d)): the build and the
+ * critic's look line's rungs, or the line the user is told. */
+export type Drew =
+  { readonly ok: true; readonly n: number; readonly rungs: string } | { readonly ok: false; readonly said: string };
+
+/** The artist's answer when it drew: `drew b<n>` and the look line's tokens. Matches "drew b3 edit=x s=9
+ * quality=none"; rejects "drew b3". Tester:
+ * https://regex101.com/?regex=%5Edrew%20b(%5Cd%2B)%20(%5Ba-z%5D%2B%3D%5CS%2B(%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B)*)%24&testString=drew%20b3%20edit%3Dx%20s%3D9%20quality%3Dnone%0Adrew%20b3 */
+const DREW = /^drew b(\d+) ([a-z]+=\S+(?: [a-z]+=\S+)*)$/;
+/** The artist's answer when it drew nothing: this, then the line the user is told. */
+const FAILED = 'failed: ';
+
+/** The artist's draw answer read (R37 (d)): its build and rungs, checked as the critic's look line, or its failure.
+ * Throws on any other answer: the artist is a script, and a guessed build would reply with another. */
+export function drewOf(answer: string): Drew {
+  if (answer.startsWith(FAILED) && answer.length > FAILED.length)
+    return { ok: false, said: answer.slice(FAILED.length) };
+  const head = DREW.exec(answer);
+  if (head === null) throw new Error(`the artist's answer is not one it gives: ${answer.slice(0, SHOWN)}`);
+  const n = Number(head[1]);
+  const rungs = head[2] ?? '';
+  // The look line's own reading: tokens the critic's turn could not read back are refused here, before it is asked.
+  if (stepLineOf(`look b${String(n)} ${rungs}`, 'look') === undefined)
+    throw new Error(`the artist's rungs are not a look line's: ${rungs}`);
+  return { ok: true, n, rungs };
+}
+
+/** The artist's answer to a `finish` consult, as the director reads it (R37 (d)): the build's files' name, the critic's
+ * edit's rung and seconds when it ran, why it failed when it did, the rungs its edit refused, and the ladder of the
+ * command the user asked for, from which the director writes the reply's pipeline lines. */
+export interface Finished {
+  readonly name: string;
+  readonly edited?: { readonly used: string; readonly seconds: string };
+  readonly failed?: string;
+  readonly refused: readonly Refusal[];
+  readonly ladder: OfferedLadder;
+}
+
+/** The finish answer's first line, each of its three forms. Matches "kept b3", "edited b3e edit=x s=9" and
+ * "unedited b3"; rejects "kept b3e" and "edited b3 edit=x s=9". Testers:
+ * https://regex101.com/?regex=%5Ekept%20(b%5Cd%2B)%24&testString=kept%20b3%0Akept%20b3e
+ * https://regex101.com/?regex=%5Eedited%20(b%5Cd%2Be)%20edit%3D(%5CS%2B)%20s%3D(%5CS%2B)%24&testString=edited%20b3e%20edit%3Dx%20s%3D9%0Aedited%20b3%20edit%3Dx%20s%3D9
+ * https://regex101.com/?regex=%5Eunedited%20(b%5Cd%2B)%24&testString=unedited%20b3%0Aunedited%20b3e */
+const KEPT = /^kept (b\d+)$/;
+const EDITED_HEAD = /^edited (b\d+e) edit=(\S+) s=(\S+)$/;
+const UNEDITED = /^unedited (b\d+)$/;
+const EDIT_FAILED = 'edit failed: ';
+/** The critic's edit ran on no rung (R14): none was left after the refusals the answer lists, or — with none refused —
+ * none fits the edit ladder's budget. The director words it as the build's own (noRungLeft), from the answer's data:
+ * the words list every refusal again, which the answer's 1,000 characters cannot hold twice. Matches "edit left none"
+ * and "edit fits none budget=50.1"; rejects "edit fits none". Tester:
+ * https://regex101.com/?regex=%5Eedit%20(%3F%3Aleft%20none%7Cfits%20none%20budget%3D(%5Cd%2B(%3F%3A%5C.%5Cd%2B)%3F))%24&testString=edit%20left%20none%0Aedit%20fits%20none%20budget%3D50.1%0Aedit%20fits%20none */
+const EDIT_NONE = /^edit (?:left none|fits none budget=(\d+(?:\.\d+)?))$/;
+/** A rung the critic's edit refused: matches "refused qwen-image-edit-2511 insufficient_resources"; rejects
+ * "refused x". Tester:
+ * https://regex101.com/?regex=%5Erefused%20(%5CS%2B)%20(%5Ba-z_%5D%2B)%24&testString=refused%20qwen-image-edit-2511%20insufficient_resources%0Arefused%20x */
+const REFUSED_LINE = /^refused (\S+) ([a-z_]+)$/;
+/** The ladder's head: matches "ladder default=hidream-i1-fast budget=50.1"; rejects "ladder default=x". Tester:
+ * https://regex101.com/?regex=%5Eladder%20default%3D(%5CS%2B)%20budget%3D(%5Cd%2B(%3F%3A%5C.%5Cd%2B)%3F)%24&testString=ladder%20default%3Dhidream-i1-fast%20budget%3D50.1%0Aladder%20default%3Dx */
+const LADDER_HEAD = /^ladder default=(\S+) budget=(\d+(?:\.\d+)?)$/;
+/** A rung's line, after the head: its id, steps, peak GiB, benchmark seconds, this host's seconds and runs (`- -` for
+ * none) and whether it fits (1 or 0). Matches "z-image 50 16.5 159 212 3 1" and "hidream-i1-full 50 55 652 - - 0";
+ * rejects "z-image 50 16.5 159 212 - 1" (seconds without runs). Tester:
+ * https://regex101.com/?regex=%5E(%5CS%2B)%20(%5Cd%2B)%20(%5Cd%2B(%3F%3A%5C.%5Cd%2B)%3F)%20(%5Cd%2B)%20(%3F%3A(%5Cd%2B)%20(%5Cd%2B)%7C-%20-)%20(%5B01%5D)%24&testString=z-image%2050%2016.5%20159%20212%203%201%0Ahidream-i1-full%2050%2055%20652%20-%20-%200%0Az-image%2050%2016.5%20159%20212%20-%201 */
+const RUNG_LINE = /^(\S+) (\d+) (\d+(?:\.\d+)?) (\d+) (?:(\d+) (\d+)|- -) ([01])$/;
+
+/** A ladder as the artist's finish answer carries it (R37 (d)): its head, then a line a rung in its order — what the
+ * reply's pipeline lines read of it, and no more. */
+export function ladderLines(ladder: OfferedLadder): string[] {
+  return [
+    `ladder default=${ladder.default} budget=${String(ladder.budgetGiB)}`,
+    ...ladder.rungs.map(
+      (r) =>
+        `${r.value} ${String(r.steps)} ${String(r.peakGiB)} ${String(r.benchmarkSeconds)} ${
+          r.hostSeconds === undefined || r.hostRuns === undefined
+            ? '- -'
+            : `${String(r.hostSeconds)} ${String(r.hostRuns)}`
+        } ${r.fits ? '1' : '0'}`,
+    ),
+  ];
+}
+
+/** The ladder lines read back, or undefined when they are not ladderLines' own: a head, one rung or more, its default
+ * among them. Only what the reply reads is carried: the argument is `pipeline` and a rung's summary is its id. */
+function ladderOf(lines: readonly string[]): OfferedLadder | undefined {
+  const head = LADDER_HEAD.exec(lines[0] ?? '');
+  const rungs = lines.slice(1).map((l) => RUNG_LINE.exec(l));
+  if (head === null || rungs.length === 0 || rungs.some((r) => r === null)) return undefined;
+  const offered = rungs.flatMap((r) =>
+    r === null
+      ? []
+      : [
+          {
+            value: r[1] ?? '',
+            steps: Number(r[2]),
+            peakGiB: Number(r[3]),
+            benchmarkSeconds: Number(r[4]),
+            ...(r[5] === undefined ? {} : { hostSeconds: Number(r[5]), hostRuns: Number(r[6]) }),
+            summary: r[1] ?? '',
+            fits: r[7] === '1',
+          },
+        ],
+  );
+  const fallback = head[1] ?? '';
+  if (!offered.some((r) => r.value === fallback)) return undefined;
+  return { argument: 'pipeline', default: fallback, budgetGiB: Number(head[2]), rungs: offered };
+}
+
+/** The artist's finish answer (R37 (d)): its head — `kept b<n>`, `edited b<n>e edit=<rung> s=<seconds>`, or
+ * `unedited b<n>` and `edit failed: <the command's line, cut to 120>`, `edit left none` or `edit fits none budget=<b>` — then a `refused <rung> <reason>` line for each rung the edit refused, then
+ * the user's command's ladder (ladderLines). */
+export function finishAnswer(head: readonly string[], refused: readonly Refusal[], ladder: OfferedLadder): string {
+  return [...head, ...refused.map((r) => `refused ${r.value} ${r.reason}`), ...ladderLines(ladder)].join('\n');
+}
+
+/** The artist's finish answer read (R37 (d)), for build `b`. Throws on any other answer, or one for another build. */
+export function finishedOf(answer: string, b: string): Finished {
+  const fail = (): never => {
+    throw new Error(`the artist's finish answer is not one it gives for ${b}: ${answer.slice(0, SHOWN)}`);
+  };
+  const lines = answer.split('\n');
+  const first = lines[0] ?? '';
+  const kept = KEPT.exec(first);
+  const edited = EDITED_HEAD.exec(first);
+  const unedited = UNEDITED.exec(first);
+  const second = lines[1] ?? '';
+  const none = EDIT_NONE.exec(second);
+  if (unedited !== null && !second.startsWith(EDIT_FAILED) && none === null) fail();
+  const rest = lines.slice(unedited === null ? 1 : 2);
+  const refusals = rest.findIndex((l) => !l.startsWith('refused '));
+  const refused = rest.slice(0, refusals === -1 ? rest.length : refusals).map((l) => {
+    const m = REFUSED_LINE.exec(l);
+    return m === null ? fail() : { value: m[1] ?? '', reason: m[2] ?? '' };
+  });
+  const ladder = ladderOf(rest.slice(refused.length)) ?? fail();
+  if (kept !== null && kept[1] === b) return { name: b, refused, ladder };
+  if (edited !== null && edited[1] === `${b}e`)
+    return { name: `${b}e`, edited: { used: edited[2] ?? '', seconds: edited[3] ?? '' }, refused, ladder };
+  if (unedited === null || unedited[1] !== b) return fail();
+  if (none === null) return { name: b, failed: second.slice(EDIT_FAILED.length), refused, ladder };
+  // "left none" lists the refusals it ran out of; "fits none" has none to list.
+  if ((none[1] === undefined) !== refused.length > 0) return fail();
+  const budgetGiB = none[1] === undefined ? 0 : Number(none[1]);
+  return { name: b, failed: noRungLeft('edit', { budgetGiB }, refused), refused, ladder };
+}
+
+/** The reply's critic line: its SEEN line, or what it did, and a missing verdict or a failed edit said on it. */
+function criticLine(ask: FinishAsk, done: Finished): string {
+  const { seen } = ask;
+  if (ask.verdict.kind === 'accept') return seen ?? 'The critic accepted the image.';
+  if (ask.verdict.kind === 'none')
+    return `${seen ?? 'The critic looked at the image'} — the critic gave no verdict, so the image stands as drawn.`;
+  if (done.failed === undefined) return seen ?? 'The critic asked for an edit.';
+  return `${seen ?? 'The critic asked for an edit'} — the edit failed (${done.failed}), so this is the image as first drawn.`;
+}
+
+/**
+ * The reply's text (R15, R37 (e)), byte for byte as the director wrote it before the artist: how the request was read
+ * (R31); R32's switch line; R24's line when the message named a rung of the other command's; the critic's line; then
+ * the artist's lines.
+ */
+function replyText(ask: FinishAsk, done: Finished): string {
+  const { look, body, verdict } = ask;
+  const b = `b${String(look.n)}`;
+  const used = look.generate ?? look.edit;
+  const first = criticLine(ask, done);
+  const edits =
+    done.edited === undefined || verdict.kind !== 'revise'
+      ? undefined
+      : { ...done.edited, instruction: verdict.instruction };
+  const report = reportLines({
+    ladder: done.ladder,
+    used,
+    seconds: look.seconds,
+    ...(edits === undefined ? {} : { edited: edits }),
+    quality: look.quality,
+    ...(look.asked === undefined ? {} : { asked: look.asked }),
+    refused: [...look.refused, ...done.refused],
+  });
+  return [
+    readAsLine(body.analysis, body.edited),
+    ...(look.instead === undefined ? [] : [switchLine(body.analysis, used, look.instead)]),
+    ...(look.other === undefined
+      ? []
+      : [
+          otherLine(
+            {
+              value: look.other,
+              command: look.generate === undefined ? 'edit' : 'generate',
+              image: done.edited === undefined ? `${b}.png` : `${b}e.png`,
+            },
+            used,
+            done.edited,
+          ),
+        ]),
+    first,
+    ...report,
   ].join('\n');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The turns.
+// The director's turns.
 
 /**
  * Posts one line to the user's conversation: every end that returns no files says why, and the remedy. Once the
@@ -2016,8 +2464,216 @@ async function started(delivery: Delivery, context: Context): Promise<void> {
   );
 }
 
-/** What a redo on another model needs before anything else runs (R32): whether a rung but its base's fits, or the
- * line said; a named rung, or any other build, needs nothing. */
+/** Asks the artist for a build (R37 (c)), under the checked reading's `Read as:` line. */
+async function toArtist(context: Context, delivery: Delivery, ask: ArtistAsk): Promise<void> {
+  await consult(context, delivery, ARTIST, artistAsk(ask), readAsLine(ask.analysis, ask.image));
+}
+
+/**
+ * The analyst's answer (R28): read strictly and checked against the channel; a failure is expected data, logged
+ * `director.analysis_refused` at warn and said to the user naming the line and the value, and nothing runs. A redo on
+ * another model (R32) with no change goes to the artist at once, its base's caption and shape or instruction kept, the
+ * writer not consulted — there is nothing to write; the artist says when no rung but its base's fits (R37 (c)). Else
+ * the writer is consulted for the case (R29).
+ */
+async function analysed(
+  delivery: Delivery,
+  context: Context,
+  message: string,
+  attached: readonly string[],
+  answer: string,
+): Promise<void> {
+  const read = analysisOf(answer);
+  const checked = read.ok ? await checkedAnalysis(context, read.analysis, message, attached) : read;
+  if (!checked.ok) {
+    context.log.warn('director.analysis_refused', { why: checked.why });
+    await say(context, delivery, `${checked.why} — send your message again`);
+    return;
+  }
+  const { plan } = checked;
+  const ask: WriterAsk = { ...plan, message };
+  const kept = plan.redo?.from !== undefined && noChange(plan.analysis) ? plan.redo : undefined;
+  if (kept?.caption !== undefined && kept.aspect !== undefined) {
+    await toArtist(context, delivery, {
+      ...ask,
+      work: {
+        command: 'generate',
+        drawing: { prompt: kept.caption, aspect: kept.aspect, quality: 'default', stated: true },
+      },
+    });
+    return;
+  }
+  if (kept?.instruction !== undefined) {
+    await toArtist(context, delivery, {
+      ...ask,
+      work: { command: 'edit', editing: { instruction: kept.instruction, quality: 'default', stated: true } },
+    });
+    return;
+  }
+  await consult(context, delivery, WRITER, writerAsk(ask), readAsLine(plan.analysis, plan.image));
+}
+
+/** The writer's shape, quality and caption: the artist asked to draw it, or what is missing said. */
+async function captioned(delivery: Delivery, context: Context, ask: WriterAsk, answer: string): Promise<void> {
+  const readAs = readAsLine(ask.analysis, ask.image);
+  const header = captionHeader(answer);
+  if (header === undefined) {
+    await say(
+      context,
+      delivery,
+      'the writer gave no shape line (SHAPE: square, portrait or landscape) — send your message again',
+      readAs,
+    );
+    return;
+  }
+  const prompt = commandText(header.caption);
+  if (prompt === '') {
+    await say(context, delivery, 'the writer gave no caption — send your message again', readAs);
+    return;
+  }
+  await toArtist(context, delivery, {
+    ...ask,
+    work: {
+      command: 'generate',
+      drawing: { prompt, aspect: header.aspect, quality: header.quality, stated: header.stated },
+    },
+  });
+}
+
+/** The writer's quality and instruction for an edit (R13, R29): the artist asked to make the edit, or the missing
+ * instruction said. */
+async function instructed(delivery: Delivery, context: Context, ask: WriterAsk, answer: string): Promise<void> {
+  const header = qualityOf(answer);
+  const instruction = commandText(header.rest);
+  if (instruction === '') {
+    await say(
+      context,
+      delivery,
+      'the writer gave no edit instruction — send your message again',
+      readAsLine(ask.analysis, ask.image),
+    );
+    return;
+  }
+  await toArtist(context, delivery, {
+    ...ask,
+    work: { command: 'edit', editing: { instruction, quality: header.quality, stated: header.stated } },
+  });
+}
+
+/** The critic's verdict (R15, R37 (c)): the artist asked to finish the build — on REVISE with the critic's one edit —
+ * with everything the reply's turn needs. */
+async function judged(delivery: Delivery, context: Context, ask: string, answer: string): Promise<void> {
+  const look = lookOf([{ text: ask }]);
+  const body = lookBodyOf(ask);
+  const seen = seenOf(answer);
+  await consult(
+    context,
+    delivery,
+    ARTIST,
+    finishAsk({ look, verdict: verdictOf(answer), ...(seen === undefined ? {} : { seen }), body }),
+    readAsLine(body.analysis, body.edited),
+  );
+}
+
+/**
+ * The reply: every picture the build drew, in the order drawn, each followed by its record — `b<n>.png`, `b<n>.json`,
+ * then after the critic's edit `b<n>e.png`, `b<n>e.json` (applications R109, 2026-12-05: the owner asked to see the
+ * pictures along the way) — never the preview; its text R15's lines.
+ */
+async function reply(delivery: Delivery, context: Context, names: readonly string[], text: string): Promise<void> {
+  const files = names.flatMap((name) => [`/channel/${name}.png`, `/channel/${name}.json`]);
+  const posted = await context.replyWithFiles({ conversation: delivery.message.conversation, text, files });
+  if (!posted.ok) await say(context, delivery, `${text} — the files were refused: ${posted.reason}`);
+}
+
+/**
+ * The artist's answer (R37 (d)): to a build, the critic consulted on what it drew, or its failure said under the
+ * reading; to a finish, the reply with the files it names.
+ */
+async function fromArtist(delivery: Delivery, context: Context, ask: string, answer: string): Promise<void> {
+  if (ask.startsWith('finish ')) {
+    const finish = finishAskOf(ask);
+    const b = `b${String(finish.look.n)}`;
+    const done = finishedOf(answer, b);
+    await reply(delivery, context, done.name === b ? [b] : [b, done.name], replyText(finish, done));
+    return;
+  }
+  const made = artistAskOf(ask);
+  const readAs = readAsLine(made.analysis, made.image);
+  const drew = drewOf(answer);
+  if (!drew.ok) {
+    await say(context, delivery, drew.said, readAs);
+    return;
+  }
+  await consult(
+    context,
+    delivery,
+    CRITIC,
+    lookAsk(drew.n, made.message, drew.rungs, made.analysis, made.work.command === 'edit' ? made.image : undefined),
+    readAs,
+  );
+}
+
+/**
+ * The checked reading's `Read as:` line a gather's own consult carries (R31 as amended 2026-11-05): the writer's, the
+ * artist's and the critic's, each read back strictly from the director's own text; none for the analyst's, which
+ * comes before any reading, or for a member not in the build.
+ */
+function readAsOf(from: string, ask: string): string | undefined {
+  if (from === WRITER) {
+    const written = writerAskOf(ask);
+    return readAsLine(written.analysis, written.image);
+  }
+  if (from === ARTIST) {
+    if (ask.startsWith('finish ')) {
+      const { body } = finishAskOf(ask);
+      return readAsLine(body.analysis, body.edited);
+    }
+    const made = artistAskOf(ask);
+    return readAsLine(made.analysis, made.image);
+  }
+  if (from === CRITIC) {
+    const body = lookBodyOf(ask);
+    return readAsLine(body.analysis, body.edited);
+  }
+  return undefined;
+}
+
+/**
+ * One of the director's deliveries: a user message starts a build; a gather continues it from the member that
+ * answered, from that member's own consult text alone (each carries what its turn needs; the gather's `earlier` texts
+ * are cut). It runs no command and holds no ladder: the artist does (R37).
+ */
+async function director(delivery: Delivery, context: Context): Promise<void> {
+  const mark = delivery.message.call;
+  if (mark === undefined || mark.role !== 'gather') return started(delivery, context);
+  const from = memberOf(mark.answers[0]?.from ?? mark.requests[0]?.to ?? '');
+  const answer = mark.answers.find((a) => a.outcome === 'answered')?.text ?? '';
+  const ask = mark.requests[0]?.text ?? '';
+  // A gather no member answered — a timed-out or passed consult — is expected data, said with its remedy: the
+  // harness refuses an empty post, and the user would be left unanswered. The writer's, the artist's and the critic's
+  // consults carry the checked reading, said first (R31 as amended); the analyst's comes before any.
+  if (answer.trim() === '') {
+    await say(context, delivery, `${from} did not answer — send your message again`, readAsOf(from, ask));
+    return;
+  }
+  if (from === ANALYST) return analysed(delivery, context, analystMessageOf(ask), analystAttachedOf(ask), answer);
+  if (from === WRITER) {
+    const written = writerAskOf(ask);
+    return stepOf(written.analysis) === 'instruct'
+      ? instructed(delivery, context, written, answer)
+      : captioned(delivery, context, written, answer);
+  }
+  if (from === ARTIST) return fromArtist(delivery, context, ask, answer);
+  if (from === CRITIC) return judged(delivery, context, ask, answer);
+  await say(context, delivery, `an answer from ${from}, who is not in this build — send your message again`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The artist's turns (R37): the two commands, the pipeline choice and the build number.
+
+/** What a redo on another model needs before anything runs (R32): whether a rung but its base's fits, or the line
+ * said; a named rung, or any other build, needs nothing. */
 function noOtherRung(plan: Plan, ladders: Ladders, message: string): string | undefined {
   const from = plan.redo?.from;
   if (from === undefined || plan.analysis.case === 'new' || 'image' in plan.analysis) return undefined;
@@ -2027,61 +2683,7 @@ function noOtherRung(plan: Plan, ladders: Ladders, message: string): string | un
   return `no ${command} pipeline but ${from}, which ${plan.analysis.base} ran on, fits this machine (${String(ladder.budgetGiB)} GiB for it), so nothing was run`;
 }
 
-/**
- * The analyst's answer (R28): read strictly and checked against the channel; a failure is expected data, logged
- * `director.analysis_refused` at warn and said to the user naming the line and the value, and nothing runs. A redo on
- * another model (R32) whose ladder fits no rung but its base's is said under its `Read as:` line, logged
- * `director.no_other_rung` at info, and nothing runs; one with no change is built at once, its base's caption and
- * shape or instruction kept, the writer not consulted — there is nothing to write. Else the writer is consulted for
- * the case (R29).
- */
-async function analysed(
-  delivery: Delivery,
-  context: Context,
-  names: CommandNames,
-  ladders: Ladders,
-  message: string,
-  attached: readonly string[],
-  answer: string,
-): Promise<void> {
-  const read = analysisOf(answer);
-  const checked = read.ok ? await checkedAnalysis(context, read.analysis, ladders, message, attached) : read;
-  if (!checked.ok) {
-    context.log.warn('director.analysis_refused', { why: checked.why });
-    await say(context, delivery, `${checked.why} — send your message again`);
-    return;
-  }
-  const { plan } = checked;
-  const readAs = readAsLine(plan.analysis, plan.image);
-  const none = noOtherRung(plan, ladders, message);
-  if (none !== undefined) {
-    context.log.info('director.no_other_rung', { base: 'base' in plan.analysis ? plan.analysis.base : '', why: none });
-    await say(context, delivery, none, readAs);
-    return;
-  }
-  const ask: WriterAsk = { ...plan, message };
-  const kept = plan.redo?.from !== undefined && noChange(plan.analysis) ? plan.redo : undefined;
-  if (kept?.caption !== undefined && kept.aspect !== undefined) {
-    await drawn(delivery, context, names, ladders, ask, {
-      prompt: kept.caption,
-      aspect: kept.aspect,
-      quality: 'default',
-      stated: true,
-    });
-    return;
-  }
-  if (kept?.instruction !== undefined) {
-    await edited(delivery, context, names, ladders, ask, {
-      instruction: kept.instruction,
-      quality: 'default',
-      stated: true,
-    });
-    return;
-  }
-  await consult(context, delivery, WRITER, writerAsk(ask), readAs);
-}
-
-/** The critic's consult line's `other` (R24): a rung of the other command's ladder the message names, when it names one. */
+/** The critic's look line's `other` (R24): a rung of the other command's ladder the message names, when it names one. */
 function otherOf(own: OfferedLadder, other: OfferedLadder, message: string): { readonly other?: string } {
   const named = otherRung(own, other, message);
   return named === undefined ? {} : { other: named };
@@ -2115,11 +2717,7 @@ async function build(
   if (laddered.ran === undefined) return { ok: false, why: noRungLeft(command, ladder, laddered.refused) };
   const result = resultOf(laddered.ran.content);
   const seconds = secondsOf(command === 'generate' ? 'GENERATED' : 'EDITED', result.stdout);
-  if (result.exit_code !== 0 || seconds === undefined)
-    return {
-      ok: false,
-      why: lastLine(result.stderr) || lastLine(result.stdout) || `exit ${String(result.exit_code)}`,
-    };
+  if (result.exit_code !== 0 || seconds === undefined) return { ok: false, why: failureLine(result) };
   return { ok: true, rung: laddered.ran.rung, seconds, refused: laddered.refused };
 }
 
@@ -2129,71 +2727,26 @@ function noAim(command: 'generate' | 'edit', ladder: OfferedLadder, aim: Aim, as
   return `no ${command} pipeline but ${aim.from}, which ${ask.analysis.base} ran on, fits this machine (${String(ladder.budgetGiB)} GiB for it), so nothing was run`;
 }
 
-/** The critic's consult line's `asked` and `instead` (R14, R32): the target when another rung ran, and a redo on
- * another model's base's pipeline. */
+/** The critic's look line's `asked` and `instead` (R14, R32): the target when another rung ran, and a redo on another
+ * model's base's pipeline. */
 const aimTokens = (aim: Aim, ran: string): { readonly asked?: string; readonly instead?: string } => ({
   ...(aim.target === undefined || aim.target === ran ? {} : { asked: aim.target }),
   ...(aim.from === undefined ? {} : { instead: aim.from }),
 });
 
-/** A generate build's caption, as the writer gave it or a redo on another model kept it (R32). */
-interface Drawing {
-  readonly prompt: string;
-  readonly aspect: Aspect;
-  readonly quality: Quality;
-  readonly stated: boolean;
-}
-
-/** The writer's shape, quality and caption: the build drawn (drawn), or what is missing said. */
-async function captioned(
-  delivery: Delivery,
-  context: Context,
-  names: CommandNames,
-  ladders: Ladders,
-  ask: WriterAsk,
-  answer: string,
-) {
-  const readAs = readAsLine(ask.analysis, ask.image);
-  const header = captionHeader(answer);
-  if (header === undefined) {
-    await say(
-      context,
-      delivery,
-      'the writer gave no shape line (SHAPE: square, portrait or landscape) — send your message again',
-      readAs,
-    );
-    return;
-  }
-  const prompt = commandText(header.caption);
-  if (prompt === '') {
-    await say(context, delivery, 'the writer gave no caption — send your message again', readAs);
-    return;
-  }
-  await drawn(delivery, context, names, ladders, ask, {
-    prompt,
-    aspect: header.aspect,
-    quality: header.quality,
-    stated: header.stated,
-  });
-}
-
-/** A generate build: the rungs, the build number from the listing, generate on its rung (a redo's on its base's seed),
- * then the critic's one consult carrying the rungs and the analyst's lines. */
+/** A generate build: the rungs, the build number from the listing, generate on its rung (a redo's on its base's
+ * seed); the answer `drew b<n>` and the critic's rungs, or `failed:` and the line. */
 async function drawn(
-  delivery: Delivery,
   context: Context,
   names: CommandNames,
   ladders: Ladders,
   ask: WriterAsk,
   drawing: Drawing,
-) {
+): Promise<string> {
   const { message } = ask;
-  const readAs = readAsLine(ask.analysis, ask.image);
   const aim = aimOf(ladders.generate, message, drawing.quality, ask.redo);
-  if (aim.pick(new Set()) === undefined) {
-    await say(context, delivery, `generate failed: ${noAim('generate', ladders.generate, aim, ask)}`, readAs);
-    return;
-  }
+  if (aim.pick(new Set()) === undefined)
+    return `${FAILED}generate failed: ${noAim('generate', ladders.generate, aim, ask)}`;
   const editTarget = targetOf(ladders.edit, message, drawing.quality).target;
   const n = await nextBuild(context);
   const b = `b${String(n)}`;
@@ -2205,10 +2758,7 @@ async function drawn(
     name: b,
     ...recordArgs(message, ask.analysis),
   });
-  if (!built.ok) {
-    await say(context, delivery, `generate failed for ${b}: ${built.why}`, readAs);
-    return;
-  }
+  if (!built.ok) return `${FAILED}generate failed for ${b}: ${built.why}`;
   const rungs = rungTokens({
     generate: built.rung.value,
     edit: chooseRung(ladders.edit, editTarget, new Set())?.value ?? editTarget,
@@ -2218,59 +2768,23 @@ async function drawn(
     ...otherOf(ladders.generate, ladders.edit, message),
     refused: built.refused,
   });
-  await consult(context, delivery, CRITIC, lookAsk(n, message, rungs, ask.analysis), readAs);
-}
-
-/** An edit build's instruction, as the writer gave it or a redo on another model kept it (R32). */
-interface Editing {
-  readonly instruction: string;
-  readonly quality: Quality;
-  readonly stated: boolean;
-}
-
-/** The writer's quality and instruction for an edit (R13, R29): the build edited (edited), or the missing
- * instruction said. */
-async function instructed(
-  delivery: Delivery,
-  context: Context,
-  names: CommandNames,
-  ladders: Ladders,
-  ask: WriterAsk,
-  answer: string,
-) {
-  const header = qualityOf(answer);
-  const instruction = commandText(header.rest);
-  if (instruction === '') {
-    await say(
-      context,
-      delivery,
-      'the writer gave no edit instruction — send your message again',
-      readAsLine(ask.analysis, ask.image),
-    );
-    return;
-  }
-  await edited(delivery, context, names, ladders, ask, { instruction, quality: header.quality, stated: header.stated });
+  return `drew ${b} ${rungs}`;
 }
 
 /** An edit build: its rung, the build number, edit of the plan's image on that rung (a redo-edit's on its base's
- * seed), then the critic's one consult, as a generate's build. */
+ * seed); answered as a generate's build is. */
 async function edited(
-  delivery: Delivery,
   context: Context,
   names: CommandNames,
   ladders: Ladders,
   ask: WriterAsk,
   editing: Editing,
-) {
+): Promise<string> {
   const { message } = ask;
-  // Unreachable: writerAskOf reads an instruct consult only with its image, and a checked edit or redo-edit has one.
-  if (ask.image === undefined) throw new Error("the writer's instruct consult names no image");
-  const readAs = readAsLine(ask.analysis, ask.image);
+  // Unreachable: artistAskOf reads an edit consult only with its image.
+  if (ask.image === undefined) throw new Error("the artist's edit consult names no image");
   const aim = aimOf(ladders.edit, message, editing.quality, ask.redo);
-  if (aim.pick(new Set()) === undefined) {
-    await say(context, delivery, `edit failed: ${noAim('edit', ladders.edit, aim, ask)}`, readAs);
-    return;
-  }
+  if (aim.pick(new Set()) === undefined) return `${FAILED}edit failed: ${noAim('edit', ladders.edit, aim, ask)}`;
   const n = await nextBuild(context);
   const b = `b${String(n)}`;
   const built = await build(context, 'edit', names.edit, ladders.edit, aim.pick, {
@@ -2281,10 +2795,7 @@ async function edited(
     name: b,
     ...recordArgs(message, ask.analysis),
   });
-  if (!built.ok) {
-    await say(context, delivery, `edit failed for ${b}: ${built.why}`, readAs);
-    return;
-  }
+  if (!built.ok) return `${FAILED}edit failed for ${b}: ${built.why}`;
   const rungs = rungTokens({
     edit: built.rung.value,
     seconds: built.seconds,
@@ -2293,61 +2804,39 @@ async function edited(
     ...otherOf(ladders.edit, ladders.generate, message),
     refused: built.refused,
   });
-  await consult(context, delivery, CRITIC, lookAsk(n, message, rungs, ask.analysis, ask.image), readAs);
+  return `drew ${b} ${rungs}`;
 }
 
-/** The reply: the build's image and record, the text R15's lines. */
-async function reply(delivery: Delivery, context: Context, name: string, text: string): Promise<void> {
-  const files = [`/channel/${name}.png`, `/channel/${name}.json`];
-  const posted = await context.replyWithFiles({ conversation: delivery.message.conversation, text, files });
-  if (!posted.ok) await say(context, delivery, `${text} — the files were refused: ${posted.reason}`);
-}
-
-/** The critic's verdict: ACCEPT (or no verdict) replies with the image; REVISE runs exactly one edit — on the rung the
- * consult line names, stepping down as the build did, carrying the build's request, case and base — then replies. */
-async function judged(
-  delivery: Delivery,
-  context: Context,
-  names: CommandNames,
-  ladders: Ladders,
-  ask: string,
-  answer: string,
-) {
-  const look = lookOf([{ text: ask }]);
-  const body = lookBodyOf(ask);
-  const b = `b${String(look.n)}`;
-  const verdict = verdictOf(answer);
-  const seen = seenOf(answer);
-  const lines = (first: string, edited?: ReplyProps['edited'], refused: readonly Refusal[] = []): string =>
-    replyLines({
-      readAs: readAsLine(body.analysis, body.edited),
-      first,
-      ladder: look.generate === undefined ? ladders.edit : ladders.generate,
-      used: look.generate ?? look.edit,
-      seconds: look.seconds,
-      ...(edited === undefined ? {} : { edited }),
-      quality: look.quality,
-      ...(look.asked === undefined ? {} : { asked: look.asked }),
-      refused: [...look.refused, ...refused],
-      ...(look.instead === undefined ? {} : { switched: { analysis: body.analysis, instead: look.instead } }),
-      ...(look.other === undefined
-        ? {}
-        : {
-            other: {
-              value: look.other,
-              command: look.generate === undefined ? 'edit' : 'generate',
-              image: edited === undefined ? `${b}.png` : `${b}e.png`,
-            },
-          }),
-    });
-  if (verdict.kind !== 'revise') {
-    const first =
-      verdict.kind === 'accept'
-        ? (seen ?? 'The critic accepted the image.')
-        : `${seen ?? 'The critic looked at the image'} — the critic gave no verdict, so the image stands as drawn.`;
-    await reply(delivery, context, b, lines(first));
-    return;
+/**
+ * A build the director asked for (R37 (c)): a redo's base's rung kept only when its command's ladder still holds it
+ * (R29), the redo on another model whose ladder fits no rung but its base's said (R32, logged `artist.no_other_rung`
+ * at info), else drawn or edited.
+ */
+async function made(context: Context, names: CommandNames, ladders: Ladders, ask: ArtistAsk): Promise<string> {
+  const { work, redo } = ask;
+  const onLadder = redo?.pipeline !== undefined && ladders[work.command].rungs.some((r) => r.value === redo.pipeline);
+  const plan: ArtistAsk =
+    redo === undefined || onLadder
+      ? ask
+      : { ...ask, redo: { seed: redo.seed, ...(redo.from === undefined ? {} : { from: redo.from }) } };
+  const none = noOtherRung(plan, ladders, ask.message);
+  if (none !== undefined) {
+    context.log.info('artist.no_other_rung', { base: 'base' in ask.analysis ? ask.analysis.base : '', why: none });
+    return `${FAILED}${none}`;
   }
+  return work.command === 'generate'
+    ? drawn(context, names, ladders, plan, work.drawing)
+    : edited(context, names, ladders, plan, work.editing);
+}
+
+/** The critic's verdict, finished (R15, R37 (c)): ACCEPT or no verdict keeps the image; REVISE runs exactly one edit —
+ * on the rung the look line names, stepping down as the build did, carrying the build's request, case and base. The
+ * answer names the files and carries the reply's pipeline lines. */
+async function finished(context: Context, names: CommandNames, ladders: Ladders, ask: FinishAsk): Promise<string> {
+  const { look, body, verdict } = ask;
+  const b = `b${String(look.n)}`;
+  const ladder = look.generate === undefined ? ladders.edit : ladders.generate;
+  if (verdict.kind !== 'revise') return finishAnswer([`kept ${b}`], [], ladder);
   const laddered = await runLaddered(context, names.edit, ladders.edit, (t) => chooseRung(ladders.edit, look.edit, t), {
     image: `/channel/${b}.png`,
     instruction: verdict.instruction,
@@ -2359,67 +2848,49 @@ async function judged(
   const result = laddered.ran === undefined ? undefined : resultOf(laddered.ran.content);
   const seconds = result === undefined ? undefined : secondsOf('EDITED', result.stdout);
   if (laddered.ran === undefined || result === undefined || result.exit_code !== 0 || seconds === undefined) {
-    const why =
-      result === undefined
-        ? noRungLeft('edit', ladders.edit, laddered.refused)
-        : lastLine(result.stderr) || lastLine(result.stdout) || `exit ${String(result.exit_code)}`;
-    const first = `${seen ?? 'The critic asked for an edit'} — the edit failed (${why}), so this is the image as first drawn.`;
-    await reply(delivery, context, b, lines(first, undefined, laddered.refused));
+    let why = `${EDIT_FAILED}${result === undefined ? '' : cut(failureLine(result), EDIT_WHY_MAX)}`;
+    if (result === undefined)
+      why = laddered.refused.length > 0 ? 'edit left none' : `edit fits none budget=${String(ladders.edit.budgetGiB)}`;
+    return finishAnswer([`unedited ${b}`, why], laddered.refused, ladder);
+  }
+  return finishAnswer([`edited ${b}e edit=${laddered.ran.rung.value} s=${seconds}`], laddered.refused, ladder);
+}
+
+/**
+ * One of the artist's deliveries (R37): a question from the director — a build (`generate` or `edit`) or a `finish` —
+ * answered through the call; anything else is said, naming who takes requests, and runs nothing. An answer the channel
+ * refuses (its call closed) is logged `artist.answer_refused` at warn: the director's gather then says the artist did
+ * not answer.
+ */
+async function artist(delivery: Delivery, context: Context): Promise<void> {
+  if (delivery.message.call?.role !== 'question') {
+    await say(context, delivery, 'the artist draws only what the director asks — send your message to the director');
     return;
   }
-  const edited = { used: laddered.ran.rung.value, seconds, instruction: verdict.instruction };
-  await reply(delivery, context, `${b}e`, lines(seen ?? 'The critic asked for an edit.', edited, laddered.refused));
-}
-
-/**
- * The checked reading's `Read as:` line a gather's own consult carries (R31 as amended 2026-11-05): the writer's and
- * the critic's, each read back strictly from the director's own text; none for the analyst's, which comes before any
- * reading, or for a member not in the build.
- */
-function readAsOf(from: string, ask: string): string | undefined {
-  if (from === WRITER) {
-    const written = writerAskOf(ask);
-    return readAsLine(written.analysis, written.image);
-  }
-  if (from === CRITIC) {
-    const body = lookBodyOf(ask);
-    return readAsLine(body.analysis, body.edited);
-  }
-  return undefined;
-}
-
-/**
- * One delivery: a user message starts a build; a gather continues it from the member that answered, from that
- * member's own consult text alone (each carries what its turn needs; the gather's `earlier` texts are cut).
- */
-async function director(delivery: Delivery, context: Context): Promise<void> {
   const names = commandNames(context.tools.definitions.map((d) => d.function.name));
   const ladders = laddersOf(context.modules, names);
-  const mark = delivery.message.call;
-  if (mark === undefined || mark.role !== 'gather') return started(delivery, context);
-  const from = memberOf(mark.answers[0]?.from ?? mark.requests[0]?.to ?? '');
-  const answer = mark.answers.find((a) => a.outcome === 'answered')?.text ?? '';
-  const ask = mark.requests[0]?.text ?? '';
-  // A gather no member answered — a timed-out or passed consult — is expected data, said with its remedy: the
-  // harness refuses an empty post, and the user would be left unanswered. The writer's and the critic's consults carry
-  // the checked reading, said first (R31 as amended); the analyst's comes before any.
-  if (answer.trim() === '') {
-    await say(context, delivery, `${from} did not answer — send your message again`, readAsOf(from, ask));
-    return;
-  }
-  if (from === ANALYST)
-    return analysed(delivery, context, names, ladders, analystMessageOf(ask), analystAttachedOf(ask), answer);
-  if (from === WRITER) {
-    const written = writerAskOf(ask);
-    return stepOf(written.analysis) === 'instruct'
-      ? instructed(delivery, context, names, ladders, written, answer)
-      : captioned(delivery, context, names, ladders, written, answer);
-  }
-  if (from === CRITIC) return judged(delivery, context, names, ladders, ask, answer);
-  await say(context, delivery, `an answer from ${from}, who is not in this build — send your message again`);
+  const { text } = delivery.message;
+  const answer = text.startsWith('finish ')
+    ? await finished(context, names, ladders, finishAskOf(text))
+    : await made(context, names, ladders, artistAskOf(text));
+  // A call's answer is at most CALL_MAX_ANSWER_CHARS: one longer is a defect of this script, said by name, never sent
+  // to be refused (the studio's eval, 2026-12-05: a 1,074-character answer crashed the artist mid-build).
+  if (answer.length > CALL_MAX_ANSWER_CHARS)
+    throw new Error(
+      `the artist's answer is ${String(answer.length)} characters; a call's is at most ${String(CALL_MAX_ANSWER_CHARS)}: ${answer.slice(0, SHOWN)}`,
+    );
+  const answered = await context.answerCall({ delivery: delivery.deliveryId, text: answer });
+  if (!answered.ok) context.log.warn('artist.answer_refused', { reason: answered.reason });
 }
 
-/** The image's delivery handler: this image is the director's one step. */
+/**
+ * The image's delivery handler: the director's or the artist's turn, by the recipe id of the agent's handle (R37 (b)).
+ * Any other recipe is refused, naming it: an agent launched from this image under another fails its first delivery by
+ * name rather than standing silent.
+ */
 export const handler: DeliveryHandler = async (delivery, context) => {
-  await director(delivery, context);
+  const recipe = memberOf(context.handle);
+  if (recipe === 'director') return director(delivery, context);
+  if (recipe === ARTIST) return artist(delivery, context);
+  throw new Error(`the image-generation-director image serves the director and the artist, not ${recipe}`);
 };

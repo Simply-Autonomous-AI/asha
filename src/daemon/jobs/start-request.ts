@@ -1,4 +1,4 @@
-// `POST /agent/v1/jobs`'s body read and its command's grant checked (docs/plans/resource-scheduler.md R16), apart from
+// `POST /agent/v1/jobs`'s body read and its command's grant checked (docs/plans/archive/resource-scheduler.md R16), apart from
 // the supervisor, which gives the caller as it holds it: R16's order's first two steps — the grant as a module call
 // checks it, then the arguments built and the read paths checked (PluginRunner.jobArguments) — and what the job
 // service then needs to start it.

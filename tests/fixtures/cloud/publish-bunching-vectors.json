@@ -1,0 +1,30 @@
+{
+  "about": "When the host's file_info frames reach a tab (the web repository's plan cloud-connect-wake-telemetry R20 and R41; the review .qa/reviews/2026-12-06-delta-review-files-ux.md H1). The host admits one file_info a second (its burst of 1, one each second), but its PublishScheduler keeps one request of a session in flight and puts up to 5 waiting frames of the session in the next, so a publish slower than a second, or one retried, puts two or more frames on the wire at one instant. Each scenario is the harness's own PublishScheduler run on a fake clock with frame n admitted at n * admitEveryMs, every publish answered ok after latencyMs but those listed in answers (by the 0-based number of the publish call), the retry delays drawn from a constant random; a frame reaches the tab when the publish that carried it is answered ok. arrivals are those times, ms, frame by frame. Written and checked by harness tests/unit/cloud-relay-publish-bunching.test.ts; replayed into the page's Session by web tests/unit/live-session-bunching.test.ts. Byte-identical in harness tests/fixtures/cloud/ and web tests/unit/fixtures/.",
+  "kind": "file_info",
+  "admitEveryMs": 1000,
+  "frames": 6,
+  "latencyMs": 80,
+  "random": 0.9,
+  "scenarios": [
+    { "name": "every publish on time", "answers": [], "arrivals": [80, 1080, 2080, 3080, 4080, 5080] },
+    {
+      "name": "the second publish 1,100 ms slow",
+      "answers": [{ "call": 1, "afterMs": 1100, "code": "ok" }],
+      "arrivals": [80, 2100, 2180, 3080, 4080, 5080]
+    },
+    {
+      "name": "the second publish stalled 2.5 s",
+      "answers": [{ "call": 1, "afterMs": 2500, "code": "ok" }],
+      "arrivals": [80, 3500, 3580, 3580, 4080, 5080]
+    },
+    {
+      "name": "the second publish refused throttled three times, 300 ms each, then retried",
+      "answers": [
+        { "call": 1, "afterMs": 300, "code": "throttled" },
+        { "call": 2, "afterMs": 300, "code": "throttled" },
+        { "call": 3, "afterMs": 300, "code": "throttled" }
+      ],
+      "arrivals": [80, 3555, 3635, 3635, 4080, 5080]
+    }
+  ]
+}

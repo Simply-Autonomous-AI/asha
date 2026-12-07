@@ -6,7 +6,7 @@
 // A `paths` argument (docs/plans/film-crew.md R24b) is a JSON array of channel files, each checked as a read `path`
 // is and each a read path of the call; its option, when it declares one, is repeated before each, in the order given.
 // An `engineTool` argument (docs/plans/archive/model-builds.md R26) is the daemon's: the tool's absolute path, at its place.
-// A `job` or `jobs` argument (docs/plans/resource-scheduler.md R15, R15a) is given at a job's start alone: a job id, or
+// A `job` or `jobs` argument (docs/plans/archive/resource-scheduler.md R15, R15a) is given at a job's start alone: a job id, or
 // a JSON array of `min` to `max` distinct ones, each kept apart from the argv with its place in the list.
 
 import { JOB_ID_PATTERN } from '../jobs/record.js';
@@ -137,7 +137,7 @@ function valueProblem(arg: CommandArgument, value: unknown): string | undefined 
       return pathsProblem(arg, value);
     case 'job':
     case 'jobs':
-      // A job's argument is given at a job's start (docs/plans/resource-scheduler.md R15, R16), never to a call.
+      // A job's argument is given at a job's start (docs/plans/archive/resource-scheduler.md R15, R16), never to a call.
       return 'is a job argument: it is given to a job, started with jobs';
     case 'engineTool':
       // The daemon supplies its value, the tool's absolute path (docs/plans/archive/model-builds.md R26), never a call.

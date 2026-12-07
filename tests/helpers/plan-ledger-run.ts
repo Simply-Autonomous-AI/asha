@@ -1,5 +1,5 @@
 // Runs some of the resource scheduler's own unit tests in a child vitest with its ledger on (tests/helpers/
-// plan-ledger.ts; docs/plans/resource-scheduler.md A5, A22) and answers the ledger's lines. The child must pass: a
+// plan-ledger.ts; docs/plans/archive/resource-scheduler.md A5, A22) and answers the ledger's lines. The child must pass: a
 // ledger of a red run proves nothing.
 
 import { execFile } from 'node:child_process';

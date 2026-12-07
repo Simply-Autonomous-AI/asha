@@ -1,4 +1,4 @@
-// The resource scheduler's public surface (docs/plans/resource-scheduler.md): consumers import from here, never from
+// The resource scheduler's public surface (docs/plans/archive/resource-scheduler.md): consumers import from here, never from
 // reader.ts, tenants.ts or scheduler.ts; and the one function that builds the host's scheduler, for the composition
 // root and for the tools that serve a model outside a daemon (R6: every start is admitted, whoever starts it).
 

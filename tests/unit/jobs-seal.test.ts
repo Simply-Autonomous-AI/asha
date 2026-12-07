@@ -1,4 +1,4 @@
-// A job's output, sealed (docs/plans/resource-scheduler.md R22, R35; A23's sealing half): renamed out of the job's
+// A job's output, sealed (docs/plans/archive/resource-scheduler.md R22, R35; A23's sealing half): renamed out of the job's
 // folder, its files recorded with their sizes and sha256 sorted by path, and each cause of a failure named.
 
 import { createHash } from 'node:crypto';

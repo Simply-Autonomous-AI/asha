@@ -1,36 +1,75 @@
 // Cloud Connect 3's client of the daemon's own control API over loopback (the web plan cloud-connect-live-channels.md,
-// How it works; R12, R28): the five routes of its Context table and no other, each with the control credential, as the
-// local portal is. Every wait is bounded (PRINCIPLES §11): a JSON route by 10 s, a stream's connection by 10 s, and an
-// open stream is read until its reader hangs up or the daemon ends it.
+// How it works; R12, R28): the five routes of its Context table, and an application's two (docs/plans/applications.md
+// R63: `/v1/apps` and `/v1/apps/run`, each bounded by the caller's own figure), an upload's two (R81:
+// `/v1/channel/space` and `/v1/channel/files`, each bounded by the caller's own figure, 30 s), a returned file's one
+// (Version 1.1, R93: `GET /v1/channel/files/<id>`, bounded by the caller's own figure, 30 s), its delete
+// (docs/plans/files-delete-rename.md R11, R14: `DELETE /v1/channel/files/<id>`, bounded by the caller's own figure,
+// 90 s), and no other, each with the control credential, as the
+// local portal is. Every wait is bounded (PRINCIPLES §11): a JSON route by 10 s, a stream's response head by 10 s (the
+// bound cleared once the head is in), and an open stream is read until its reader hangs up or the daemon ends it; a
+// stream ended by an error reaches the relay's `onEnd`, which logs it through the daemon's log facade.
 
+import { boundedSignal } from '../../shared/abort.js';
 import type {
+  AppRunEvent,
+  AppRunState,
+  AppsResponse,
   AgentSummary,
   ConversationEvent,
   HealthResponse,
+  SpaceEvent,
   TelemetryResponse,
+  UploadManifestEntry,
+  UploadResponse,
   WatchEvent,
 } from '../../shared/protocol.js';
+import { defaultRecipient } from '../../shared/recipient.js';
 import { SseDecoder } from '../../shared/sse.js';
+import type { AppLaunchEnd, AppsControl } from './app-requests.js';
+import type { ReadsControl } from './app-reads.js';
+import type { RemoveAnswer } from './artifacts.js';
+import type { UploadsControl } from './app-uploads.js';
 
 /** How long a JSON route, or a stream's response head, may take. */
 const ANSWER_MS = 10_000;
 const OK = 200;
+const NOT_FOUND = 404;
+const CONFLICT = 409;
 const STOP_SOURCE = 'portal';
 const DETAIL_MAX = 64;
+/**
+ * A returned file's id (`src/daemon/files`): 32 lower-case hex characters. Matches 32 `"0"`s; rejects `"../x"`.
+ * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B32%7D%24&testString=00000000000000000000000000000000
+ */
+const RETURNED_ID = /^[0-9a-f]{32}$/;
 
-/** The five routes (R28): the only paths the relay's client can name. */
+/**
+ * The five routes (R28), then an application's two (applications R63) and an upload's two (R81): the only paths the
+ * relay's client can name.
+ */
 export const CONTROL_ROUTES = [
   '/v1/health',
   '/v1/telemetry',
   '/v1/channel',
   '/v1/conversations',
   '/v1/channel/stop',
+  '/v1/apps',
+  '/v1/apps/run',
+  '/v1/channel/space',
+  '/v1/channel/files',
 ] as const;
 type Route = (typeof CONTROL_ROUTES)[number];
 
 /** A request body the relay builds anew from checked fields (R31). */
 export type SayBody =
-  | { readonly channel: string; readonly user: string; readonly message: string; readonly to?: string }
+  | {
+      readonly channel: string;
+      readonly user: string;
+      readonly message: string;
+      readonly to?: string;
+      /** An image this session uploaded, carried only for that case (docs/plans/applications.md R82). */
+      readonly attachments?: string;
+    }
   | { readonly channel: string; readonly user: string; readonly message: string; readonly conversation: string };
 
 /** The daemon refused: its `reason` (or its `error`, or its status), at most 64 characters. */
@@ -42,11 +81,27 @@ interface Refused {
 /** How a conversation's stream ended. */
 export type PostEnd = { readonly ok: true } | Refused | { readonly ok: false; readonly error: unknown };
 
+/** What `GET /v1/telemetry` says of a channel's agents, as the relay's list uses it. */
+export interface ChannelOnline {
+  /** The handles with a model call in flight. */
+  readonly working: ReadonlySet<string>;
+  /**
+   * The handle a message that names no agent is for, as the portal's To box and the CLI choose it
+   * (docs/plans/team-default-recipient.md R3, R7): the entry member of the one team online. Null where they choose
+   * everyone or no one agent: no team online, a team whose entry is everyone, its entry member not online, or more
+   * than one candidate.
+   */
+  readonly entry: string | null;
+}
+
 export interface ControlApi {
   /** Every online agent (`GET /v1/health`). */
   health(): Promise<readonly AgentSummary[]>;
-  /** The handles on a channel with a model call in flight (`GET /v1/telemetry`). */
-  working(channel: string): Promise<ReadonlySet<string>>;
+  /**
+   * A channel's agents as its telemetry has them (`GET /v1/telemetry`): the handles with a model call in flight, and
+   * the agent a message that names none is for.
+   */
+  online(channel: string): Promise<ChannelOnline>;
   /** A channel's stream (`GET /v1/channel`): `onEnd` once, unless hung up; the result hangs up. */
   watch(channel: string, onEvent: (event: WatchEvent) => void, onEnd: (error?: unknown) => void): () => void;
   /** A conversation's stream (`POST /v1/conversations`), or the daemon's refusal; `onEnd` once, unless hung up. */
@@ -69,8 +124,10 @@ async function refusalOf(response: Response): Promise<Refused> {
 }
 
 interface Stream {
+  readonly route: Route;
   readonly hangUp: AbortController;
-  readonly request: () => Promise<Response>;
+  /** The request, aborted by `signal`: the reader's hang-up, or no response head within 10 s. */
+  readonly request: (signal: AbortSignal) => Promise<Response>;
   /** The response head: true to read its events, false when it was answered otherwise. */
   readonly opened: (response: Response) => Promise<boolean>;
   readonly onEvent: (event: unknown) => void;
@@ -79,8 +136,16 @@ interface Stream {
 }
 
 async function readStream(stream: Stream): Promise<void> {
+  // The response head within 10 s (PRINCIPLES §11; the security review of 2026-11-30, L3): a daemon that takes the
+  // connection and never answers ends the stream with an error, which the relay logs and reopens after. The bound is
+  // cleared once the head is in, so an open stream is read for as long as it lasts.
+  const head = new AbortController();
+  const bound = setTimeout(() => {
+    head.abort(new Error(`${stream.route} sent no response head within ${String(ANSWER_MS)} ms`));
+  }, ANSWER_MS);
   try {
-    const response = await stream.request();
+    const response = await stream.request(AbortSignal.any([stream.hangUp.signal, head.signal]));
+    clearTimeout(bound);
     if ((await stream.opened(response)) && response.body !== null) {
       const decoder = new SseDecoder();
       const text = new TextDecoder();
@@ -90,11 +155,13 @@ async function readStream(stream: Stream): Promise<void> {
     if (!stream.hangUp.signal.aborted) stream.onEnd();
   } catch (error) {
     if (!stream.hangUp.signal.aborted) stream.onEnd(error);
+  } finally {
+    clearTimeout(bound);
   }
 }
 
 /** The production client: `fetch` to 127.0.0.1 at the daemon's port, with its credential. */
-export class LoopbackControl implements ControlApi {
+export class LoopbackControl implements ControlApi, AppsControl, UploadsControl, ReadsControl {
   constructor(
     private readonly props: {
       readonly port: () => number;
@@ -114,10 +181,10 @@ export class LoopbackControl implements ControlApi {
     };
   }
 
-  private async json<T>(path: Route, query = ''): Promise<T> {
+  private async json<T>(path: Route, query = '', boundMs = ANSWER_MS): Promise<T> {
     const response = await this.props.fetch(this.url(path, query), {
       headers: this.headers(false),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: boundedSignal(boundMs),
     });
     if (response.status !== OK) throw new Error(`${path} answered ${String(response.status)}`);
     return (await response.json()) as T;
@@ -127,20 +194,25 @@ export class LoopbackControl implements ControlApi {
     return (await this.json<HealthResponse>('/v1/health')).agents;
   }
 
-  async working(channel: string): Promise<ReadonlySet<string>> {
+  async online(channel: string): Promise<ChannelOnline> {
     const answer = await this.json<TelemetryResponse>('/v1/telemetry', `?channel=${encodeURIComponent(channel)}`);
-    return new Set(answer.agents.filter((each) => each.modelCallsInFlight > 0).map((each) => each.handle));
+    const recipient = defaultRecipient(answer.agents);
+    return {
+      working: new Set(answer.agents.filter((each) => each.modelCallsInFlight > 0).map((each) => each.handle)),
+      entry: recipient.kind === 'agent' ? recipient.handle : null,
+    };
   }
 
   watch(channel: string, onEvent: (event: WatchEvent) => void, onEnd: (error?: unknown) => void): () => void {
     const hangUp = new AbortController();
     let status = OK;
     void readStream({
+      route: '/v1/channel',
       hangUp,
-      request: () =>
+      request: (signal) =>
         this.props.fetch(this.url('/v1/channel', `?name=${encodeURIComponent(channel)}`), {
           headers: this.headers(false),
-          signal: hangUp.signal,
+          signal,
         }),
       opened: (response) => {
         status = response.status;
@@ -162,13 +234,14 @@ export class LoopbackControl implements ControlApi {
     const hangUp = new AbortController();
     let refused: Refused | undefined;
     void readStream({
+      route: '/v1/conversations',
       hangUp,
-      request: () =>
+      request: (signal) =>
         this.props.fetch(this.url('/v1/conversations'), {
           method: 'POST',
           headers: this.headers(true),
           body: JSON.stringify(body),
-          signal: hangUp.signal,
+          signal,
         }),
       opened: async (response) => {
         if (response.status === OK) return true;
@@ -193,11 +266,189 @@ export class LoopbackControl implements ControlApi {
       method: 'POST',
       headers: this.headers(true),
       body: JSON.stringify({ channel, source: STOP_SOURCE }),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: boundedSignal(ANSWER_MS),
     });
     if (response.status !== OK) return refusalOf(response);
     // The stop's own stream is not read: its outcome reaches the tab as the channel's events.
     await response.body?.cancel();
     return { ok: true };
+  }
+
+  async apps(boundMs: number): Promise<AppsResponse> {
+    return this.json<AppsResponse>('/v1/apps', '', boundMs);
+  }
+
+  async appRun(
+    slug: string,
+    boundMs: number,
+  ): Promise<
+    | { readonly ok: true; readonly run: AppRunState }
+    | { readonly ok: false; readonly status: number; readonly reason: string }
+  > {
+    const response = await this.props.fetch(this.url('/v1/apps/run', `?app=${encodeURIComponent(slug)}`), {
+      headers: this.headers(false),
+      signal: boundedSignal(boundMs),
+    });
+    if (response.status !== OK) {
+      const refused = await refusalOf(response);
+      return { ok: false, status: response.status, reason: refused.detail };
+    }
+    return { ok: true, run: ((await response.json()) as { readonly run: AppRunState }).run };
+  }
+
+  launchApp(
+    slug: string,
+    boundMs: number,
+    onEvent: (event: AppRunEvent) => void,
+    onEnd: (end: AppLaunchEnd) => void,
+  ): () => void {
+    const hangUp = new AbortController();
+    // The whole launch within its bound (R63), the response head besides within readStream's own 10 s.
+    const whole = setTimeout(() => {
+      hangUp.abort();
+      onEnd({ ok: false, error: new Error(`/v1/apps/run did not end within ${String(boundMs)} ms`) });
+    }, boundMs);
+    let refused: { readonly status: number; readonly reason: string } | undefined;
+    void readStream({
+      route: '/v1/apps/run',
+      hangUp,
+      request: (signal) =>
+        this.props.fetch(this.url('/v1/apps/run'), {
+          method: 'POST',
+          headers: this.headers(true),
+          body: JSON.stringify({ app: slug }),
+          signal,
+        }),
+      opened: async (response) => {
+        if (response.status === OK) return true;
+        refused = { status: response.status, reason: (await refusalOf(response)).detail };
+        return false;
+      },
+      onEvent: (event) => {
+        onEvent(event as AppRunEvent);
+      },
+      onEnd: (error) => {
+        clearTimeout(whole);
+        if (refused !== undefined) onEnd({ ok: false, ...refused });
+        else onEnd(error === undefined ? { ok: true } : { ok: false, error });
+      },
+    });
+    return () => {
+      clearTimeout(whole);
+      hangUp.abort();
+    };
+  }
+  /**
+   * `POST /v1/channel/space {channel}` (applications R81), read until its `space_ready` or its `error`, the whole within
+   * `boundMs`: the daemon's refusal (a status, or an error event) as its reason word.
+   */
+  async space(
+    channel: string,
+    boundMs: number,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+    const response = await this.props.fetch(this.url('/v1/channel/space'), {
+      method: 'POST',
+      headers: this.headers(true),
+      body: JSON.stringify({ channel }),
+      signal: boundedSignal(boundMs),
+    });
+    if (response.status !== OK) return { ok: false, reason: (await refusalOf(response)).detail };
+    if (response.body === null) throw new Error('/v1/channel/space answered with no body');
+    const decoder = new SseDecoder();
+    const text = new TextDecoder();
+    for await (const chunk of response.body) {
+      for (const raw of decoder.push(text.decode(chunk as Uint8Array, { stream: true }))) {
+        const event = raw as SpaceEvent;
+        // Leaving the loop cancels the body's reader: the rest of the stream is not read.
+        if (event.type === 'space_ready' || event.type === 'error')
+          return event.type === 'space_ready' ? { ok: true } : { ok: false, reason: event.reason.slice(0, DETAIL_MAX) };
+      }
+    }
+    throw new Error('/v1/channel/space ended before its space was ready');
+  }
+
+  /**
+   * `POST /v1/channel/files?channel=&user=` (applications R81; agent-files R3a): the manifest's line, then the file's
+   * bytes, within `boundMs`. The upload's id, or the daemon's refusal as its reason word.
+   */
+  async upload(
+    channel: string,
+    user: string,
+    file: { readonly name: string; readonly size: number; readonly sha256: string; readonly bytes: Buffer },
+    boundMs: number,
+  ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
+    const manifest: UploadManifestEntry[] = [{ name: file.name, size: file.size, sha256: file.sha256 }];
+    const query = `?${new URLSearchParams({ channel, user }).toString()}`;
+    const response = await this.props.fetch(this.url('/v1/channel/files', query), {
+      method: 'POST',
+      headers: { ...this.headers(false), 'content-type': 'application/octet-stream' },
+      body: Buffer.concat([Buffer.from(`${JSON.stringify(manifest)}\n`, 'utf8'), file.bytes]),
+      signal: boundedSignal(boundMs),
+    });
+    if (response.status !== OK) return { ok: false, reason: (await refusalOf(response)).detail };
+    return { ok: true, upload: ((await response.json()) as UploadResponse).upload };
+  }
+
+  /**
+   * `GET /v1/channel/files/<id>` (applications Version 1.1, R93; agent-files R12a): a file an agent returned, whole,
+   * within `boundMs`. An id that is not 32 lower-case hex characters is never put in a path: it throws. A body longer
+   * than `maxBytes` is not read past them, and is given as it stands, for the caller's own check of its size.
+   */
+  async file(
+    id: string,
+    maxBytes: number,
+    boundMs: number,
+  ): Promise<
+    | { readonly ok: true; readonly bytes: Buffer }
+    | { readonly ok: false; readonly gone: boolean; readonly status: number }
+  > {
+    if (!RETURNED_ID.test(id)) throw new Error('a returned file is asked for by an id that is not 32 hex characters');
+    const response = await this.props.fetch(this.url('/v1/channel/files', `/${id}`), {
+      headers: this.headers(false),
+      signal: boundedSignal(boundMs),
+    });
+    if (response.status !== OK || response.body === null) {
+      await response.body?.cancel();
+      return { ok: false, gone: response.status === NOT_FOUND, status: response.status };
+    }
+    const chunks: Buffer[] = [];
+    let read = 0;
+    for await (const chunk of response.body) {
+      const bytes = Buffer.from(chunk as Uint8Array);
+      chunks.push(bytes);
+      read += bytes.length;
+      // Leaving the loop cancels the body's reader: a file longer than its record said is not held whole.
+      if (read > maxBytes) break;
+    }
+    return { ok: true, bytes: Buffer.concat(chunks) };
+  }
+
+  /**
+   * `DELETE /v1/channel/files/<id>` (files-delete-rename R11, R14), within `boundMs`: the file ids the daemon deleted,
+   * `gone` for its 404, `busy` for its 409, and `failed` with the status and its words for any other answer. An id
+   * that is not 32 lower-case hex characters is never put in a path: it throws.
+   */
+  async removeFile(id: string, boundMs: number): Promise<RemoveAnswer> {
+    if (!RETURNED_ID.test(id)) throw new Error('a returned file is deleted by an id that is not 32 hex characters');
+    const response = await this.props.fetch(this.url('/v1/channel/files', `/${id}`), {
+      method: 'DELETE',
+      headers: this.headers(false),
+      signal: boundedSignal(boundMs),
+    });
+    if (response.status === NOT_FOUND || response.status === CONFLICT) {
+      await response.body?.cancel();
+      return { kind: response.status === NOT_FOUND ? 'gone' : 'busy' };
+    }
+    const text = await response.text();
+    if (response.status !== OK)
+      return {
+        kind: 'failed',
+        why: `DELETE /v1/channel/files/<id> answered ${String(response.status)}: ${text.slice(0, DETAIL_MAX)}`,
+      };
+    const body: unknown = JSON.parse(text);
+    const deleted = (body as { deleted?: unknown }).deleted;
+    if (!Array.isArray(deleted) || !deleted.every((each) => typeof each === 'string' && RETURNED_ID.test(each)))
+      return { kind: 'failed', why: 'DELETE /v1/channel/files/<id> answered 200 without its deleted ids' };
+    return { kind: 'deleted', ids: deleted as string[] };
   }
 }

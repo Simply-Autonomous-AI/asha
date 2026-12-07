@@ -5,6 +5,6 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src/**/*.ts", "images/*/src/**/*.ts", "evals/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src/portal"]
+  "include": ["src/**/*.ts", "images/*/src/**/*.ts", "evals/**/*.ts", "modules/*/evals/**/*.ts"],
+  "exclude": ["node_modules", "dist", "src/portal", "src/app-kit", "src/app-shell", "modules/app_*/src"]
 }

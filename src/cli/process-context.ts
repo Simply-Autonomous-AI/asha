@@ -76,7 +76,7 @@ export function serverSpawner(spawn: CliAdapters['spawn'], execPath: string, sel
     await mkdir(paths.logsDir, { recursive: true });
     const log = await open(paths.serverLog, 'a');
     try {
-      // This command's environment, with the auto-start's idle bound (commands.ts autoStartEnv, idle-shutdown R3).
+      // This command's environment, passed on as it is (commands.ts startServer).
       const child = spawn(execPath, [self, '--server'], { detached: true, stdio: ['ignore', log.fd, log.fd], env });
       // Listen before any await: 'spawn' fires on the next turn of the loop.
       const started = new Promise<number>((resolvePid, reject) => {
@@ -177,10 +177,11 @@ export function cliContext(proc: CliProcess, paths: CliPaths, adapters: CliAdapt
       downloadIdleMs: DOWNLOAD_IDLE_MS,
     },
     terminal: { stdout: proc.stdout.isTTY, stderr: proc.stderr.isTTY },
-    // stdin is read only by a command that asks for lines, once it asks. The terminal stays in its own (canonical)
-    // mode: it edits the line, Ctrl-D ends input, and Ctrl-C reaches asha as SIGINT.
+    // stdin is read only by a command that asks for lines, once it asks, through one reader of the process's stdin,
+    // so a command's second question reads on from its first. The terminal stays in its own (canonical) mode: it
+    // edits the line, Ctrl-D ends input, and Ctrl-C reaches asha as SIGINT.
     input: {
-      lines: { [Symbol.asyncIterator]: () => readLines(proc.stdin)[Symbol.asyncIterator]() },
+      lines: readLines(proc.stdin),
       isTerminal: adapters.isatty(0),
     },
     interrupt: () =>

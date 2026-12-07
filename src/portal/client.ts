@@ -22,7 +22,16 @@ import { present } from '../shared/assert-present.js';
 import { STOPPING_LINE, UNAUTHORIZED_LINE } from './messages.js';
 
 export { UNREACHABLE_LINE } from './messages.js';
-import { Routes, UPLOAD_REFUSALS, type UploadRefusal, type UploadResponse } from '../shared/protocol.js';
+import {
+  Routes,
+  UPLOAD_REFUSALS,
+  type AppRunEvent,
+  type AppRunRequest,
+  type AppRunResponse,
+  type AppsResponse,
+  type UploadRefusal,
+  type UploadResponse,
+} from '../shared/protocol.js';
 import { sseEvents } from '../shared/sse.js';
 import { DOWNLOAD_IDLE_MS, HEALTH_TIMEOUT_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
 
@@ -368,6 +377,47 @@ export class DaemonClient {
     }
   }
 
+  /** `GET /v1/apps` (docs/plans/applications.md R58): the contract, the capabilities and the applications. */
+  async getApps(): Promise<AppsResponse> {
+    return (await this.json<AppsResponse>('GET', Routes.apps)).body;
+  }
+
+  /**
+   * `GET /v1/apps/run?app=` (R59): the run and its history (200), or the refusal of an unknown application (404) or one
+   * not ready (409), as its body.
+   */
+  async getRun(
+    app: string,
+  ): Promise<JsonAnswer<AppRunResponse> | JsonAnswer<{ readonly error: string; readonly reason: string }>> {
+    const answer = await this.json<unknown>(
+      'GET',
+      `${Routes.appsRun}?${new URLSearchParams({ app }).toString()}`,
+      undefined,
+      [200, 404, 409],
+    );
+    return answer.status === 200
+      ? { status: 200, body: answer.body as AppRunResponse }
+      : { status: answer.status, body: answer.body as { readonly error: string; readonly reason: string } };
+  }
+
+  /**
+   * `POST /v1/apps/run` (R60): the launch's events to `onEvent` until it says done; a 404 or 409 refusal returned as its
+   * text. Bounded as every stream is, by STREAM_IDLE_MS of silence.
+   */
+  async postRun(
+    app: string,
+    onEvent: (launch: AppRunEvent) => boolean,
+  ): Promise<StreamOutcome | { readonly status: number; readonly text: string }> {
+    const body: AppRunRequest = { app };
+    return this.stream(
+      Routes.appsRun,
+      { method: 'POST', body },
+      (raw) => onEvent(raw as AppRunEvent),
+      undefined,
+      [404, 409],
+    );
+  }
+
   /** The failure for a stream whose body ended before the CLI would have settled (R6). */
   cut(path: string): PortalFailure {
     return new PortalFailure(
@@ -383,7 +433,14 @@ export class DaemonClient {
    * refusal of UPLOAD_REFUSALS (its status the table's) is returned as the CLI's line and not reported; a 401 and a
    * 503 while stopping are handled as for every route; any other answer but 200 is bad_status.
    */
-  async upload(channel: string, user: string, manifestLine: string, files: readonly Blob[]): Promise<UploadAnswer> {
+  async upload(
+    channel: string,
+    user: string,
+    manifestLine: string,
+    files: readonly Blob[],
+    /** The caller's own cancel (an application's, applications R79): its abort ends the request, rethrown as it is. */
+    cancel?: AbortSignal,
+  ): Promise<UploadAnswer> {
     const bound = bounded(UPLOAD_ANSWER_MS);
     const query = new URLSearchParams({ channel, user });
     const path = `${Routes.channelFiles}?${query.toString()}`;
@@ -396,7 +453,7 @@ export class DaemonClient {
           method: 'POST',
           headers: this.headers({ 'content-type': 'application/octet-stream' }),
           body: new Blob([manifestLine, ...files]),
-          signal: bound.signal,
+          signal: cancel === undefined ? bound.signal : AbortSignal.any([bound.signal, cancel]),
         },
         bound.signal,
       );

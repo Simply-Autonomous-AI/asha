@@ -8,7 +8,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { fixedRecipe, parseCatalogueEntry, parseRecipe, type Recipe } from '../../src/daemon/definitions/index.js';
+import {
+  fixedRecipe,
+  parseCatalogueEntry,
+  parseRecipe,
+  type ChatModelEntry,
+  type Recipe,
+} from '../../src/daemon/definitions/index.js';
 import { LicenceAgreements, LicencesNotAgreed } from '../../src/daemon/licences/index.js';
 import type { InstalledModule } from '../../src/daemon/modules/index.js';
 import type { AgreementEntry, AgreementLists } from '../../src/shared/protocol.js';
@@ -65,6 +71,26 @@ export function chatEntry(
     chat: FIXTURE_CHAT_DEFAULTS,
     toolCallStart: FIXTURE_TOOL_CALL_START,
   };
+}
+
+/**
+ * A chat entry, parsed, of a real model's repository: `repo` its Hugging Face address, its licence read from it, its
+ * resident peak `peakGiB` (the telemetry sample's loaded models, web plan cloud-connect-wake-telemetry R28).
+ */
+export function servedEntry(id: string, repo: string, peakGiB: number): ChatModelEntry {
+  const raw = chatEntry(id, { named: 'LICENSE', sha: ALPHA_LICENSE });
+  const entry = parseEntry({
+    ...raw,
+    repo,
+    license: {
+      id: 'apache-2.0',
+      source: `https://huggingface.co/${repo}/blob/${rev('a')}/LICENSE`,
+      verified: '2026-11-04',
+    },
+    serve: { contextSize: CONTEXT_SIZE, residentPeakGiB: peakGiB },
+  });
+  if (entry.kind !== 'chat') throw new Error(`${id} parsed as ${entry.kind}`);
+  return entry;
 }
 
 /** The alpha model's pinned LICENSE, and the beta model's LICENSE.md. */

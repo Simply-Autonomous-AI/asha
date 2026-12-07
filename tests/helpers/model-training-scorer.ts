@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { HOST_PYTHONS } from '../../src/daemon/python/venv.js';
+import { hostPython314 } from './host-platform.js';
 
 const exec = promisify(execFile);
 
@@ -37,7 +37,7 @@ export async function scorer<T>(module: string, fn: string, args: readonly unkno
     '    out = {"ok": False, "error": f"{type(error).__name__}: {error}"}',
     'print(json.dumps(out))',
   ].join('\n');
-  const child = exec(HOST_PYTHONS['3.14'], ['-I', '-B', '-c', code], { timeout: RUN_BOUND_MS });
+  const child = exec(hostPython314(), ['-I', '-B', '-c', code], { timeout: RUN_BOUND_MS });
   child.child.stdin?.end(JSON.stringify(args));
   const { stdout } = await child;
   return JSON.parse(stdout) as Ran<T>;

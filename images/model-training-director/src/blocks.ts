@@ -65,6 +65,18 @@ interface ScorePositions {
   readonly ms: readonly number[];
 }
 
+/**
+ * A row of `defects`' table by tool (R15; `scorer/defects.py`, made from `vfm_compare.py`'s `byBaseTool`): of the items
+ * whose base reply called this tool first, how many the model's reply called first too (`same`), called nothing first
+ * (`none`) or called another first (`other`). Keyed by a tool name of the job's own files, or `other`.
+ */
+interface ToolRow {
+  readonly base: number;
+  readonly same: number;
+  readonly none: number;
+  readonly other: number;
+}
+
 /** `defects`' number by item position (R7, Answered 69): 0 for none, else the block's code for the defect counted. */
 interface DefectPositions {
   readonly defect: readonly number[];
@@ -105,7 +117,14 @@ export type BlockResult = Common &
         readonly assertions: Readonly<Record<string, number>>;
       }
     | { readonly block: 'parity'; readonly tensors: number }
-    | { readonly block: 'train'; readonly tokens: number; readonly checkpoints: number }
+    | {
+        readonly block: 'train';
+        readonly tokens: number;
+        readonly checkpoints: number;
+        /** The steps trained and whether stopAfter bound them; a twin's row may leave both out (Status mtE). */
+        readonly steps?: number;
+        readonly stopAfterBound?: boolean;
+      }
     | { readonly block: 'fuse'; readonly tensors: number; readonly chatTemplateSha256: string }
     | {
         readonly block: 'quantise';
@@ -124,7 +143,7 @@ export type BlockResult = Common &
         readonly block: 'defects';
         readonly set: SetRef;
         readonly numbers: Readonly<Record<string, number>>;
-        readonly byTool: Readonly<Record<string, number>>;
+        readonly byTool: Readonly<Record<string, ToolRow>>;
         readonly positions: DefectPositions;
       }
     | { readonly block: 'influence' | 'delta'; readonly numbers: Readonly<Record<string, number>> }
@@ -202,6 +221,7 @@ const wholes: Check = (v) => {
 };
 const scorePositions = closed({ passed: wholes, assertion: wholes, tokens: wholes, ms: wholes });
 const defectPositions = closed({ defect: wholes });
+const toolRow = closed({ base: whole, same: whole, none: whole, other: whole });
 const numbers = recordOf(finite, 1);
 const counts = closed({ added: whole, removed: whole, replaced: whole });
 
@@ -227,7 +247,7 @@ const OWN: Readonly<
     },
   },
   parity: { form: { tensors: whole } },
-  train: { form: { tokens: whole, checkpoints: whole } },
+  train: { form: { tokens: whole, checkpoints: whole }, optional: { steps: whole, stopAfterBound: flag } },
   fuse: { form: { tensors: whole, chatTemplateSha256: sha } },
   quantise: {
     form: {
@@ -238,7 +258,7 @@ const OWN: Readonly<
   },
   measure: { form: { set: setRef, numbers, positions: scorePositions }, optional: { model: text } },
   score: { form: { set: setRef, numbers, positions: scorePositions }, optional: { model: text } },
-  defects: { form: { set: setRef, numbers, byTool: recordOf(whole), positions: defectPositions } },
+  defects: { form: { set: setRef, numbers, byTool: recordOf(toolRow), positions: defectPositions } },
   influence: { form: { numbers } },
   delta: { form: { numbers } },
   card: { form: {} },

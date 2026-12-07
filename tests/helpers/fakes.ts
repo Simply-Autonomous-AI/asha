@@ -619,7 +619,7 @@ export const NO_PORTAL = {
 } as const;
 
 /**
- * A scheduler that admits every request and whose holders do nothing (docs/plans/resource-scheduler.md R6), for a test
+ * A scheduler that admits every request and whose holders do nothing (docs/plans/archive/resource-scheduler.md R6), for a test
  * whose subject is not the admission: what a server takes as its `scheduler`, and the start time its holders keep.
  */
 export const ADMIT_ALL = {
@@ -639,7 +639,7 @@ export const ADMIT_ALL = {
 } as const;
 
 /**
- * A scheduler that fits every launch's question and holds nothing (docs/plans/resource-scheduler.md R9), for a test
+ * A scheduler that fits every launch's question and holds nothing (docs/plans/archive/resource-scheduler.md R9), for a test
  * whose subject is not the launch's question: what the supervisor takes as its `resources`.
  */
 /** A supervisor's jobs with none to remove at a reset (resource-scheduler R30). */

@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md A22 (R22, R4, R14): the shipped recipes/coding.json against the probe folders' records —
+// docs/plans/archive/coding-agent.md A22 (R22, R4, R14): the shipped recipes/coding.json against the probe folders' records —
 // M1's (evals/probes/coding-agent-2026-11-27/m1/records/run1/m1.json), each entered rung's 12,000-token call from its
 // store search (model-ladder's windows/records-store/ and the candidates' records-store/), the rungs' entries and the
 // gateway's bounds. Each figure is the rule's result (tests/helpers/coding-figures.ts), with R22's session floor, the

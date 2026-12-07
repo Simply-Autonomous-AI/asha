@@ -11,7 +11,8 @@
 // own), nor the README or the guidance, links into a path the public export leaves out (tools/oss/manifest.json; docs/plans/oss-release.md
 // R13, R37): such a page cites a plan as code, and a `planned` badge outside
 // docs/plans/ is a span naming its plan. The plans' own checks — each status and
-// its index row, the counts, the debt lines — are docs-plans.test.ts's, which
+// its index row, each plan's Retires line, and the counts and open-debt lists
+// tools/docs/plans-counts.mts writes — are docs-plans.test.ts's, which
 // stays with the plans in the internal repository. Parsed with regexes on purpose: the
 // pages are simple generated HTML, and a parser dependency would buy nothing
 // here (PRINCIPLES §7).
@@ -21,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { describe, expect, it, onTestFinished } from 'vitest';
 
@@ -29,6 +31,7 @@ import { byCodeUnit } from '../../src/shared/order.js';
 import { teamFolder } from '../../evals/patterns/manifest.js';
 import { catalogueOrder } from '../../tools/demos/decide.mjs';
 import { listSources, renderAll } from '../../tools/docs/render.mjs';
+import { PAGE as UNIT_TABLE_PAGE, spliceUnitTable, unitTable } from '../../tools/docs/unit-table.mjs';
 import { classify, readManifest } from '../../tools/oss/manifest.mjs';
 import { REEL_LEAVES_OUT } from '../agents/patterns/recorder.js';
 import {
@@ -360,6 +363,44 @@ const TROJAN_SOURCE_EXTRAS: readonly (readonly [number, number])[] = [
   [0xfe00, 0xfe0f],
 ];
 
+/** Tab, newline and carriage return, the only control characters a tracked file may hold raw. */
+const TRACKED_ALLOWED = new Set([0x09, 0x0a, 0x0d]);
+
+/**
+ * A tracked file's text as the scan for hidden characters reads it: its bytes as UTF-8, a vendored file's with its
+ * mark dropped, and a gzip archive's (`.gz`) bytes inflated first — its own are compressed data, not text, whose magic
+ * number alone is a C0 control, so read as text every archive would be flagged whatever it held. A file that is not a
+ * valid archive throws.
+ */
+function trackedText(file: string, bytes: Buffer): string {
+  return vendoredText(file, (file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8'));
+}
+
+/**
+ * Whether `text` holds a hidden character. Only a character outside printable ASCII, tab and the line ends can be one:
+ * the regex engine jumps to each such character natively and hiddenCodePoints judges it, so the scan of every tracked
+ * file (about 64 MB, most of it ASCII) stays inside its test's time under load.
+ */
+function holdsHidden(text: string): boolean {
+  for (const m of text.matchAll(/[^\t\n\r -~]/gu))
+    if (hiddenCodePoints(m[0], TRACKED_ALLOWED, TROJAN_SOURCE_EXTRAS).length > 0) return true;
+  return false;
+}
+
+/** `file:line U+XXXX` for each raw invisible or direction-changing character in the tracked file `file`, whose bytes are `bytes`. */
+function hiddenIn(file: string, bytes: Buffer): string[] {
+  const text = trackedText(file, bytes);
+  // Only a file holding one is split, to name its lines.
+  if (!holdsHidden(text)) return [];
+  return text
+    .split('\n')
+    .flatMap((line, i) =>
+      hiddenCodePoints(line, TRACKED_ALLOWED, TROJAN_SOURCE_EXTRAS).map(
+        (cp) => `${file}:${String(i + 1)} U+${cp.toString(16).toUpperCase().padStart(4, '0')}`,
+      ),
+    );
+}
+
 /** A closed-open version interval, `[from, to)`: `to` is `Infinity` for an unbounded `>=` clause. */
 interface VersionInterval {
   readonly from: number;
@@ -403,6 +444,56 @@ function intersectEngineRanges(a: readonly VersionInterval[], b: readonly Versio
       if (from < to) out.push({ from, to });
     }
   return out.sort((p, q) => p.from - q.from);
+}
+
+/** The versions `a` admits and `b` does not, lowest first: each of `a`'s intervals less every one of `b`'s. */
+function subtractEngineRanges(a: readonly VersionInterval[], b: readonly VersionInterval[]): VersionInterval[] {
+  let out: VersionInterval[] = [...a];
+  for (const cut of b)
+    out = out.flatMap((i) =>
+      [
+        { from: i.from, to: Math.min(i.to, cut.from) },
+        { from: Math.max(i.from, cut.to), to: i.to },
+      ].filter((part) => part.from < part.to),
+    );
+  return out.sort((p, q) => p.from - q.from);
+}
+
+/**
+ * The Node versions the harness leaves out of what Vitest and ESLint both admit, each with its reason
+ * (docs/plans/node-24-upgrade.md R3).
+ */
+const LEFT_OUT_NODE: readonly { readonly range: string; readonly reason: string }[] = [
+  { range: '^22.0.0', reason: "dropped by the owner's answer (a) to node24-engines-drop-22, 2026-11-29" },
+  {
+    range: '>=26.0.0',
+    reason: '--experimental-transform-types, removed in Node 26, is passed by 7 scripts (node26-transform-types (a))',
+  },
+];
+
+/**
+ * Node flags a script may pass that a later major removed, each with the major and where that is recorded: the
+ * engines range MUST admit no major from that one on (lint-format R10 (b) as amended, the owner's answer (a) to
+ * node26-transform-types).
+ */
+const REMOVED_NODE_FLAGS: readonly { readonly flag: string; readonly removedIn: number; readonly source: string }[] = [
+  {
+    flag: '--experimental-transform-types',
+    removedIn: 26,
+    source: 'nodejs.org/en/blog/release/v26.0.0, commit 89f4b6cddb (nodejs/node#61803), read 2026-11-29',
+  },
+];
+
+/** Each removed flag a script passes while `engines` admits the major that removed it, as `<flag> (<script>): …`. */
+function removedFlagProblems(engines: string, scripts: Readonly<Record<string, string>>): string[] {
+  const admitted = parseEngineRange(engines);
+  return REMOVED_NODE_FLAGS.flatMap(({ flag, removedIn }) => {
+    const gone = versionNumber(removedIn, 0, 0);
+    if (!admitted.some((i) => i.to > gone)) return [];
+    return Object.entries(scripts)
+      .filter(([, command]) => command.split(/\s+/).includes(flag))
+      .map(([name]) => `${flag} (${name}): removed in Node ${String(removedIn)}, which engines.node admits`);
+  });
 }
 
 /** One admitted interval, written the way `engines.node` writes a clause: `^major.minor.patch` when it ends at the next major, `>=major.minor.patch` when it is unbounded. */
@@ -775,36 +866,14 @@ describe('docs/', () => {
   });
 
   // Testing's unit table lists every unit test file, and only files that exist (cli-interactive's completion review,
-  // 2026-09-29, finding 4: nine files had gone unlisted as plans added them). Its counts are not checked here: they
-  // need a run, and each row's count is dated by the note under the table.
-  it("Testing's unit table has one row per tests/unit test file, and no row for a file that is gone", () => {
-    const page = readFileSync(join(DOCS, 'testing', 'index.md'), 'utf8');
-    const section = page.slice(page.indexOf('{#unit}'), page.indexOf('{#integration}'));
-    const linked = [...section.matchAll(/^\| \[[^\]]+\]\(\.\.\/\.\.\/tests\/unit\/([^)]+\.test\.ts)\) \|/gm)].map((m) =>
-      present(m[1], 'the listed test file'),
-    );
-    // An internal test file, which the export leaves out (oss-release R2, R13), is named as code, not linked.
-    const coded = [...section.matchAll(/^\| `([^`]+\.test\.ts)` \|/gm)].map((m) =>
-      present(m[1], 'the named test file'),
-    );
-    const manifest = readManifest(ROOT);
-    const internal = (f: string): boolean => classify(manifest, `tests/unit/${f}`) === 'exclude';
-    const files = walk(join(ROOT, 'tests', 'unit'))
-      .filter((f) => f.endsWith('.test.ts'))
-      .map((f) =>
-        relative(join(ROOT, 'tests', 'unit'), f)
-          .split(sep)
-          .join('/'),
-      );
-    expect({
-      unlisted: files.filter((f) => !(internal(f) ? coded : linked).includes(f)).sort(byCodeUnit),
-      gone: linked.filter((f) => !files.includes(f)).sort(byCodeUnit),
-      // With the plans present this is the internal repository, where every internal file is there too.
-      goneInternal: existsSync(PLANS) ? coded.filter((f) => !files.includes(f)).sort(byCodeUnit) : [],
-      linkedInternal: linked.filter(internal).sort(byCodeUnit),
-      codedShipped: coded.filter((f) => !internal(f)).sort(byCodeUnit),
-      twice: [...linked, ...coded].filter((f, i, all) => all.indexOf(f) !== i),
-    }).toEqual({ unlisted: [], gone: [], goneInternal: [], linkedInternal: [], codedShipped: [], twice: [] });
+  // 2026-09-29, finding 4: nine files had gone unlisted as plans added them). Since 2026-12-06 (the process review's
+  // opportunity 5) npm run docs writes it from each file's header comment (tools/docs/unit-table.mts), so the check is
+  // that the committed table is exactly what the generator writes: a file with no header throws, naming it, and a
+  // file added, removed or whose header changed without npm run docs differs. In the public export's clone the internal
+  // files are absent and their rows are carried from the page (the short review of 4f87a141, R1-RELIABILITY-001).
+  it("Testing's unit table is what tools/docs/unit-table.mts writes from every tests/unit test file's header", () => {
+    const page = readFileSync(join(ROOT, UNIT_TABLE_PAGE), 'utf8');
+    expect(spliceUnitTable(page, unitTable(ROOT, page))).toBe(page);
   });
 
   it("docs/ holds only sources, their renders, .svg diagrams, the stylesheet, the generated pages, and the demos' videos with their sidecars", () => {
@@ -904,37 +973,40 @@ describe('docs/', () => {
       ).toBe(true);
     const underDocs = new Set(tracked.filter((f) => f.startsWith('docs/')).map((f) => extname(f)));
     expect([...underDocs].sort(byCodeUnit)).toEqual(['.css', '.html', '.json', '.svg']);
-    const allowed = new Set([0x09, 0x0a, 0x0d]);
-    // Only a character outside printable ASCII, tab and the line ends can be a hidden one: the regex engine jumps
-    // to each such character natively and hiddenCodePoints judges it, so the scan of every tracked file (about
-    // 64 MB, most of it ASCII) stays inside its test's time under load.
-    const holdsHidden = (text: string): boolean => {
-      for (const m of text.matchAll(/[^\t\n\r -~]/gu))
-        if (hiddenCodePoints(m[0], allowed, TROJAN_SOURCE_EXTRAS).length > 0) return true;
-      return false;
-    };
-    const found = tracked.flatMap((f) => {
-      const text = vendoredText(f, readFileSync(join(ROOT, f), 'utf8'));
-      // Only a file holding one is split, to name its lines.
-      if (!holdsHidden(text)) return [];
-      return text
-        .split('\n')
-        .flatMap((line, i) =>
-          hiddenCodePoints(line, allowed, TROJAN_SOURCE_EXTRAS).map(
-            (cp) => `${f}:${String(i + 1)} U+${cp.toString(16).toUpperCase().padStart(4, '0')}`,
-          ),
-        );
-    });
+    const found = tracked.flatMap((f) => hiddenIn(f, readFileSync(join(ROOT, f))));
     expect(found).toEqual([]);
   });
 
-  it('package.json requires exactly the Node versions both the test toolchain (Vitest) and the linter (ESLint) support (lint-format R10 (b))', () => {
+  // A gzip archive's own bytes are compressed data, not text to review: its magic number alone is U+001F, a C0 control, and
+  // its deflate stream holds control bytes by chance, so read as text every archive was flagged whatever it held
+  // (the oss-release probe's four home-logs, 2026-11-29: 774 findings, none in what they hold). It is read by what it
+  // inflates to, so a hidden character inside one is still named.
+  it('reads a gzip archive by what it holds: its compressed bytes name nothing, a hidden character inside is named', () => {
+    const zeroWidth = String.fromCodePoint(0x200b);
+    const clean = gzipSync('{"event":"a"}\n{"event":"plain \u2014 text, \u00e9"}\n');
+    const hidden = gzipSync(`{"event":"a"}\n{"event":"b${zeroWidth}c"}\n`);
+    const control = gzipSync('line\u001b[0m\n');
+    // The archive's bytes alone, read as text, hold what the scan names.
+    expect(hiddenCodePoints(clean.toString('utf8'), TRACKED_ALLOWED, TROJAN_SOURCE_EXTRAS)).toContain(0x1f);
+    expect(hiddenIn('records/clean.jsonl.gz', clean)).toEqual([]);
+    expect(hiddenIn('records/hidden.jsonl.gz', hidden)).toEqual(['records/hidden.jsonl.gz:2 U+200B']);
+    expect(hiddenIn('records/control.log.gz', control)).toEqual(['records/control.log.gz:1 U+001B']);
+    // The same text uncompressed is named the same way, and an archive of nothing but plain text is clean.
+    expect(hiddenIn('records/hidden.jsonl', Buffer.from(`{"event":"a"}\n{"event":"b${zeroWidth}c"}\n`))).toEqual([
+      'records/hidden.jsonl:2 U+200B',
+    ]);
+  });
+
+  it('package.json requires exactly the Node versions both the test toolchain (Vitest) and the linter (ESLint) support, less the ones the harness leaves out (lint-format R10 (b), node-24-upgrade R3)', () => {
     // The gate runs both, so the repo supports only what both declare.
     const read = (file: string): { engines?: { node?: string }; version?: string } =>
       JSON.parse(readFileSync(join(ROOT, file), 'utf8')) as { engines?: { node?: string }; version?: string };
     const vitest = read('node_modules/vitest/package.json').engines?.node ?? '';
     const eslint = read('node_modules/eslint/package.json').engines?.node ?? '';
-    const intersection = intersectEngineRanges(parseEngineRange(vitest), parseEngineRange(eslint));
+    const intersection = subtractEngineRanges(
+      intersectEngineRanges(parseEngineRange(vitest), parseEngineRange(eslint)),
+      LEFT_OUT_NODE.flatMap((left) => parseEngineRange(left.range)),
+    );
     expect(read('package.json').engines?.node).toBe(intersection.map(formatEngineInterval).join(' || '));
     // Its floor must be the @types/node major.minor (the API ceiling the
     // quality page describes) and at least 22.6 (--experimental-strip-types,
@@ -945,6 +1017,18 @@ describe('docs/', () => {
     const types = read('node_modules/@types/node/package.json').version ?? '';
     expect(`${String(major)}.${String(minor)}`).toBe(types.split('.').slice(0, 2).join('.'));
     expect(major * 1000 + minor).toBeGreaterThanOrEqual(22 * 1000 + 6);
+  });
+
+  it("admits no Node major on which a flag of package.json's scripts is removed (lint-format R10 (b), step 11)", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      engines?: { node?: string };
+      scripts?: Record<string, string>;
+    };
+    expect(removedFlagProblems(pkg.engines?.node ?? '', pkg.scripts ?? {})).toEqual([]);
+    // Seen failing: the range before node-24-upgrade admitted 26, on which 7 scripts' flag is gone.
+    expect(
+      removedFlagProblems('^22.13.0 || ^24.0.0 || >=26.0.0', { a: 'node --experimental-transform-types x.ts' }),
+    ).toEqual(['--experimental-transform-types (a): removed in Node 26, which engines.node admits']);
   });
 
   it('every page outside docs/plans/ opens with exactly one In-short summary in its header', () => {
@@ -985,7 +1069,11 @@ interface ModuleCost {
   readonly model: string;
   readonly approved?: { readonly by: string; readonly date: string; readonly capUsd: number };
 }
-function moduleManifests(): { id: string; cost: ModuleCost; models: { name: string; prices: { read: string } }[] }[] {
+function moduleManifests(): {
+  id: string;
+  cost?: ModuleCost;
+  models: { name: string; prices: { read: string } }[];
+}[] {
   // Every directory is a module, and one without a module.json fails here, but NOT_MODULES: the retired Non-neural
   // 3D Modeler's checker (docs/plans/nonneural-3d-modeler-removal.md R4) and each pack in progress
   // (tests/helpers/module-folders.ts), no modules and so no module pages, each held to its exact contents.
@@ -997,7 +1085,8 @@ function moduleManifests(): { id: string; cost: ModuleCost; models: { name: stri
       (e) =>
         JSON.parse(readFileSync(join(MODULE_DIRS, e.name, 'module.json'), 'utf8')) as {
           id: string;
-          cost: ModuleCost;
+          // Absent for an Application, which costs nothing of its own (docs/plans/applications.md R54).
+          cost?: ModuleCost;
           models?: { name: string; prices: { read: string } }[];
         },
     )
@@ -1025,7 +1114,7 @@ describe('module pages', () => {
     for (const m of moduleManifests()) {
       const page = readFileSync(join(DOCS, 'architecture', `modules-${m.id.replace(/_/g, '-')}.md`), 'utf8');
       const expected =
-        m.cost.approved === undefined
+        m.cost?.approved === undefined
           ? []
           : [
               `**Approved:** by ${m.cost.approved.by}, ${m.cost.approved.date}, cap $${String(m.cost.approved.capUsd)} a month.`,

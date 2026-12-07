@@ -1,3 +1,17 @@
+// `readAgentEnvironment`, `HarnessClient`, `serveAgent`, `decide`'s list_agents rounds, the channel layer; the agent's
+// spans (otel-traces A1), export failures against a real listener (A4), flushing before the ack, on a throwing handler
+// and on SIGTERM (A8); on SIGTERM, finishing the delivery in hand and registered background work within `drainMs`, and
+// logging what is unfinished at the bound; SIGTERM before the stream opens, a handler throwing while draining; a pass
+// whose reason is not a string said as a bare "pass", never "[object Object]" (`docs/plans/lint-format.md` R11); a
+// granted command's integer offered with its minimum and maximum, a value above the maximum answered
+// `invalid_arguments` with no module call; a singleConsult persona's one-request consult, its gather's latest-answer
+// block (the current round's answer winning), its own tool's immediate identical repeat answered `repeated_call` while
+// any other persona's runs again, and a re-issued identical consult posted; a welcome's `nestedCalls` or
+// `singleConsult` other than `true` refused, and `singleConsult` handed to the session
+// (`docs/plans/nonneural-3d-modeler.md` R15a); the handler's `context.modules` the welcome's offers, a ladder whole
+// (`docs/plans/image-generation.md` R4); `context.jobs` is the client's own, or `NO_JOBS` for a client without them
+// (resource-scheduler R32)
+
 import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { access, constants, stat } from 'node:fs/promises';
@@ -2309,7 +2323,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect(c.log.entries).toEqual([]);
   });
 
-  // docs/plans/resource-scheduler.md R32.
+  // docs/plans/archive/resource-scheduler.md R32.
   it("context.jobs is the client's jobs; a client without them gives NO_JOBS, every call rejecting", async () => {
     const own = { ...NO_JOBS };
     const withJobs = Object.assign(new ScriptedClient([delivery('d1', message())], []), { jobs: own });
@@ -6215,7 +6229,7 @@ describe("decide's guards for a singleConsult persona, and only for one (docs/pl
   });
 });
 
-// docs/plans/coding-agent.md R21, A21: with whileBusy set, a delivery that arrives while one is in hand is answered at
+// docs/plans/archive/coding-agent.md R21, A21: with whileBusy set, a delivery that arrives while one is in hand is answered at
 // once by whileBusy and acked, never waiting in the queue while its bound runs; the first is untouched. Without it,
 // the loop is as it was: one at a time.
 describe('serveAgent with whileBusy (coding-agent R21, A21)', () => {
@@ -6529,7 +6543,7 @@ describe('serveAgent with whileBusy (coding-agent R21, A21)', () => {
   });
 });
 
-// docs/plans/coding-agent.md R4, R14: a folder task's bounds reach its handler as the welcome gave them — its recipe's
+// docs/plans/archive/coding-agent.md R4, R14: a folder task's bounds reach its handler as the welcome gave them — its recipe's
 // chatTimeoutMs and folderTask and its model's contextSize — and a welcome without them gives none.
 describe("serveAgent's context carries a folder task's bounds (coding-agent R4, R14)", () => {
   const FOLDER_TASK = { callLimit: 40, opencodeBoundMs: 1_800_000, memoryGiB: 4, cpus: 2 };

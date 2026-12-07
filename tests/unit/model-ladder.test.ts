@@ -45,6 +45,7 @@ import {
   type LlamaServerVersion,
 } from '../../src/daemon/modules/model-ladder.js';
 import { sha256Hex, writeEvalRecord, type EvalRun } from '../../src/shared/eval-record.js';
+import { checkRecordPath, writeCheckRecord } from '../../src/shared/eval-check-record.js';
 import { CHAT_IDLE_BOUND_MS, CHAT_QUEUE_BOUND_MS } from '../../src/daemon/model-gateway/index.js';
 import {
   SMALL_RUNG_RECORD_FIELDS,
@@ -331,7 +332,7 @@ describe('ladder file (R1, A1)', () => {
     await expect(load(root)).rejects.toStrictEqual(
       new DefinitionError(
         join(root, 'catalogue', 'no-peak.json'),
-        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
       ),
     );
 
@@ -503,16 +504,6 @@ describe('a rung has passed (R3, A3)', () => {
       'evals/coding-team/cases/case-3.json',
       "its evalSha256 is not the eval folder's as it is now",
     ],
-    [
-      'a changed recipe the eval names',
-      'recipes/coder.json',
-      "its recipesSha256 is not the eval's recipes' as they are now",
-    ],
-    [
-      'a file under an inputs folder changed by one byte',
-      'inputs/coding/pack.txt',
-      "its inputsSha256 is not the eval's inputs' as they are now",
-    ],
   ])('refuses %s', async (_, file, difference) => {
     const root = await fixtureRoot();
     const path = await pass(root, 'mid-model');
@@ -626,6 +617,179 @@ describe('a rung has passed (R3, A3)', () => {
     await pass(root, 'small-model');
     const ladder = await load(root);
     expect(ladder.rungs.map((r) => r.passed === null)).toEqual([true, true, false]);
+  });
+});
+
+/** The fixture eval's check: each of its five cases once, all passing unless `passing` is less (R14a). */
+function checkRuns(passing = 5): EvalRun[] {
+  return Array.from({ length: 5 }, (_, i) => ({
+    case: `case-${String(i + 1)}`,
+    repeat: 1,
+    passed: i < passing,
+    ms: 1000,
+  }));
+}
+
+/** Writes `model`'s check record through the check writer at the tree as it is now; returns its path (R14a). */
+async function check(
+  root: string,
+  model: string,
+  options: { readonly runs?: EvalRun[]; readonly dirty?: boolean } = {},
+): Promise<string> {
+  const file = join(root, 'catalogue', `${model}.json`);
+  const entry = parseCatalogueEntry(JSON.parse(await readFile(file, 'utf8')), file);
+  await writeCheckRecord({
+    root,
+    evalPath: 'evals/coding-team',
+    entry: await entryIdentity({ file, entry }),
+    llamaServer: VERSION_LINE,
+    machine: { memoryGiB: 512, colimaGiB: 64 },
+    tree: { commit: 'd'.repeat(40), dirty: options.dirty ?? false },
+    allowDirty: options.dirty ?? false,
+    ranAt: new Date('2026-11-30T00:00:00.000Z'),
+    runs: options.runs ?? checkRuns(),
+  });
+  return checkRecordPath('evals/coding-team', model);
+}
+
+/** Appends a byte to `file` under `root`: a change to the team (an inputs folder's file, or a recipe). */
+async function touch(root: string, file: string): Promise<void> {
+  await writeFile(join(root, file), `${await readFile(join(root, file), 'utf8')}x`);
+}
+
+const CHECK = 'evals/coding-team/results/checks/mid-model.json';
+const INPUTS_DIFFER = "its inputsSha256 is not the eval's inputs' as they are now";
+const RECIPES_DIFFER = "its recipesSha256 is not the eval's recipes' as they are now";
+
+describe('changed since qualified (R3, R14a, A3a): a team change after a pass', () => {
+  it.each([
+    ['a file under an inputs folder changed by one byte', 'inputs/coding/pack.txt', INPUTS_DIFFER],
+    ['a changed recipe the eval names', 'recipes/coder.json', RECIPES_DIFFER],
+  ])('loads the rung for %s, marked changed since qualified, with no check', async (_, file, difference) => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, file);
+    const ladder = await load(root);
+    expect(ladder.rungs[1]).toEqual({
+      model: 'mid-model',
+      peakGiB: 41,
+      passed: { file: path, sha256: sha256Hex(await readFile(join(root, path))) },
+      llamaServer: VERSION_LINE,
+      changedSinceQualified: `${path}: ${difference}, and no check at the current team has passed: ${CHECK} does not exist`,
+    });
+  });
+
+  it('names both listings when the recipes and the inputs both changed', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'recipes/coder.json');
+    await touch(root, 'inputs/coding/pack.txt');
+    expect((await load(root)).rungs[1]?.changedSinceQualified).toBe(
+      `${path}: ${RECIPES_DIFFER}; ${INPUTS_DIFFER}, and no check at the current team has passed: ${CHECK} does not exist`,
+    );
+  });
+
+  it('a check at the current team that passed every case clears the mark', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    expect(await check(root, 'mid-model')).toBe(CHECK);
+    expect((await load(root)).rungs[1]).toEqual({
+      model: 'mid-model',
+      peakGiB: 41,
+      passed: { file: path, sha256: sha256Hex(await readFile(join(root, path))) },
+      llamaServer: VERSION_LINE,
+    });
+  });
+
+  it('a check at the current team that failed a case refuses the rung, naming the check record', async () => {
+    const root = await fixtureRoot();
+    await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    await check(root, 'mid-model', { runs: checkRuns(4) });
+    await refused(root, `rung 2, mid-model: ${CHECK}: the check at the current team passed 4/5, not 5/5`);
+  });
+
+  it('a check at another team decides nothing: passed or failed, the rung loads marked, the check named', async () => {
+    for (const passing of [5, 0]) {
+      const root = await fixtureRoot();
+      const path = await pass(root, 'mid-model');
+      await touch(root, 'inputs/coding/pack.txt');
+      await check(root, 'mid-model', { runs: checkRuns(passing) });
+      await touch(root, 'inputs/coding/pack.txt');
+      expect((await load(root)).rungs[1]?.changedSinceQualified).toBe(
+        `${path}: ${INPUTS_DIFFER}, and no check at the current team has passed: ${CHECK} was run at another team`,
+      );
+    }
+  });
+
+  it('a check written from a dirty tree clears nothing', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    await check(root, 'mid-model', { dirty: true });
+    expect((await load(root)).rungs[1]?.changedSinceQualified).toBe(
+      `${path}: ${INPUTS_DIFFER}, and no check at the current team has passed: ${CHECK} was written from a dirty tree`,
+    );
+  });
+
+  it('a check of another catalogue entry clears nothing', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    await check(root, 'mid-model');
+    const record = await readJson(root, CHECK);
+    await writeJson(root, CHECK, { ...record, entry: { ...(record['entry'] as object), sha256: 'e'.repeat(64) } });
+    expect((await load(root)).rungs[1]?.changedSinceQualified).toBe(
+      `${path}: ${INPUTS_DIFFER}, and no check at the current team has passed: ${CHECK} was run on another catalogue entry`,
+    );
+  });
+
+  it('refuses a check record that does not read, and one of more than one repeat, naming it', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    await mkdir(join(root, 'evals', 'coding-team', 'results', 'checks'));
+    await writeFile(join(root, CHECK), '{}');
+    await refused(root, `rung 2, mid-model: ${CHECK} is no check record: ${CHECK}: missing field entry`);
+    // The qualifying record itself, copied where a check belongs: 15 runs, three repeats.
+    await writeFile(join(root, CHECK), await readFile(join(root, path)));
+    await refused(root, `rung 2, mid-model: ${CHECK} is no check record: its repeats is 3, not 1`);
+  });
+
+  it('reads no check while the team is as qualified, even a failed one', async () => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await check(root, 'mid-model', { runs: checkRuns(0) });
+    expect((await load(root)).rungs[1]).toEqual({
+      model: 'mid-model',
+      peakGiB: 41,
+      passed: { file: path, sha256: sha256Hex(await readFile(join(root, path))) },
+      llamaServer: VERSION_LINE,
+    });
+  });
+
+  it.each([
+    [
+      'a changed case file of the eval',
+      'evals/coding-team/cases/case-3.json',
+      "its evalSha256 is not the eval folder's as it is now",
+    ],
+    [
+      'a changed catalogue entry',
+      'catalogue/mid-model.json',
+      "its entry.sha256 is not the sha256 of mid-model's catalogue file as it is now",
+    ],
+  ])('still refuses %s beside a team change, a passing check at hand', async (_, file, difference) => {
+    const root = await fixtureRoot();
+    const path = await pass(root, 'mid-model');
+    await touch(root, 'inputs/coding/pack.txt');
+    await check(root, 'mid-model');
+    if (file.endsWith('.json') && file.startsWith('catalogue/')) {
+      const entry = await readJson(root, file);
+      await writeJson(root, file, { ...entry, serve: { contextSize: 8193, residentPeakGiB: 41 } });
+    } else await touch(root, file);
+    await refused(root, `rung 2, mid-model: ${path}: ${difference}`);
   });
 });
 
@@ -1149,6 +1313,19 @@ describe('resolution (R4, R5, R7): every recipe of a launch given its model', ()
     expect(r.versionsFor).toEqual([{ model: 'mid-model' }]);
   });
 
+  // The short code review of 2026-11-30 (R1-DESIGN-004): a rung naming an engine asks its engine's version with the
+  // version line its pass recorded, so an engine not built here yet reads as that line (79870979c, A31).
+  it("asks an engine rung's version with the line its pass recorded (R7)", async () => {
+    const ladder = three();
+    const engined = {
+      ...ladder,
+      rungs: ladder.rungs.map((g) => (g.model === 'mid-model' ? { ...g, engine: 'e' } : g)),
+    };
+    const r = resolution({ ladders: { coding: asLoaded(engined) } });
+    await resolveLadders(r.props, [at(parsed('coder', { ladder: 'coding' }))]);
+    expect(r.versionsFor).toEqual([{ model: 'mid-model', engine: 'e', passedWith: VERSION_LINE }]);
+  });
+
   it("counts a fixed member's model in the ladder's budget, once (R4)", async () => {
     const r = resolution({ ladders: CODING, peaks: { 'fixed-model': 50 } });
     const recipes = await resolveLadders(r.props, [
@@ -1395,6 +1572,32 @@ describe("llama.cpp version (R7, A25): this machine's against the rung's", () =>
       'coding: mid-model (rung 2 of 3, 41 GiB of 83 GiB); skipped big-model (needs 340 GiB); evaluated with llama.cpp 0.7.0, served here with the newer 0.10.0',
     );
     expect(r.logger.events('warn')).toEqual(['ladder.engine_newer']);
+  });
+
+  it('says a rung changed since qualified in model_ladder and logs ladder.changed_since_qualified at warn (R3, A3a)', async () => {
+    const marked = asLoaded(three());
+    const why =
+      "evals/coding-team/results/mid-model.json: its inputsSha256 is not the eval's inputs' as they are now, and no check at the current team has passed: evals/coding-team/results/checks/mid-model.json does not exist";
+    const coding: ModelLadder = {
+      ...marked,
+      rungs: marked.rungs.map((r) => (r.model === 'mid-model' ? { ...r, changedSinceQualified: why } : r)),
+    };
+    const r = resolution({ ladders: { coding } });
+    const recipes = await resolveLadders(r.props, [at(parsed('coder', { ladder: 'coding' }))]);
+    expect(recipes.map((x) => x.model)).toEqual(['mid-model']);
+    expect(r.phases).toEqual([
+      [
+        'model_ladder',
+        `coding: mid-model (rung 2 of 3, 41 GiB of 83 GiB); skipped big-model (needs 340 GiB); changed since qualified: ${why}`,
+      ],
+    ]);
+    expect(r.logger.entries.filter((e) => e.level === 'warn')).toEqual([
+      {
+        level: 'warn',
+        event: 'ladder.changed_since_qualified',
+        fields: { ladder: 'coding', model: 'mid-model', detail: why },
+      },
+    ]);
   });
 
   it('compares nothing for a forced candidate', async () => {
@@ -1886,6 +2089,32 @@ describe('servingLlamaServerVersion (R7): the binary that will serve the rung', 
     await expect(
       servingLlamaServerVersion(r.versions, undefined)({ model: 'big-model', engine: ENGINE.id }),
     ).rejects.toThrow('big-model names the engine llama-cpp-deepseek41-draft, and this daemon has no engine store');
+    expect(r.read).toEqual([]);
+  });
+
+  // A31's first run, 2026-11-30: the D5 page's launch in a fresh home was refused, its engine not built there yet,
+  // though the build to come is at the commit the rung passed with. That build is the one that passed (R7, amended).
+  it("an engine not built here yet, at the commit the rung's record names, reads as the record's version; another commit is unreadable", async () => {
+    const r = reading();
+    const version = servingLlamaServerVersion(r.versions, engines(false));
+    const passed = 'version: 0.7.0-dev (build 1, commit bbbbbbb)';
+    expect(await version({ model: 'big-model', engine: ENGINE.id, passedWith: passed })).toEqual({
+      ok: true,
+      line: passed,
+      version: [0, 7, 0],
+    });
+    expect(
+      await version({ model: 'big-model', engine: ENGINE.id, passedWith: 'version: 0.7.0 (build 2, commit ccccccc)' }),
+    ).toEqual({
+      ok: false,
+      reason:
+        'its engine llama-cpp-deepseek41-draft cannot be located on this machine (llama-cpp-deepseek41-draft is not built), and it builds commit bbbbbbbbbbbb, not the commit ccccccc the rung passed with',
+    });
+    expect(await version({ model: 'big-model', engine: ENGINE.id, passedWith: 'version: 0.7.0' })).toEqual({
+      ok: false,
+      reason:
+        'its engine llama-cpp-deepseek41-draft cannot be located on this machine (llama-cpp-deepseek41-draft is not built)',
+    });
     expect(r.read).toEqual([]);
   });
 });

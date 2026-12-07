@@ -4,10 +4,12 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import {
+  servedKind,
   checkSetFile,
   chunkItems,
   chunksOf,
@@ -24,10 +26,12 @@ import {
 import { parseLedger } from '../../images/model-training-director/src/ledger.js';
 import type { ModelClient } from '../../src/agent-sdk/index.js';
 import type { ChatRequest, ChatResponse } from '../../src/shared/protocol.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 
 /** The interpreter of the `train` environment's Python (model-training-team R30), that `score` runs under. */
-const PYTHON = '/opt/homebrew/bin/python3.14';
+const PYTHON = hostPython314();
 
+const TRAIN_DIR = join(import.meta.dirname, '..', '..', 'modules', 'model_training', 'python', 'train');
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
 const MODEL = 'job 9f3c2a7b1d4e5f60/model-q8_0.gguf';
 
@@ -139,9 +143,11 @@ describe("model training collect: the set's file is the frozen set's (R2, R34, A
   });
 
   it('reads the items of a frozen set, line by line', () => {
-    expect(parseFrozenSet(text)).toEqual(TEN);
-    expect(() => parseFrozenSet('{"id": "a"}\n')).toThrow('line 1 of the frozen set is not an item');
-    expect(() => parseFrozenSet('not json\n')).toThrow('line 1 of the frozen set is not JSON');
+    expect(parseFrozenSet(text, 'behaviour')).toEqual(TEN);
+    expect(() => parseFrozenSet('{"id": "a"}\n', 'behaviour')).toThrow(
+      'line 1 of the frozen set is not an item: it is not a behaviour item',
+    );
+    expect(() => parseFrozenSet('not json\n', 'behaviour')).toThrow('line 1 of the frozen set is not JSON');
   });
 });
 
@@ -448,5 +454,232 @@ describe('model training collect: a resumed reading (R4, R34, A37)', () => {
     expect(() => reentry({ served: 3, posted: 3, collectedTo: 901, transcripts: lines })).toThrow(
       'the transcripts hold 900 lines, fewer than the 901 collected',
     );
+  });
+});
+
+// ---- a function-calling and a tool-gate set (D288 (5); Answered 88, 89) -------------------------------------------
+
+const FACTORIAL = {
+  name: 'math_factorial',
+  description: 'Computes a factorial.',
+  parameters: { type: 'dict', properties: { number: { type: 'integer' } }, required: ['number'] },
+};
+const FC_LINE = {
+  id: 'simple-1',
+  tools: [FACTORIAL],
+  messages: [{ role: 'user', content: 'What is 5!?' }],
+  expect: {},
+};
+/** A tool-gate item as the Pico V3 tools' canonical request writes it, with every block a message can carry. */
+const GATE_LINE = {
+  id: 't-1',
+  agentId: 'vera',
+  kind: 'tool-turn',
+  request: {
+    systemPrompt: 'You are Vera.',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Find the weather.' },
+          { type: 'text', text: 'In Oslo.' },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Looking.' },
+          { type: 'toolUse', toolUseId: 'u1', name: 'web_search', input: { query: 'oslo weather' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Thanks.' },
+          { type: 'toolResult', toolUseId: 'u1', content: '3 results' },
+        ],
+      },
+    ],
+    tools: [{ name: 'web_search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
+    maxTokens: 8192,
+    temperature: 0.3,
+  },
+  reference: { content: [], stopReason: 'tool_use' },
+};
+const parsedOne = (value: unknown, kind: 'behaviour' | 'function-calling' | 'tool-gate'): FrozenItem =>
+  parseFrozenSet(`${JSON.stringify(value)}\n`, kind)[0] as FrozenItem;
+/** `blocks/requests.py` `request_of(kind, item)`'s digest, as `score` builds it from the frozen line. */
+const pythonDigest = (kind: string, value: unknown): string => {
+  const code = [
+    'import json, sys',
+    `sys.path.insert(0, ${JSON.stringify(TRAIN_DIR)})`,
+    'from blocks.requests import digest, load, request_of',
+    'kind, line = json.loads(sys.stdin.read())',
+    'print(digest(request_of(kind, load(line))))',
+  ].join('\n');
+  const run = spawnSync(PYTHON, ['-I', '-B', '-c', code], {
+    input: JSON.stringify([kind, JSON.stringify(value)]),
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (run.status !== 0) throw new Error(run.stderr);
+  return run.stdout.trim();
+};
+
+describe('model training collect: a function-calling and a tool-gate set (D288 (5), Answered 88 and 89)', () => {
+  it('sends a function-calling item’s messages and tools with no system message', () => {
+    const item = parsedOne(FC_LINE, 'function-calling');
+    expect(item).toEqual({ id: 'simple-1', system: null, tools: [FACTORIAL], messages: FC_LINE.messages });
+    expect(requestOf(item, MODEL)).toEqual({
+      model: MODEL,
+      maxTokens: 4_096,
+      messages: [{ role: 'user', content: 'What is 5!?' }],
+      tools: [{ type: 'function', function: FACTORIAL }],
+    });
+  });
+
+  it('sends a tool-gate item’s canonical request in the gateway’s shapes, its other keys left out', () => {
+    expect(requestOf(parsedOne(GATE_LINE, 'tool-gate'), MODEL)).toEqual({
+      model: MODEL,
+      maxTokens: 4_096,
+      messages: [
+        { role: 'system', content: 'You are Vera.' },
+        { role: 'user', content: 'Find the weather.\nIn Oslo.' },
+        {
+          role: 'assistant',
+          content: 'Looking.',
+          toolCalls: [{ id: 'u1', name: 'web_search', arguments: { query: 'oslo weather' } }],
+        },
+        { role: 'tool', toolCallId: 'u1', content: '3 results' },
+        { role: 'user', content: 'Thanks.' },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'web_search',
+            description: '',
+            parameters: { type: 'object', properties: { query: { type: 'string' } } },
+          },
+        },
+      ],
+    });
+  });
+
+  it('leaves out an empty system prompt, absent tools and an assistant’s absent calls', () => {
+    const bare = {
+      ...GATE_LINE,
+      request: {
+        systemPrompt: '',
+        messages: [
+          { role: 'user', content: [{ type: 'toolResult', toolUseId: 'u0', content: 'done' }] },
+          { role: 'assistant', content: [] },
+        ],
+      },
+    };
+    expect(requestOf(parsedOne(bare, 'tool-gate'), MODEL)).toEqual({
+      model: MODEL,
+      maxTokens: 4_096,
+      messages: [
+        { role: 'tool', toolCallId: 'u0', content: 'done' },
+        { role: 'assistant', content: '' },
+      ],
+    });
+  });
+
+  it.each([
+    ['a request with no messages', { request: { systemPrompt: 'x' } }, 'its request is no systemPrompt and messages'],
+    [
+      'a null system prompt',
+      { request: { systemPrompt: null, messages: [] } },
+      'its request is no systemPrompt and messages',
+    ],
+    [
+      'a message of text content',
+      { request: { messages: [{ role: 'user', content: 'hi' }] } },
+      'a message of its request is no role and content blocks',
+    ],
+    [
+      'a toolUse in a user message',
+      {
+        request: { messages: [{ role: 'user', content: [{ type: 'toolUse', toolUseId: 'u', name: 'n', input: {} }] }] },
+      },
+      'a content block of its request is not one a user message carries',
+    ],
+    [
+      'a toolResult in an assistant message',
+      {
+        request: { messages: [{ role: 'assistant', content: [{ type: 'toolResult', toolUseId: 'u', content: 'c' }] }] },
+      },
+      'a content block of its request is not one a assistant message carries',
+    ],
+    [
+      'a toolUse whose input is no object',
+      {
+        request: {
+          messages: [{ role: 'assistant', content: [{ type: 'toolUse', toolUseId: 'u', name: 'n', input: 'x' }] }],
+        },
+      },
+      'a content block of its request is not one a assistant message carries',
+    ],
+    [
+      'a user message of no block',
+      { request: { messages: [{ role: 'user', content: [] }] } },
+      'a user message of its request holds no block',
+    ],
+    [
+      'a message of another role',
+      { request: { messages: [{ role: 'system', content: [{ type: 'text', text: 's' }] }] } },
+      'a message of its request is neither user nor assistant',
+    ],
+    ['tools that are no list', { request: { messages: [], tools: {} } }, 'its request’s tools are no list'],
+    [
+      'a tool with a null schema',
+      { request: { messages: [], tools: [{ name: 'n', inputSchema: null }] } },
+      'a tool of its request is no name, description and inputSchema',
+    ],
+  ])('refuses a tool-gate line of %s, naming it, and score cannot digest it either', (_name, over, message) => {
+    const value = { ...GATE_LINE, ...over };
+    expect(() => parsedOne(value, 'tool-gate')).toThrow(
+      `parseFrozenSet: line 1 of the frozen set is not an item: ${message}`,
+    );
+    expect(() => pythonDigest('tool-gate', value)).toThrow('ValueError');
+  });
+
+  it('refuses, as Python digests it, a request holding a lone surrogate, naming it', () => {
+    expect(() =>
+      pythonDigest('function-calling', { ...FC_LINE, messages: [{ role: 'user', content: 'half \uD83D' }] }),
+    ).toThrow('ValueError: a string holds a lone surrogate');
+  });
+
+  it('refuses a function-calling line with a system prompt, and a written line with none', () => {
+    expect(() => parsedOne({ ...FC_LINE, system: 'x' }, 'function-calling')).toThrow(
+      'line 1 of the frozen set is not an item: it is not a function-calling item',
+    );
+    expect(() => parsedOne(FC_LINE, 'behaviour')).toThrow(
+      'line 1 of the frozen set is not an item: it is not a behaviour item',
+    );
+  });
+
+  it('collects a set of the three served kinds, and no other', () => {
+    expect(['behaviour', 'function-calling', 'tool-gate'].map(servedKind)).toEqual([
+      'behaviour',
+      'function-calling',
+      'tool-gate',
+    ]);
+    expect(() => servedKind('loop-gate')).toThrow('servedKind: a loop-gate set is not collected through a run model');
+  });
+
+  it('gives the digest score builds from the same frozen line, for a function-calling and a tool-gate item', () => {
+    const bare = { ...GATE_LINE, request: { messages: [{ role: 'user', content: [{ type: 'text', text: 'ü 😀' }] }] } };
+    expect([
+      requestSha256(requestOf(parsedOne(FC_LINE, 'function-calling'), MODEL)),
+      requestSha256(requestOf(parsedOne(GATE_LINE, 'tool-gate'), MODEL)),
+      requestSha256(requestOf(parsedOne(bare, 'tool-gate'), MODEL)),
+    ]).toEqual([
+      pythonDigest('function-calling', FC_LINE),
+      pythonDigest('tool-gate', GATE_LINE),
+      pythonDigest('tool-gate', bare),
+    ]);
   });
 });

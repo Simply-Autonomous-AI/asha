@@ -10,7 +10,8 @@
     "list_files",
     "read_file",
     "write_file",
-    "append_file"
+    "append_file",
+    "reply_with_files"
   ],
   "modules": [
     "model_training/inspect",

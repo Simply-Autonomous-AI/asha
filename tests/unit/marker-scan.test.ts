@@ -14,11 +14,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  ALLOWED_LINES,
   ALLOWED_TEXT,
+  BUILT_IN_MARKERS,
   MarkerScanRefused,
   REQUIRED_KINDS,
   matchLine,
   readMarkers,
+  scanFile,
   scanMarkers,
   type Marker,
 } from '../../tools/oss/markers.mjs';
@@ -175,5 +178,91 @@ ${address.toLowerCase()}
     expect(refused(env(markersFile([...ALL, 'colour\tblue'])))).toBe(
       "the markers file's line 11 is not <kind><TAB><value> of a known kind",
     );
+  });
+});
+
+/**
+ * The built-in markers (the owner, 2026-11-29: his first name and the studio's hostname out of every tracked file, and
+ * a guard that holds them out): each planted value is built here from parts, so this file holds neither.
+ */
+const NAME = ['and', 'rew'].join('');
+const HOST = ['paris', 'studio'].join('-');
+
+describe('the built-in markers find the owner’s first name and the studio’s hostname, with no markers file, naming where, never what', () => {
+  it('are one of kind name and one of kind host', () => {
+    expect(BUILT_IN_MARKERS.map((m) => m.kind)).toEqual(['name', 'host']);
+  });
+
+  it("scanMarkers finds each in a file's text in any case, and in a path, with no value from a markers file", () => {
+    const dir = temp();
+    mkdirSync(join(dir, `notes-${NAME}`));
+    writeFileSync(join(dir, `notes-${NAME}`, 'x.txt'), 'clean\n');
+    writeFileSync(join(dir, 'a.md'), `one\nthe Mac of ${NAME.toUpperCase()}\nat ${NAME}-${HOST}.local\n`);
+    const path = `notes-${NAME}/x.txt`;
+    const found = scanMarkers([], dir);
+    expect(found).toEqual([
+      { kind: 'name', where: 'a.md:2' },
+      { kind: 'name', where: 'a.md:3' },
+      { kind: 'host', where: 'a.md:3' },
+      { kind: 'name', where: `path sha256 ${createHash('sha256').update(path).digest('hex')}` },
+    ]);
+    const printed = found.map(matchLine).join('\n').toLowerCase();
+    expect(printed).not.toContain(NAME);
+    expect(printed).not.toContain(HOST);
+  });
+
+  it('are scanned beside the markers file’s values, never instead of them', () => {
+    const dir = temp();
+    writeFileSync(join(dir, 'a.md'), `${VALUES.login}\n${HOST}\n`);
+    expect(scanMarkers(readMarkers(env(markersFile(ALL)), [ROOT]), dir)).toEqual([
+      { kind: 'login', where: 'a.md:1' },
+      { kind: 'host', where: 'a.md:2' },
+    ]);
+  });
+
+  it('scanFile names a planted value by file and line, and finds a hostname of any case', () => {
+    const planted = Buffer.from(`ok: alice's Mac\nname: ${NAME}\nhost: ${NAME}-${HOST.toUpperCase()}.local\n`);
+    expect(scanFile(BUILT_IN_MARKERS, 'src/x.ts', planted).map(matchLine)).toEqual([
+      'name: src/x.ts:2',
+      'name: src/x.ts:3',
+      'host: src/x.ts:3',
+    ]);
+    expect(scanFile(BUILT_IN_MARKERS, 'src/x.ts', Buffer.from("alice's Mac, studio-host.local\n"))).toEqual([]);
+    expect(scanFile(BUILT_IN_MARKERS, `docs/${HOST}.md`, Buffer.from('clean\n')).map((m) => m.kind)).toEqual(['host']);
+  });
+});
+
+describe('the one quoted licence line the built-in markers allow, by its file and the sha256 of its exact bytes (PRINCIPLES §12)', () => {
+  const file = readFileSync(join(ROOT, 'THIRD_PARTY_LICENSES.md'), 'latin1');
+  const rows = file.split('\n');
+  const at = rows.findIndex((l) => l.startsWith('| `pico-v2-q8_0`'));
+  const row = rows[at] ?? '';
+  const sha = (text: string): string => createHash('sha256').update(text, 'latin1').digest('hex');
+
+  it("is the Pico V2 row of THIRD_PARTY_LICENSES.md, the list holds nothing else, and the file's other lines hold neither value", () => {
+    expect(at).toBeGreaterThan(-1);
+    expect(rows.filter((l) => l.startsWith('| `pico-v2-q8_0`'))).toHaveLength(1);
+    expect(ALLOWED_LINES.map((a) => [a.file, a.sha256])).toEqual([['THIRD_PARTY_LICENSES.md', sha(row)]]);
+    for (const a of ALLOWED_LINES) expect(a.why.length).toBeGreaterThan(40);
+    // Under any other file's name the whole file holds exactly one match, on that row: the allowance is the only reason it passes.
+    expect(scanFile(BUILT_IN_MARKERS, 'THIRD_PARTY_LICENSES.md', Buffer.from(file, 'latin1'))).toEqual([]);
+    expect(scanFile(BUILT_IN_MARKERS, 'other.md', Buffer.from(file, 'latin1')).map(matchLine)).toEqual([
+      `name: other.md:${String(at + 1)}`,
+    ]);
+  });
+
+  it('allows that exact line in that file only, and finds it again changed by a byte or in another file', () => {
+    const line = (text: string): Buffer => Buffer.from(`before\n${text}\nafter\n`, 'latin1');
+    expect(scanFile(BUILT_IN_MARKERS, 'THIRD_PARTY_LICENSES.md', line(row))).toEqual([]);
+    expect(scanFile(BUILT_IN_MARKERS, 'THIRD_PARTY_LICENSES.md', line(`${row} `)).map(matchLine)).toEqual([
+      'name: THIRD_PARTY_LICENSES.md:2',
+    ]);
+    expect(scanFile(BUILT_IN_MARKERS, 'docs/THIRD_PARTY_LICENSES.md', line(row)).map(matchLine)).toEqual([
+      'name: docs/THIRD_PARTY_LICENSES.md:2',
+    ]);
+    // A line that merely contains the row is no allowed line.
+    expect(scanFile(BUILT_IN_MARKERS, 'THIRD_PARTY_LICENSES.md', line(`see ${row}`)).map(matchLine)).toEqual([
+      'name: THIRD_PARTY_LICENSES.md:2',
+    ]);
   });
 });

@@ -42,6 +42,19 @@ interface GrantCal {
 /** The characters of a grant's `cal` that a shared person's daemon user carries after its `c`. */
 const USER_CAL_CHARS = 31;
 
+/** An invited person's daemon user (CC5 R12): `c` and the first 31 characters of their 40 hex `cal`. */
+export function sharedUserOf(cal: string): string {
+  // The ring's reader admits only such a `cal`; anything else is a defect, never an id to post under.
+  if (!CAL.test(cal)) throw new Error('a session cal is not 40 lower-case hex characters');
+  return `c${cal.slice(0, USER_CAL_CHARS)}`;
+}
+
+/**
+ * A `cal` as the ring carries it: 40 lower-case hex characters. Matches 40 `"b"`s; rejects 39 and `"B"`.
+ * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B40%7D%24&testString=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ */
+const CAL = /^[0-9a-f]{40}$/;
+
 /**
  * Whose a conversation is (R37; the files plan's "Whose file it is"): the owner's for any user not of the cloud form;
  * for `c` and 31 hex, the account of the current grant whose `cal` starts with those 31; else nobody's.
@@ -245,7 +258,14 @@ function toolOf(
     tool: event.tool,
   };
   if (event.type === 'tool_start')
-    return defined({ ...base, at: event.at, estimateSeconds: event.estimateSeconds, summary: clean(event.summary) });
+    return defined({
+      ...base,
+      at: event.at,
+      estimateSeconds: event.estimateSeconds,
+      summary: clean(event.summary),
+      // image-generation R39: a rung id of the module's own ladder, the model the call runs on.
+      rung: event.rung,
+    });
   if (event.type === 'tool_progress')
     return defined({
       ...base,
@@ -259,6 +279,22 @@ function toolOf(
 }
 
 /**
+ * The shape of a model name the relay passes (image-generation R45; short review 2026-12-06 M1): a catalogue id
+ * (lower-case letters, digits, dots, dashes and underscores, 1 to 128), optionally `/` and a provider model's name (1 to
+ * 64 of the same), which is all a chat call's model is (`modelName` in `src/daemon/agents/index.ts`). A measurement
+ * call's model is a run model's name, `job <id>/<path>` (`src/daemon/run-models/service.ts`), its path a file name a
+ * job's command wrote: a space, so never this shape. Matches "qwen3-vl-8b-instruct-q4_k_m" and "openai_compat/gpt-4.1";
+ * rejects "job 9f3c2a7b1d4e5f60/model-q8_0.gguf", "a/b/c" and "Chat-Model".
+ * https://regex101.com/?flavor=javascript&regex=%5E%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C127%7D(%3F%3A%5C%2F%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C63%7D)%3F%24&testString=qwen3-vl-8b-instruct-q4_k_m%0Aopenai_compat%2Fgpt-4.1%0Ajob%209f3c2a7b1d4e5f60%2Fmodel-q8_0.gguf%0Aa%2Fb%2Fc%0AChat-Model
+ */
+const RELAYED_MODEL = /^[a-z0-9][a-z0-9._-]{0,127}(?:\/[a-z0-9][a-z0-9._-]{0,63})?$/;
+
+/** A call's model as the relay passes it: whole when it is {@link RELAYED_MODEL}'s shape, and left out otherwise. */
+function relayedModel(model: string): string | undefined {
+  return RELAYED_MODEL.test(model) ? model : undefined;
+}
+
+/**
  * An event of the channel's stream other than a message or a model's piece, as R29 relays it, with the conversation
  * it belongs to (null when none). `watching` is the relay's own and never relayed.
  */
@@ -267,15 +303,29 @@ export function relayEvent(
   clean: Clean,
 ): { readonly event: Record<string, unknown>; readonly conversation: string | null } | undefined {
   switch (event.type) {
+    // applications R125: a call begun, its agent and id only — no word of its output, so R29 holds for it; and
+    // image-generation R45: the model it runs on, where that is an id ({@link relayedModel}), never content.
+    case 'model_start':
+      return {
+        event: defined({
+          type: event.type,
+          handle: event.handle,
+          conversation: event.conversation,
+          call: event.call,
+          model: relayedModel(event.model),
+        }),
+        conversation: event.conversation,
+      };
     case 'model_done':
       return {
-        event: {
+        event: defined({
           type: event.type,
           handle: event.handle,
           conversation: event.conversation,
           call: event.call,
           outcome: event.outcome,
-        },
+          model: relayedModel(event.model),
+        }),
         conversation: event.conversation,
       };
     case 'tool_start':

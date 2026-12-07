@@ -1,4 +1,4 @@
-// The jobs suite's scripted member, its turns (docs/plans/resource-scheduler.md A21 and its build notes' "The suite,
+// The jobs suite's scripted member, its turns (docs/plans/archive/resource-scheduler.md A21 and its build notes' "The suite,
 // turn by turn"), with what it touches injected so the unit tests drive it: no model call. Each message is one of
 //   run the job        start the pack's 20-second `count` job, as attempt 1
 //   run the long job   start the 120-second `checkpointed` job, as attempt 1 (the restart scenario)

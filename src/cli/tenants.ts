@@ -1,5 +1,5 @@
 // `asha --set-tenant name=<name> path=<absolute executable path> claimGiB=<n>` and `asha --unset-tenant name=<name>`
-// (docs/plans/resource-scheduler.md R4): a server that is not asha's, and the memory the scheduler counts it at while
+// (docs/plans/archive/resource-scheduler.md R4): a server that is not asha's, and the memory the scheduler counts it at while
 // it runs. The CLI alone writes `ASHA_HOME/tenants.json`; a running daemon reads it at its next decision.
 
 import { LockHeld } from '../daemon/process/index.js';

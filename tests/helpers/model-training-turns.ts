@@ -269,6 +269,8 @@ export function portsOf(props: {
       calls.push(`readSpace ${name} ${file}`);
       return Promise.resolve(intake.get(file) ?? null);
     },
+    // R14 (2): nothing is left in the channel's shared space in these tests.
+    shared: { mark: () => Promise.resolve(), sweep: () => Promise.resolve(null) },
     datasets: props.datasets ?? {
       search: (query) => Promise.reject(new Error(`search ${query}: no dataset routes in this test`)),
       stage: (request) => Promise.reject(new Error(`stage ${request.repo}: no dataset routes in this test`)),

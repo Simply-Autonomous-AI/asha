@@ -1,0 +1,18 @@
+{
+  "id": "stage",
+  "image": "suite-app-stage",
+  "description": "TEST-ONLY. The stage stub's scripted member (the web plan stage-e2e.md, R12): on each message it writes stage.txt and stage.png into the channel, posts five outputs in order, replies with the two files (the harness tool reply_with_files, which the recipe selects), then starts the pack's ok and fail jobs and replies with how each ended, as its image's script does; no model call, and it names no model, so its launch fetches and serves none (the web plan stage-e2e.md, G3). messageTimeoutMs 4,565,000, the jobs suite runner's figure: above its two job waits of 60,000 ms each, which the SDK bounds at 75,000.",
+  "prompt": "you run the stage stub's turn exactly as your image's script does — no model call.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 4565000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "reply_with_files"
+  ],
+  "modules": [
+    "suite_app_stage/ok",
+    "suite_app_stage/fail"
+  ]
+}

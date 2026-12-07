@@ -174,7 +174,7 @@ describe('listDemos over the repo (portal-scene-chat R16, A19)', () => {
         { id: 'd04-c', steps: [d4Step('a clip of a red kite flying over a green hill in the wind')] },
       ],
     });
-    // D5 (coding-team R31): its one task listed as the page gives it, its bound the director's 28,800,000 ms and the
+    // D5 (coding-team R31): its one task listed as the page gives it, its bound the eval's 8 h, 28,800,000 ms, and the
     // CLI's 120,000 beyond it. Listed runnable: its launch, not the list, refuses a home with no folder set.
     const d5 = answer.demos.filter(isDemo).find((d) => d.pattern === 'D5');
     expect(d5).toEqual({

@@ -14,7 +14,7 @@ class Asha < Formula
   depends_on "colima"
   depends_on "docker"
   depends_on "llama.cpp"
-  depends_on "node"
+  depends_on "node@24"
 
   def install
     libexec.install "asha", "catalogue", "decider", "dist", "engines", "harness-images", "images", "ladders"
@@ -26,13 +26,15 @@ class Asha < Formula
     cp "LICENSE", libexec
     # node first; then Homebrew's bin, so colima, docker and llama-server resolve
     # even when the caller's PATH lacks it.
-    (bin/"asha").write_env_script libexec/"asha", PATH: "#{formula_opt_bin("node")}:#{HOMEBREW_PREFIX}/bin:$PATH"
+    (bin/"asha").write_env_script libexec/"asha", PATH: "#{formula_opt_bin("node@24")}:#{HOMEBREW_PREFIX}/bin:$PATH"
   end
 
   def caveats
     <<~EOS
       Run `asha --stop` before `brew upgrade asha` or `brew uninstall asha`:
       a running daemon keeps using the files of the version that started it.
+      With the daemon stopped, `asha --start` after the upgrade starts the new
+      version's daemon.
 
       asha keeps its user data in ~/.simplyautonomous/harness (ASHA_HOME),
       which `brew uninstall asha` keeps.

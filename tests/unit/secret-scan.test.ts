@@ -14,12 +14,15 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 
+import { plan, selection } from '../../tools/affected/select.mjs';
 import {
   SecretScanRefused,
   findingLine,
   gitleaksVersion,
+  scanFiles,
   scanFolder,
   scanHistory,
   scanTracked,
@@ -102,6 +105,46 @@ describe('the secret scans fail on a planted secret, naming where, never what (o
     writeFileSync(join(repo, 'untracked.txt'), `id ${AWS_KEY}\n`);
     git(repo, 'add', 'tracked.txt');
     expect(scanTracked(repo).map((f) => f.file)).toEqual(['tracked.txt']);
+  });
+
+  it('the named-files scan needs no git: it copies exactly the files it is given, a planted untracked one among them', () => {
+    const dir = temp();
+    mkdirSync(join(dir, 'tests'));
+    writeFileSync(join(dir, 'tests', 'named.test.ts'), `export const id = '${AWS_KEY}';\n`);
+    writeFileSync(join(dir, 'other.txt'), `id ${AWS_KEY}\n`);
+    writeFileSync(join(dir, 'clean.md'), 'nothing here\n');
+    const found = scanFiles(dir, ['tests/named.test.ts', 'clean.md']);
+    expect(found.map((f) => [f.rule, f.file, f.line])).toEqual([['aws-access-token', 'tests/named.test.ts', 1]]);
+    expect(printed(found)).toBe('tests/named.test.ts:1 aws-access-token');
+    expect(scanFiles(dir, ['clean.md'])).toEqual([]);
+  });
+
+  it('the named-files scan fails loudly on a file that is not there, and refuses a gitleaks configuration among them', () => {
+    const dir = temp();
+    mkdirSync(join(dir, 'sub'));
+    writeFileSync(join(dir, 'aws.txt'), `id ${AWS_KEY}\n`);
+    writeFileSync(join(dir, 'sub', '.gitleaks.toml'), 'title = "no rules"\n');
+    expect(() => scanFiles(dir, ['gone.txt'])).toThrow(/ENOENT/);
+    expect(() => scanFiles(dir, ['aws.txt', 'sub/.gitleaks.toml'])).toThrow(
+      new SecretScanRefused('sub/.gitleaks.toml: no tracked file may be a gitleaks configuration (R5)'),
+    );
+  });
+
+  it('the scan step test:affected plans runs as a program: clean files pass, a missing one fails loudly', () => {
+    const root = join(import.meta.dirname, '..', '..');
+    const run = (...files: string[]): ReturnType<typeof spawnSync> => {
+      const step = present(
+        plan(selection(files, () => true)).find((s) => s.name === 'scan:secrets'),
+        'the scan step',
+      );
+      return spawnSync(step.file, [...step.args], { cwd: root, encoding: 'utf8', timeout: 120_000 });
+    };
+    const clean = run('tools/oss/secrets.mts', 'tools/oss/scan-secrets.mts');
+    expect([clean.status, clean.stderr]).toEqual([0, '']);
+    expect(String(clean.stdout)).toMatch(/^gitleaks 8\.\d+\.\d+: 0 finding\(s\) in 2 named file\(s\)\n$/);
+    const missing = run('tools/oss/no-such-file.mts');
+    expect(missing.status).toBe(1);
+    expect(String(missing.stderr)).toContain('ENOENT');
   });
 
   it('GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML naming an empty rule set switch no rule off', () => {

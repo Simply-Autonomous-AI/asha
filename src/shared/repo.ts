@@ -1,4 +1,4 @@
-// The repository routes' bodies and answers (docs/plans/coding-agent.md R12, R20, R24): what a folder member asks the
+// The repository routes' bodies and answers (docs/plans/archive/coding-agent.md R12, R20, R24): what a folder member asks the
 // daemon for its copy-in and its copy-out, and what the daemon answers. The daemon and the agent SDK share them, so
 // neither can read the other's words differently. Each route answers JSON once its work ends; an expected failure is a
 // RepoRefusal with status 200 (PRINCIPLES §11: expected failures are data).

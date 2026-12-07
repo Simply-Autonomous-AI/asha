@@ -6,16 +6,17 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   CONTROL_ROUTES,
   LoopbackControl,
+  type ChannelOnline,
   type ControlApi,
   type PostEnd,
   type SayBody,
 } from '../../src/daemon/cloud/channel-control.js';
-import { ChannelRelay, MAX_STREAMS, QUIET_MS, type FilesHook } from '../../src/daemon/cloud/channel-relay.js';
+import { ChannelRelay, HOLD_MS, MAX_STREAMS, QUIET_MS, type FilesHook } from '../../src/daemon/cloud/channel-relay.js';
 import { Uploader } from '../../src/daemon/cloud/artifacts.js';
 import { FILES_AGREEMENT_NUMBER } from '../../src/daemon/cloud/artifacts-settings.js';
 import type { UploadRequest } from '../../src/daemon/cloud/artifacts-cloud.js';
@@ -31,19 +32,21 @@ import {
 } from '../../src/daemon/cloud/channel-settings.js';
 import { RelayFileCorrupt } from '../../src/daemon/cloud/relay-settings.js';
 import { TranscriptFolder, nodeTranscriptFiles } from '../../src/daemon/transcripts/index.js';
-import type { ActionFrame, ChannelAction } from '../../src/daemon/cloud/channel-frames.js';
+import { readChannelFrame, type ActionFrame, type ChannelAction } from '../../src/daemon/cloud/channel-frames.js';
 import type { HostFrame } from '../../src/daemon/cloud/relay-frames.js';
 import type { Grant } from '../../src/daemon/cloud/relay-api.js';
 import { uploadWho, type Role } from '../../src/daemon/cloud/channel-content.js';
 import type { AgentSummary, ConversationEvent, WatchEvent } from '../../src/shared/protocol.js';
 import { sseEvent } from '../../src/shared/sse.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { MemoryStarted } from '../helpers/channel-relay-world.js';
 
 class FakeClock {
   at = Date.parse('2026-11-28T12:00:00.000Z');
   private timers: { at: number; run: () => void; cancelled: boolean; seq: number }[] = [];
   private seq = 0;
   readonly now = (): number => this.at;
+  readonly elapsed = (): number => this.at;
   readonly schedule = (run: () => void, ms: number): (() => void) => {
     this.seq += 1;
     const timer = { at: this.at + ms, run, cancelled: false, seq: this.seq };
@@ -88,20 +91,28 @@ class FakeDaemon implements ControlApi {
     { handle: 'bot-1', channel: 'work', recipe: 'coder', image: 'i' },
   ];
   busy = new Set<string>(['hewo-1']);
+  /** Each channel's default agent as the telemetry names it; a channel not here has none. */
+  readonly entries = new Map<string, string>();
   readonly requests: string[] = [];
   readonly bodies: SayBody[] = [];
   readonly watches = new Map<string, { onEvent: (event: WatchEvent) => void; open: boolean }>();
   readonly posts: { onEvent: (event: ConversationEvent) => void; onEnd: (end: PostEnd) => void; open: boolean }[] = [];
   stopAnswer: { ok: true } | { ok: false; detail: string } = { ok: true };
+  /** A list read held unanswered until the test settles `until`: the security review's M2 race. */
+  hold: { readonly route: 'health' | 'telemetry'; readonly until: Promise<void> } | undefined;
 
   health(): Promise<readonly AgentSummary[]> {
     this.requests.push('health');
-    return Promise.resolve(this.agents);
+    return this.held('health').then(() => this.agents);
   }
 
-  working(channel: string): Promise<ReadonlySet<string>> {
+  online(channel: string): Promise<ChannelOnline> {
     this.requests.push(`telemetry ${channel}`);
-    return Promise.resolve(this.busy);
+    return this.held('telemetry').then(() => ({ working: this.busy, entry: this.entries.get(channel) ?? null }));
+  }
+
+  private held(route: 'health' | 'telemetry'): Promise<void> {
+    return this.hold?.route === route ? this.hold.until : Promise.resolve();
   }
 
   watch(channel: string, onEvent: (event: WatchEvent) => void): () => void {
@@ -140,13 +151,13 @@ function message(over: Record<string, unknown>): Record<string, unknown> {
   return {
     id: 'm-1',
     channel: 'chat',
-    from: 'andrew',
+    from: 'alice',
     to: null,
     kind: 'input',
     text: 'hello',
     at: '2026-11-28T11:00:00.000Z',
     conversation: 'm-1',
-    user: 'andrew',
+    user: 'alice',
     ...over,
   };
 }
@@ -155,7 +166,7 @@ const AGREED: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
   agreement: { number: AGREEMENT_NUMBER, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
-  user: 'andrew',
+  user: 'alice',
 };
 
 interface World {
@@ -174,6 +185,9 @@ interface World {
   act: (sid: string, id: number, action: ChannelAction) => Promise<void>;
   frames: (sid: string, kind?: string) => Record<string, unknown>[];
   events: (sid: string) => Record<string, unknown>[];
+  started: MemoryStarted;
+  /** R29's hook, as the daemon's supervisor answers it: by channel, handle and tool. */
+  consequential: (channel: string, handle: string, tool: string) => boolean;
 }
 
 function world(): World {
@@ -194,6 +208,8 @@ function world(): World {
     history,
     historyReads,
     sent,
+    started: new MemoryStarted(),
+    consequential: (_channel, _handle, tool) => tool === 'pay',
     relay: undefined as unknown as ChannelRelay,
     open: (sid, who) => {
       sent.set(sid, []);
@@ -231,8 +247,10 @@ function world(): World {
     grants: () => w.grants,
     files: {
       returned: (channel, relayed, files) => w.files?.returned(channel, relayed, files) ?? Promise.resolve(),
-      request: (viewer, request, room, answer) => {
-        if (w.files !== undefined) return w.files.request(viewer, request, room, answer);
+      recall: (channel, records) => w.files?.recall(channel, records) ?? Promise.resolve(),
+      find: (viewer, rid) => w.files?.find(viewer, rid) ?? Promise.resolve(undefined),
+      request: (viewer, request, room, answer, forget) => {
+        if (w.files !== undefined) return w.files.request(viewer, request, room, answer, forget);
         answer({ why: 'off' });
         return Promise.resolve();
       },
@@ -242,7 +260,11 @@ function world(): World {
       return Promise.resolve(history.get(channel) ?? []);
     },
     secrets: () => [SECRET],
-    consequential: (_handle, tool) => tool === 'pay',
+    consequential: (channel, handle, tool) => w.consequential(channel, handle, tool),
+    started: w.started,
+    lastAt: () => null,
+    telemetry: () => true,
+    apps: { list: () => [], jobs: () => () => undefined },
   });
   return w;
 }
@@ -263,6 +285,18 @@ describe('relay off (R2, A1)', () => {
     [
       'an agreement for an older text',
       { ...AGREED, agreement: { number: 0, at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const } },
+      true,
+      'not_agreed',
+    ],
+    [
+      'text 1, agreed before it named applications and their jobs',
+      { ...AGREED, agreement: { number: 1, at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const } },
+      true,
+      'not_agreed',
+    ],
+    [
+      'text 2, agreed before it named CPU use and GPU use (host-facts R12)',
+      { ...AGREED, agreement: { number: 2, at: '2026-12-02T10:00:00.000Z', how: 'terminal' as const } },
       true,
       'not_agreed',
     ],
@@ -293,7 +327,134 @@ describe('relay off (R2, A1)', () => {
   });
 });
 
+// The security review of 2026-11-30, M2: an action waiting on the list's loopback reads when the mode drops (channels
+// off, watch, or the stage's withdrawal at a token renewal) must not subscribe, open a watch, post or stop afterwards,
+// and nothing of a channel may reach the session while the mode is off.
+describe.each(['health', 'telemetry'] as const)('the mode dropped while the list waits on %s (M2)', (route) => {
+  const DROPS = [
+    ['subscribe', { a: 'subscribe', channel: 'chat', details: true }, 'off', 'relay_off'],
+    ['subscribe', { a: 'subscribe', channel: 'chat', details: true }, 'stage', 'relay_off'],
+    ['say', { a: 'say', channel: 'chat', text: 'hi' }, 'off', 'relay_off'],
+    ['stop', { a: 'stop', channel: 'chat' }, 'stage', 'relay_off'],
+    ['say', { a: 'say', channel: 'chat', text: 'hi' }, 'watch', 'input_off'],
+    ['stop', { a: 'stop', channel: 'chat' }, 'watch', 'input_off'],
+  ] as const;
+
+  async function raced(action: ChannelAction, drop: 'off' | 'stage' | 'watch'): Promise<World> {
+    const w = world();
+    w.history.set('chat', [{ type: 'message', ...message({ id: 'old', text: 'MARK-history' }) }]);
+    await w.relay.start();
+    w.open('s1');
+    let release: () => void = () => undefined;
+    w.daemon.hold = {
+      route,
+      until: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    await w.act('s1', 1, action);
+    if (drop === 'stage') w.stage = false;
+    else w.settings = { ...AGREED, mode: drop };
+    // The mode is read every 2 s: the drop lands while the list's read is still unanswered.
+    await w.clock.advance(2_000);
+    w.daemon.hold = undefined;
+    release();
+    await w.clock.advance(0);
+    return w;
+  }
+
+  it.each(DROPS)(
+    'a %s (%j) dropped to %s is refused with %s, and nothing reaches the daemon after the list',
+    async (_name, action, drop, why) => {
+      const w = await raced(action, drop);
+      const reason = drop === 'watch' ? {} : { reason: drop };
+      expect(w.frames('s1')).toEqual([
+        ...(drop === 'watch' ? [] : [{ k: 'ch_list', mode: 'off', ...reason, channels: [] }]),
+        { k: 'ch_reply', id: 1, ok: false, why, ...reason },
+      ]);
+      expect(w.daemon.requests).toEqual(['health', 'telemetry chat', 'telemetry work']);
+      expect(w.historyReads).toEqual([]);
+    },
+  );
+
+  it.each(['off', 'stage'] as const)(
+    'nothing of the channel reaches the session once the mode is %s, live events and model output included',
+    async (drop) => {
+      const w = await raced({ a: 'subscribe', channel: 'chat', details: true }, drop);
+      // Only where a watch was opened despite the drop can the daemon emit on it; either way nothing may be sent.
+      if (w.daemon.watches.get('chat')?.open === true) {
+        w.daemon.emit('chat', { type: 'message', message: message({ id: 'live', text: 'MARK-live' }) as never });
+        w.daemon.emit('chat', {
+          type: 'model_delta',
+          handle: 'hewo-1',
+          conversation: 'm-1',
+          call: 'k',
+          seq: 0,
+          part: 'thinking',
+          text: 'MARK-thinking',
+        });
+        w.daemon.emit('chat', {
+          type: 'model_done',
+          handle: 'hewo-1',
+          conversation: 'm-1',
+          call: 'k',
+          outcome: 'ok',
+          model: 'chat-model',
+        });
+      }
+      await w.clock.advance(5_000);
+      expect(w.frames('s1', 'ch_event')).toEqual([]);
+      expect(w.frames('s1', 'ch_delta')).toEqual([]);
+      expect(JSON.stringify(w.frames('s1'))).not.toContain('MARK-');
+    },
+  );
+});
+
 describe('the list (R8, A4)', () => {
+  it("names each channel's default agent, and none where the telemetry's is not on the channel (team-default-recipient R9)", async () => {
+    const w = world();
+    w.daemon.agents = [
+      { handle: 'director-1', channel: 'chat', recipe: 'director', image: 'i' },
+      { handle: 'painter-1', channel: 'chat', recipe: 'painter', image: 'i' },
+      { handle: 'bot-1', channel: 'work', recipe: 'coder', image: 'i' },
+    ];
+    w.daemon.busy = new Set();
+    // `work`'s telemetry names an agent of another channel: the list never names one it does not hold.
+    w.daemon.entries.set('chat', 'director-1').set('work', 'director-1');
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'list' });
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_list')).toEqual([
+      {
+        k: 'ch_list',
+        mode: 'on',
+        channels: [
+          {
+            name: 'chat',
+            agents: [
+              { handle: 'director-1', recipe: 'director', working: false },
+              { handle: 'painter-1', recipe: 'painter', working: false },
+            ],
+            lastAt: null,
+            entry: 'director-1',
+          },
+          { name: 'work', agents: [{ handle: 'bot-1', recipe: 'coder', working: false }], lastAt: null, entry: null },
+        ],
+      },
+    ]);
+    // The default agent leaves: the next list names none.
+    w.daemon.entries.delete('chat');
+    w.daemon.agents = w.daemon.agents.filter((each) => each.handle !== 'director-1');
+    await w.clock.advance(6_000);
+    expect(
+      w.frames('s1', 'ch_list').map((each) => (each['channels'] as { entry: unknown }[]).map((c) => c.entry)),
+    ).toEqual([
+      ['director-1', null],
+      [null, null],
+    ]);
+  });
+
   it('lists channels with agents, their recipes and working marks, and sends it again only when it changes', async () => {
     const w = world();
     await w.relay.start();
@@ -306,8 +467,18 @@ describe('the list (R8, A4)', () => {
         k: 'ch_list',
         mode: 'on',
         channels: [
-          { name: 'chat', agents: [{ handle: 'hewo-1', recipe: 'hello-world', working: true }] },
-          { name: 'work', agents: [{ handle: 'bot-1', recipe: 'coder', working: false }] },
+          {
+            name: 'chat',
+            agents: [{ handle: 'hewo-1', recipe: 'hello-world', working: true }],
+            lastAt: null,
+            entry: null,
+          },
+          {
+            name: 'work',
+            agents: [{ handle: 'bot-1', recipe: 'coder', working: false }],
+            lastAt: null,
+            entry: null,
+          },
         ],
       },
     ]);
@@ -328,10 +499,10 @@ describe('subscribing and history (R5, R9, R10, R11, A3, A4)', () => {
     lines.push({
       type: 'model_exchange',
       conversation: 'm-1',
-      user: 'andrew',
+      user: 'alice',
       request: { messages: ['secret prompt'] },
     });
-    lines.push({ type: 'module_call', conversation: 'm-1', user: 'andrew', arguments: { a: 1 } });
+    lines.push({ type: 'module_call', conversation: 'm-1', user: 'alice', arguments: { a: 1 } });
     w.history.set('chat', lines);
     await w.relay.start();
     w.open('s1');
@@ -439,7 +610,7 @@ describe('say, answer and stop (R12, R13, R27, R30, R31, A5, A13)', () => {
 
   it('posts a say with exactly channel, user and message, the stored user, and replies with the conversation', async () => {
     await w.act('s1', 7, { a: 'say', channel: 'chat', text: 'hello', to: 'hewo-1' });
-    expect(w.daemon.bodies).toEqual([{ channel: 'chat', user: 'andrew', message: 'hello', to: 'hewo-1' }]);
+    expect(w.daemon.bodies).toEqual([{ channel: 'chat', user: 'alice', message: 'hello', to: 'hewo-1' }]);
     w.daemon.posts[0]?.onEvent({
       type: 'posted',
       message: message({ id: 'p-1', conversation: 'p-1' }) as never,
@@ -452,7 +623,7 @@ describe('say, answer and stop (R12, R13, R27, R30, R31, A5, A13)', () => {
       action: 'say',
       cal: 'cal-s1',
       role: 'owner',
-      user: 'andrew',
+      user: 'alice',
       channel: 'chat',
       outcome: 'posted',
     });
@@ -497,6 +668,116 @@ describe('say, answer and stop (R12, R13, R27, R30, R31, A5, A13)', () => {
     await w.clock.advance(1_000);
     expect(w.daemon.requests.at(-1)).toBe('stop chat after 1 lines');
     expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 1, ok: true }]);
+  });
+
+  describe("an operator's session posts as its own daemon user (CC3 R31, CC5 R12, R39, R50; A5, A16)", () => {
+    const BEA = { role: 'operator' as const, cal: 'b'.repeat(40) };
+    const BEA_USER = `c${'b'.repeat(31)}`;
+    beforeEach(() => {
+      w.grants = [{ cal: BEA.cal, role: 'operator', userName: 'Bea' }];
+      w.open('bea', BEA);
+    });
+
+    it("posts the owner's say as the stored id and an operator's as c and the first 31 hex of its cal", async () => {
+      await w.act('s1', 1, { a: 'say', channel: 'chat', text: 'from alice' });
+      await w.act('bea', 2, { a: 'say', channel: 'chat', text: 'from bea' });
+      expect(w.daemon.bodies).toEqual([
+        { channel: 'chat', user: 'alice', message: 'from alice' },
+        { channel: 'chat', user: BEA_USER, message: 'from bea' },
+      ]);
+      w.daemon.posts[1]?.onEvent({
+        type: 'posted',
+        message: message({ id: 'p-2', conversation: 'p-2', user: BEA_USER }) as never,
+        working: [],
+      });
+      await w.clock.advance(1_000);
+      expect(w.frames('bea', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 2, ok: true, conversation: 'p-2' }]);
+      expect(
+        w.logger.entries.find((each) => each.event === 'cloud.channel_action' && each.fields['role'] === 'operator')
+          ?.fields,
+      ).toEqual({
+        action: 'say',
+        cal: BEA.cal,
+        role: 'operator',
+        user: BEA_USER,
+        channel: 'chat',
+        outcome: 'posted',
+      });
+    });
+
+    it('drops a say frame that names a user, so no field of a frame can set the daemon user', () => {
+      expect(
+        readChannelFrame('ch_action', { k: 'ch_action', id: 1, a: 'say', channel: 'chat', text: 'x', user: 'alice' }),
+      ).toBeUndefined();
+      expect(
+        readChannelFrame('ch_action', { k: 'ch_action', id: 1, a: 'say', channel: 'chat', text: 'x', user: BEA_USER }),
+      ).toBeUndefined();
+      expect(readChannelFrame('ch_action', { k: 'ch_action', id: 1, a: 'say', channel: 'chat', text: 'x' })).toEqual({
+        kind: 'ch_action',
+        id: 1,
+        action: { a: 'say', channel: 'chat', text: 'x' },
+      });
+    });
+
+    it("refuses an operator's answer to the owner's question not_awaiting with no request, as for no question, and posts one to its own", async () => {
+      await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+      await w.act('bea', 1, { a: 'subscribe', channel: 'chat', details: false });
+      await w.clock.advance(1_000);
+      w.daemon.emit('chat', {
+        type: 'message',
+        message: message({
+          id: 'qa',
+          conversation: 'ca',
+          from: 'hewo-1',
+          kind: 'output',
+          asks: true,
+          user: 'alice',
+        }) as never,
+      });
+      // Bea's own conversation is one her `say` started, so the relay's record holds it (R46).
+      await w.act('bea', 9, { a: 'say', channel: 'chat', text: 'start' });
+      w.daemon.posts[0]?.onEvent({
+        type: 'posted',
+        message: message({ id: 'cb', conversation: 'cb', user: BEA_USER }) as never,
+        working: [],
+      });
+      await w.clock.advance(100);
+      w.daemon.bodies.length = 0;
+      w.daemon.emit('chat', {
+        type: 'message',
+        message: message({
+          id: 'qb',
+          conversation: 'cb',
+          from: 'hewo-1',
+          kind: 'output',
+          asks: true,
+          user: BEA_USER,
+        }) as never,
+      });
+      await w.act('bea', 2, { a: 'answer', channel: 'chat', conversation: 'ca', text: 'not mine' });
+      await w.act('bea', 3, { a: 'answer', channel: 'chat', conversation: 'nowhere', text: 'none' });
+      await w.act('s1', 2, { a: 'answer', channel: 'chat', conversation: 'cb', text: 'not mine either' });
+      await w.clock.advance(1_000);
+      const refusals = w.frames('bea', 'ch_reply').filter((each) => each['id'] === 2 || each['id'] === 3);
+      expect(refusals).toEqual([
+        { k: 'ch_reply', id: 2, ok: false, why: 'not_awaiting' },
+        { k: 'ch_reply', id: 3, ok: false, why: 'not_awaiting' },
+      ]);
+      expect(w.frames('s1', 'ch_reply').at(-1)).toEqual({ k: 'ch_reply', id: 2, ok: false, why: 'not_awaiting' });
+      expect(w.daemon.bodies).toEqual([]);
+      await w.act('bea', 4, { a: 'answer', channel: 'chat', conversation: 'cb', text: 'mine' });
+      expect(w.daemon.bodies).toEqual([{ channel: 'chat', user: BEA_USER, message: 'mine', conversation: 'cb' }]);
+    });
+
+    it("logs an operator's stop with its own daemon user, before the daemon is asked", async () => {
+      await w.act('bea', 1, { a: 'stop', channel: 'chat' });
+      await w.clock.advance(1_000);
+      const lines = w.logger.entries.filter((each) => each.event === 'cloud.channel_stop').map((each) => each.fields);
+      expect(lines).toEqual([
+        { action: 'stop', cal: BEA.cal, role: 'operator', user: BEA_USER, channel: 'chat', outcome: 'asked' },
+        { action: 'stop', cal: BEA.cal, role: 'operator', user: BEA_USER, channel: 'chat', outcome: 'ok' },
+      ]);
+    });
   });
 
   it('refuses the ninth open conversation with busy, and hangs up a settled one', async () => {
@@ -547,7 +828,7 @@ describe('whose conversations and what of them (R29, R37, A6, A14)', () => {
     await w.clock.advance(1_000);
     w.daemon.emit('chat', {
       type: 'message',
-      message: message({ id: 'a', conversation: 'a', user: 'andrew' }) as never,
+      message: message({ id: 'a', conversation: 'a', user: 'alice' }) as never,
     });
     w.daemon.emit('chat', {
       type: 'message',
@@ -594,6 +875,37 @@ describe('whose conversations and what of them (R29, R37, A6, A14)', () => {
     expect(w.daemon.bodies).toEqual([]);
   });
 
+  it("takes a conversation's user once: a later message naming another user for it reaches nobody (CC5 R47, A16)", async () => {
+    const bea = `c${'b'.repeat(31)}`;
+    // Bea's conversation is one her own `say` started (R46), read from the record at start, so only R47's rule can keep
+    // a message of it from her.
+    w.relay.stop();
+    w = world();
+    w.started.saved.set('h', [{ conversation: 'cb', user: bea, at: '2026-11-28T11:00:00.000Z' }]);
+    await w.relay.start();
+    w.open('s1');
+    w.grants = [{ cal: 'b'.repeat(40), role: 'operator', userName: 'Bea' }];
+    w.open('bea', { role: 'operator', cal: 'b'.repeat(40) });
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.act('bea', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(1_000);
+    const emit = (id: string, conversation: string, user: string, text: string): void => {
+      w.daemon.emit('chat', { type: 'message', message: message({ id, conversation, user, text }) as never });
+    };
+    emit('a1', 'ca', 'alice', 'alice first');
+    emit('b1', 'cb', bea, 'bea first');
+    emit('a2', 'ca', bea, 'MARK-moved-to-bea');
+    emit('b2', 'cb', 'alice', 'MARK-moved-to-alice');
+    emit('a3', 'ca', 'alice', 'alice again');
+    await w.clock.advance(1_000);
+    const ids = (sid: string): unknown[] =>
+      w.events(sid).map((each) => (each['message'] as Record<string, unknown>)['id']);
+    expect(ids('s1')).toEqual(['a1', 'a3']);
+    expect(ids('bea')).toEqual(['b1']);
+    expect(JSON.stringify([...w.frames('s1'), ...w.frames('bea')])).not.toContain('MARK-');
+    expect(w.relay.counts.get('conversation-user-changed')).toBe(2);
+  });
+
   it('drops and counts a piece whose conversation it cannot place, and forwards one placed by the transcript', async () => {
     w.history.set('chat', [{ type: 'message', ...message({ id: 'old', conversation: 'old', at: 't' }) }]);
     await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
@@ -627,6 +939,7 @@ describe('whose conversations and what of them (R29, R37, A6, A14)', () => {
         conversation: call === 'k1' ? 'nowhere' : 'later',
         call,
         outcome: 'ok',
+        model: 'chat-model',
       });
     });
     await w.clock.advance(2_000);
@@ -663,7 +976,14 @@ describe('whose conversations and what of them (R29, R37, A6, A14)', () => {
       name: 'pay',
       text: '{"card"',
     });
-    w.daemon.emit('chat', { type: 'model_done', handle: 'hewo-1', conversation: 'm-1', call: 'k', outcome: 'ok' });
+    w.daemon.emit('chat', {
+      type: 'model_done',
+      handle: 'hewo-1',
+      conversation: 'm-1',
+      call: 'k',
+      outcome: 'ok',
+      model: 'chat-model',
+    });
     await w.clock.advance(2_000);
     const pieces = w.frames('s1', 'ch_delta').flatMap((each) => each['pieces'] as Record<string, unknown>[]);
     expect(new Set(pieces.map((each) => each['part']))).toEqual(new Set(['text']));
@@ -672,9 +992,254 @@ describe('whose conversations and what of them (R29, R37, A6, A14)', () => {
     await w.act('s1', 2, { a: 'subscribe', channel: 'chat', details: true });
     await w.clock.advance(1_000);
     w.daemon.emit('chat', delta('thinking', 'now shown', 4));
-    w.daemon.emit('chat', { type: 'model_done', handle: 'hewo-1', conversation: 'm-1', call: 'k', outcome: 'ok' });
+    w.daemon.emit('chat', {
+      type: 'model_done',
+      handle: 'hewo-1',
+      conversation: 'm-1',
+      call: 'k',
+      outcome: 'ok',
+      model: 'chat-model',
+    });
     await w.clock.advance(1_000);
     expect(JSON.stringify(w.frames('s1', 'ch_delta'))).toContain('now shown');
+  });
+});
+
+// The security review of 2026-11-30, L2: handles are numbered per channel, so whether a tool is consequential is asked
+// of the channel and the handle together.
+describe("a consequential tool's arguments by channel and handle (R29, L2)", () => {
+  it('drops lead-1 send arguments on the channel where it is consequential and sends them on the one where it is not', async () => {
+    const w = world();
+    w.daemon.agents = [
+      { handle: 'lead-1', channel: 'chat', recipe: 'a', image: 'i' },
+      { handle: 'lead-1', channel: 'work', recipe: 'b', image: 'i' },
+    ];
+    const asked: string[] = [];
+    w.consequential = (channel, handle, tool) => {
+      asked.push(`${channel} ${handle} ${tool}`);
+      return channel === 'chat' && handle === 'lead-1' && tool === 'send';
+    };
+    await w.relay.start();
+    w.open('s1');
+    for (const [index, channel] of ['chat', 'work'].entries())
+      await w.act('s1', index, { a: 'subscribe', channel, details: true });
+    await w.clock.advance(1_000);
+    for (const channel of ['chat', 'work']) {
+      w.daemon.emit(channel, { type: 'message', message: message({ channel, conversation: `m-${channel}` }) as never });
+      w.daemon.emit(channel, {
+        type: 'model_delta',
+        handle: 'lead-1',
+        conversation: `m-${channel}`,
+        call: 'k',
+        seq: 0,
+        part: 'tool_args',
+        index: 0,
+        name: 'send',
+        text: `{"to":"${channel}-args"}`,
+      });
+      w.daemon.emit(channel, {
+        type: 'model_done',
+        handle: 'lead-1',
+        conversation: `m-${channel}`,
+        call: 'k',
+        outcome: 'ok',
+        model: 'chat-model',
+      });
+    }
+    await w.clock.advance(2_000);
+    const pieces = w.frames('s1', 'ch_delta').flatMap((each) => each['pieces'] as Record<string, unknown>[]);
+    expect(pieces.map((each) => [each['channel'], each['text']])).toEqual([['work', '{"to":"work-args"}']]);
+    expect(asked).toEqual(['chat lead-1 send', 'work lead-1 send']);
+    expect(w.relay.counts.get('consequential-tool-args')).toBe(1);
+  });
+
+  it('sends a consequential call’s start and end, with its agent, id and model only, while every piece of its arguments is dropped (applications R125, image-generation R45)', async () => {
+    const w = world();
+    w.daemon.agents = [{ handle: 'lead-1', channel: 'chat', recipe: 'a', image: 'i' }];
+    w.consequential = () => true;
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: true });
+    await w.clock.advance(1_000);
+    w.daemon.emit('chat', { type: 'message', message: message({ channel: 'chat', conversation: 'm-chat' }) as never });
+    w.daemon.emit('chat', {
+      type: 'model_start',
+      handle: 'lead-1',
+      conversation: 'm-chat',
+      call: 'k',
+      model: 'chat-model',
+    });
+    w.daemon.emit('chat', {
+      type: 'model_delta',
+      handle: 'lead-1',
+      conversation: 'm-chat',
+      call: 'k',
+      seq: 0,
+      part: 'tool_args',
+      index: 0,
+      name: 'send',
+      text: '{"to":"secret-args"}',
+    });
+    w.daemon.emit('chat', {
+      type: 'model_done',
+      handle: 'lead-1',
+      conversation: 'm-chat',
+      call: 'k',
+      outcome: 'ok',
+      model: 'chat-model',
+    });
+    await w.clock.advance(2_000);
+    const calls = w.events('s1').filter((each) => each['type'] !== 'message');
+    expect(calls).toEqual([
+      // image-generation R45: the model's id rides with the call's start and end, an id and never content.
+      {
+        seq: 1,
+        history: false,
+        type: 'model_start',
+        handle: 'lead-1',
+        conversation: 'm-chat',
+        call: 'k',
+        model: 'chat-model',
+      },
+      {
+        seq: 2,
+        history: false,
+        type: 'model_done',
+        handle: 'lead-1',
+        conversation: 'm-chat',
+        call: 'k',
+        outcome: 'ok',
+        model: 'chat-model',
+      },
+    ]);
+    expect(w.frames('s1', 'ch_delta')).toEqual([]);
+    expect(JSON.stringify(w.frames('s1'))).not.toContain('secret-args');
+    expect(w.relay.counts.get('consequential-tool-args')).toBe(1);
+  });
+});
+
+describe("CC5's R46: a cloud id's conversation is relayed only when the relay started it (A16)", () => {
+  const BEA = { role: 'operator' as const, cal: 'b'.repeat(40) };
+  const BEA_USER = `c${'b'.repeat(31)}`;
+  let w: World;
+
+  async function ready(): Promise<void> {
+    w.grants = [{ cal: BEA.cal, role: 'operator', userName: 'Bea' }];
+    await w.relay.start();
+    w.open('s1');
+    w.open('bea', BEA);
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: true });
+    await w.act('bea', 1, { a: 'subscribe', channel: 'chat', details: true });
+    await w.clock.advance(1_000);
+  }
+
+  const emitIn = (conversation: string, id: string, text: string, over: Record<string, unknown> = {}): void => {
+    w.daemon.emit('chat', {
+      type: 'message',
+      message: message({ id, conversation, user: BEA_USER, text, ...over }) as never,
+    });
+  };
+  const ids = (sid: string): unknown[] =>
+    w
+      .events(sid)
+      .filter((each) => each['type'] === 'message')
+      .map((each) => (each['message'] as Record<string, unknown>)['id']);
+
+  beforeEach(() => {
+    w = world();
+  });
+
+  it('sends a conversation posted to the daemon directly under her id to nobody, keeps it from history and refuses its question', async () => {
+    w.history.set('chat', [{ type: 'message', ...message({ id: 'h-f', conversation: 'forged', user: BEA_USER }) }]);
+    await ready();
+    emitIn('forged', 'f-1', 'MARK-forged');
+    emitIn('forged', 'f-2', 'MARK-forged-ask', { from: 'hewo-1', kind: 'output', asks: true });
+    w.daemon.emit('chat', {
+      type: 'model_delta',
+      handle: 'hewo-1',
+      conversation: 'forged',
+      call: 'k',
+      seq: 0,
+      part: 'text',
+      text: 'MARK-forged-delta',
+    });
+    await w.act('bea', 2, { a: 'answer', channel: 'chat', conversation: 'forged', text: 'yes' });
+    await w.clock.advance(2_000);
+    expect(ids('s1')).toEqual([]);
+    expect(ids('bea')).toEqual([]);
+    expect(JSON.stringify([...w.frames('s1'), ...w.frames('bea')])).not.toContain('MARK-');
+    expect(w.frames('bea', 'ch_reply').at(-1)).toEqual({ k: 'ch_reply', id: 2, ok: false, why: 'not_awaiting' });
+    expect(w.daemon.bodies).toEqual([]);
+    expect(w.relay.counts.get('unstarted-conversation')).toBe(3);
+  });
+
+  it('records the conversation her say started before its first event is sent, holding what came before the answer', async () => {
+    await ready();
+    const sentAtSave: number[] = [];
+    const save = w.started.save.bind(w.started);
+    w.started.save = (hostId, entries) => {
+      sentAtSave.push(w.events('bea').length);
+      return save(hostId, entries);
+    };
+    await w.act('bea', 2, { a: 'say', channel: 'chat', text: 'go' });
+    // The daemon's stream shows the conversation before the post's own answer reaches the relay.
+    emitIn('p-1', 'p-1', 'first', { kind: 'input' });
+    emitIn('p-1', 'p-2', 'second', { from: 'hewo-1', kind: 'output' });
+    await w.clock.advance(1_000);
+    expect(ids('bea')).toEqual([]);
+    w.daemon.posts[0]?.onEvent({
+      type: 'posted',
+      message: message({ id: 'p-1', conversation: 'p-1', user: BEA_USER }) as never,
+      working: [],
+    });
+    await w.clock.advance(1_000);
+    expect(sentAtSave).toEqual([0]);
+    expect(w.started.saved.get('h')?.map((each) => [each.conversation, each.user])).toEqual([['p-1', BEA_USER]]);
+    expect(ids('bea')).toEqual(['p-1', 'p-2']);
+    expect(ids('s1')).toEqual([]);
+    expect(w.frames('bea', 'ch_reply').at(-1)).toEqual({ k: 'ch_reply', id: 2, ok: true, conversation: 'p-1' });
+  });
+
+  it('still sends it, and has it in history, after the relay is started again from the record', async () => {
+    w.started.saved.set('h', [{ conversation: 'p-1', user: BEA_USER, at: '2026-11-28T11:00:00.000Z' }]);
+    w.history.set('chat', [
+      { type: 'message', ...message({ id: 'p-1', conversation: 'p-1', user: BEA_USER }) },
+      { type: 'message', ...message({ id: 'x-1', conversation: 'x-1', user: BEA_USER, text: 'MARK-not-hers' }) },
+    ]);
+    await ready();
+    expect(ids('bea')).toEqual(['p-1']);
+    emitIn('p-1', 'p-3', 'later', { from: 'hewo-1', kind: 'output' });
+    await w.clock.advance(1_000);
+    expect(ids('bea')).toEqual(['p-1', 'p-3']);
+    expect(JSON.stringify(w.frames('bea'))).not.toContain('MARK-');
+  });
+
+  it('sends nothing of the conversation, and answers failed, when the record cannot be written', async () => {
+    await ready();
+    w.started.failing = true;
+    await w.act('bea', 2, { a: 'say', channel: 'chat', text: 'go' });
+    emitIn('p-1', 'p-1', 'MARK-first', { kind: 'input' });
+    w.daemon.posts[0]?.onEvent({
+      type: 'posted',
+      message: message({ id: 'p-1', conversation: 'p-1', user: BEA_USER }) as never,
+      working: [],
+    });
+    await w.clock.advance(1_000);
+    emitIn('p-1', 'p-2', 'MARK-second', { from: 'hewo-1', kind: 'output' });
+    await w.clock.advance(1_000);
+    expect(ids('bea')).toEqual([]);
+    expect(JSON.stringify(w.frames('bea'))).not.toContain('MARK-');
+    expect(w.frames('bea', 'ch_reply').at(-1)).toEqual({ k: 'ch_reply', id: 2, ok: false, why: 'failed' });
+    expect(w.logger.entries.some((each) => each.event === 'cloud.channel_started_unrecorded')).toBe(true);
+  });
+
+  it('drops what it held once 10 s pass without the daemon answering her say', async () => {
+    await ready();
+    await w.act('bea', 2, { a: 'say', channel: 'chat', text: 'go' });
+    emitIn('p-1', 'p-1', 'MARK-held', { kind: 'input' });
+    await w.clock.advance(HOLD_MS + 1);
+    expect(ids('bea')).toEqual([]);
+    expect(w.relay.counts.get('unstarted-conversation')).toBe(1);
   });
 });
 
@@ -695,7 +1260,7 @@ const WHO_TABLE: readonly {
   readonly sessions: readonly string[];
   readonly who: string | null;
 }[] = [
-  { row: "the owner's id", user: 'andrew', sessions: ['owner'], who: 'owner' },
+  { row: "the owner's id", user: 'alice', sessions: ['owner'], who: 'owner' },
   { row: 'c and 31 hex matching a current grant', user: GRANT_USER, sessions: ['bea'], who: GRANT.cal },
   { row: 'the same form matching no grant', user: NO_GRANT_USER, sessions: [], who: null },
   {
@@ -712,6 +1277,8 @@ describe("A16: whose a returned file is, by the relay's own rule (files plan R37
   it.each(WHO_TABLE)('$row', async ({ user, sessions, who }) => {
     const w = world();
     w.grants = [GRANT];
+    // Bea's conversation is one her own `say` started, as CC5's R46 requires before anything of it is relayed.
+    w.started.saved.set('h', [{ conversation: 'm-1', user: GRANT_USER, at: '2026-11-28T11:00:00.000Z' }]);
     await w.relay.start();
     w.open('owner', { role: 'owner', cal: 'a'.repeat(40) });
     w.open('bea', { role: 'operator', cal: GRANT.cal });
@@ -742,10 +1309,14 @@ describe("A16: whose a returned file is, by the relay's own rule (files plan R37
       .filter((line) => /[.]user\b|\[.user.\]/.test(line) && !/^\s*(\/\/|\*|\/\*\*)/.test(line))
       .map((line) => line.trim());
     expect(uses).toEqual([
+      // Applications R121: kept in the record of a file returned with storage off, and read by the same rule.
+      'this.recordOnly(channel, reply.conversation, reply.user, file, at);',
       'const attributed = uploadWho(reply.user, this.deps.grants());',
+      '(each) => each.rid === rid && each.deleted !== true && each.user !== null && maySee(viewer, each.user, grants),',
+      ': { fileId: record.fileId, size: record.size, sha256: record.sha256, user: record.user, type: record.type };',
       'user: reply.user,',
       'this.deps.announce(job.user, body);',
-      'const own = this.records.filter((each) => each.user !== null && maySee(viewer, each.user, grants));',
+      '(each) => each.deleted !== true && each.user !== null && maySee(viewer, each.user, grants),',
       'const attributed = uploadWho(record.user, this.deps.grants());',
       'user: attributed.user,',
     ]);
@@ -789,6 +1360,7 @@ function filesWorld(w: World): UploadRequest[] {
     announce: (user, body) => {
       w.relay.announce(user, body);
     },
+    remove: () => Promise.reject(new Error('no delete is expected')),
   });
   w.files = uploader;
   void uploader.start();
@@ -818,6 +1390,8 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
     w.grants = [GRANT];
     w.files = {
       returned: () => Promise.resolve(),
+      recall: () => Promise.resolve(),
+      find: () => Promise.resolve(undefined),
       request: (_viewer, _request, room, answer) => {
         answer(room ? PAGE : { why: 'busy' });
         return Promise.resolve();
@@ -840,7 +1414,7 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
       sha256: 's',
       thumb: false,
     };
-    w.relay.announce('andrew', stored);
+    w.relay.announce('alice', stored);
     w.relay.announce(GRANT_USER, { ...stored, message: 'r-2' });
     await w.clock.advance(1_000);
     expect(w.frames('owner', 'file_info').map((each) => each['message'])).toEqual(['r']);
@@ -855,7 +1429,7 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
   ])("names %s %s to the owner's session and %s to an operator's", async (why, ownerWhy, operatorWhy) => {
     const w = await filesRelay();
     const refused = { k: 'file_info', form: 'refused', message: 'r', file: 'f', why };
-    w.relay.announce('andrew', refused);
+    w.relay.announce('alice', refused);
     w.relay.announce(GRANT_USER, refused);
     await w.clock.advance(1_000);
     expect(w.frames('owner', 'file_info').map((each) => each['why'])).toEqual([ownerWhy]);
@@ -894,11 +1468,43 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
     await w.clock.advance(1_000);
     for (let index = 0; index < 6; index += 1)
       w.daemon.emit('chat', { type: 'message', message: message({ id: `q-${String(index)}` }) as never });
-    w.relay.announce('andrew', { k: 'file_info', form: 'refused', message: 'r', file: 'f', why: 'busy' });
+    w.relay.announce('alice', { k: 'file_info', form: 'refused', message: 'r', file: 'f', why: 'busy' });
     w.daemon.emit('chat', { type: 'message', message: message({ id: 'after' }) as never });
     await w.clock.advance(3_000);
     const kinds = (w.sent.get('owner') ?? []).map((each) => each['k']);
     expect(kinds.lastIndexOf('ch_event')).toBeLessThan(kinds.indexOf('file_info'));
+  });
+
+  it("answers an operator's delete and rename off without asking the uploader, and hands the owner's to it (files-delete-rename R10; A6)", async () => {
+    const w = await filesRelay();
+    const asked: { sid: string; form: string }[] = [];
+    w.files = {
+      ...(w.files as NonNullable<World['files']>),
+      request: (viewer, request, _room, answer) => {
+        asked.push({ sid: viewer.sid, form: request.form });
+        answer(request.form === 'rename' ? { form: 'rename', name: request.name } : { form: 'delete', stored: null });
+        return Promise.resolve();
+      },
+    };
+    const rid = 'c'.repeat(32);
+    for (const sid of ['bea', 'owner']) {
+      w.relay.heard(sid);
+      w.relay.frame(sid, { kind: 'file_req', id: 1, form: 'delete', rid });
+      w.relay.frame(sid, { kind: 'file_req', id: 2, form: 'rename', rid, name: 'cat.png' });
+      await w.clock.advance(1_000);
+    }
+    expect(w.frames('bea', 'file_info')).toEqual([
+      { k: 'file_info', id: 1, why: 'off' },
+      { k: 'file_info', id: 2, why: 'off' },
+    ]);
+    expect(w.frames('owner', 'file_info')).toEqual([
+      { k: 'file_info', id: 1, form: 'delete', stored: null },
+      { k: 'file_info', id: 2, form: 'rename', name: 'cat.png' },
+    ]);
+    expect(asked).toEqual([
+      { sid: 'owner', form: 'delete' },
+      { sid: 'owner', form: 'rename' },
+    ]);
   });
 });
 
@@ -916,6 +1522,71 @@ describe('a tab gone quiet (R33)', () => {
     await w.clock.advance(1_000);
     expect(w.events('s1')).toEqual([{ seq: 0, history: false, type: 'gap' }]);
   });
+
+  it('sends a quiet session no new list either, and sends the changed list at its next frame', async () => {
+    const w = world();
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'list' });
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_list')).toHaveLength(1);
+    await w.clock.advance(QUIET_MS + 1_000);
+    w.daemon.agents = [...w.daemon.agents, { handle: 'new-1', channel: 'chat', recipe: 'x', image: 'i' }];
+    await w.clock.advance(10_000);
+    expect(w.frames('s1', 'ch_list')).toHaveLength(1);
+    w.relay.heard('s1');
+    await w.clock.advance(6_000);
+    const lists = w.frames('s1', 'ch_list');
+    expect(lists).toHaveLength(2);
+    expect(JSON.stringify(lists[1])).toContain('new-1');
+  });
+
+  // A11 (on Beta) reads the host's own count: a line when a session goes quiet, and one when it closes, with the number
+  // of frames sent into it while it was quiet. Nothing in either line names a channel, an agent or a text.
+  it("logs when a session goes quiet and, at its close, how many frames were sent into it while quiet: the host's count", async () => {
+    const w = world();
+    await w.relay.start();
+    w.open('s1', { role: 'owner', cal: 'cal-a' });
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: true });
+    await w.act('s1', 2, { a: 'list' });
+    await w.clock.advance(QUIET_MS + 1_000);
+    w.daemon.emit('chat', { type: 'message', message: message({ id: 'unseen', text: 'secret words' }) as never });
+    w.daemon.agents = [...w.daemon.agents, { handle: 'new-1', channel: 'chat', recipe: 'x', image: 'i' }];
+    await w.clock.advance(10_000);
+    w.relay.closed('s1');
+    const lines = w.logger.entries
+      .filter((each) => each.event === 'cloud.channel_quiet' || each.event === 'cloud.channel_session_ended')
+      .map((each) => ({ event: each.event, fields: each.fields }));
+    expect(lines).toEqual([
+      { event: 'cloud.channel_quiet', fields: { cal: 'cal-a' } },
+      { event: 'cloud.channel_session_ended', fields: { cal: 'cal-a', quiet: true, sentWhileQuiet: 0 } },
+    ]);
+    expect(JSON.stringify(w.logger.entries)).not.toContain('secret words');
+  });
+
+  it('counts a frame that does reach a quiet session (the mode dropping to off is still said)', async () => {
+    const w = world();
+    await w.relay.start();
+    w.open('s1', { role: 'owner', cal: 'cal-a' });
+    await w.act('s1', 1, { a: 'list' });
+    await w.clock.advance(QUIET_MS + 1_000);
+    w.settings = { ...AGREED, mode: 'off' };
+    await w.clock.advance(2_000);
+    w.relay.closed('s1');
+    const ended = w.logger.entries.find((each) => each.event === 'cloud.channel_session_ended');
+    expect(ended?.fields).toEqual({ cal: 'cal-a', quiet: true, sentWhileQuiet: 1 });
+  });
+
+  it('logs a session that ends heard as not quiet, with nothing sent while quiet', async () => {
+    const w = world();
+    await w.relay.start();
+    w.open('s1', { role: 'owner', cal: 'cal-a' });
+    await w.act('s1', 1, { a: 'list' });
+    w.relay.closed('s1');
+    expect(w.logger.entries.filter((each) => each.event.startsWith('cloud.channel_quiet'))).toEqual([]);
+    const ended = w.logger.entries.find((each) => each.event === 'cloud.channel_session_ended');
+    expect(ended?.fields).toEqual({ cal: 'cal-a', quiet: false, sentWhileQuiet: 0 });
+  });
 });
 
 describe('LoopbackControl (R12, R28)', () => {
@@ -924,6 +1595,14 @@ describe('LoopbackControl (R12, R28)', () => {
     readonly method: string;
     readonly authorization: string | null;
     readonly body: string | null;
+  }
+  /** A telemetry agent of a team whose declared entry is `teamEntry`, and whether it is that member. */
+  function team(handle: string, id: string, teamEntry: string, entry = false): Record<string, unknown> {
+    return { handle, team: id, teamEntry, entry, modelCallsInFlight: 0 };
+  }
+  /** A telemetry agent launched alone. */
+  function alone(handle: string): Record<string, unknown> {
+    return { handle, team: null, teamEntry: null, entry: false, modelCallsInFlight: 0 };
   }
   function client(answers: Response[]): { control: LoopbackControl; calls: Call[] } {
     const calls: Call[] = [];
@@ -947,14 +1626,69 @@ describe('LoopbackControl (R12, R28)', () => {
   const sse = (...events: readonly ({ readonly type: string } & Record<string, unknown>)[]): Response =>
     new Response(events.map((each) => sseEvent(each)).join(''), { status: 200 });
 
-  it('names only the five routes, each with the credential', () => {
+  it("names only the five routes, an application's two (applications R63) and an upload's two (R81), each with the credential", () => {
     expect(CONTROL_ROUTES).toEqual([
       '/v1/health',
       '/v1/telemetry',
       '/v1/channel',
       '/v1/conversations',
       '/v1/channel/stop',
+      '/v1/apps',
+      '/v1/apps/run',
+      '/v1/channel/space',
+      '/v1/channel/files',
     ]);
+  });
+
+  it("makes an upload's space (applications R81), read to its space_ready, and gives an error event's or a refusal's reason", async () => {
+    const { control, calls } = client([
+      sse(
+        { type: 'phase', phase: 'container_runtime', detail: '' },
+        { type: 'space_ready', channel: 'app-x', bytes: 0, entries: 0, cloudAgents: [] },
+      ),
+      sse({ type: 'error', reason: 'agent_unavailable', detail: 'no image' }),
+      Response.json({ error: 'no space', reason: 'no_space' }, { status: 409 }),
+    ]);
+    expect(await control.space('app-x', 30_000)).toEqual({ ok: true });
+    expect(await control.space('app-x', 30_000)).toEqual({ ok: false, reason: 'agent_unavailable' });
+    expect(await control.space('app-x', 30_000)).toEqual({ ok: false, reason: 'no_space' });
+    expect(calls[0]).toEqual({
+      url: 'http://127.0.0.1:7300/v1/channel/space',
+      method: 'POST',
+      authorization: 'Bearer cred',
+      body: '{"channel":"app-x"}',
+    });
+  });
+
+  it("posts an upload (applications R81) as its manifest line then its bytes, as the session's user, and answers its id or the refusal's reason", async () => {
+    const seen: { url: string; type: string | null; body: Buffer }[] = [];
+    const answers = [
+      Response.json({ upload: 'a'.repeat(32), files: [] }),
+      Response.json({ error: 'the space is full', reason: 'space_bytes' }, { status: 413 }),
+    ];
+    const control = new LoopbackControl({
+      port: () => 7300,
+      credential: 'cred',
+      fetch: (input, init) => {
+        seen.push({
+          url: input instanceof Request ? input.url : input.toString(),
+          type: new Headers(init?.headers).get('content-type'),
+          body: Buffer.from(init?.body as Uint8Array),
+        });
+        return Promise.resolve(answers.shift() ?? Response.error());
+      },
+    });
+    const file = { name: 'mug.png', size: 3, sha256: 'b'.repeat(64), bytes: Buffer.from([1, 2, 3]) };
+    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: true, upload: 'a'.repeat(32) });
+    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: false, reason: 'space_bytes' });
+    expect(seen[0]).toEqual({
+      url: 'http://127.0.0.1:7300/v1/channel/files?channel=app-x&user=owner-1',
+      type: 'application/octet-stream',
+      body: Buffer.concat([
+        Buffer.from(`[{"name":"mug.png","size":3,"sha256":"${'b'.repeat(64)}"}]\n`),
+        Buffer.from([1, 2, 3]),
+      ]),
+    });
   });
 
   it('reads health and the working handles', async () => {
@@ -963,13 +1697,16 @@ describe('LoopbackControl (R12, R28)', () => {
       Response.json({
         channel: 'c d',
         agents: [
-          { handle: 'a-1', modelCallsInFlight: 1 },
-          { handle: 'b-1', modelCallsInFlight: 0 },
+          { handle: 'a-1', team: null, teamEntry: null, entry: false, modelCallsInFlight: 1 },
+          { handle: 'b-1', team: null, teamEntry: null, entry: false, modelCallsInFlight: 0 },
         ],
       }),
     ]);
     expect(await control.health()).toEqual([{ handle: 'a-1', channel: 'c', recipe: 'r', image: 'i' }]);
-    expect([...(await control.working('c d'))]).toEqual(['a-1']);
+    const online = await control.online('c d');
+    expect([...online.working]).toEqual(['a-1']);
+    // Agents launched alone: a message that names none is for everyone.
+    expect(online.entry).toBeNull();
     expect(calls).toEqual([
       { url: 'http://127.0.0.1:7300/v1/health', method: 'GET', authorization: 'Bearer cred', body: null },
       {
@@ -980,6 +1717,29 @@ describe('LoopbackControl (R12, R28)', () => {
       },
     ]);
   });
+
+  it.each([
+    [
+      "the one team online's entry member",
+      [team('lead-1', 'crew', 'lead', true), team('art-1', 'crew', 'lead')],
+      'lead-1',
+    ],
+    [
+      'none for a team whose entry is everyone',
+      [team('a-1', 'crew', 'everyone'), team('b-1', 'crew', 'everyone')],
+      null,
+    ],
+    ['none while the entry member is not online', [team('art-1', 'crew', 'lead')], null],
+    ['none for two teams', [team('lead-1', 'crew', 'lead', true), team('boss-1', 'firm', 'boss', true)], null],
+    ['none for a team beside an agent launched alone', [team('lead-1', 'crew', 'lead', true), alone('solo-1')], null],
+    ['none for no agent', [], null],
+  ])(
+    "reads a channel's default agent as the portal chooses it: %s (team-default-recipient R9)",
+    async (_, agents, entry) => {
+      const { control } = client([Response.json({ channel: 'c', agents })]);
+      expect((await control.online('c')).entry).toBe(entry);
+    },
+  );
 
   it("stops with the source portal, and reports the daemon's reason when refused", async () => {
     const { control, calls } = client([
@@ -1041,26 +1801,100 @@ describe('LoopbackControl (R12, R28)', () => {
   });
 });
 
+// The security review of 2026-11-30, L3: a stream's response head is bounded by 10 s (PRINCIPLES §11); once the head
+// is in, the open stream is read for as long as it lasts.
+describe("LoopbackControl's stream heads (L3)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A fetch whose head never comes unless `answer` gives one: it ends only when its signal aborts. */
+  function silent(answer?: () => Response): { control: LoopbackControl; signals: AbortSignal[] } {
+    const signals: AbortSignal[] = [];
+    const fake = (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const signal = init?.signal;
+      if (signal === undefined || signal === null) throw new Error('a stream without a signal');
+      signals.push(signal);
+      if (answer !== undefined) return Promise.resolve(answer());
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          reject(signal.reason as Error);
+        });
+      });
+    };
+    return { control: new LoopbackControl({ port: () => 7300, credential: 'cred', fetch: fake }), signals };
+  }
+
+  it.each(['watch', 'post'] as const)(
+    'ends a %s whose head does not come within 10 s, naming the route',
+    async (which) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { control } = silent();
+      const ended: unknown[] = [];
+      if (which === 'watch')
+        control.watch(
+          'chat',
+          () => undefined,
+          (error) => ended.push(error),
+        );
+      else
+        control.post(
+          { channel: 'chat', user: 'u', message: 'hi' },
+          () => undefined,
+          (end) => ended.push(end),
+        );
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(ended).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      const route = which === 'watch' ? '/v1/channel' : '/v1/conversations';
+      const error = new Error(`${route} sent no response head within 10000 ms`);
+      expect(ended).toEqual([which === 'watch' ? error : { ok: false, error }]);
+    },
+  );
+
+  it('keeps an open stream past 10 s once its head is in: the bound is on the head alone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const joined: { readonly type: string } = { type: 'agent_joined', agent: 'a-1' } as { readonly type: string };
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode(sseEvent(joined)));
+      },
+    });
+    const { control, signals } = silent(() => new Response(body, { status: 200 }));
+    const seen: unknown[] = [];
+    const ended: unknown[] = [];
+    control.watch(
+      'chat',
+      (event) => seen.push(event),
+      (error) => ended.push(error ?? 'end'),
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(seen).toEqual([{ type: 'agent_joined', agent: 'a-1' }]);
+    expect(ended).toEqual([]);
+    expect(signals.map((each) => each.aborted)).toEqual([false]);
+  });
+});
+
 describe('the agreement and channels.json (R1, R2, R36)', () => {
   it("pins the agreement's text to its number", () => {
     expect([AGREEMENT_NUMBER, createHash('sha256').update(agreementText('<id>')).digest('hex')]).toEqual([
-      1,
-      '0d42016e60ef0739fbeb8c8a01a7a2da645d24b7e3611c73ec6f3f9920b105e9',
+      3,
+      '28d2ff43054a105ead4a00bf32cd58a6923c275a65ba9130dd125c848143ad74',
     ]);
-    expect(agreementText('andrew')).toContain('Messages from the website are posted as the user andrew.');
+    expect(agreementText('alice')).toContain('Messages from the website are posted as the user alice.');
   });
 
   it('refuses a user of the cloud form, and takes a local one', () => {
     expect(sayUserProblem(OTHER)).toBe(
       `${OTHER} has the form of another account's id on a shared server (c and 31 hexadecimal characters); choose another with user=<id>`,
     );
-    expect(sayUserProblem('andrew')).toBeUndefined();
+    expect(sayUserProblem('alice')).toBeUndefined();
   });
 
   it("stores the fields for its binding, reads off for another binding's, and refuses a bad file", async () => {
     const dir = await mkdtemp(join(tmpdir(), 'asha-channels-'));
     const files = new ChannelFiles(dir);
-    expect(await files.settings('h', 'andrew')).toEqual({ hostId: 'h', mode: 'off', agreement: null, user: 'andrew' });
+    expect(await files.settings('h', 'alice')).toEqual({ hostId: 'h', mode: 'off', agreement: null, user: 'alice' });
     await files.write(AGREED);
     expect(await files.settings('h', 'x')).toEqual(AGREED);
     expect(await files.settings('other', 'x')).toEqual({ hostId: 'other', mode: 'off', agreement: null, user: 'x' });

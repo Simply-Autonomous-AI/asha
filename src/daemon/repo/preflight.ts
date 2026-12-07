@@ -1,4 +1,4 @@
-// The preflight (docs/plans/coding-agent.md R11): before each copy-in, and at each launch before any container starts,
+// The preflight (docs/plans/archive/coding-agent.md R11): before each copy-in, and at each launch before any container starts,
 // the host's git, under the invocation shape alone (git.ts), must find the folder a clean, plain, inert repository on a
 // branch, or the folder is refused naming the first rule that fails. The checks run in the order 1, 2, 3, 8, 5, 6, 7,
 // 4 (check 9 withdrawn by the owner, 2026-11-28): `status` (check 4) runs the clean filters a repository's `.git/config` defines (the probes' host-git.sh), so

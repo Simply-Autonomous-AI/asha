@@ -36,7 +36,6 @@ describe("R17's result lines", () => {
       { kind: 'reason', reason: 'the new tests pass before the change' },
       'not accepted: the new tests pass before the change',
     ],
-    [{ kind: 'reason', reason: 'time budget reached' }, 'not accepted: time budget reached'],
     [
       { kind: 'reason', reason: 'the post budget could not be raised' },
       'not accepted: the post budget could not be raised',

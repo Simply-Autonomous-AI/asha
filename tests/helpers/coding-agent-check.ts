@@ -1,4 +1,4 @@
-// The coding agent's studio test's checks (docs/plans/coding-agent.md R17), as pure functions its studio test calls
+// The coding agent's studio test's checks (docs/plans/archive/coding-agent.md R17), as pure functions its studio test calls
 // and tests/unit/coding-agent-check.test.ts proves: each failure names its check. Kept here, not under tests/studio/,
 // so the gate's unit lane runs them (the lead's call, 2026-11-26).
 import { createHash } from 'node:crypto';

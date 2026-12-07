@@ -1,4 +1,4 @@
-// Jobs (docs/plans/resource-scheduler.md R16–R23, R26–R28, R31; A14, A15, A16, A19, A20): the record, its states and
+// Jobs (docs/plans/archive/resource-scheduler.md R16–R23, R26–R28, R31; A14, A15, A16, A19, A20): the record, its states and
 // its store; the runner's start, states, bounds, exit, log and stops (A14's runner half, A15); the watchdog (A16),
 // two of its cases through the scheduler itself; R31's disk check (A20's disk half); the resume (A19); the start's
 // sweep (R26, A18's unit half).
@@ -118,6 +118,7 @@ import {
 } from '../../src/daemon/resources/scheduler.js';
 import { TenantMatcher } from '../../src/daemon/resources/tenants.js';
 import { FakeLauncher, FakeRunner, type FakeProcess, RecordingLogger } from '../helpers/fakes.js';
+import { skipOffMacOS } from '../helpers/host-platform.js';
 import { present } from '../../src/shared/assert-present.js';
 
 /** The build notes' record, as JSON text. */
@@ -1232,58 +1233,61 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
       expect(logger.events('error')).toEqual([]);
     });
 
-    it("a link planted in in/ met as a cancel arrives is still logged job.folder_refused; the job ends cancelled (the evening review's R1-RELIABILITY-001)", async () => {
-      const input = 'aaaaaaaaaaaaaaaa';
-      await new JobStore({ home, logger: new RecordingLogger() }).write(
-        expected({
-          id: input,
-          state: 'succeeded',
-          endedAt: T0,
-          result: {},
-          outputs: [{ path: 'adapter.bin', size: 3, sha256: sha256('ADA') }],
-        }),
-      );
-      await mkdir(join(home, 'jobs', 'training', input, 'out'));
-      await writeFile(join(home, 'jobs', 'training', input, 'out', 'adapter.bin'), 'ADA');
-      const outside = await mkdtemp(join(tmpdir(), 'asha-runner-outside-'));
-      const ref: { jobs?: JobRunner } = {};
-      // The cancel arrives as the copy begins, and the copy then meets the link in in/: the link is what it reports.
-      const copy: typeof copyIntoJob = async (folders, name, sealed, files, signal, owner) => {
-        await symlink(outside, join(folders.in, name));
-        expect(ref.jobs?.cancel(ID)).toBe(true);
-        return copyIntoJob(folders, name, sealed, files, signal, owner);
-      };
-      const jobs = runner();
-      ref.jobs = jobs;
-      const service = new JobService({ runner: jobs, store: new JobStore({ home, logger }), copy });
-      const prepared: PreparedJob = {
-        start,
-        jobArguments: [{ name: 'base', id: input, command: 'train' }],
-        fill: () => Promise.resolve({}),
-      };
-      expect(await service.start(prepared)).toEqual({ status: 200, body: { ok: true, job: ID, state: 'starting' } });
-      await settle();
-      const folders = new JobStore({ home, logger }).folders('model_training', 'train', ID);
-      const linked = join(await realpath(folders.in), 'base');
-      expect(await record()).toEqual(expected({ state: 'cancelled', stopAsked: 'cancel', endedAt: T0 }));
-      expect(logger.entries.filter((e) => e.level === 'error').map((e) => [e.event, e.fields])).toEqual([
-        [
-          'job.folder_refused',
-          {
-            job: ID,
-            path: linked,
-            error: `${linked} is reached through a link: a job's folder is never followed through a link (R18)`,
-          },
-        ],
-      ]);
-      expect([launcher.launched.length, order.includes('verify'), scheduler.calls, await readdir(outside)]).toEqual([
-        0,
-        false,
-        ['admit', 'stopping', 'release'],
-        [],
-      ]);
-      await rm(outside, { recursive: true, force: true });
-    });
+    it.skipIf(skipOffMacOS('noFollowAny'))(
+      "a link planted in in/ met as a cancel arrives is still logged job.folder_refused; the job ends cancelled (the evening review's R1-RELIABILITY-001)",
+      async () => {
+        const input = 'aaaaaaaaaaaaaaaa';
+        await new JobStore({ home, logger: new RecordingLogger() }).write(
+          expected({
+            id: input,
+            state: 'succeeded',
+            endedAt: T0,
+            result: {},
+            outputs: [{ path: 'adapter.bin', size: 3, sha256: sha256('ADA') }],
+          }),
+        );
+        await mkdir(join(home, 'jobs', 'training', input, 'out'));
+        await writeFile(join(home, 'jobs', 'training', input, 'out', 'adapter.bin'), 'ADA');
+        const outside = await mkdtemp(join(tmpdir(), 'asha-runner-outside-'));
+        const ref: { jobs?: JobRunner } = {};
+        // The cancel arrives as the copy begins, and the copy then meets the link in in/: the link is what it reports.
+        const copy: typeof copyIntoJob = async (folders, name, sealed, files, signal, owner) => {
+          await symlink(outside, join(folders.in, name));
+          expect(ref.jobs?.cancel(ID)).toBe(true);
+          return copyIntoJob(folders, name, sealed, files, signal, owner);
+        };
+        const jobs = runner();
+        ref.jobs = jobs;
+        const service = new JobService({ runner: jobs, store: new JobStore({ home, logger }), copy });
+        const prepared: PreparedJob = {
+          start,
+          jobArguments: [{ name: 'base', id: input, command: 'train' }],
+          fill: () => Promise.resolve({}),
+        };
+        expect(await service.start(prepared)).toEqual({ status: 200, body: { ok: true, job: ID, state: 'starting' } });
+        await settle();
+        const folders = new JobStore({ home, logger }).folders('model_training', 'train', ID);
+        const linked = join(await realpath(folders.in), 'base');
+        expect(await record()).toEqual(expected({ state: 'cancelled', stopAsked: 'cancel', endedAt: T0 }));
+        expect(logger.entries.filter((e) => e.level === 'error').map((e) => [e.event, e.fields])).toEqual([
+          [
+            'job.folder_refused',
+            {
+              job: ID,
+              path: linked,
+              error: `${linked} is reached through a link: a job's folder is never followed through a link (R18)`,
+            },
+          ],
+        ]);
+        expect([launcher.launched.length, order.includes('verify'), scheduler.calls, await readdir(outside)]).toEqual([
+          0,
+          false,
+          ['admit', 'stopping', 'release'],
+          [],
+        ]);
+        await rm(outside, { recursive: true, force: true });
+      },
+    );
 
     it("a failure that is not the stop's own, under a stop, is logged job.start_failed; the job ends cancelled (R1-RELIABILITY-001)", async () => {
       const full = new Error('ENOSPC: no space left on device, write');
@@ -1720,6 +1724,43 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
     proc().emit('train server: step 3/150');
     await settle();
     expect((await record()).progress).toEqual({ step: 3, of: 150, at: '2026-11-26T10:00:01.000Z' });
+  });
+
+  it('states: a watcher sees each change of the record, its progress and its end, until it stops watching (console-live-fields R4)', async () => {
+    const jobs = runner();
+    const seen: [string, unknown][] = [];
+    const unwatch = jobs.observe((record) => seen.push([record.state, record.progress]));
+    const failing = jobs.observe(() => {
+      throw new Error('a watcher that fails');
+    });
+    await jobs.start(start);
+    await settle();
+    proc().emit('train server: step 1/150');
+    await settle();
+    failing();
+    proc().exit(0);
+    await jobs.wait('training', ID, 240_000);
+    unwatch();
+    proc().emit('train server: step 2/150');
+    await settle();
+    const progress = { step: 1, of: 150, at: '2026-11-26T10:00:00.000Z' };
+    // Ended `failed`: its exit sealed no output this fake can read. Nothing after the unwatch is seen.
+    expect(seen).toEqual([
+      ['starting', null],
+      ['running', null],
+      ['running', progress],
+      ['failed', progress],
+    ]);
+    // The failing watcher, told of three changes before it stopped watching, each logged with its job.
+    expect(
+      logger.entries
+        .filter((each) => each.event === 'job.watcher_failed')
+        .map((each) => [each.level, each.fields['job']]),
+    ).toEqual([
+      ['error', ID],
+      ['error', ID],
+      ['error', ID],
+    ]);
   });
 
   it('states: a record write that fails while it runs stops it, ends it failed, record_unwritable', async () => {
@@ -2199,43 +2240,49 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
   const realJobDir = async (): Promise<string> =>
     join(await realpath(home), 'python-work', 'model_training', 'train', 'jobs', ID);
 
-  it('links: a job folder swapped for a link to an outside folder is refused at the resume, logged, the outside folder untouched (R1-SECURITY-001)', async () => {
-    await leave(interruptedLeft);
-    const outside = await outsideFolder();
-    const jobsDir = join(home, 'python-work', 'model_training', 'train', 'jobs');
-    await mkdir(jobsDir, { recursive: true });
-    await symlink(outside, join(jobsDir, ID));
-    expect(await runner().resume(start, ID)).toEqual({ ok: true, job: ID, state: 'starting' });
-    await settle();
-    const dir = await realJobDir();
-    expect((await record()).state).toBe('failed');
-    expect((await record()).failure?.reason).toBe(
-      `the job could not start: ${dir} is reached through a link: a job's folder is never followed through a link (R18)`,
-    );
-    expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
-      refusedLine(dir, 'is reached through a link'),
-    ]);
-    expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
-    expect(launcher.launched).toEqual([]);
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'links: a job folder swapped for a link to an outside folder is refused at the resume, logged, the outside folder untouched (R1-SECURITY-001)',
+    async () => {
+      await leave(interruptedLeft);
+      const outside = await outsideFolder();
+      const jobsDir = join(home, 'python-work', 'model_training', 'train', 'jobs');
+      await mkdir(jobsDir, { recursive: true });
+      await symlink(outside, join(jobsDir, ID));
+      expect(await runner().resume(start, ID)).toEqual({ ok: true, job: ID, state: 'starting' });
+      await settle();
+      const dir = await realJobDir();
+      expect((await record()).state).toBe('failed');
+      expect((await record()).failure?.reason).toBe(
+        `the job could not start: ${dir} is reached through a link: a job's folder is never followed through a link (R18)`,
+      );
+      expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
+        refusedLine(dir, 'is reached through a link'),
+      ]);
+      expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
+      expect(launcher.launched).toEqual([]);
+    },
+  );
 
-  it('links: an out/ swapped for a link is refused at the resume, logged, the folder it names untouched (R1-SECURITY-001)', async () => {
-    await leave(interruptedLeft);
-    const outside = await outsideFolder();
-    const folders = new JobStore({ home, logger }).folders('model_training', 'train', ID);
-    await new JobStore({ home, logger }).makeFolders(folders);
-    await rm(folders.out, { recursive: true });
-    await symlink(join(outside, 'out'), folders.out);
-    expect(await runner().resume(start, ID)).toEqual({ ok: true, job: ID, state: 'starting' });
-    await settle();
-    const out = join(await realJobDir(), 'out');
-    expect((await record()).state).toBe('failed');
-    expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
-      refusedLine(out, 'is reached through a link'),
-    ]);
-    expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
-    expect(launcher.launched).toEqual([]);
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'links: an out/ swapped for a link is refused at the resume, logged, the folder it names untouched (R1-SECURITY-001)',
+    async () => {
+      await leave(interruptedLeft);
+      const outside = await outsideFolder();
+      const folders = new JobStore({ home, logger }).folders('model_training', 'train', ID);
+      await new JobStore({ home, logger }).makeFolders(folders);
+      await rm(folders.out, { recursive: true });
+      await symlink(join(outside, 'out'), folders.out);
+      expect(await runner().resume(start, ID)).toEqual({ ok: true, job: ID, state: 'starting' });
+      await settle();
+      const out = join(await realJobDir(), 'out');
+      expect((await record()).state).toBe('failed');
+      expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
+        refusedLine(out, 'is reached through a link'),
+      ]);
+      expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
+      expect(launcher.launched).toEqual([]);
+    },
+  );
 
   it('links: a link inside out/ is removed as itself at the resume, never followed; the folder it names untouched', async () => {
     await leave(interruptedLeft);
@@ -2251,24 +2298,27 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
     expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
   });
 
-  it('links: a discard of a job whose folder was swapped for a link is refused, logged, the outside folder untouched', async () => {
-    await leave(interruptedLeft);
-    const outside = await outsideFolder();
-    const jobsDir = join(home, 'python-work', 'model_training', 'train', 'jobs');
-    await mkdir(jobsDir, { recursive: true });
-    await symlink(outside, join(jobsDir, ID));
-    const dir = await realJobDir();
-    expect(await runner().discard('training', ID)).toEqual({
-      ok: false,
-      reason: 'invalid_arguments',
-      detail: `${dir} is reached through a link: a job's folder is never followed through a link (R18)`,
-    });
-    expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
-      refusedLine(dir, 'is reached through a link'),
-    ]);
-    expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
-    expect((await record()).discarded).toBe(false);
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'links: a discard of a job whose folder was swapped for a link is refused, logged, the outside folder untouched',
+    async () => {
+      await leave(interruptedLeft);
+      const outside = await outsideFolder();
+      const jobsDir = join(home, 'python-work', 'model_training', 'train', 'jobs');
+      await mkdir(jobsDir, { recursive: true });
+      await symlink(outside, join(jobsDir, ID));
+      const dir = await realJobDir();
+      expect(await runner().discard('training', ID)).toEqual({
+        ok: false,
+        reason: 'invalid_arguments',
+        detail: `${dir} is reached through a link: a job's folder is never followed through a link (R18)`,
+      });
+      expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
+        refusedLine(dir, 'is reached through a link'),
+      ]);
+      expect(await untouched(outside)).toEqual([['out'], ['thesis.docx'], 'mine']);
+      expect((await record()).discarded).toBe(false);
+    },
+  );
 
   it("start: one still being admitted when the daemon's stop begins is refused stopping, its holder released, nothing launched", async () => {
     let grant: (() => void) | undefined;
@@ -3032,36 +3082,39 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
     });
   });
 
-  it("floor: a void attempt's out/ swapped for a link is not emptied through it, logged job.folder_refused (R1-SECURITY-001)", async () => {
-    const outside = join(home, 'outside');
-    await mkdir(outside);
-    await writeFile(join(outside, 'thesis.docx'), 'mine');
-    scheduler.beside = [figure(19)];
-    await runner().start({ ...start, floorGiB: 20 });
-    await settle();
-    const dir = join(home, 'python-work', 'model_training', 'train', 'jobs', ID);
-    await rm(join(dir, 'out'), { recursive: true });
-    await symlink(outside, join(dir, 'out'));
-    await vi.advanceTimersByTimeAsync(2_000);
-    await settle();
-    expect(proc().signals).toEqual(['SIGTERM']);
-    proc().exit(null, 'SIGTERM');
-    await until(async () => (await record()).state !== 'running');
-    expect((await record()).state).toBe('stopped_low_memory');
-    const out = join(await realpath(home), 'python-work', 'model_training', 'train', 'jobs', ID, 'out');
-    expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
-      {
-        level: 'error',
-        event: 'job.folder_refused',
-        fields: {
-          job: ID,
-          path: out,
-          error: `${out} is reached through a link: a job's folder is never followed through a link (R18)`,
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    "floor: a void attempt's out/ swapped for a link is not emptied through it, logged job.folder_refused (R1-SECURITY-001)",
+    async () => {
+      const outside = join(home, 'outside');
+      await mkdir(outside);
+      await writeFile(join(outside, 'thesis.docx'), 'mine');
+      scheduler.beside = [figure(19)];
+      await runner().start({ ...start, floorGiB: 20 });
+      await settle();
+      const dir = join(home, 'python-work', 'model_training', 'train', 'jobs', ID);
+      await rm(join(dir, 'out'), { recursive: true });
+      await symlink(outside, join(dir, 'out'));
+      await vi.advanceTimersByTimeAsync(2_000);
+      await settle();
+      expect(proc().signals).toEqual(['SIGTERM']);
+      proc().exit(null, 'SIGTERM');
+      await until(async () => (await record()).state !== 'running');
+      expect((await record()).state).toBe('stopped_low_memory');
+      const out = join(await realpath(home), 'python-work', 'model_training', 'train', 'jobs', ID, 'out');
+      expect(logger.entries.filter((e) => e.event === 'job.folder_refused')).toEqual([
+        {
+          level: 'error',
+          event: 'job.folder_refused',
+          fields: {
+            job: ID,
+            path: out,
+            error: `${out} is reached through a link: a job's folder is never followed through a link (R18)`,
+          },
         },
-      },
-    ]);
-    expect(await readdir(outside)).toEqual(['thesis.docx']);
-  });
+      ]);
+      expect(await readdir(outside)).toEqual(['thesis.docx']);
+    },
+  );
 
   it('floor: three failed readings running stop it, the reason the unreadable memory; two do not', async () => {
     const unread: Refusal = {

@@ -1,4 +1,4 @@
-// The files an agent image vendors (docs/plans/coding-agent.md R5): each downloaded at build time into asha's download
+// The files an agent image vendors (docs/plans/archive/coding-agent.md R5): each downloaded at build time into asha's download
 // cache — never from or into the repository — and checked by its pinned sha256 (and, for an npm package, npm's
 // sha512 integrity value) before it is staged into the build context's `vendor/`, so `docker build`, which stays
 // `--network=none`, installs only what was checked. A file that fails its check stops staging, naming the file. The
@@ -36,7 +36,9 @@ const ARM64 = new Set(['arm64', 'aarch64']);
 export class VendorFileRefused extends Error {
   readonly file: string;
   constructor(file: string, detail: string) {
-    super(`vendored file ${file}: ${detail}; staging stopped before docker build (docs/plans/coding-agent.md R5)`);
+    super(
+      `vendored file ${file}: ${detail}; staging stopped before docker build (docs/plans/archive/coding-agent.md R5)`,
+    );
     this.file = file;
     this.name = 'VendorFileRefused';
   }
@@ -47,7 +49,7 @@ export class VendorStagingUnwired extends Error {
   readonly image: string;
   constructor(image: string) {
     super(
-      `image "${image}" vendors files, and its staging was given no download cache and downloader (docs/plans/coding-agent.md R5)`,
+      `image "${image}" vendors files, and its staging was given no download cache and downloader (docs/plans/archive/coding-agent.md R5)`,
     );
     this.image = image;
     this.name = 'VendorStagingUnwired';
@@ -60,7 +62,7 @@ export class VendorArchitectureRefused extends Error {
   readonly architecture: string;
   constructor(image: string, architecture: string) {
     super(
-      `image "${image}" vendors files pinned for arm64 alone, and this machine's architecture is ${architecture} (docs/plans/coding-agent.md R5)`,
+      `image "${image}" vendors files pinned for arm64 alone, and this machine's architecture is ${architecture} (docs/plans/archive/coding-agent.md R5)`,
     );
     this.image = image;
     this.architecture = architecture;

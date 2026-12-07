@@ -1,3 +1,7 @@
+// `harnessEmbedder` (images/memory/src/memory/harness-embedder.ts), the memory image's embedder over the harness's
+// embedding call: a vector per text in the texts' order, copies the caller may change, no call for no texts, and a
+// client's rejection passed on unwrapped, never read as no vectors.
+
 import { describe, expect, it } from 'vitest';
 
 import type { EmbeddingClient } from '../../../src/agent-sdk/index.js';

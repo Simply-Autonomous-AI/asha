@@ -140,6 +140,9 @@ export interface JobEvent {
   readonly transcriptsSha256?: string;
   /** A sweep's arm, from 0, for each job and reading of that arm (R3a; the plan's Answered 63). */
   readonly arm?: number;
+  /** A `train` job's: the steps it trained and whether stopAfter bound them, read from its result (Status mtE). */
+  readonly steps?: number;
+  readonly stopAfterBound?: boolean;
 }
 
 /** The preparation's end (R28): every frozen set by key, the public datasets frozen, and those left out. */
@@ -623,7 +626,17 @@ const READ: Readonly<Record<string, Form>> = {
   }),
   job: fields(
     { iteration: whole, block: str, job: str, state: str },
-    { numbers, hours: num, transcriptsSha256: str, of: str, reading: whole, files: whole, arm: whole },
+    {
+      numbers,
+      hours: num,
+      transcriptsSha256: str,
+      of: str,
+      reading: whole,
+      files: whole,
+      arm: whole,
+      steps: whole,
+      stopAfterBound: bool,
+    },
   ),
   standing: fields({
     iteration: whole,

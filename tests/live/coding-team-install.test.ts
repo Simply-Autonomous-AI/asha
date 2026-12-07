@@ -10,7 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { execFile, type ExecFileException } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 import { productionDependencies } from '../../src/daemon/compose.js';
-import { stageAgentImage } from '../../src/daemon/images/index.js';
+import { removeStagedTree, StagedContexts, stageAgentImage } from '../../src/daemon/images/index.js';
 import { JsonLinesLogger } from '../../src/daemon/log.js';
 import {
   appendOpen,
@@ -140,6 +140,7 @@ it('installs one pinned package with each manager into a fixture’s volumes, th
         manifest: parseImageManifest(JSON.parse(await readFile(manifestFile, 'utf8')) as unknown, manifestFile),
       },
       stagingParent: staging,
+      contexts: new StagedContexts(),
       ...(dependencies.vendor === undefined ? {} : { vendor: dependencies.vendor }),
     });
     let image: string;
@@ -313,7 +314,8 @@ it('installs one pinned package with each manager into a fixture’s volumes, th
       .map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(after.filter((l) => l['level'] === 'error')).toEqual([]);
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    // The staged context is immutable (debt D322): removed as the daemon removes one.
+    await removeStagedTree(staging);
     await release();
   }
 });

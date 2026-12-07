@@ -64,6 +64,9 @@ const UNRESOLVED: Readonly<Record<string, string>> = {
     "spreads only `{ space }` when present: the name of a team space saved with the channel's files (model-training-team R29), as its team.json declares it (parsed and validated at install), never a user ID or text",
   'src/daemon/agents/increments.ts: state.copy_failed':
     "spreads only `{ space }` when present: the name of a team space saved with the channel's files (model-training-team R29), as its team.json declares it (parsed and validated at install), never a user ID or text",
+  // Checked by hand 2026-12-06 (a605eddaa, review M1 of 00b42c194):
+  'src/daemon/cloud/host-metrics.ts: cloud.loaded_renamed':
+    "spreads only a `LoadedChange`'s `renamed` (src/daemon/cloud/loaded-models.ts `wireLoaded`), exactly {from, to}: a loaded model's name — a served model's from its pinned Hugging Face repo (`servedName`), a pipeline's as its installed pack's ladder rung declares it — and the display name made of it; with `id`, the served model's id or the rung value. Never a user ID, a message or a container's output",
 };
 
 /**
@@ -74,6 +77,8 @@ const UNRESOLVED: Readonly<Record<string, string>> = {
 const DOCKER_ERRORS: Readonly<Record<string, string>> = {
   'src/daemon/files/index.ts: files.copy_failed':
     "docker cp's own error for a copy into a holder that is never started (docs/plans/archive/agent-files.md R14 requires it): no container runs, so no container output; it can name an entry of the space, as every files.* record names files",
+  'src/daemon/cloud/thumbnail-runner.ts: cloud.thumbnail_remove_failed':
+    "the first 500 characters of `docker rm --force asha-thumb-<hex>`'s own stderr (checked 2026-11-29), run against asha's VM after a thumbnail container's run: the Docker daemon's error response, which names the container the harness itself named and says why it was not removed; the thumbnail container's own output is never read from stderr (its standard output is read to a bound and never logged, and the run's own standard error is never used or logged), so no file name, user, or text of the returned file can be in it",
   'src/daemon/python/server.ts: python_server.memory_sample_failed':
     "`ps -o rss= -p <pid>`'s own stdout and stderr, run on the host against a host environment's server pid (checked 2026-11-03): its stdout is the resident size in KiB or empty, its stderr ps's own usage or error line; ps prints nothing of the server's, so no model-written or user's text",
 };

@@ -132,7 +132,7 @@ const EVERY_ROW: readonly WatchEvent[] = [
     part: 'text',
     text: 'y',
   },
-  { type: 'model_done', handle: 'lead-1', conversation: 'c1', call: 'w0', outcome: 'ok' },
+  { type: 'model_done', handle: 'lead-1', conversation: 'c1', call: 'w0', outcome: 'ok', model: 'chat-model' },
   {
     type: 'model_delta',
     handle: 'helper-1',
@@ -339,7 +339,14 @@ for (const name of BROWSERS) {
             part: 'text',
             text: 'x',
           },
-          { type: 'model_done', handle: 'helper-1', conversation: 'c1', call: 'w1', outcome: 'ok' },
+          {
+            type: 'model_done',
+            handle: 'helper-1',
+            conversation: 'c1',
+            call: 'w1',
+            outcome: 'ok',
+            model: 'chat-model',
+          },
         ],
         'routed2',
       );

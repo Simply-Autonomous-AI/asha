@@ -32,18 +32,21 @@ import {
   PENDING_MAX_BYTES,
   PENDING_MAX_ENTRIES,
   TAR_BLOCK,
+  filesDeletedHeld,
   readStoredEntries,
   tarDirectory,
   tarFile,
   type AgentIdentity,
   type AgentPointer,
   type ChannelPointer,
+  type FilesDeletedEntry,
   type GenerationWriter,
   type PendingEntry,
   type PendingKind,
   type PendingRecord,
   type SavedFilesIndex,
   type SavedIndexEntry,
+  type SavedReturnedFile,
   StateStoreCorrupt,
   type StateStore,
   type TarEntry,
@@ -1284,10 +1287,29 @@ export class PersistedChannel {
       // Promoted: its index is what the next listing is compared with (film-crew R34).
       if (held.index !== undefined) this.index = held.index;
       for (const [name, saved] of held.spaces) this.spaceIndexes.set(name, saved);
+      await this.pruneDeleted(this.current);
       return { ok: true };
     } catch (error) {
       await discard();
       return { ok: false, asset, reason: signal.aborted ? 'timeout' : 'write_failed', error };
+    }
+  }
+
+  /**
+   * After a promotion (docs/plans/files-delete-rename.md R17): every deleted returned file's entry none of whose ids the
+   * promoted generation's returned files hold is dropped. The checkpoint is promoted either way: a failure is logged
+   * `files.deleted_prune_failed`, and the entry is dropped at the next promotion or fill.
+   */
+  private async pruneDeleted(pointer: ChannelPointer): Promise<void> {
+    const { state, logger, channel } = this.props;
+    try {
+      await state.updateFilesDeleted(channel, async (entries) =>
+        entries.length === 0
+          ? entries
+          : filesDeletedHeld(entries, await state.readFilesReturned(state.channelDir(channel), pointer)),
+      );
+    } catch (error) {
+      logger.error('files.deleted_prune_failed', { channel, error });
     }
   }
 
@@ -1576,6 +1598,9 @@ export class PersistedChannel {
       };
     if (!result.ok) return { reason: result.reason, error: new Error(`${result.entry}: ${result.detail}`) };
     await gen.writeFilesTable(plan.table);
+    // The returned files by their ids, so a reply's file downloads again after a restart (image-generation R39, the
+    // owner, 2026-12-06): before, a whole save kept the bytes but not the ids, and every earlier reply's file was gone.
+    if (plan.returned.length > 0) await gen.writeFilesReturned(plan.returned);
     return undefined;
   }
 }
@@ -1595,23 +1620,57 @@ export async function savedFiles(
 ): Promise<SpaceFill | undefined> {
   if (pointer?.assets.files === undefined) return undefined;
   const dir = state.channelDir(channel);
-  const table = await state.readFilesTable(dir, pointer);
   const index = await state.readFilesIndex(dir, pointer);
+  const { returned, deleted } = await withoutDeleted(state, channel, await state.readFilesReturned(dir, pointer));
+  const removing = deleted.length === 0 ? {} : { deleted };
+  // An attachment deleted from the saved state leaves its file-table record out with it (R16).
+  const gone = new Set(deleted.map((each) => `/channel/${each.path}`));
+  const table = (await state.readFilesTable(dir, pointer)).filter((record) => !gone.has(record.path));
   if (index !== undefined)
-    return incrementalFill({
-      state,
-      dir,
-      index,
-      table,
-      returned: await state.readFilesReturned(dir, pointer),
-      ...(archiveBytes === undefined ? {} : { archiveBytes }),
-    });
+    return {
+      ...incrementalFill({
+        state,
+        dir,
+        index,
+        table,
+        returned,
+        ...(archiveBytes === undefined ? {} : { archiveBytes }),
+      }),
+      ...removing,
+    };
   const path = state.assetPath(dir, pointer, 'files');
   return {
     archive: async function* () {
       yield* state.stream(path);
     },
     table,
+    returned,
+    ...removing,
+  };
+}
+
+/**
+ * The saved returned files without those deleted from the saved state (docs/plans/files-delete-rename.md R17), and the
+ * places a fill removes once its archives are copied in: each entry's whose saved records all have its sha256 (R16's
+ * rule; the fill checks a root file's size), a record another entry deletes left out of that judgement — so a file
+ * written again and both its records deleted is removed whichever bytes were saved (the short review of 2026-12-06,
+ * CR-M1). Every entry none of whose ids is saved is dropped first, never applied.
+ */
+async function withoutDeleted(
+  state: StateStore,
+  channel: string,
+  saved: readonly SavedReturnedFile[],
+): Promise<{ readonly returned: SavedReturnedFile[]; readonly deleted: { path: string; size: number }[] }> {
+  const entries = await state.updateFilesDeleted(channel, (each) => filesDeletedHeld(each, saved));
+  const ids = new Set(entries.flatMap((entry) => entry.ids));
+  const placeOf = (r: SavedReturnedFile): string => (r.folder === undefined ? r.name : `${r.folder}/${r.name}`);
+  const judged = (entry: FilesDeletedEntry): boolean =>
+    saved
+      .filter((r) => placeOf(r) === entry.path && (entry.ids.includes(r.id) || !ids.has(r.id)))
+      .every((r) => r.sha256 === entry.sha256);
+  return {
+    returned: saved.filter((r) => !ids.has(r.id)),
+    deleted: entries.filter(judged).map(({ path, size }) => ({ path, size })),
   };
 }
 

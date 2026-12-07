@@ -25,7 +25,7 @@ import { hasErrno } from '../../shared/errno.js';
 
 import {
   MANIFEST_FILE,
-  parseModuleManifest,
+  parseAnyModuleManifest,
   type ModuleManifest,
   type TeamPackManifest,
 } from '../../shared/modules.js';
@@ -187,7 +187,8 @@ async function treeModules(root: string): Promise<{ readonly dir: string; readon
     const file = join(moduleDir, MANIFEST_FILE);
     const read = await treeManifest(file);
     if (read === undefined) continue; // a folder with no module.json is no module
-    const manifest = parseModuleManifest(read.raw, file, name);
+    // Every folder parses, an Application too (docs/plans/applications.md R54), which is served, never installed.
+    const manifest = parseAnyModuleManifest(read.raw, file, name);
     if (manifest.kind !== 'TeamPack' && manifest.kind !== 'ToolModule') continue;
     out.push({ dir: moduleDir, manifest });
   }
@@ -222,6 +223,14 @@ async function sameModuleTree(a: string, b: string): Promise<boolean> {
   if (aFiles.size !== bFiles.size) return false;
   for (const [path, digest] of aFiles) if (bFiles.get(path) !== digest) return false;
   return true;
+}
+
+/**
+ * Whether `target`, a module's installed folder, holds the same entries with the same bytes as `source` (sameModuleTree);
+ * false when nothing is installed there. `--install-module` asks it before its summary (InstallProps.current).
+ */
+export async function sameInstalledCopy(source: string, target: string): Promise<boolean> {
+  return (await isDirectory(target)) && (await sameModuleTree(source, target));
 }
 
 /**

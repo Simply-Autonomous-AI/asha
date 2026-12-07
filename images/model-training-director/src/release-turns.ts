@@ -40,6 +40,19 @@ const JOB_FOLDER = '/roots/job';
 const SPEC_COPY = 'space:measure/spec';
 /** The ledger's file as a `card` job reads it, of the channel's space (R18: the card is drawn from the ledger alone). */
 const LEDGER = '/channel/ledger.jsonl';
+/** The specification, the file the run launched from (the job folder's `spec.json`). */
+const SPEC_FILE = 'spec.json';
+/** The write path of `card`: the card's small files, which the director's collect copies into the channel's space (Answered 87). */
+const CARD_OUT = '/channel/card/release';
+/** That write path as a name of the channel's space, which the director's ports take. */
+const CARD_OUT_NAME = 'card/release';
+/**
+ * The card's small files the director posts, each copied from the collected write path to the channel's top level as
+ * `release-<name>`: a reply returns only `/channel/<name>` or an upload's file, never a folder or a file two folders
+ * deep (agent-files R12; the gate's `file_refused` of `/channel/card/release`, 2026-11-30). `branding/` stays in the
+ * card job's folder with the weights.
+ */
+const CARD_POSTED = ['README.md', 'LICENSE', 'NOTICE'] as const;
 
 /** What the release does through the turns' own steps. */
 export interface ReleaseKit {
@@ -199,6 +212,9 @@ async function engineerTried(
     notice,
     fused: jobOf(events, n, 'fuse'),
     quantised: jobOf(events, n, 'quantise'),
+    base: kit.facts.profile.id,
+    spec: inJob(SPEC_FILE),
+    out: CARD_OUT,
     ...branding,
   });
   if (ran === null) return undefined;
@@ -227,10 +243,16 @@ async function brandingArguments(
   return { branding: inJob('input'), place: `space:intake/${name}` };
 }
 
-/** The card's small files collected into the channel's space and posted, naming its job; then the result (R18, R3). */
+/**
+ * The card's small files collected into the channel's space, copied to its top level and posted, naming its job; then
+ * the result (R18, R3).
+ */
 async function publish(kit: ReleaseKit, card: string): Promise<void> {
   const got = await kit.ports.jobs.collect(card);
   if (!got.ok) return kit.end(failureLine('card', `${got.reason}: ${got.detail}`));
-  await kit.ports.post(`the release folder is the output of card job ${card}`, got.paths);
+  const files: string[] = [];
+  for (const name of CARD_POSTED)
+    files.push(await kit.ports.writeText(`release-${name}`, await kit.ports.readText(`${CARD_OUT_NAME}/${name}`)));
+  await kit.ports.post(`the release folder is the output of card job ${card}`, files);
   return kit.end('release candidate');
 }

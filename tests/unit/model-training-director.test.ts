@@ -33,7 +33,7 @@ import {
   type ArgumentValue,
 } from '../../images/model-training-director/src/arguments.js';
 import { consultStep, type ConsultTry, type FormRead } from '../../images/model-training-director/src/consults.js';
-import { parentOf } from '../../images/model-training-director/src/stall.js';
+import { bestIteration, parentOf } from '../../images/model-training-director/src/stall.js';
 import { rowsFault, type Block } from '../../images/model-training-director/src/blocks.js';
 import {
   blockFailedLine,
@@ -43,10 +43,11 @@ import {
   type FrozenEvent,
   type JobEvent,
   type LedgerEvent,
+  type PreregistrationEvent,
   type ObjectiveEvent,
 } from '../../images/model-training-director/src/ledger.js';
 import { parseAnalyst, verdictOf } from '../../images/model-training-director/src/analyst.js';
-import { NO_CEILING } from '../../images/model-training-director/src/report.js';
+import { NO_CEILING, renderReport } from '../../images/model-training-director/src/report.js';
 import {
   frozenSets,
   fusedRecheckSets,
@@ -60,11 +61,13 @@ import {
   type UpdatedObjective,
 } from '../../images/model-training-director/src/sets.js';
 import { gapStep } from '../../images/model-training-director/src/gaps.js';
-import { parseSpec, type Compare } from '../../images/model-training-director/src/spec.js';
+import { parseSpec, type Compare, type Spec } from '../../images/model-training-director/src/spec.js';
+import { tooEasy } from '../../images/model-training-director/src/baseline.js';
 import {
   iterationStep,
   NEXT,
   SPEC_TARGET,
+  strategistAsk,
   tagOf,
   Turns,
   type RunFacts,
@@ -166,15 +169,26 @@ class FakeJobs implements JobClient {
         state: plan.end,
         endedAt: new Date(this.now).toISOString(),
         result: plan.end === 'succeeded' ? (plan.result ?? { numbers: {} }) : null,
-        failure:
-          plan.end === 'succeeded'
-            ? null
-            : { exitCode: 1, signal: null, stderrTail: '', reason: plan.reason ?? plan.end },
+        failure: plan.end === 'succeeded' ? null : failureOf(plan.reason, plan.end),
         outputs: plan.end === 'succeeded' ? [{ path: 'result.json', size: 2, sha256: 'a'.repeat(64) }] : null,
       };
     } else if (job.view.endedAt === null) job.view = { ...job.view, state: 'running' };
     return job.view;
   }
+}
+
+/**
+ * A failed job's failure as the daemon records an exit (src/daemon/jobs/runner.ts): the block's message the last line of
+ * its output's tail, the reason the exit alone; with no message, an empty tail and the end as the reason.
+ */
+function failureOf(message: string | undefined, end: string): NonNullable<JobView['failure']> {
+  if (message === undefined) return { exitCode: 1, signal: null, stderrTail: '', reason: end };
+  return {
+    exitCode: 1,
+    signal: null,
+    stderrTail: `twin: a block's progress line\n${message}\n`,
+    reason: 'exited with code 1, signal null',
+  };
 }
 
 function view(id: string, command: string, state: JobView['state'], at: number): JobView {
@@ -566,6 +580,26 @@ describe('model training director: the result line of a job (R3, R4, A24)', () =
     );
   });
 
+  it("asks once more an answer that left files in the channel's shared space, and ends a second (R14 (2))", () => {
+    const read = (): FormRead<string> => ({ ok: true, value: 'never read' });
+    const left: ConsultTry = { kind: 'left', files: ['notes/a.txt', 'b.txt'] };
+    expect([consultStep('eval-writer', 1, left, read), consultStep('eval-writer', 2, left, read)]).toEqual([
+      {
+        next: 'ask-again',
+        why: "it left notes/a.txt and b.txt in the channel's shared space, which the director removed",
+      },
+      {
+        next: 'end',
+        result: 'stopped: consult eval-writer (malformed)',
+        detail: "it left notes/a.txt and b.txt in the channel's shared space, which the director removed",
+      },
+    ]);
+    expect(consultStep('intake', 1, { kind: 'left', files: ['x'] }, read)).toEqual({
+      next: 'ask-again',
+      why: "it left x in the channel's shared space, which the director removed",
+    });
+  });
+
   it('ends a failed job stopped: block <name> failed, its reason cut to 200 characters', async () => {
     const jobs = new FakeJobs([{ end: 'failed', afterMs: 1000, reason: `identity: ${'x'.repeat(300)}` }]);
     const outcome = await runBlock(jobs, jobs.clock, runOf('fuse'));
@@ -814,7 +848,7 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
 
   it('reads a change, its finding, a prediction for every objective in force and its reason', () => {
     const answer = `I looked at the numbers.\nCHANGE data add-rows:answer-after-result ON f-2\n${PREDICT}\nThe calls held.`;
-    expect(parseStrategist(answer, OBJECTIVES)).toEqual({
+    expect(parseStrategist(answer, OBJECTIVES, [])).toEqual({
       ok: true,
       change: { kind: 'data', target: 'add-rows:answer-after-result' },
       actsOn: 'f-2',
@@ -823,8 +857,79 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
     });
   });
 
+  // The strategy cases' seventh run (2026-12-02, Status mtC): the misses read past the cause the ledger gave for the
+  // shape they chose. With a verdict in the ledger, the line above the change cites one iteration's cause.
+  describe('the CAUSE line, once the ledger holds a verdict', () => {
+    const LEDGER: readonly LedgerEvent[] = [
+      {
+        event: 'verdict',
+        at: '2026-11-26T10:00:00.000Z',
+        iteration: 1,
+        numbers: {},
+        met: [],
+        missed: [],
+        better: false,
+        finding: null,
+        cause: 'One.',
+        wallClockHours: 0,
+        gpuHours: 0,
+      },
+      {
+        event: 'verdict',
+        at: '2026-11-26T10:00:00.000Z',
+        iteration: 2,
+        numbers: {},
+        met: [],
+        missed: [],
+        better: false,
+        finding: null,
+        cause: 'Two.',
+        wallClockHours: 0,
+        gpuHours: 0,
+      },
+    ];
+    const CITED = 'CAUSE 2: "the answer rows cost the calls"; this adds none of them back';
+
+    it('reads a change whose line above cites an iteration of the ledger, a sweep too', () => {
+      expect(parseStrategist(`Prose.\n${CITED}\nCHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, LEDGER)).toEqual({
+        ok: true,
+        change: { kind: 'weights', target: 'mlp' },
+        actsOn: null,
+        predictions: { 'tool-gate.score@select': 'up', 'defects.looped-pct@select': 'same' },
+        text: 'Why.',
+      });
+      expect(parseStrategist(`${CITED}\nSWEEP seed 4\n${PREDICT}\nSeeds.`, OBJECTIVES, LEDGER).ok).toBe(true);
+    });
+
+    it('refuses a change with no CAUSE line above it, and one citing no iteration of the ledger', () => {
+      const missing =
+        'no CAUSE <iteration>: line directly above the change, quoting the cause of the ledger that bears most on its ' +
+        'target and saying why the change does not repeat it';
+      expect(parseStrategist(`CHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, LEDGER)).toEqual({
+        ok: false,
+        fault: missing,
+      });
+      expect(parseStrategist(`${CITED}\nProse.\nCHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, LEDGER)).toEqual({
+        ok: false,
+        fault: missing,
+      });
+      expect(parseStrategist(`CAUSE 2:\nCHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, LEDGER)).toEqual({
+        ok: false,
+        fault: missing,
+      });
+      expect(parseStrategist(`CAUSE 3: "x"; y\nCHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, LEDGER)).toEqual({
+        ok: false,
+        fault: 'CAUSE 3 names no iteration with a cause in the ledger: 1, 2',
+      });
+    });
+
+    it('asks for no CAUSE line before the ledger holds a verdict', () => {
+      expect(parseStrategist(`CHANGE weights mlp\n${PREDICT}\nWhy.`, OBJECTIVES, []).ok).toBe(true);
+    });
+  });
+
   it('reads a recipe change with its value, and no finding', () => {
-    expect(parseStrategist(`CHANGE recipe learningRate = 0.00005\n${PREDICT}\nSlower.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`CHANGE recipe learningRate = 0.00005\n${PREDICT}\nSlower.`, OBJECTIVES, [])).toEqual({
       ok: true,
       change: { kind: 'recipe', target: 'learningRate', value: 0.00005 },
       actsOn: null,
@@ -834,7 +939,7 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
   });
 
   it('refuses the target temperature, outside the vocabulary', () => {
-    expect(parseStrategist(`CHANGE recipe temperature = 0.2\n${PREDICT}\nHotter.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`CHANGE recipe temperature = 0.2\n${PREDICT}\nHotter.`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'recipe temperature is not of the vocabulary',
     });
@@ -842,27 +947,27 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
 
   it('refuses two changes, a missing prediction, a prediction of no objective and a missing reason', () => {
     const two = `CHANGE weights mlp\nCHANGE recipe rank = 8\n${PREDICT}\nBoth.`;
-    expect(parseStrategist(two, OBJECTIVES)).toEqual({ ok: false, fault: 'the answer names 2 changes, not one' });
-    expect(parseStrategist('CHANGE weights mlp\nPREDICT tool-gate.score@select up\nOne.', OBJECTIVES)).toEqual({
+    expect(parseStrategist(two, OBJECTIVES, [])).toEqual({ ok: false, fault: 'the answer names 2 changes, not one' });
+    expect(parseStrategist('CHANGE weights mlp\nPREDICT tool-gate.score@select up\nOne.', OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'no PREDICT line for defects.looped-pct@select',
     });
     const stray = `CHANGE weights mlp\n${PREDICT}\nPREDICT behaviour.pass-pct@checkout up\nStray.`;
-    expect(parseStrategist(stray, OBJECTIVES)).toEqual({
+    expect(parseStrategist(stray, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'PREDICT behaviour.pass-pct@checkout names no objective in force',
     });
-    expect(parseStrategist(`CHANGE weights mlp\n${PREDICT}`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`CHANGE weights mlp\n${PREDICT}`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'the answer ends with no line of reason',
     });
     expect(
-      parseStrategist(`CHANGE weights mlp\n${PREDICT}\nPREDICT tool-gate.score@select down\nTwice.`, OBJECTIVES),
+      parseStrategist(`CHANGE weights mlp\n${PREDICT}\nPREDICT tool-gate.score@select down\nTwice.`, OBJECTIVES, []),
     ).toEqual({
       ok: false,
       fault: 'PREDICT tool-gate.score@select is given twice',
     });
-    expect(parseStrategist(`${PREDICT}\nNothing.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`${PREDICT}\nNothing.`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'the answer names 0 changes, not one',
     });
@@ -877,21 +982,21 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
       PREDICT,
       'The mlp.',
     ].join('\n');
-    expect(parseStrategist(prose, OBJECTIVES)).toEqual({
+    expect(parseStrategist(prose, OBJECTIVES, [])).toEqual({
       ok: true,
       change: { kind: 'weights', target: 'mlp' },
       actsOn: null,
       predictions: { 'tool-gate.score@select': 'up', 'defects.looped-pct@select': 'same' },
       text: 'The mlp.',
     });
-    expect(parseStrategist(`CHANGE weights mlp\nThe mlp.\n${PREDICT}\nAfter.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`CHANGE weights mlp\nThe mlp.\n${PREDICT}\nAfter.`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: 'the answer names 0 changes, not one',
     });
   });
 
   it('reads a seed sweep as the seeds 1 to n, and a field sweep with its values and finding (Answered 48)', () => {
-    expect(parseStrategist(`SWEEP seed 12\n${PREDICT}\nSeeds.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`SWEEP seed 12\n${PREDICT}\nSeeds.`, OBJECTIVES, [])).toEqual({
       ok: true,
       change: null,
       sweep: { over: 'seed', values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
@@ -899,7 +1004,9 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
       predictions: { 'tool-gate.score@select': 'up', 'defects.looped-pct@select': 'same' },
       text: 'Seeds.',
     });
-    expect(parseStrategist(`SWEEP learningRate 0.00005,1e-4,0.0002 ON f-2\n${PREDICT}\nRates.`, OBJECTIVES)).toEqual({
+    expect(
+      parseStrategist(`SWEEP learningRate 0.00005,1e-4,0.0002 ON f-2\n${PREDICT}\nRates.`, OBJECTIVES, []),
+    ).toEqual({
       ok: true,
       change: null,
       sweep: { over: 'learningRate', values: [0.00005, 0.0001, 0.0002] },
@@ -911,7 +1018,7 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
 
   it('refuses a sweep of 33 or 1 arms, of no recipe field, of a value twice or not a number, or beside a change', () => {
     const faultOf = (form: string): string => {
-      const a = parseStrategist(`${form}\n${PREDICT}\nWhy.`, OBJECTIVES);
+      const a = parseStrategist(`${form}\n${PREDICT}\nWhy.`, OBJECTIVES, []);
       return a.ok ? 'ok' : a.fault;
     };
     expect([
@@ -964,13 +1071,28 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
   });
 
   it('refuses a malformed CHANGE line and a malformed PREDICT line', () => {
-    expect(parseStrategist(`CHANGE weights mlp please\n${PREDICT}\nPlease.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`CHANGE weights mlp please\n${PREDICT}\nPlease.`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: '"CHANGE weights mlp please" is not CHANGE <kind> <target> [= <value>] [ON <finding>]',
     });
+    // The strategy cases' third run (2026-12-01, Status mtS3): a data target written with a space for its colon. The
+    // fault the one re-ask carries names the target's form.
+    expect(parseStrategist(`CHANGE data add-rows answer-after-result\n${PREDICT}\nStop.`, OBJECTIVES, [])).toEqual({
+      ok: false,
+      fault:
+        '"CHANGE data add-rows answer-after-result" is not CHANGE <kind> <target> [= <value>] [ON <finding>]: a data ' +
+        'target is one word, <operation>:<shape>',
+    });
+    // The strategy cases' tenth run (2026-12-02, Status mtF): a seed sweep written as a CHANGE's target, refused as a
+    // data target's form. The fault names the sweep's own line.
+    for (const head of ['CHANGE data SWEEP seed 4 ON f-3', 'CHANGE SWEEP seed 4'])
+      expect(parseStrategist(`${head}\n${PREDICT}\nSeeds.`, OBJECTIVES, [])).toEqual({
+        ok: false,
+        fault: `"${head}": SWEEP is its own line, not a CHANGE target`,
+      });
     const sideways =
       'CHANGE weights mlp\nPREDICT tool-gate.score@select sideways\nPREDICT defects.looped-pct@select same';
-    expect(parseStrategist(`${sideways}\nSideways.`, OBJECTIVES)).toEqual({
+    expect(parseStrategist(`${sideways}\nSideways.`, OBJECTIVES, [])).toEqual({
       ok: false,
       fault: '"PREDICT tool-gate.score@select sideways" is not PREDICT <measure>@<set> up, down or same',
     });
@@ -1028,7 +1150,7 @@ describe('model training director: one change, pre-registered (R13, A25 one chan
 
   it('asks once more for a change of the target temperature, outside the vocabulary, then ends the run (R13)', () => {
     const read = (text: string): FormRead<unknown> => {
-      const answer = parseStrategist(text, OBJECTIVES);
+      const answer = parseStrategist(text, OBJECTIVES, []);
       return answer.ok ? { ok: true, value: answer } : answer;
     };
     const text = `CHANGE recipe temperature = 0.7\n${PREDICT}\nA cooler sampler.`;
@@ -1499,6 +1621,64 @@ describe("model training director: an updated set's objective after parity (R28,
   });
 });
 
+describe('model training director: a written set too easy for the base (R10, A31)', () => {
+  const written = (id: string, maxBasePassPct?: number) => ({
+    id,
+    systemPrompt: `evals/${id}-system.md`,
+    toolSet: `evals/${id}-tools.json`,
+    workflow: `evals/${id}-workflow.md`,
+    items: 20,
+    minItems: 20,
+    mix: { call: 60, 'no-call': 20, answer: 20 },
+    ...(maxBasePassPct === undefined ? {} : { maxBasePassPct }),
+  });
+  const specOf = (write: readonly unknown[]): Spec => {
+    const parsed = parseSpec({
+      base: BASE,
+      objectives: [{ measure: 'loop-gate.stop.share', set: 'positions', compare: 'at least', value: 95 }],
+      methods: ['lora-sft'],
+      evals: {
+        supplied: [{ id: 'positions', kind: 'loop-gate', folder: 'heldout/positions' }],
+        update: [],
+        write,
+      },
+      data: { train: 'train', licence: 'apache-2.0', publicLicences: [] },
+      release: { name: 'twin', licence: 'apache-2.0', branding: null },
+    });
+    if (!parsed.ok) throw new Error(`${parsed.field}: ${parsed.message}`);
+    return parsed.spec;
+  };
+  const SPEC_E = specOf([written('refunds'), written('checkout', 90)]);
+  const medians = (checkout: number): Readonly<Record<string, number>> => ({
+    'loop-gate.stop.share@positions.0': 70,
+    'behaviour.pass-pct@refunds.1': 99,
+    'behaviour.pass-pct@checkout.1': checkout,
+    'behaviour.pass-pct@checkout.0': 99,
+  });
+
+  it('names the written set whose base median behaviour.pass-pct is above its maxBasePassPct, on its version 1', () => {
+    expect(tooEasy(SPEC_E, medians(93))).toBe('checkout');
+    expect(tooEasy(SPEC_E, medians(90.1))).toBe('checkout');
+  });
+
+  it('passes a median at or under the bar, and a written set that gives no maxBasePassPct whatever its median', () => {
+    expect(tooEasy(SPEC_E, medians(90))).toBeNull();
+    expect(tooEasy(SPEC_E, medians(40))).toBeNull();
+    expect(tooEasy(specOf([written('refunds')]), { 'behaviour.pass-pct@refunds.1': 100 })).toBeNull();
+  });
+
+  it('names the first in the order the specification writes them', () => {
+    const both = specOf([written('refunds', 50), written('checkout', 90)]);
+    expect(tooEasy(both, { ...medians(93), 'behaviour.pass-pct@refunds.1': 51 })).toBe('refunds');
+  });
+
+  it('throws when the base has no median on a written set that gives one, a harness defect', () => {
+    expect(() => tooEasy(SPEC_E, { 'behaviour.pass-pct@refunds.1': 99 })).toThrow(
+      'the base has no median behaviour.pass-pct@checkout.1, which parity reads on every written set',
+    );
+  });
+});
+
 describe("model training director: an iteration's start finds the specification and the frozen sets unchanged (R2, A1)", () => {
   const sha = (c: string): string => c.repeat(64);
   const view = (id: string, over: Partial<JobView> = {}): JobView => ({
@@ -1796,6 +1976,8 @@ describe("model training director's turns", () => {
         return Promise.resolve();
       },
       readSpace: (name, file) => Promise.reject(new Error(`readSpace ${name} ${file}: no space intake in this test`)),
+      // R14 (2): nothing is left in the channel's shared space in these tests.
+      shared: { mark: () => Promise.resolve(), sweep: () => Promise.resolve(null) },
       datasets: {
         search: (query) => Promise.reject(new Error(`search ${query}: no dataset routes in this test`)),
         stage: (request) => Promise.reject(new Error(`stage ${request.repo}: no dataset routes in this test`)),
@@ -1941,11 +2123,14 @@ describe("model training director's turns", () => {
       ...START,
       { event: 'job', at: AT, iteration: 1, block: 'inspect', job: 'cccccccccccccccc', state: 'succeeded' },
     ];
+    /** The ask's line for the best so far, the base, before any iteration is better (Status mtN). */
+    const BEST_0 = 'best so far: 0 (the parent of a change without ON)';
     const ASK1 = [
       'consult strategist',
       'training iteration 1 strategist try 1',
       'Pre-register iteration 1: one change and its predictions.',
-      'objective tool-gate.score@select above 80.82',
+      'objective tool-gate.score@select above 80.82, threshold 0.5',
+      BEST_0,
     ].join('\n');
     const gather = (attempt: 1 | 2, tried: ConsultTry): TurnInput => ({
       kind: 'gather',
@@ -1953,7 +2138,7 @@ describe("model training director's turns", () => {
       tried,
     });
 
-    const TRIED_1: LedgerEvent = {
+    const TRIED_1: PreregistrationEvent = {
       event: 'preregistration',
       at: AT,
       iteration: 1,
@@ -2009,7 +2194,10 @@ describe("model training director's turns", () => {
       const { ports, calls } = portsOf(new ScriptedJobs([], KNOWN), [launched as LedgerEvent, imported, ...rest]);
       await new Turns(ports, FACTS).turn({ kind: 'next' });
       expect(calls).toEqual([
-        `${ASK1}\nimported finding i-1 data/remove-rows:answer-at-start/tool-gate.score@select/up (imported, not measured)`,
+        ASK1.replace(
+          BEST_0,
+          `imported finding i-1 data/remove-rows:answer-at-start/tool-gate.score@select/up (imported, not measured)\n${BEST_0}`,
+        ),
       ]);
     });
 
@@ -2038,13 +2226,15 @@ describe("model training director's turns", () => {
       await new Turns(ports, FACTS).turn({ kind: 'next' });
       expect(calls).toEqual([
         `specFile ${spec} notes.md`,
-        `${ASK1}\nnotes notes.md, screened against every held-out set:\nthe text of notes.md`,
+        `${ASK1}\nnotes notes.md, screened against every held-out set; a row-influence figure in it is first order, ` +
+          "-(grad loss(row) · grad metric) over the adapter's weights, the metric a mean log probability, so a change " +
+          'per unit step, scaled by no learning rate:\nthe text of notes.md',
       ]);
     });
 
     it('pre-registers a verified recipe change on the best, with what it trains, and goes on', async () => {
       const { ports, events, calls } = portsOf(new ScriptedJobs([], KNOWN), AT_STRATEGIST);
-      const answer = `CHANGE recipe learningRate = 0.00005\n${PREDICT}\nSlower.`;
+      const answer = `CAUSE 1: "It forgot."; this change is not that one\nCHANGE recipe learningRate = 0.00005\n${PREDICT}\nSlower.`;
       await new Turns(ports, FACTS).turn(gather(1, { kind: 'answer', text: answer }));
       expect(events.slice(AT_STRATEGIST.length)).toEqual([
         {
@@ -2065,6 +2255,29 @@ describe("model training director's turns", () => {
       expect(calls).toEqual([`continueWith ${NEXT}`]);
     });
 
+    // Every re-ask gives the answer's grammar whole, the sweep's form on a line of its own (the strategy cases' tenth
+    // run, Status mtF: a seed sweep was twice written out of its form); the CAUSE line only once the ledger has a cause.
+    const FORM_LINES = [
+      'CHANGE <kind> <target> [= <value>, for a recipe field] [ON <finding id>]',
+      "or, in that line's place and on a line of its own: SWEEP seed <number of arms> [ON <finding id>], or SWEEP " +
+        '<recipe field> <v1>,<v2>,… [ON <finding id>]',
+      'PREDICT <measure>@<set> <up, down or same>, one line for each objective above',
+      '<one line of reason>',
+    ];
+    const CAUSE_FORM =
+      'CAUSE <n>: "<the words of iteration n\'s cause>"; <why the change does not repeat what it blames>';
+
+    it("gives the CAUSE line's form first in a re-ask once the ledger holds a cause", () => {
+      const ask = strategistAsk([VERDICT_1], 2, 2, 'the answer ends with no line of reason', []).split('\n');
+      const at = ask.findIndex((l) => l.startsWith('Your last answer was refused'));
+      expect(ask.slice(at)).toEqual([
+        'Your last answer was refused: the answer ends with no line of reason. Answer again in your forms; your last ' +
+          'lines are exactly these, each <…> yours to fill:',
+        CAUSE_FORM,
+        ...FORM_LINES,
+      ]);
+    });
+
     it('asks once more when the target is temperature, outside the vocabulary, and a second miss ends the run malformed', async () => {
       const { ports, events, calls } = portsOf(new ScriptedJobs([], KNOWN), AT_STRATEGIST);
       const turns = new Turns(ports, FACTS);
@@ -2075,8 +2288,11 @@ describe("model training director's turns", () => {
           'consult strategist',
           'training iteration 1 strategist try 2',
           'Pre-register iteration 1: one change and its predictions.',
-          'objective tool-gate.score@select above 80.82',
-          'Your last answer was refused: recipe temperature is not of the vocabulary. Answer again in your forms.',
+          'objective tool-gate.score@select above 80.82, threshold 0.5',
+          'best so far: 0 (the parent of a change without ON)',
+          'Your last answer was refused: recipe temperature is not of the vocabulary. Answer again in your forms; ' +
+            'your last lines are exactly these, each <…> yours to fill:',
+          ...FORM_LINES,
         ].join('\n'),
       ]);
       expect(events).toHaveLength(AT_STRATEGIST.length);
@@ -2091,13 +2307,152 @@ describe("model training director's turns", () => {
       const turn: TurnInput = {
         kind: 'gather',
         tag: tagOf(2, 'strategist', 1),
-        tried: { kind: 'answer', text: `CHANGE weights mlp\n${PREDICT}\nMLP again.` },
+        tried: {
+          kind: 'answer',
+          text: `CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\n${PREDICT}\nMLP again.`,
+        },
       };
       await new Turns(ports, FACTS).turn(turn);
       expect(calls).toHaveLength(1);
       expect(calls[0]).toContain('training iteration 2 strategist try 2');
-      expect(calls[0]).toContain('iteration 1: {"tool-gate.score@select.0":70}; no finding; cause: It forgot.');
+      // Each iteration gives its change, its parent and what it trained (the strategy cases' fifth run, 2026-12-02,
+      // Status mtA: with none, a strategist proposed `epochs = 2` as more training of a parent that trained 33).
+      expect(calls[0]).toContain(
+        'iteration 1: change weights mlp on 0; trained {"learningRate":0.0001,"rank":16,"alpha":32,"dropout":0,' +
+          '"epochs":1,"stopAfter":600,"maxSeqTokens":4096,"gradAccum":1} weights mlp; ' +
+          '{"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.',
+      );
       expect(calls[0]).toContain('Your last answer was refused: weights mlp was tried on this parent already.');
+    });
+
+    // The blind review's finding (2026-12-02, Status mtN): the strategist could not tell which iteration a change
+    // without ON trains from. Each objective's threshold, each verdict's better and the best so far, by R3a's own
+    // function.
+    it("gives each objective's threshold, each verdict's better, and the best so far by bestIteration", () => {
+      const verdict = (iteration: number, better: boolean): LedgerEvent => ({ ...VERDICT_1, iteration, better });
+      const events: readonly LedgerEvent[] = [
+        objectiveOn('tool-gate.score', 'select', 0, 'above', 80),
+        verdict(1, false),
+        verdict(2, true),
+        verdict(3, false),
+      ];
+      const ask = strategistAsk(events, 4, 1, null, []).split('\n');
+      expect(ask.slice(2, 7)).toEqual([
+        'objective tool-gate.score@select above 80, threshold 0.5',
+        'iteration 1: {"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.',
+        'iteration 2: {"tool-gate.score@select.0":70}; better; no finding; cause: It forgot.',
+        'iteration 3: {"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.',
+        'best so far: 2 (the parent of a change without ON)',
+      ]);
+      expect(bestIteration(events)).toBe(2);
+      expect(strategistAsk(events.slice(0, 2), 2, 1, null, []).split('\n')[4]).toBe(
+        'best so far: 0 (the parent of a change without ON)',
+      );
+    });
+
+    // The blind review of after-6 (2026-12-02, Status mtB): a loop-gate share was not defined, the notes' shape words
+    // were not the vocabulary's names, and a row-influence figure's units were unsaid.
+    it("defines a loop-gate objective's share and mean-gap once, as measure.py takes them", async () => {
+      const events: readonly LedgerEvent[] = [
+        objectiveOn('loop-gate.stop.share', 'positions', 0, 'at least', 90),
+        objectiveOn('loop-gate.v2text.mean-gap', 'positions', 0, 'at least', -0.02),
+      ];
+      const lines = strategistAsk(events, 1, 1, null, []).split('\n');
+      expect(lines.slice(2, 5)).toEqual([
+        'objective loop-gate.stop.share@positions at least 90, threshold 0.5',
+        'objective loop-gate.v2text.mean-gap@positions at least -0.02, threshold 0.5',
+        "a loop-gate group's share is the percent of its positions in the bar, a position in it when its sign times " +
+          "the model's reading less the base's is at least -0.02 (stop: P(stop), +1; call: P(call), +1; v2text: " +
+          'P(call), -1); its mean-gap is the mean of that signed difference',
+      ]);
+      expect(strategistAsk([objectiveOn('tool-gate.score', 'select', 0, 'above', 80)], 1, 1, null, [])).not.toContain(
+        'share is',
+      );
+      // The tolerance and the signs are measure.py's own.
+      const measure = await readFile(
+        join(import.meta.dirname, '..', '..', 'modules', 'model_training', 'python', 'train', 'blocks', 'measure.py'),
+        'utf8',
+      );
+      expect([measure.includes('\nTOLERANCE = 0.02\n'), measure.includes('"v2text": ("pCall", -1)')]).toEqual([
+        true,
+        true,
+      ]);
+    });
+
+    // "text alone" is the influence block's `text` group, which pools both answer shapes (blocks/influence.py
+    // `target_shape`): its figure is never one shape's (the lead's order after run 10, Status mtF).
+    it("names the vocabulary's shape for a note's shape words, and gives a row-influence figure's units", () => {
+      const text =
+        'A row of one call alone raises P(call) by +10; a row of text then a call lowers it; a row of text alone lowers it.';
+      const lines = strategistAsk([], 1, 1, null, [{ path: 'notes.md', text }]).split('\n');
+      const at = lines.findIndex((l) => l.startsWith('notes notes.md'));
+      expect(lines.slice(at, at + 2)).toEqual([
+        'notes notes.md, screened against every held-out set; a row-influence figure in it is first order, ' +
+          "-(grad loss(row) · grad metric) over the adapter's weights, the metric a mean log probability, so a change " +
+          'per unit step, scaled by no learning rate:',
+        'A row of one call alone (`call`) raises P(call) by +10; a row of text then a call (`text-and-call`) lowers ' +
+          'it; a row of text alone (rows of both shapes together, `answer-at-start` and `answer-after-result`; not ' +
+          'measured per shape) lowers it.',
+      ]);
+    });
+
+    it("gives an iteration's recipe value, seed and sweep, and none of its pre-registration's prose", () => {
+      const recipe = { ...DEFAULTS.recipe, epochs: 33 };
+      const pre = (iteration: number, fields: Partial<PreregistrationEvent>): PreregistrationEvent => ({
+        ...TRIED_1,
+        iteration,
+        parent: iteration - 1,
+        text: 'Prose the strategist is not given.',
+        ...fields,
+      });
+      const verdict = (iteration: number): LedgerEvent => ({ ...VERDICT_1, iteration });
+      const events: readonly LedgerEvent[] = [
+        ...START,
+        pre(1, { kind: 'recipe', target: 'epochs', value: 33, trained: { recipe, weights: 'attention', seed: 46 } }),
+        {
+          event: 'job',
+          at: AT,
+          iteration: 1,
+          block: 'train',
+          job: 'a1',
+          state: 'succeeded',
+          steps: 150,
+          stopAfterBound: true,
+        },
+        verdict(1),
+        pre(2, {
+          kind: 'seed',
+          target: 'seed',
+          sweep: { over: 'seed', arms: 4, values: [1, 2, 3, 4] },
+          trained: { recipe, weights: 'attention', seed: 46 },
+        }),
+        verdict(2),
+        pre(3, {
+          kind: 'recipe',
+          target: 'rank',
+          sweep: { over: 'rank', arms: 2, values: [4, 32] },
+          trained: { recipe, weights: 'attention+mlp' },
+        }),
+        {
+          event: 'job',
+          at: AT,
+          iteration: 3,
+          block: 'train',
+          job: 'a3',
+          state: 'succeeded',
+          steps: 60,
+          stopAfterBound: false,
+        },
+        verdict(3),
+      ];
+      const lines = strategistAsk(events, 4, 1, null, []).split('\n');
+      const json = JSON.stringify(recipe);
+      expect(lines.filter((l) => l.startsWith('iteration '))).toEqual([
+        `iteration 1: change recipe epochs = 33 on 0; trained ${json} weights attention seed 46, 150 steps (stopAfter bound; epochs inert); {"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.`,
+        `iteration 2: SWEEP seed 4 on 1; trained ${json} weights attention seed 46; {"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.`,
+        `iteration 3: SWEEP rank 4,32 on 2; trained ${json} weights attention+mlp, 60 steps; {"tool-gate.score@select.0":70}; not better; no finding; cause: It forgot.`,
+      ]);
+      expect(lines.join('\n')).not.toContain('Prose');
     });
 
     it("settles the previous iteration's standing and ends the run when its budget of iterations is used", async () => {
@@ -2118,7 +2473,7 @@ describe("model training director's turns", () => {
         INSPECTED_2,
       ];
       const { ports, events, calls } = portsOf(new ScriptedJobs([], KNOWN), ledger);
-      const answer = `CHANGE weights attention+mlp\n${PREDICT}\nBoth.`;
+      const answer = `CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights attention+mlp\n${PREDICT}\nBoth.`;
       await new Turns(ports, FACTS).turn({
         kind: 'gather',
         tag: tagOf(2, 'strategist', 1),
@@ -2157,7 +2512,10 @@ describe("model training director's turns", () => {
     it("changes nothing on a gather of another iteration's or another member's consult", async () => {
       const { ports, events, calls } = portsOf(new ScriptedJobs([], KNOWN), AT_STRATEGIST);
       const turns = new Turns(ports, FACTS);
-      const answer = { kind: 'answer' as const, text: `CHANGE weights mlp\n${PREDICT}\nMLP.` };
+      const answer = {
+        kind: 'answer' as const,
+        text: `CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\n${PREDICT}\nMLP.`,
+      };
       await turns.turn({ kind: 'gather', tag: tagOf(2, 'strategist', 1), tried: answer });
       await turns.turn({ kind: 'gather', tag: tagOf(1, 'analyst', 1), tried: answer });
       await turns.turn({ kind: 'gather', tag: 'training iteration 1 strategist try 3', tried: answer });
@@ -2187,7 +2545,15 @@ describe("model training director's turns", () => {
       PREREG,
     ];
     const TRAIN_JOB = 'c000000000000001';
-    const trained = { result: { ...common('train', { set: SET_JOB }), tokens: 880_000, checkpoints: 6 } };
+    const trained = {
+      result: {
+        ...common('train', { set: SET_JOB }),
+        tokens: 880_000,
+        checkpoints: 6,
+        steps: 150,
+        stopAfterBound: true,
+      },
+    };
     const fused = (tensors: number) => ({
       result: { ...common('fuse', { adapter: TRAIN_JOB }), tensors, chatTemplateSha256: sha('9') },
     });
@@ -2269,6 +2635,9 @@ describe("model training director's turns", () => {
           job: TRAIN_JOB,
           state: 'succeeded',
           hours: 1,
+          // What the job trained, from its result, for the strategist's ask (Status mtE).
+          steps: 150,
+          stopAfterBound: true,
         },
         {
           event: 'job',
@@ -2599,11 +2968,37 @@ describe("model training director's turns", () => {
         `readSpec ${id(1)}`,
         expect.stringMatching(/^say the specification is refused \(base: /),
       ]);
-      const other = await refused({ ...SPEC, base: 'gemma-4-e4b' });
-      expect(other.events).toEqual([]);
-      expect(other.calls).toEqual([
+      // R9: a base with no profile is refused naming the profiles there are, the run's facts' `profiles`.
+      const none = await refused({ ...SPEC, base: 'gemma-4-e4b' });
+      expect(none.events).toEqual([]);
+      expect(none.calls).toEqual([
         `readSpec ${id(1)}`,
-        `say the specification is refused (base: gemma-4-e4b is not the base this team trains, ${BASE})`,
+        `say the specification is refused (base gemma-4-e4b has no profile; the profiles are ${BASE})`,
+      ]);
+    });
+
+    it("refuses a base with no profile listing every profile, and a profiled base that is not the run's (R9)", async () => {
+      const refusedWith = async (spec: unknown) => {
+        const jobs = new ScriptedJobs([SCRIPT[0] as Scripted]);
+        const held = portsOf(jobs, [], undefined, spec);
+        await new Turns(held.ports, { ...FACTS, profiles: ['qwen3-0.6b-base', BASE] }).turn({ kind: 'next' });
+        return held;
+      };
+      const none = await refusedWith({ ...SPEC, base: 'llama-4' });
+      expect([none.events, none.calls]).toEqual([
+        [],
+        [
+          `readSpec ${id(1)}`,
+          `say the specification is refused (base llama-4 has no profile; the profiles are ${BASE}, qwen3-0.6b-base)`,
+        ],
+      ]);
+      const other = await refusedWith({ ...SPEC, base: 'qwen3-0.6b-base' });
+      expect([other.events, other.calls]).toEqual([
+        [],
+        [
+          `readSpec ${id(1)}`,
+          `say the specification is refused (base: qwen3-0.6b-base is not the base this team trains, ${BASE})`,
+        ],
       ]);
     });
 
@@ -2678,17 +3073,20 @@ describe("model training director's turns", () => {
       });
       await new Turns(update.ports, FACTS).turn({ kind: 'next' });
       expect(exporting.calls[0]).toBe(
-        'start export_evals {"supplied":"/roots/job/heldout/positions","out":"space:eval/updates/positions/working.jsonl"}',
+        'start export_evals {"supplied":"/roots/job/heldout/positions","out":"space:eval/updates/positions/working"}',
       );
     });
 
     describe('a served reading at parity (R10, R15, R33, R34)', () => {
+      /** A tool-gate item, its request the Pico V3 tools' canonical one (Answered 89). */
       const ITEM = (n: number): string =>
         JSON.stringify({
           id: `p-${String(n)}`,
-          system: 'sys',
-          tools: [],
-          messages: [{ role: 'user', content: `q${String(n)}` }],
+          request: {
+            systemPrompt: 'sys',
+            messages: [{ role: 'user', content: [{ type: 'text', text: `q${String(n)}` }] }],
+          },
+          reference: { content: [], stopReason: 'end_turn' },
         });
       const COPY = `${ITEM(1)}\n${ITEM(2)}\n`;
       const COPY_SHA = createHash('sha256').update(COPY).digest('hex');
@@ -2733,7 +3131,7 @@ describe("model training director's turns", () => {
       const SERVE = `serve {"job":"${id(11)}","path":"model-q8_0.gguf","sha256":"${sha('8')}","size":9000000000,"base":"q8_0","peakGiB":10.5,"chatTemplateSha256":"${sha('9')}"}`;
       const servedWith = (over: Partial<Served>): Served => ({
         ...SERVED,
-        space: [['positions.0.jsonl', COPY]],
+        space: [['positions.0/set.jsonl', COPY]],
         ...over,
       });
       const known = [QUANTISED];
@@ -2756,6 +3154,9 @@ describe("model training director's turns", () => {
           `remove ${MODEL}`,
           SERVE,
         ]);
+        // A37: the collection's calls make no channel post; the first post of the run comes after the readings.
+        const collecting = calls.slice(calls.indexOf(SERVE), calls.indexOf(`remove ${MODEL}`));
+        expect(collecting.filter((c) => c.startsWith('say ') || c.startsWith('post '))).toEqual([]);
         expect(jobs.calls.filter((c) => c.startsWith('start ')).slice(0, 2)).toEqual([
           `start score {"base":"${BASE}","set":"${id(7)}","transcripts":"space:measure/${transcripts}"}`,
           `start defects {"score":"${id(1)}","base":"${id(1)}"}`,
@@ -2866,7 +3267,7 @@ describe("model training director's turns", () => {
       it("ends stopped: held-out set changed when the space measure's copy is not the frozen set", async () => {
         const changed = await run([], 2, await atReadings(), {
           known,
-          served: servedWith({ space: [['positions.0.jsonl', `${ITEM(1)}\n`]] }),
+          served: servedWith({ space: [['positions.0/set.jsonl', `${ITEM(1)}\n`]] }),
           spec: TOOL_GATE,
         });
         expect(resultOf(changed.events)?.result).toBe('stopped: held-out set changed');
@@ -2900,7 +3301,7 @@ describe("model training director's turns", () => {
           known,
           served: servedWith({
             space: [
-              ['positions.0.jsonl', COPY],
+              ['positions.0/set.jsonl', COPY],
               ['transcripts/0-positions.0-1.jsonl', stale],
             ],
           }),
@@ -2942,7 +3343,7 @@ describe("model training director's turns", () => {
           known,
           served: servedWith({
             space: [
-              ['positions.0.jsonl', COPY],
+              ['positions.0/set.jsonl', COPY],
               ['transcripts/0-positions.0-1.jsonl', first.space.get('transcripts/0-positions.0-1.jsonl') ?? ''],
             ],
           }),
@@ -2962,6 +3363,47 @@ describe("model training director's turns", () => {
           .split('\n')
           .filter((l) => l !== '');
         expect(lines.map((l) => (JSON.parse(l) as { item: string }).item)).toEqual(['p-1']);
+      });
+
+      it('starts the score job again, with no bound of its own, once a run stopped for its time is continued (R24, A27 continue)', async () => {
+        const first = await run([{ state: 'timed_out' }], 3, await atReadings(), {
+          known,
+          served: servedWith({}),
+          spec: TOOL_GATE,
+        });
+        const stopped = 'stopped: time (score)';
+        expect(resultOf(first.events)?.result).toBe(stopped);
+        const scoreStart = `start score {"base":"${BASE}","set":"${id(7)}","transcripts":"space:measure/transcripts/0-positions.0-1.jsonl"}`;
+        expect(first.jobs.calls.filter((c) => c.startsWith('start '))).toEqual([scoreStart]);
+        const continued = await run(
+          [scored(80)],
+          4,
+          [...first.events, { event: 'continued', at: AT, result: stopped }],
+          {
+            known,
+            served: servedWith({ space: [...first.space.entries()] }),
+            spec: TOOL_GATE,
+          },
+        );
+        // R4's re-entry of the reading: a serve of its own, the set collected again from its first item into the same
+        // transcripts, then the score job again, which no bound of the director's holds (R3b bounds train alone).
+        const after = continued.events.slice(first.events.length + 1);
+        expect(
+          after.flatMap((e) =>
+            e.event === 'served' || e.event === 'collected'
+              ? [e.event === 'served' ? 'served' : `collected ${String(e.from)}-${String(e.to)}`]
+              : [],
+          ),
+        ).toEqual(['served', 'collected 1-2']);
+        expect(continued.jobs.calls.filter((c) => c.startsWith('start ')).slice(0, 1)).toEqual([scoreStart]);
+        expect(continued.events.findLast((e) => e.event === 'job' && e.block === 'score')).toMatchObject({
+          state: 'succeeded',
+          numbers: {
+            'tool-gate.score@positions.0': 80,
+            'tool-gate.looped-pct@positions.0': 0,
+            'tool-gate.text-with-call-pct@positions.0': 0,
+          },
+        });
       });
 
       it('ends the run when a score seals no transcripts or the run model does not stop, and records one already gone', async () => {
@@ -3113,7 +3555,9 @@ describe("model training director's turns", () => {
           'Iteration 1 changed recipe learningRate = 0.00005.',
           'predicted loop-gate.stop.share@positions up',
           `measured ${KEY} 88`,
-          'notes notes.md, screened against every held-out set:',
+          'notes notes.md, screened against every held-out set; a row-influence figure in it is first order, ' +
+            "-(grad loss(row) · grad metric) over the adapter's weights, the metric a mean log probability, so a " +
+            'change per unit step, scaled by no learning rate:',
           'the text of notes.md',
           'Answer CAUSE <one line>, optionally followed by GAP <one line>.',
         ].join('\n'),
@@ -3251,7 +3695,10 @@ describe("model training director's turns", () => {
           {
             kind: 'gather',
             tag: tagOf(2, 'strategist', 1),
-            tried: { kind: 'answer', text: 'CHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.' },
+            tried: {
+              kind: 'answer',
+              text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.',
+            },
           },
         ],
       );
@@ -3267,7 +3714,10 @@ describe("model training director's turns", () => {
         new Turns(held.ports, FACTS).turn({
           kind: 'gather',
           tag: tagOf(2, 'strategist', 1),
-          tried: { kind: 'answer', text: 'CHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.' },
+          tried: {
+            kind: 'answer',
+            text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.',
+          },
         }),
       ).rejects.toThrow(`the discard of job ${FUSE} was refused job_unknown: no job ${FUSE}`);
     });
@@ -3279,7 +3729,10 @@ describe("model training director's turns", () => {
       const sweepAnswer = (text: string): TurnInput => ({
         kind: 'gather',
         tag: tagOf(1, 'strategist', 1),
-        tried: { kind: 'answer', text: `${text}\nPREDICT loop-gate.stop.share@positions up\nRanks.` },
+        tried: {
+          kind: 'answer',
+          text: `CAUSE 1: "It forgot."; this change is not that one\n${text}\nPREDICT loop-gate.stop.share@positions up\nRanks.`,
+        },
       });
       /** The scheduler's ids, in the order the arms start their jobs: c0…01 onwards. */
       const id = (k: number): string => `c0${String(k).padStart(14, '0')}`;
@@ -3404,7 +3857,10 @@ describe("model training director's turns", () => {
             {
               kind: 'gather',
               tag: tagOf(2, 'strategist', 1),
-              tried: { kind: 'answer', text: 'CHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.' },
+              tried: {
+                kind: 'answer',
+                text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.',
+              },
             },
           ],
         );
@@ -3437,7 +3893,10 @@ describe("model training director's turns", () => {
             {
               kind: 'gather',
               tag: tagOf(2, 'strategist', 1),
-              tried: { kind: 'answer', text: 'CHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.' },
+              tried: {
+                kind: 'answer',
+                text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.',
+              },
             },
           ],
         );
@@ -3493,12 +3952,18 @@ describe("model training director's turns", () => {
             {
               kind: 'gather',
               tag: tagOf(2, 'strategist', 1),
-              tried: { kind: 'answer', text: 'SWEEP rank 32,8\nPREDICT loop-gate.stop.share@positions up\nAgain.' },
+              tried: {
+                kind: 'answer',
+                text: 'CAUSE 1: "It forgot."; this change is not that one\nSWEEP rank 32,8\nPREDICT loop-gate.stop.share@positions up\nAgain.',
+              },
             },
             {
               kind: 'gather',
               tag: tagOf(2, 'strategist', 2),
-              tried: { kind: 'answer', text: 'CHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.' },
+              tried: {
+                kind: 'answer',
+                text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE weights mlp\nPREDICT loop-gate.stop.share@positions up\nMLP.',
+              },
             },
           ],
         );
@@ -3519,7 +3984,10 @@ describe("model training director's turns", () => {
             {
               kind: 'gather',
               tag: tagOf(2, 'strategist', 1),
-              tried: { kind: 'answer', text: 'CHANGE recipe rank = 8\nPREDICT loop-gate.stop.share@positions up\nR8.' },
+              tried: {
+                kind: 'answer',
+                text: 'CAUSE 1: "It forgot."; this change is not that one\nCHANGE recipe rank = 8\nPREDICT loop-gate.stop.share@positions up\nR8.',
+              },
             },
           ],
         );
@@ -3599,6 +4067,16 @@ describe("model training director's turns", () => {
         },
         wallClockHours: 7.5,
         gpuHours: 5.5,
+      });
+      // A37: the numbers of a job of any block but score, measure and defects are no reading of the iteration.
+      const offered = [
+        at2('influence', 5, { [KEY]: 10 }),
+        at2('delta', 6, { [KEY]: 11 }),
+        at2('train', 7, { [KEY]: 12 }),
+      ];
+      expect(verdictOf([...ledger, ...offered], 2, AT).numbers).toEqual({ [KEY]: 93 });
+      expect(verdictOf([...ledger.slice(0, -2), ...offered, ...ledger.slice(-2)], 2, AT).numbers).toEqual({
+        [KEY]: 93,
       });
       expect(parseAnalyst('CAUSE a\nGAP refunds')).toEqual({ ok: true, value: { cause: 'a', gap: 'refunds' } });
       expect(parseAnalyst('CAUSE  \nGAP refunds').ok).toBe(false);
@@ -3859,7 +4337,7 @@ describe("model training director's turns", () => {
       spec: unknown = SPEC_G,
     ) {
       const jobs = new ScriptedJobs(script, KNOWN_G);
-      const held = portsOf(jobs, ledger, undefined, spec, { ...SERVED, space: [['gap-1.1.jsonl', COPY]] });
+      const held = portsOf(jobs, ledger, undefined, spec, { ...SERVED, space: [['gap-1.1/set.jsonl', COPY]] });
       const turns = new Turns(held.ports, FACTS);
       for (const input of inputs) await turns.turn(input);
       return { ...held, jobs };
@@ -4145,7 +4623,7 @@ describe("model training director's turns", () => {
       ]);
       expect(jobs.calls.filter((c) => c.startsWith('start ')).slice(0, 2)).toEqual([
         `start screen {"text":"/channel/gaps/iteration-1.txt","train":"${SET_JOB}"}`,
-        `start validate_evals {"spec":"${SPEC_TARGET}","set":"gap-1","version":1,"draft":"space:eval/drafts/gap-1.1-1.jsonl","refusals":"space:eval/reviews/gap-1.1-1.txt","frozen":["${POS}"],"train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/gap-1.1","measure":"space:measure/gap-1.1.jsonl"}`,
+        `start validate_evals {"spec":"${SPEC_TARGET}","set":"gap-1","version":1,"draft":"space:eval/drafts/gap-1.1-1.jsonl","refusals":"space:eval/reviews/gap-1.1-1.txt","frozen":["${POS}"],"train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/gap-1.1","measure":"space:measure/gap-1.1"}`,
       ]);
       expect(calls).toContain('writeText gaps/iteration-1.txt refunds are not measured');
       expect(calls).toContain('writeSpace eval gaps/gap-1/gap.txt refunds are not measured');
@@ -4278,6 +4756,102 @@ describe("model training director's turns", () => {
         line: 'refunds are not measured',
       });
     });
+
+    // A35's unit half, the rest of its expectation (R32).
+    it('joins nothing when the base passes 4.0, and the run goes on to its next iteration (A35)', async () => {
+      const { events, calls } = await deliver(
+        G0,
+        [screened(false), validated(20), scored(4), scored(4), scored(3)],
+        [...WRITE, ...READING, ...READING, ...READING, { kind: 'next' }],
+      );
+      expect(events.at(-1)).toEqual(
+        gapEvent('gap-1', 'gap not measured: gap-1 (the base passes 4.0, outside 10 to 90)', 1),
+      );
+      expect(resultOf(events)).toBeNull();
+      expect(calls.at(-1)).toBe(`continueWith ${NEXT}`);
+    });
+
+    it('records a third GAP 2 of 2 new sets written with maxNewSets 2, and consults no eval-writer (A35)', async () => {
+      const two = [
+        { ...gapEvent('gap-1', 'gap not measured: gap-1 (its line matches a training row)', 1), iteration: 0 },
+        { ...gapEvent('gap-2', 'gap not measured: gap-2 (its line matches a training row)', 2), iteration: 0 },
+      ];
+      const { jobs, calls, events } = await deliver([...G0, ...two], [], [{ kind: 'next' }]);
+      expect(after(events)).toEqual([...two, gapEvent('gap-3', 'gap not measured: 2 of 2 new sets written', 2)]);
+      expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([]);
+      expect(calls.filter((c) => c.startsWith('consult'))).toEqual([]);
+      expect(calls.at(-1)).toBe(`continueWith ${NEXT}`);
+    });
+
+    it('writes no set with maxNewSets 0, nor with no evals.gap and no set to write (A35)', async () => {
+      const none = await deliver(G0, [], [{ kind: 'next' }], { ...SPEC_G, evals: { ...SPEC_G.evals, maxNewSets: 0 } });
+      expect(after(none.events)).toEqual([gapEvent('gap-1', 'gap not measured: 0 of 0 new sets written', 0, 0)]);
+      expect(none.calls.filter((c) => c.startsWith('consult'))).toEqual([]);
+      expect(none.jobs.calls.filter((c) => c.startsWith('start '))).toEqual([]);
+      const ungapped = {
+        ...SPEC_G,
+        evals: { supplied: SPEC_G.evals.supplied, update: [], write: [], public: false },
+      };
+      const parsed = parseSpec(ungapped);
+      if (!parsed.ok) throw new Error(parsed.field);
+      expect(gapStep(parsed.spec, G0, FACTS.chatTimeoutMs)).toBeNull();
+      // With no gap to write, the next delivery is iteration 2's inspect: no screen, no consult, no gap event.
+      const jobs = new ScriptedJobs([], KNOWN_G);
+      const held = portsOf(jobs, G0, undefined, ungapped, { ...SERVED, space: [['gap-1.1/set.jsonl', COPY]] });
+      await expect(new Turns(held.ports, FACTS).turn({ kind: 'next' })).rejects.toThrow(
+        'ScriptedJobs: no job scripted',
+      );
+      expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
+        `start inspect {"spec":"/roots/job","copy":"space:measure/spec"}`,
+      ]);
+      expect(held.calls.filter((c) => c.startsWith('consult'))).toEqual([]);
+      expect(held.events.slice(G0.length).filter((e) => e.event === 'gap')).toEqual([]);
+    });
+
+    it('goes to the release check when the iteration met every objective though its analyst answered GAP, and the report names the gap (A35)', async () => {
+      const met = G0.map((e) => (e.event === 'verdict' ? { ...e, met: [KEY], missed: [] } : e));
+      const jobs = new ScriptedJobs([], KNOWN_G);
+      const held = portsOf(jobs, met, undefined, SPEC_G, { ...SERVED, space: [['gap-1.1/set.jsonl', COPY]] });
+      await expect(new Turns(held.ports, FACTS).turn({ kind: 'next' })).rejects.toThrow(
+        'the fuse job of the release candidate could not be read: job_unknown',
+      );
+      expect(held.calls.filter((c) => c.startsWith('consult') || c.startsWith('writeText gaps/'))).toEqual([]);
+      expect(held.events.filter((e) => e.event === 'gap')).toEqual([]);
+      expect(renderReport(held.events, DEFAULTS)).toContain(
+        '<li>iteration 1, analyst: gap named and not measured: refunds are not measured (it met every objective)</li>',
+      );
+    });
+
+    it("moves, removes or re-versions no objective or set, whatever the gap's screen, draft and base readings (A35)", async () => {
+      const runs = await Promise.all([
+        deliver(G0, [screened(true)], [{ kind: 'next' }]),
+        deliver(G0, [screened(false), validated(19)], WRITE),
+        deliver(G0, [screened(false), { state: 'failed', reason: 'item 3 copies select.0' }], WRITE),
+        deliver(
+          G0,
+          [screened(false), validated(20), scored(95), scored(96.04), scored(97)],
+          [...WRITE, ...READING, ...READING, ...READING, { kind: 'next' }],
+        ),
+        deliver(
+          G0,
+          [screened(false), validated(20), scored(40), scored(44), scored(42), scored(46)],
+          [...WRITE, ...READING, ...READING, ...READING, ...READING, { kind: 'next' }],
+        ),
+      ]);
+      const jobsOwn = G0.filter((e) => e.event === 'objective');
+      for (const { events } of runs) {
+        const objectives = events.filter((e) => e.event === 'objective');
+        expect(objectives.slice(0, jobsOwn.length)).toEqual(jobsOwn);
+        expect(objectives.slice(jobsOwn.length).map((o) => [o.set, o.version, o.compare])).toEqual(
+          objectives.length > jobsOwn.length ? [['gap-1', 1, 'above']] : [],
+        );
+        // After parity a set is frozen only as a new gap set's version 1, never another version of a set.
+        const parity = events.findIndex((e) => e.event === 'job' && e.block === 'parity');
+        const later = events.slice(parity).flatMap((e) => (e.event === 'frozen' ? [[e.set, e.version]] : []));
+        expect(later.filter(([set, version]) => set !== 'gap-1' || version !== 1)).toEqual([]);
+      }
+      expect(runs.map((r) => r.events.filter((e) => e.event === 'objective').length)).toEqual([1, 1, 1, 1, 2]);
+    });
   });
 
   describe("an iteration's data steps (unit 5, R13, R14, Answered 56)", () => {
@@ -4400,7 +4974,7 @@ describe("model training director's turns", () => {
       const rows = 'c000000000000003';
       expect(jobs.calls.filter((c) => c.startsWith('start ') || c.startsWith('collect '))).toEqual([
         `start screen {"text":"/channel/changes/iteration-1.txt","frozen":["${POS}"]}`,
-        `start export_rows {"set":"${SET_JOB}","out":"space:train/working/iteration-1.jsonl"}`,
+        `start export_rows {"set":"${SET_JOB}","out":"space:train/working/iteration-1"}`,
         'collect c000000000000002',
         `start import_rows {"rows":"space:train/rows/iteration-1-2.jsonl","parent":"${SET_JOB}","operation":"add-rows","base":"${BASE}","refusals":"space:train/reviews/iteration-1-2.txt"}`,
         `start review_data {"set":"${rows}"}`,
@@ -4415,7 +4989,7 @@ describe("model training director's turns", () => {
           tagOf(1, 'data-curator', 1),
           'Iteration 1 makes the change CHANGE data add-rows:answer-after-result.',
           'Its reason: More answers after a result.',
-          'The rows it changes: /spaces/train/working/iteration-1.jsonl.',
+          'The rows it changes: /spaces/train/working/iteration-1/rows.jsonl.',
           'Write the rows to /spaces/train/rows/iteration-1-1.jsonl and answer ROWS <n> /spaces/train/rows/iteration-1-1.jsonl.',
         ].join('\n'),
         [
@@ -4429,7 +5003,7 @@ describe("model training director's turns", () => {
           tagOf(1, 'data-curator', 1),
           'Iteration 1 makes the change CHANGE data add-rows:answer-after-result.',
           'Its reason: More answers after a result.',
-          'The rows it changes: /spaces/train/working/iteration-1.jsonl.',
+          'The rows it changes: /spaces/train/working/iteration-1/rows.jsonl.',
           'Rewrite the rows the reviewer refused, each listed with its reason in /spaces/train/reviews/iteration-1-1.txt, in /spaces/train/rows/iteration-1-1.jsonl, and write the whole file again.',
           'Write the rows to /spaces/train/rows/iteration-1-2.jsonl and answer ROWS <n> /spaces/train/rows/iteration-1-2.jsonl.',
         ].join('\n'),
@@ -4468,7 +5042,7 @@ describe("model training director's turns", () => {
           'consult data-curator',
           tagOf(1, 'data-curator', 1),
           'Iteration 1 makes the change CHANGE data remove-rows:answer-at-start.',
-          'The rows it changes: /spaces/train/working/iteration-1.jsonl.',
+          'The rows it changes: /spaces/train/working/iteration-1/rows.jsonl.',
           'Write the ids of the rows to remove, one a line, to /spaces/train/rows/iteration-1-1.txt and answer REMOVE <n> /spaces/train/rows/iteration-1-1.txt.',
         ].join('\n'),
       ]);
@@ -4686,9 +5260,9 @@ describe("model training director's turns", () => {
       );
       const exported = 'c000000000000001';
       expect(jobs.calls.filter((c) => c.startsWith('start ') || c.startsWith('collect '))).toEqual([
-        'start export_evals {"supplied":"/roots/job/heldout/support","out":"space:eval/updates/support/working.jsonl"}',
+        'start export_evals {"supplied":"/roots/job/heldout/support","out":"space:eval/updates/support/working"}',
         `collect ${exported}`,
-        `start validate_evals {"spec":"${SPEC_TARGET}","set":"support","version":1,"draft":"space:eval/drafts/support.1-2.jsonl","refusals":"space:eval/reviews/support.1-2.txt","revises":"${SUPPORT}","train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/support.1","measure":"space:measure/support.1.jsonl"}`,
+        `start validate_evals {"spec":"${SPEC_TARGET}","set":"support","version":1,"draft":"space:eval/drafts/support.1-2.jsonl","refusals":"space:eval/reviews/support.1-2.txt","revises":"${SUPPORT}","train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/support.1","measure":"space:measure/support.1"}`,
         `collect c000000000000002`,
       ]);
       const instruction = `writeSpace eval updates/support/instruction.md the text of evals/support-update.md`;
@@ -4700,7 +5274,7 @@ describe("model training director's turns", () => {
         [
           'consult eval-writer',
           tagOf(0, 'eval-writer', 1),
-          'Update the set support (behaviour) as support.1, from its working copy /spaces/eval/updates/support/working.jsonl by the instruction, changing, adding and removing at most 20% of its items.',
+          'Update the set support (behaviour) as support.1, from its working copy /spaces/eval/updates/support/working/set.jsonl by the instruction, changing, adding and removing at most 20% of its items.',
           'instruction /spaces/eval/updates/support/instruction.md',
           'Write the items to /spaces/eval/drafts/support.1-1.jsonl and answer ITEMS <n> /spaces/eval/drafts/support.1-1.jsonl.',
         ].join('\n'),
@@ -4718,7 +5292,7 @@ describe("model training director's turns", () => {
         [
           'consult eval-writer',
           tagOf(0, 'eval-writer', 1),
-          'Update the set support (behaviour) as support.1, from its working copy /spaces/eval/updates/support/working.jsonl by the instruction, changing, adding and removing at most 20% of its items.',
+          'Update the set support (behaviour) as support.1, from its working copy /spaces/eval/updates/support/working/set.jsonl by the instruction, changing, adding and removing at most 20% of its items.',
           'instruction /spaces/eval/updates/support/instruction.md',
           'Rewrite the items the reviewer refused, each listed with its reason in /spaces/eval/reviews/support.1-1.txt, in the draft /spaces/eval/drafts/support.1-1.jsonl, and write the whole draft again.',
           'Write the items to /spaces/eval/drafts/support.1-2.jsonl and answer ITEMS <n> /spaces/eval/drafts/support.1-2.jsonl.',
@@ -4808,7 +5382,7 @@ describe("model training director's turns", () => {
         ].join('\n'),
       );
       expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
-        `start validate_evals {"spec":"${SPEC_TARGET}","set":"checkout","version":1,"draft":"space:eval/drafts/checkout.1-1.jsonl","refusals":"space:eval/reviews/checkout.1-1.txt","frozen":["${SUPPORT}","c000000000000012"],"train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/checkout.1","measure":"space:measure/checkout.1.jsonl"}`,
+        `start validate_evals {"spec":"${SPEC_TARGET}","set":"checkout","version":1,"draft":"space:eval/drafts/checkout.1-1.jsonl","refusals":"space:eval/reviews/checkout.1-1.txt","frozen":["${SUPPORT}","c000000000000012"],"train":"${SET_JOB}","base":"${BASE}","dropped":"space:eval/dropped/checkout.1","measure":"space:measure/checkout.1"}`,
       ]);
       expect(events.filter((e) => e.event === 'frozen').at(-1)).toMatchObject({
         set: 'checkout',

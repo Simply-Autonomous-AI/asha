@@ -125,7 +125,7 @@ export type ToolFailureReason = (typeof TOOL_FAILURE_REASONS)[number];
 type ToolClass = 'files' | 'command' | 'network' | 'container-command';
 
 /**
- * What a loop tool does (docs/plans/coding-agent.md R7, R15): `files` reads or writes files, `container-command` runs a
+ * What a loop tool does (docs/plans/archive/coding-agent.md R7, R15): `files` reads or writes files, `container-command` runs a
  * command inside the agent's own container. A `container-command` loop tool is admitted only in an image that says
  * `"folder": true` or `"workspace": true` (docs/plans/coding-team.md R12); as an image tool, in `tools`, it is a class
  * a recipe may never select.
@@ -229,7 +229,7 @@ export interface ImageManifest {
    */
   readonly runModels?: true;
   /**
-   * The image works on a folder the user names (docs/plans/coding-agent.md R10): only then may a `loopTools` entry be
+   * The image works on a folder the user names (docs/plans/archive/coding-agent.md R10): only then may a `loopTools` entry be
    * of class `container-command` (R15; or in a `workspace` image, coding-team R12). Optional in the file, only `true`;
    * absent when absent.
    */
@@ -640,7 +640,7 @@ function closedKeys(
 }
 
 /**
- * `loopTools` (docs/plans/coding-agent.md R7, R15): a list of closed `{name, class}`, each name a tool name declared
+ * `loopTools` (docs/plans/archive/coding-agent.md R7, R15): a list of closed `{name, class}`, each name a tool name declared
  * nowhere else in the manifest, its class `files` or `container-command` — the second only in a `"folder": true` or a
  * `"workspace": true` image (docs/plans/coding-team.md R12). Undefined when the key is absent.
  */
@@ -662,7 +662,7 @@ function parseLoopTools(file: string, names: Set<string>, raw: unknown, commands
     if (toolClass === 'container-command' && !commands)
       throw new ImageManifestInvalid(
         file,
-        `${where}.class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/coding-agent.md R15, docs/plans/coding-team.md R12)`,
+        `${where}.class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/coding-team.md R12)`,
       );
     return { name, class: toolClass };
   });
@@ -675,7 +675,7 @@ const SHA512_BASE64 = /^[A-Za-z0-9+/]{86}==$/;
 const VENDOR_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
 /**
- * `vendor` (docs/plans/coding-agent.md R5): a list of closed `{name, version, url, sha256, sha512?, file, licence: {id,
+ * `vendor` (docs/plans/archive/coding-agent.md R5): a list of closed `{name, version, url, sha256, sha512?, file, licence: {id,
  * source}}`, each `url` https, each `file` a plain name used once.
  */
 function parseVendor(file: string, raw: unknown): VendorFile[] {

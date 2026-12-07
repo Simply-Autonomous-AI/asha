@@ -39,11 +39,12 @@ when code changes.
   reviews to whenever it is convenient for the system owner. Short code review
   skill reviews are fine to start with."*): the two update workflows — the
   multi-round loops the bullets below describe — are not run before a change is
-  reported done. Each code change whose long runs are not yet made is listed,
-  with its commit and scope, in the debt register's entry for deferred reviews,
-  `D167` in `docs/plans/debt.md`, in the change's completing commit; the
-  owner takes a run up when convenient, and its outcome (converged or capped)
-  is recorded there and in the debt it opens.
+  reported done. `npm run reviews:owed` lists, from git, every code commit
+  whose long runs are not yet made, with its paths and the loops it owes (the
+  debt register's entry for deferred reviews, `D167` in `docs/plans/debt.md`);
+  the owner takes a run up when convenient, and its outcome (converged, capped
+  or not converged) is recorded in `long-reviews.json` here, in a line in
+  `D167`, and in the debt it opens.
 - **Long code review**, when a deferred run is taken up:
   > Follow `sdlc/code-review/code-review-update.md` with target `.` and scope `<changed paths>`
 - **Long unit-test review**, when a deferred run is taken up and the change touches `tests/unit/`:
@@ -92,7 +93,7 @@ when code changes.
 
 ## Status
 
-**Status (2026-11-06):** amended 2026-11-06 by the owner's rule that a short review comes before a change is done and the long loops are deferred to a time convenient for the owner (above); `D167` in `docs/plans/debt.md` holds what is deferred. **Status (2026-11-03):** amended 2026-11-03 by the owner's round cap and delta reviews (above). **Status (2026-10-23):** in use since it was copied in, 2026-10-12. Both update
+**Status (2026-11-06):** amended 2026-11-06 by the owner's rule that a short review comes before a change is done and the long loops are deferred to a time convenient for the owner (above); `D167` in `docs/plans/debt.md` holds what is deferred, listed since 2026-12-06 by `npm run reviews:owed`. **Status (2026-11-03):** amended 2026-11-03 by the owner's round cap and delta reviews (above). **Status (2026-10-23):** in use since it was copied in, 2026-10-12. Both update
 workflows were amended 2026-10-23, after a run by a local open-weight model
 broke the rules they now state: their ground rules, a cold model's warm-up in
 the preflight, Step 3's check of a PASS, the fix step, integration in a clean

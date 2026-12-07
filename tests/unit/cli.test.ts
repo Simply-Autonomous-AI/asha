@@ -1,3 +1,11 @@
+// `parseConversationArgs`, `ConversationTracker`, `formatWatchEvent`, `runCli` with `--watch` and the rest; model
+// deltas on stderr with `--verbose` for a message, `--watch` and `/watch on`, stdout unchanged, and an older daemon's
+// NDJSON refused (model-streaming A5); quiet by default, `--verbose` and the refused `--quiet` for every command;
+// control characters on a terminal; `--interactive` (lines, commands, the prompt, Ctrl-C, `/watch on` and `off`,
+// `readLines`); the login name as the default user ID; the control credential on every request, a `401`, a daemon from
+// before credentials, a malformed `daemon.json`; `--stop channel=` (`docs/plans/archive/portal-demo-stop.md` R4); a
+// stale `daemon.json`'s note said once in a command or a session, whichever of its two notes
+
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -14,7 +22,6 @@ import {
   LifetimeEnvInvalid,
   PORTAL_OPEN_MS,
   USAGE,
-  autoStartEnv,
   formatWatchEvent,
   lifetimeFrom,
   parseConversationArgs,
@@ -25,12 +32,17 @@ import {
   type CliContext,
 } from '../../src/cli/commands.js';
 import type { RunningDaemon, StartDaemonProps } from '../../src/daemon/compose.js';
-import type { LifetimeOptions } from '../../src/daemon/lifetime.js';
+import {
+  DaemonLifetime,
+  LIFETIME_CHECK_MS,
+  type LifetimeOptions,
+  type LifetimeStop,
+} from '../../src/daemon/lifetime.js';
 import type { Logger } from '../../src/daemon/log.js';
 import { InstallRefused } from '../../src/daemon/modules/install.js';
 import { timerSchedule } from '../../src/daemon/refusal-log/index.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
-import { PROMPT, pathExists, readLines } from '../../src/cli/interactive.js';
+import { PROMPT, pathExists, readAnswer, readLines } from '../../src/cli/interactive.js';
 import {
   AGENT_FAILURE_STATUS,
   Routes,
@@ -55,7 +67,15 @@ import type {
 import type { ShutdownSignal } from '../../src/cli/signals.js';
 import { writePrivateFile } from '../../src/daemon/private-file/index.js';
 import { present } from '../../src/shared/assert-present.js';
-import { FakeFetch, NOT_INTERACTIVE, NO_PORTAL, hangUntilAborted, json } from '../helpers/fakes.js';
+import {
+  FakeFetch,
+  ManualSchedule,
+  NOT_INTERACTIVE,
+  NO_PORTAL,
+  RecordingLogger,
+  hangUntilAborted,
+  json,
+} from '../helpers/fakes.js';
 import {
   pythonEnv,
   pythonPackFiles,
@@ -274,8 +294,8 @@ async function context(over: Partial<CliContext> = {}) {
   return { ctx, home, io, spawned, killed, clock, pathsChecked, noDaemon, aliveChecked };
 }
 
-/** The environment the auto-start gives the daemon it spawns for `home` (idle-shutdown R3). */
-const autoStarted = (home: string) => ({ home, env: { ASHA_HOME: home, ASHA_IDLE_EXIT_MS: '1800000' } });
+/** The environment the auto-start gives the daemon it spawns for `home`: this command's, as it is (idle-shutdown R3 as amended 2026-12-05). */
+const autoStarted = (home: string) => ({ home, env: { ASHA_HOME: home } });
 
 /**
  * Fakes of what --server starts the daemon with (commands.ts server()), each recording: every logger and dependencies
@@ -881,7 +901,14 @@ describe('formatWatchEvent', () => {
       }),
     ).toBeUndefined();
     expect(
-      formatWatchEvent({ type: 'model_done', handle: 'hewo-1', conversation: 'c1', call: 's1', outcome: 'ok' }),
+      formatWatchEvent({
+        type: 'model_done',
+        handle: 'hewo-1',
+        conversation: 'c1',
+        call: 's1',
+        outcome: 'ok',
+        model: 'chat-model',
+      }),
     ).toBeUndefined();
   });
 });
@@ -3352,12 +3379,16 @@ describe('--interactive (docs/plans/archive/cli-interactive.md R1–R9)', () => 
       if (lines.return === undefined)
         throw new Error("lines.return is missing (received undefined); the caller's invariant does not hold");
       await lines.return();
-      expect(input.destroyed).toBe(true);
+      expect({ data: input.listenerCount('data'), paused: input.isPaused(), destroyed: input.destroyed }).toEqual({
+        data: 0,
+        paused: true,
+        destroyed: false,
+      });
     });
 
     // The round-1 code review of 2026-11-05 (R1-RELIABILITY-001, -002): a question closes its input whatever the answer,
     // the end of input too, so nothing is left listening on stdin once its command is done.
-    it('return() after the end of input detaches from the input too, and reads nothing more of what it held', async () => {
+    it('return() after the end of input detaches from the input too, leaves it paused, and reads nothing more of what it held', async () => {
       const input = new PassThrough();
       const lines = readLines(input)[Symbol.asyncIterator]();
       input.end('one\ntwo\n');
@@ -3372,9 +3403,80 @@ describe('--interactive (docs/plans/archive/cli-interactive.md R1–R9)', () => 
       await held.return();
       expect({
         listeners: ['data', 'end', 'error'].map((event) => input.listenerCount(event)),
-        destroyed: input.destroyed,
+        paused: input.isPaused(),
         next: await held.next(),
-      }).toEqual({ listeners: [0, 0, 0], destroyed: true, next: { done: true, value: undefined } });
+      }).toEqual({ listeners: [0, 0, 0], paused: true, next: { done: true, value: undefined } });
+    });
+
+    // The owner's run of `--cloud channels on` on the studio, 2026-12-01: the first question's read destroyed stdin, so
+    // the second question (the account's Enter) read nothing, the event loop emptied, and Node ended the CLI with its
+    // top-level await unsettled. A finished read releases the input (no listener, paused) and leaves it readable.
+    it.each([
+      ['both typed before the first question', true],
+      ['the second typed after the first is read', false],
+    ])('two readAnswer calls in a row each read their answer, %s, and leave the input released', async (_, early) => {
+      const input = new PassThrough();
+      const lines = readLines(input);
+      const signal = new AbortController().signal;
+      input.write(early ? 'agree\nyes\n' : 'agree\n');
+      const first = await readAnswer({ lines, isTerminal: true }, signal);
+      const between = { data: input.listenerCount('data'), paused: input.isPaused(), destroyed: input.destroyed };
+      if (!early) input.write('yes\n');
+      const second = await readAnswer({ lines, isTerminal: true }, signal);
+      expect({
+        answers: [first, second],
+        between,
+        after: {
+          listeners: ['data', 'end', 'error'].map((event) => input.listenerCount(event)),
+          paused: input.isPaused(),
+          destroyed: input.destroyed,
+        },
+      }).toEqual({
+        answers: ['agree', 'yes'],
+        between: { data: 0, paused: true, destroyed: false },
+        after: { listeners: [0, 0, 0], paused: true, destroyed: false },
+      });
+    });
+
+    it('a question after the input ended at the one before reads the end at once, never waiting', async () => {
+      const input = new PassThrough();
+      const lines = readLines(input);
+      const signal = new AbortController().signal;
+      input.end('agree\n');
+      const first = await readAnswer({ lines, isTerminal: true }, signal);
+      const second = await readAnswer({ lines, isTerminal: true }, signal);
+      const third = await readAnswer({ lines, isTerminal: true }, signal);
+      expect([first, second, third]).toEqual(['agree', undefined, undefined]);
+    });
+
+    it('a reader after one that left 64 lines held reads them on, the input paused until it has read down to 32', async () => {
+      const input = new PassThrough();
+      const lines = readLines(input);
+      const signal = new AbortController().signal;
+      const handled = once(input, 'data');
+      const first = readAnswer({ lines, isTerminal: true }, signal);
+      input.write(Array.from({ length: 65 }, (_, i) => `line ${String(i)}\n`).join(''));
+      await handled;
+      expect(await first).toBe('line 0');
+      const reader = lines[Symbol.asyncIterator]();
+      // 64 held: the new reader leaves the input paused.
+      const paused = [input.isPaused()];
+      const read: unknown[] = [];
+      for (let i = 0; i < 32; i += 1) read.push((await reader.next()).value);
+      paused.push(input.isPaused());
+      await reader.return?.();
+      expect({ read, paused }).toEqual({
+        read: Array.from({ length: 32 }, (_, i) => `line ${String(i + 1)}`),
+        paused: [true, false],
+      });
+    });
+
+    it('a second reader while the first is still reading is refused, naming the input', () => {
+      const lines = readLines(new PassThrough());
+      lines[Symbol.asyncIterator]();
+      expect(() => lines[Symbol.asyncIterator]()).toThrow(
+        'standard input already has a reader; a second would split its lines between them',
+      );
     });
 
     it("rejects a pending read with the input's error", async () => {
@@ -3715,7 +3817,11 @@ describe('--interactive (docs/plans/archive/cli-interactive.md R1–R9)', () => 
       present(interrupt, 'interrupt')();
       const s = await running;
       expect([s.code, s.out, s.err]).toEqual([EXIT.interrupted, [], []]);
-      expect(input.destroyed).toBe(true);
+      expect({ data: input.listenerCount('data'), paused: input.isPaused(), destroyed: input.destroyed }).toEqual({
+        data: 0,
+        paused: true,
+        destroyed: false,
+      });
     });
 
     // Review finding 13: the terminal shows `asha> ^C`; what follows starts on a line of its own.
@@ -3788,7 +3894,7 @@ describe('--interactive (docs/plans/archive/cli-interactive.md R1–R9)', () => 
       });
       expect(await runCli(['to=everyone', '--interactive', 'user=bob'], t.ctx)).toBe(EXIT.interrupted);
       // One daemon spawned, with the auto-start's environment (idle-shutdown R3).
-      expect(t.spawned).toEqual([{ home: t.home, env: { ASHA_HOME: t.home, ASHA_IDLE_EXIT_MS: '1800000' } }]);
+      expect(t.spawned).toEqual([{ home: t.home, env: { ASHA_HOME: t.home } }]);
       expect([t.io.out, t.io.err]).toEqual([[], []]);
     });
   });
@@ -4316,7 +4422,14 @@ describe('--interactive (docs/plans/archive/cli-interactive.md R1–R9)', () => 
       const DELTAS = [
         delta('{"text":', 0),
         delta('"hi"}', 1),
-        { type: 'model_done', handle: 'hewo-1', conversation: 'c0000001aaaa', call: 's1', outcome: 'ok' },
+        {
+          type: 'model_done',
+          handle: 'hewo-1',
+          conversation: 'c0000001aaaa',
+          call: 's1',
+          outcome: 'ok',
+          model: 'chat-model',
+        },
       ];
       const at = '2026-09-28T10:00:00.000Z';
       const reply = msg({
@@ -4603,7 +4716,14 @@ describe('model deltas on stderr with --verbose; stdout unchanged (model-streami
   const reply = (seq: number, text: string, call = 'span-a') =>
     delta(seq, text, { part: 'tool_args', index: 0, name: 'reply', call });
   const done = (call = 'span-a') =>
-    ({ type: 'model_done', handle: 'hewo-1', conversation: 'm1', call, outcome: 'ok' }) as ConversationEvent;
+    ({
+      type: 'model_done',
+      handle: 'hewo-1',
+      conversation: 'm1',
+      call,
+      outcome: 'ok',
+      model: 'chat-model',
+    }) as ConversationEvent;
   /** One call: two fragments of thinking, then the reply tool's arguments in two fragments. */
   const CALL: ConversationEvent[] = [
     delta(0, 'The user'),
@@ -4846,11 +4966,25 @@ describe('DeltaPrinter (model-streaming R7)', () => {
     const base = { type: 'model_delta', handle: 'memo-1', conversation: 'c', seq: 0 } as const;
     printer.delta({ ...base, call: 'a', part: 'text', text: 'x' });
     printer.delta({ ...base, call: 'a', part: 'text', text: 'y' });
-    printer.done({ type: 'model_done', handle: 'memo-1', conversation: 'c', call: 'b', outcome: 'timeout' });
+    printer.done({
+      type: 'model_done',
+      handle: 'memo-1',
+      conversation: 'c',
+      call: 'b',
+      outcome: 'timeout',
+      model: 'chat-model',
+    });
     printer.delta({ ...base, call: 'a', part: 'tool_args', index: 0, name: 'remember', text: '{' });
     printer.delta({ ...base, call: 'a', part: 'tool_args', index: 1, name: 'remember', text: '[' });
     // Its own call's model_done ends the line, with nothing else printed after it.
-    printer.done({ type: 'model_done', handle: 'memo-1', conversation: 'c', call: 'a', outcome: 'ok' });
+    printer.done({
+      type: 'model_done',
+      handle: 'memo-1',
+      conversation: 'c',
+      call: 'a',
+      outcome: 'ok',
+      model: 'chat-model',
+    });
     expect(written).toEqual([
       '› memo-1 text: ',
       'x',
@@ -4978,7 +5112,7 @@ describe('asha --portal (docs/plans/archive/portal.md R1, A1)', () => {
     // No daemon.json before the start: the one health check is the started daemon's.
     expect(sent(requests)).toEqual([healthCheck()]);
     // Started as a message starts one: with the auto-start's environment (idle-shutdown R3).
-    expect(spawned).toEqual([{ home: t.home, env: { ASHA_HOME: t.home, ASHA_IDLE_EXIT_MS: '1800000' } }]);
+    expect(spawned).toEqual([{ home: t.home, env: { ASHA_HOME: t.home } }]);
     expect(written).toEqual([file(t.home)]);
     expect(await readFile(file(t.home), 'utf8')).toBe(page('olga'));
     expect(((await stat(file(t.home))).mode & 0o777).toString(8)).toBe('600');
@@ -5106,6 +5240,105 @@ describe('asha --portal (docs/plans/archive/portal.md R1, A1)', () => {
     expect(JSON.stringify([t.io.out, t.io.err, opened])).not.toContain(CREDENTIAL);
     // Only the health check carries it, as its Bearer credential.
     expect(sent(requests)).toEqual([healthCheck()]);
+  });
+});
+
+describe('asha --app (docs/plans/applications.md R57, A42)', () => {
+  /** The daemon's applications listing: one application, ready. */
+  const APPS = {
+    contract: { major: 1, minor: 0 },
+    capabilities: ['channels.say', 'channels.watch', 'files.attach', 'files.view', 'licences.agree', 'run.launch'],
+    version: '0.0.0-test',
+    build: 'b',
+    apps: [
+      {
+        slug: 'image-generation',
+        title: 'Image Generation',
+        summary: 's',
+        version: '0.1.0',
+        bundle: 'f'.repeat(64),
+        contract: { major: 1, minMinor: 0 },
+        teams: ['image_generation'],
+        state: 'ready',
+      },
+    ],
+  };
+  const appsRequest = {
+    method: 'GET',
+    url: 'http://127.0.0.1:5555/v1/apps',
+    type: null,
+    authorization: `Bearer ${CREDENTIAL}`,
+    body: undefined,
+    withSignal: true,
+  };
+
+  /** A daemon on port 5555 already running, answering health and the listing; the real 0600 writer; an opener exiting 0. */
+  async function app(argv: readonly string[]) {
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health);
+      if (url.endsWith('/v1/apps')) return json(200, APPS);
+      throw new Error(`--app requested ${url}`);
+    });
+    const opened: string[][] = [];
+    const written: string[] = [];
+    const t = await context({
+      fetch: f.fetch,
+      loginName: () => 'olga',
+      portal: {
+        writeFile: async (path, content) => {
+          written.push(path);
+          await writePrivateFile(path, content);
+        },
+        open: (...args) => {
+          opened.push(args);
+          return { exited: Promise.resolve(0), kill: () => undefined };
+        },
+      },
+    });
+    await writeDaemonFile(t.home, 5555);
+    return { code: await runCli(argv, t.ctx), t, opened, written, requests: f.requests };
+  }
+
+  it('--app image-generation user=bob writes the 0600 forwarding file to the application and prints its address', async () => {
+    const { code, t, opened, written, requests } = await app(['--app', 'image-generation', 'user=bob']);
+    expect(code).toBe(EXIT.ok);
+    const file = join(t.home, 'portal.html');
+    expect(await readFile(file, 'utf8')).toBe(
+      `<!doctype html>\n<meta charset="utf-8">\n<title>asha app</title>\n<script>location.replace("http://127.0.0.1:5555/apps/image-generation/#c=${CREDENTIAL}&u=bob");</script>\n`,
+    );
+    expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+    expect([written, opened]).toEqual([[file], [[file]]]);
+    expect([t.io.out, t.io.err]).toEqual([['app: http://127.0.0.1:5555/apps/image-generation/\n'], []]);
+    expect(sent(requests)).toEqual([healthCheck(), appsRequest]);
+  });
+
+  it('--app image-generation with no user= takes the login name', async () => {
+    const { code, t } = await app(['--app', 'image-generation']);
+    expect(code).toBe(EXIT.ok);
+    expect(await readFile(join(t.home, 'portal.html'), 'utf8')).toContain(
+      `/apps/image-generation/#c=${CREDENTIAL}&u=olga");`,
+    );
+  });
+
+  it('--app nope exits 1 naming the applications the daemon serves, writing and opening nothing', async () => {
+    const { code, t, opened, written, requests } = await app(['--app', 'nope']);
+    expect(code).toBe(EXIT.failed);
+    expect([t.io.out, t.io.err]).toEqual([[], ['✗ no application named nope: the daemon serves image-generation\n']]);
+    expect([opened, written]).toEqual([[], []]);
+    expect(sent(requests)).toEqual([healthCheck(), appsRequest]);
+  });
+
+  it('--app with no name, a name off the pattern, or another key is a usage error, exit 2, asking nothing', async () => {
+    for (const argv of [['--app'], ['--app', 'Image'], ['--app', 'image-generation', 'channel=x']]) {
+      const { code, t, opened, requests } = await app(argv);
+      expect({ argv, code, err: t.io.err.join(''), opened, requests }).toEqual({
+        argv,
+        code: EXIT.usage,
+        err: `--app takes an application's name (/^[a-z][a-z0-9-]{0,27}$/), then only user=<id>\n\n${USAGE}`,
+        opened: [],
+        requests: [],
+      });
+    }
   });
 });
 
@@ -5255,7 +5488,7 @@ describe('a stopping daemon (docs/plans/archive/debt-paydown.md R15, R16, A12; D
       'isAlive 222',
       'sleep 1',
       'isAlive 222',
-      `spawnServer ${t.home} ${JSON.stringify({ ASHA_HOME: t.home, ASHA_IDLE_EXIT_MS: '1800000' })}`,
+      `spawnServer ${t.home} ${JSON.stringify({ ASHA_HOME: t.home })}`,
       'sleep 1',
       'isAlive 222',
       'isAlive 222',
@@ -5333,7 +5566,7 @@ describe('a stopping daemon (docs/plans/archive/debt-paydown.md R15, R16, A12; D
     expect([io.out, io.err, spawned]).toEqual([['not running\n'], [], []]);
     // A message command starts one and waits through the stopping file.
     const code = await runCli(['--launch', 'recipe=r'], ctx);
-    expect(spawned).toEqual([{ home, env: { ASHA_HOME: home, ASHA_IDLE_EXIT_MS: '1800000' } }]);
+    expect(spawned).toEqual([{ home, env: { ASHA_HOME: home } }]);
     // Two polls found the stopping file (not yet up, and no signal sent it); the third, the new daemon.
     expect([clock.slept, killed]).toEqual([[1, 1, 1], []]);
     // It reached the new daemon: its health, then the launch (which this fake answers as JSON, so the launch fails).
@@ -5354,21 +5587,37 @@ describe('a stopping daemon (docs/plans/archive/debt-paydown.md R15, R16, A12; D
 });
 
 describe("the daemon's lifetime from its environment (docs/plans/archive/idle-shutdown.md R3, R4, R6; A4, A6)", () => {
-  it('the auto-start gives the daemon it spawns ASHA_IDLE_EXIT_MS=1800000 with the rest of its environment', async () => {
+  it('the daemon the auto-start spawns never stops for idleness: thirty idle days on a fake clock, no stop (R3 as amended 2026-12-05)', async () => {
     const { ctx, home, io, spawned, clock } = await context({ isAlive: () => false });
     expect(await runCli(['--watch'], ctx)).toBe(EXIT.failed);
-    // One spawn, for this home; the start's first poll finds it dead.
-    expect([spawned, clock.slept]).toEqual([[{ home, env: { ASHA_HOME: home, ASHA_IDLE_EXIT_MS: '1800000' } }], [1]]);
+    // The lifetime the spawned daemon's environment gives it, run idle on a manual schedule and a clock moved by hand.
+    const env = present(spawned[0], 'the spawn').env;
+    const schedule = new ManualSchedule();
+    let now = 1_000_000;
+    const stops: LifetimeStop[] = [];
+    const lifetime = new DaemonLifetime({
+      options: lifetimeFrom(env, () => true),
+      schedule: schedule.schedule,
+      now: () => now,
+      busy: () => false,
+      unloadIdle: () => Promise.resolve([]),
+      running: () => true,
+      requestStop: (stop) => stops.push(stop),
+      logger: new RecordingLogger(),
+    });
+    lifetime.start();
+    const days = 30;
+    for (let i = 0; i < (days * 86_400_000) / LIFETIME_CHECK_MS; i += 1) {
+      now += LIFETIME_CHECK_MS;
+      schedule.fire();
+    }
+    expect([stops, schedule.pending(), now - 1_000_000]).toEqual([[], [LIFETIME_CHECK_MS], 2_592_000_000]);
+    // One spawn, for this home, with this command's environment as it is; the start's first poll finds it dead.
+    expect([spawned, clock.slept]).toEqual([[{ home, env: { ASHA_HOME: home } }], [1]]);
     expect([io.out, io.err]).toEqual([
       [],
       [`✗ the daemon exited during startup; see ${join(home, 'logs', 'server.log')}\n`],
     ]);
-  });
-
-  it('passes on an ASHA_IDLE_EXIT_MS already set, even one the daemon will refuse, for it to judge', () => {
-    expect(autoStartEnv({ ASHA_HOME: '/h' })).toEqual({ ASHA_HOME: '/h', ASHA_IDLE_EXIT_MS: '1800000' });
-    expect(autoStartEnv({ ASHA_IDLE_EXIT_MS: '60000' })).toEqual({ ASHA_IDLE_EXIT_MS: '60000' });
-    expect(autoStartEnv({ ASHA_IDLE_EXIT_MS: 'soon' })).toEqual({ ASHA_IDLE_EXIT_MS: 'soon' });
   });
 
   /**
@@ -5432,21 +5681,25 @@ describe("the daemon's lifetime from its environment (docs/plans/archive/idle-sh
 
   it('--server takes each variable it is given', async () => {
     const run = await serve({
-      ASHA_IDLE_EXIT_MS: '600000',
       ASHA_MODEL_IDLE_MS: '86400000',
       ASHA_EXIT_WITH_PID: '4242',
     });
-    expectServed(run, { idleExitMs: 600_000, modelIdleMs: 86_400_000, exitWithPid: 4242 });
+    expectServed(run, { modelIdleMs: 86_400_000, exitWithPid: 4242 });
     expect(run.asked).toEqual([4242]);
   });
 
   it.each([
-    [{ ASHA_IDLE_EXIT_MS: '' }, 'ASHA_IDLE_EXIT_MS="" is not a positive whole number', []],
-    [{ ASHA_IDLE_EXIT_MS: '0' }, 'ASHA_IDLE_EXIT_MS="0" is not a positive whole number', []],
-    [{ ASHA_IDLE_EXIT_MS: '-5' }, 'ASHA_IDLE_EXIT_MS="-5" is not a positive whole number', []],
-    [{ ASHA_IDLE_EXIT_MS: '1e3' }, 'ASHA_IDLE_EXIT_MS="1e3" is not a positive whole number', []],
-    [{ ASHA_IDLE_EXIT_MS: ' 60000' }, 'ASHA_IDLE_EXIT_MS=" 60000" is not a positive whole number', []],
-    [{ ASHA_IDLE_EXIT_MS: '0600' }, 'ASHA_IDLE_EXIT_MS="0600" is not a positive whole number', []],
+    // Removed with the idle stop (R4 as amended 2026-12-05): refused whatever its value, valid ones included.
+    [
+      { ASHA_IDLE_EXIT_MS: '1800000' },
+      'ASHA_IDLE_EXIT_MS is removed: the daemon never stops itself for idleness; unset it (it is set to "1800000")',
+      [],
+    ],
+    [
+      { ASHA_IDLE_EXIT_MS: '', ASHA_EXIT_WITH_PID: '4242' },
+      'ASHA_IDLE_EXIT_MS is removed: the daemon never stops itself for idleness; unset it (it is set to "")',
+      [],
+    ],
     [{ ASHA_MODEL_IDLE_MS: 'soon' }, 'ASHA_MODEL_IDLE_MS="soon" is not a positive whole number', []],
     [{ ASHA_EXIT_WITH_PID: '12.5' }, 'ASHA_EXIT_WITH_PID="12.5" is not a positive whole number', []],
     // A whole number the process table says is no process of this user: asked once, and refused.

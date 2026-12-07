@@ -1,4 +1,4 @@
-// A job's folder as the daemon touches it (docs/plans/resource-scheduler.md R15, R18, R21, R27, R30; the short review
+// A job's folder as the daemon touches it (docs/plans/archive/resource-scheduler.md R15, R18, R21, R27, R30; the short review
 // of steps 3–6's R1-SECURITY-001). The folder is `<work>/jobs/<id>/`, and `<work>` is its environment's one read-write
 // folder (R36): the environment's server and every job of it can write anything below `<work>`, swap `jobs/`, the job
 // folder or any part of it for a symbolic link, at any time. The daemon is unsandboxed, so it follows no link there:

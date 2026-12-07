@@ -32,7 +32,7 @@ const SITES: readonly (NetworkSite & {
     file: 'images/suite-coding/src/opencode-stand-in.ts',
     symbol: 'http',
     call: 'http request',
-    why: "test-only: the isolation suite's hostile script tries the daemon without a token and calls the shim (docs/plans/coding-agent.md R18), each bounded",
+    why: "test-only: the isolation suite's hostile script tries the daemon without a token and calls the shim (docs/plans/archive/coding-agent.md R18), each bounded",
   },
   {
     file: 'images/suite-coding/src/opencode-stand-in.ts',
@@ -91,7 +91,7 @@ const SITES: readonly (NetworkSite & {
     file: 'src/agent-sdk/loop-shim.ts',
     symbol: 'LoopShim.answer',
     call: 'fetch',
-    why: "an image's own agent loop's model call, forwarded to its harness (docs/plans/coding-agent.md R6)",
+    why: "an image's own agent loop's model call, forwarded to its harness (docs/plans/archive/coding-agent.md R6)",
   },
   {
     file: 'src/agent-sdk/http-fetch.ts',
@@ -158,6 +158,12 @@ const SITES: readonly (NetworkSite & {
     call: 'fetch',
     why: 'the CLI to the loopback daemon: --resources (resource-scheduler R33)',
   },
+  {
+    file: 'src/cli/cloud-host.ts',
+    symbol: 'askDaemon',
+    call: 'fetch',
+    why: "the CLI to the loopback daemon: `asha --cloud status`'s models in use, GET /v1/models-in-use, bounded at 10,000 ms (cloud-connect-wake-telemetry R28)",
+  },
   { file: 'src/cli/files.ts', symbol: 'prepareSpace', call: 'fetch', why: 'the CLI to the loopback daemon' },
   { file: 'src/cli/files.ts', symbol: 'saveReturned', call: 'fetch', why: 'the CLI to the loopback daemon' },
   { file: 'src/cli/files.ts', symbol: 'upload', call: 'fetch', why: 'the CLI to the loopback daemon' },
@@ -210,9 +216,9 @@ const SITES: readonly (NetworkSite & {
   },
   {
     file: 'src/daemon/cloud/index.ts',
-    symbol: 'newRelay.open',
+    symbol: 'openRelaySocket',
     call: 'new WebSocket',
-    why: "the relay's one connection to the AppSync Event API the mint names, refused outside us-west-2 (the web plan cloud-connect-wake-telemetry, R17, R23)",
+    why: "the one place an AppSync socket is made: the relay's one connection and the connector's session (`asha --connector serve`), each to the AppSync Event API the mint names, refused outside us-west-2 (the web plan cloud-connect-wake-telemetry, R17, R23; the web plan cloud-connect-inference, R35)",
   },
   {
     file: 'src/daemon/cloud/relay-api.ts',
@@ -237,6 +243,54 @@ const SITES: readonly (NetworkSite & {
     symbol: 'loopbackFile',
     call: 'fetch',
     why: "Cloud Connect 4's uploader reading a returned file from its own daemon's file route on loopback, with the control credential (cloud-connect-artifacts, Harness)",
+  },
+  {
+    file: 'src/daemon/cloud/upload-proxy.ts',
+    symbol: 'ProxyTunnelAgent.constructor',
+    call: 'node:net tlsConnect',
+    why: "Cloud Connect 4's TLS for the bucket's own name, made inside the CONNECT tunnel of the http:// proxy the daemon's https_proxy names (cloud-connect-artifacts, A12)",
+  },
+  {
+    file: 'src/daemon/cloud/upload-proxy.ts',
+    symbol: 'ProxyTunnelAgent.createConnection',
+    call: 'http httpRequest',
+    why: "Cloud Connect 4's one CONNECT to the http:// proxy the daemon's https_proxy names, for the bucket's name and port, bounded at 30 s (cloud-connect-artifacts, A12)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.appRun',
+    call: 'fetch',
+    why: "the relay's application state to its own daemon's GET /v1/apps/run on loopback, with the control credential, bounded at 3 s (docs/plans/applications.md R63)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.launchApp.request',
+    call: 'fetch',
+    why: "the relay's application launch to its own daemon's POST /v1/apps/run on loopback, with the control credential, bounded at 15 minutes (docs/plans/applications.md R63)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.space',
+    call: 'fetch',
+    why: "an image uploaded from the website: the application channel's space from its own daemon's POST /v1/channel/space on loopback, with the control credential, bounded at 30 s (docs/plans/applications.md R81)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.upload',
+    call: 'fetch',
+    why: "an image uploaded from the website: posted to its own daemon's POST /v1/channel/files on loopback as the session's user, with the control credential, bounded at 30 s (docs/plans/applications.md R81)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.file',
+    call: 'fetch',
+    why: "a picture read to the website: a file an agent returned, from its own daemon's GET /v1/channel/files/<id> on loopback, with the control credential, bounded at 30 s (docs/plans/applications.md, Version 1.1, R93)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.removeFile',
+    call: 'fetch',
+    why: "the owner's delete of a returned file: its own daemon's DELETE /v1/channel/files/<id> on loopback, with the control credential, bounded at 90 s (docs/plans/files-delete-rename.md R11, R13, R14)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
@@ -266,25 +320,37 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/cloud/client.ts',
     symbol: 'HttpsCloudClient.bindStart',
     call: 'fetch',
-    why: "`asha --login`'s bind start, to the SimplyAutonomous.AI cloud it names (docs/plans/cloud-connect-binding.md)",
+    why: "`asha --login`'s bind start, to the SimplyAutonomous.AI cloud it names (docs/plans/archive/cloud-connect-binding.md)",
   },
   {
     file: 'src/daemon/cloud/client.ts',
     symbol: 'HttpsCloudClient.bindPoll',
     call: 'fetch',
-    why: "`asha --login`'s signed bind poll, until the person has approved (docs/plans/cloud-connect-binding.md)",
+    why: "`asha --login`'s signed bind poll, until the person has approved (docs/plans/archive/cloud-connect-binding.md)",
+  },
+  {
+    file: 'src/daemon/cloud/client.ts',
+    symbol: 'HttpsCloudClient.bindPollConnector',
+    call: 'fetch',
+    why: "`asha --connector pair`'s signed bind poll, until the person has approved, to the cloud it names, bounded at 30 s as `--login`'s (the web plan cloud-connect-inference, R26, R29)",
   },
   {
     file: 'src/daemon/cloud/client.ts',
     symbol: 'HttpsCloudClient.checkin',
     call: 'fetch',
-    why: "a bound daemon's signed idle check-in, never an unbound one's (docs/plans/cloud-connect-binding.md)",
+    why: "a bound daemon's signed idle check-in, never an unbound one's (docs/plans/archive/cloud-connect-binding.md)",
   },
   {
     file: 'src/daemon/cloud/client.ts',
     symbol: 'HttpsCloudClient.unbind',
     call: 'fetch',
-    why: "`asha --logout`'s signed unbind (docs/plans/cloud-connect-binding.md)",
+    why: "`asha --logout`'s signed unbind (docs/plans/archive/cloud-connect-binding.md)",
+  },
+  {
+    file: 'src/connector/api.ts',
+    symbol: 'httpsConnectorApi.post',
+    call: 'fetch',
+    why: "the connector's signed POSTs with `Authorization: Connector` to the cloud its record names: /hosts/connector/forget and /renew, and /hosts/{id}/session, its ring and its renew, each bounded at 10 s (the web plan cloud-connect-inference, R31, R32, R48, R54)",
   },
   {
     file: 'src/daemon/datasets/index.ts',
@@ -302,7 +368,7 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/images/vendor.ts',
     symbol: 'fetchDownloader',
     call: 'fetch',
-    why: "an image's vendored files, each pinned by sha256 (docs/plans/coding-agent.md R5)",
+    why: "an image's vendored files, each pinned by sha256 (docs/plans/archive/coding-agent.md R5)",
   },
   {
     file: 'src/daemon/model-store/index.ts',
@@ -316,6 +382,12 @@ const SITES: readonly (NetworkSite & {
     call: 'http httpRequest',
     why: "the daemon to a host environment's server over its sandbox socket (3d-modeler R7)",
     plan: '3d-modeler',
+  },
+  {
+    file: 'src/cli/commands.ts',
+    symbol: 'appsListing',
+    call: 'fetch',
+    why: "`asha --app`'s check of the slug against its own daemon's GET /v1/apps on loopback, bounded (docs/plans/applications.md R57)",
   },
   {
     file: 'src/portal/client.ts',
@@ -346,14 +418,25 @@ const SITES: readonly (NetworkSite & {
 
 const key = (s: NetworkSite) => `${s.file} ${s.symbol} ${s.call}`;
 
+/**
+ * The whole-tree scan parses every source file. Measured 2026-11-30: 1.10 s to 1.17 s alone, 1.14 s to 1.16 s with four
+ * copies at once; beside other agents' work at a load of 25 to 44 it failed vitest's 5 s default at 5.25 s. 20 s is 3.8
+ * times that run.
+ */
+const SCAN_TIMEOUT_MS = 20_000;
+
 describe('network call sites (A17)', () => {
-  it('finds exactly the listed sites: a new one fails here, named by file and symbol', () => {
-    const found = networkSites(ROOT, ['src', 'images', 'harness-images', 'modules']).map(key).sort(byCodeUnit);
-    const listed = SITES.map(key).sort(byCodeUnit);
-    expect(found.filter((k) => !listed.includes(k))).toEqual([]);
-    expect(listed.filter((k) => !found.includes(k))).toEqual([]);
-    expect(found).toEqual(listed);
-  });
+  it(
+    'finds exactly the listed sites: a new one fails here, named by file and symbol',
+    { timeout: SCAN_TIMEOUT_MS },
+    () => {
+      const found = networkSites(ROOT, ['src', 'images', 'harness-images', 'modules']).map(key).sort(byCodeUnit);
+      const listed = SITES.map(key).sort(byCodeUnit);
+      expect(found.filter((k) => !listed.includes(k))).toEqual([]);
+      expect(listed.filter((k) => !found.includes(k))).toEqual([]);
+      expect(found).toEqual(listed);
+    },
+  );
 
   it('names a site it was not told of, by file and symbol (a fixture tree)', async () => {
     const root = await mkdtemp(join(tmpdir(), 'asha-sites-'));

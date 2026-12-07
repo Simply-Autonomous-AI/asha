@@ -27,6 +27,7 @@ import {
   FAKE_VM,
   FAKE_PROCESSES,
   fixtureRoot,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { NOT_INTERACTIVE, NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
 
@@ -81,6 +82,7 @@ describe('asha --server and its stop signals', () => {
       },
       createLogger: () => logger,
       dependencies: () => ({
+        datasetHost: NO_DATASET_HOST,
         runtime: new FakeRuntime('127.0.0.1'),
         modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
         store: new FakeStore(),

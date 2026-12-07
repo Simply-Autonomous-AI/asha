@@ -354,6 +354,8 @@ export function formatWatchEvent(event: Exclude<WatchEvent, { type: 'watching' |
       const ended = toolOutcomeWords(event);
       return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${event.handle} → ${event.tool} ${ended}\n`;
     }
+    // A call begun says nothing to print: its pieces are the DeltaPrinter's (applications R125).
+    case 'model_start':
     case 'model_delta':
     case 'model_done':
       return undefined;
@@ -386,6 +388,9 @@ export class WatchPrinter {
     switch (event.type) {
       case 'watching':
         this.out.progress(watchingLine(event, this.howToStop));
+        return undefined;
+      // A call begun prints nothing: its first piece opens its line (applications R125).
+      case 'model_start':
         return undefined;
       case 'model_delta':
         this.deltas.delta(event);
@@ -450,6 +455,9 @@ export function observeWatchEvent(event: WatchEvent, observer: WatchObserver): v
       observer.left(event.agent);
       return;
     }
+    // The portal's views draw a call from its pieces; its start tells them nothing more (applications R125).
+    case 'model_start':
+      return;
     case 'model_delta': {
       observer.delta(event);
       return;
@@ -761,17 +769,41 @@ export const LICENCES_NOT_AGREED_LINE = '✗ licences not agreed: nothing was la
 export const LICENCES_NO_TERMINAL_LINE =
   '✗ licences not agreed: run this at a terminal to agree, or add --accept-all-licenses.\n';
 
+/** What `asha --cloud artifacts on` and `--login` ask the licences for (licence-agreement R11): the agreement's first words. */
+export const FILES_NEEDING = 'Switching on file storage';
+
+/** What the terminal asks after showing the agreement for file storage (R6, R11). */
+export const LICENCES_QUESTION_FILES = 'Type yes to agree to these licences and switch file storage on: ';
+
+/** An agreement for file storage not given — any answer but `yes`, or the end of input (R6, R11). */
+export const LICENCES_NOT_AGREED_FILES_LINE = '✗ licences not agreed: file storage is not switched on.\n';
+
+/** The notice changed, or was agreed elsewhere, between its showing and the yes (R4, R11). */
+export const LICENCES_CHANGED_FILES_LINE =
+  '✗ the licences changed while they were shown: nothing is changed; run asha --cloud artifacts on again.\n';
+
+/**
+ * The name the thumbnail container's notice goes by in an agreement's `notices[].pack` (licence-agreement R11): the
+ * harness's own notice, not a pack's, so no pack may be given this id.
+ */
+export const THUMBNAILER_PACK = 'thumbnailer';
+
+/** Whose a notice is, as the agreement says it: "the image_generation pack's notice", or the thumbnail container's. */
+export function noticeOwner(pack: string): string {
+  return pack === THUMBNAILER_PACK ? "the thumbnail container's notice" : `the ${pack} pack's notice`;
+}
+
 /**
  * An agreement as the terminal shows it (R2, R6): each licence by id with its models and each one's source, then each
- * pack's notice in full, then R2's closing sentence.
+ * pack's notice in full, then R2's closing sentence. `needing` is who needs it: a launch, or (R11) file storage.
  */
-export function agreementText(lists: AgreementLists): string {
+export function agreementText(lists: AgreementLists, needing = 'Launching this'): string {
   const licences = lists.licences.map((l) => {
     const models = l.models.map((m) => `    ${m.id}: ${m.source}\n`).join('');
     return `  ${l.id}\n${models}`;
   });
-  const notices = lists.notices.map((n) => `  the ${n.pack} pack's notice:\n    ${indent(n.text)}\n`);
-  return `Launching this needs your agreement to these model licences and pack notices:\n${[...licences, ...notices].join('')}${AGREEMENT_CLOSING}\n`;
+  const notices = lists.notices.map((n) => `  ${noticeOwner(n.pack)}:\n    ${indent(n.text)}\n`);
+  return `${needing} needs your agreement to these model licences and pack notices:\n${[...licences, ...notices].join('')}${AGREEMENT_CLOSING}\n`;
 }
 
 /** The line a channel stream that ended or was cut ends with. */

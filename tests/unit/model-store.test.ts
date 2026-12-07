@@ -1,3 +1,24 @@
+// `treeDigest`, `HuggingFaceModelStore.ensure`: the cache checked again once the lock is held, a 200 with no body
+// failing as `http_status`, a stat error other than a missing file rethrown, the stall bound on fake timers and not 1
+// ms sooner, `LockHeld` while a live process holds the lock, and each error compared whole; a lock per cache folder, so
+// another model downloads while one is held, both locks and both staging folders seen at once, and a sweep that spares
+// a live pid's staging (host-pack-auto-install R9); a staging folder an older asha named swept only under the
+// cache-wide `.lock`, taken without waiting and only when there is one — left, with the lock, while a live process
+// holds it, cleared and taken when its holder is dead, and a failure to take it other than a live holder rejecting the
+// ensure with that error, nothing swept (the code review's R1-DESIGN-002); progress at a file's start and each whole
+// step, each file's marks counted afresh, and none to an ensure that shares another's download; a 2.5 GiB download on
+// the store's own 1 GiB step reported at 0, 1 and 2 GiB, its staged file the one seam (A4); each report made as its
+// bytes are received — the bytes written by then, and the files asked for, in each report (R3, the unit-test review's
+// R1-SEM-001); the caller's stop rejecting with its reason, leaving nothing, and a stop given first fetching and
+// logging nothing and releasing the lock (R3, R8); a second `ensure` of an entry whose download is in flight sharing
+// it, the lock taken once and each file fetched once (an entry of the same files under another id and weights too, each
+// given its own weights path), and a failed download's same error given to both, the next `ensure` downloading again
+// (R2-SEM-088); and the resume folder, free space and a large download's events (`docs/plans/archive/model-builds.md`
+// R15–R17, A16, A17, A18's store half): a part file continued by `Range` on a 206 and started again on any other
+// answer, kept files hashed again, a continued file of another sha256 refused, the 30-day sweep, `insufficient_disk`
+// before any request, the events and the rate file ; `installed`, a remote caller's check that downloads nothing
+// (`cloud-connect-inference` R40)
+
 import { createHash, type Hash } from 'node:crypto';
 import { mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
@@ -246,6 +267,40 @@ describe('HuggingFaceModelStore.ensure', () => {
       fetched: [],
       log: [{ level: 'info', event: 'model.cache_hit', fields: { model: 'demo-model', dir: finalDir() } }],
       alive: [],
+    });
+  });
+
+  describe("installed (cloud-connect-inference R40): a remote caller's check, which downloads nothing", () => {
+    it('answers a cached folder as ensure would, fetching nothing, taking no lock', async () => {
+      await cache();
+      const fake = new FakeFetch(serveContent);
+      expect(await store(fake).installed(ENTRY)).toEqual({
+        dir: finalDir(),
+        weightsPath: join(finalDir(), 'model.gguf'),
+        status: 'cached',
+      });
+      expect(calls(fake)).toEqual({
+        fetched: [],
+        log: [{ level: 'info', event: 'model.cache_hit', fields: { model: 'demo-model', dir: finalDir() } }],
+        alive: [],
+      });
+    });
+
+    it('answers undefined for a model not in the cache, fetching nothing and making no folder', async () => {
+      const fake = new FakeFetch(serveContent);
+      expect(await store(fake).installed(ENTRY)).toBeUndefined();
+      expect(calls(fake)).toEqual({ fetched: [], log: [], alive: [] });
+      await expect(readdir(modelsDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('throws ModelCacheCorrupt for a folder cut short, as ensure does, removing nothing', async () => {
+      await cache({ 'model.gguf': WEIGHTS });
+      const fake = new FakeFetch(serveContent);
+      await expect(store(fake).installed(ENTRY)).rejects.toEqual(
+        new ModelCacheCorrupt(finalDir(), 'sub/x.json', CONFIG.byteLength, undefined),
+      );
+      expect(fake.requests).toEqual([]);
+      expect(await readdir(finalDir())).toEqual(['model.gguf']);
     });
   });
 

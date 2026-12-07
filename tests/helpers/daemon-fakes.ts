@@ -26,6 +26,7 @@ import {
   type OneShotSpec,
   type PruneKeep,
   type Reclaimed,
+  type RemoveFilesSpec,
   type RollbackSpec,
   type EmptySpaceSpec,
   type ListSpaceRun,
@@ -36,9 +37,9 @@ import {
 import { TarParser, padOf, tarEntryHeader, type TarHeader } from '../../src/daemon/state/tar.js';
 import type { InstallContainerSpec, StageRun } from '../../src/daemon/workspace/install.js';
 import type { AgentProcess } from '../../src/agent-sdk/index.js';
-import type { CatalogueEntry } from '../../src/daemon/definitions/index.js';
+import type { CatalogueEntry, ServedEntry } from '../../src/daemon/definitions/index.js';
 import { MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../../src/daemon/lifetime.js';
-import type { ModelEndpoint, ModelLease, ModelServer } from '../../src/daemon/model-server/index.js';
+import type { LeaseOptions, ModelEndpoint, ModelLease, ModelServer } from '../../src/daemon/model-server/index.js';
 import type { CachedModel, EnsureOptions, ModelStore } from '../../src/daemon/model-store/index.js';
 import { nodeStateFs } from '../../src/daemon/state/index.js';
 import type { DaemonDependencies, StopDaemonProps } from '../../src/daemon/compose.js';
@@ -309,6 +310,9 @@ export class FakeRuntime implements ContainerRuntime {
   /** Scripts a rollback's outcome; undefined runs it (removes the folder, exit 0). */
   onRollback: (spec: RollbackSpec, signal?: AbortSignal) => Promise<DockerOutcome | undefined> = () =>
     Promise.resolve(undefined);
+  /** Scripts an eviction's removal (image-generation R40); undefined runs it (removes the named files, exit 0). */
+  onRemoveFiles: (spec: RemoveFilesSpec, signal?: AbortSignal) => Promise<DockerOutcome | undefined> = () =>
+    Promise.resolve(undefined);
   /** Scripts a space's emptying (agent-files R15); undefined runs it (removes every entry, exit 0). */
   onEmptySpace: (spec: EmptySpaceSpec, signal?: AbortSignal) => Promise<DockerOutcome | undefined> = () =>
     Promise.resolve(undefined);
@@ -571,6 +575,16 @@ export class FakeRuntime implements ContainerRuntime {
     for (const name of [...(volume?.entries.keys() ?? [])])
       if (name === spec.folder || name.startsWith(`${spec.folder}/`))
         present(volume, `the volume ${spec.volume}`).entries.delete(name);
+    return { kind: 'exited', code: 0, stderr: '' };
+  }
+
+  async removeFiles(spec: RemoveFilesSpec, signal?: AbortSignal): Promise<DockerOutcome> {
+    this.calls.push(`removeFiles ${spec.volume} ${spec.names.join(' ')}`);
+    const scripted = await this.onRemoveFiles(spec, signal);
+    if (signal?.aborted === true) throw signal.reason;
+    if (scripted !== undefined) return scripted;
+    const volume = present(this.volumes.get(spec.volume), `the volume ${spec.volume}`);
+    for (const name of spec.names) volume.entries.delete(name);
     return { kind: 'exited', code: 0, stderr: '' };
   }
 
@@ -914,19 +928,24 @@ export class FakeRuntime implements ContainerRuntime {
     return { ok: true };
   }
 
+  /** Each copy out's bound, as `<path> <ms>`, `default` when the caller gave none (DOCKER_TIMEOUT_MS). */
+  readonly copyOutBounds: string[] = [];
+
   async copyOut(
     name: string,
     path: string,
     onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<CopyOutcome> {
     this.calls.push(`copyOut ${name} ${path}`);
+    this.copyOutBounds.push(`${path} ${timeoutMs === undefined ? 'default' : String(timeoutMs)}`);
     return this.holders.has(name)
       ? this.copyOutHolder(name, path, onChunk, signal)
       : this.copyOutHeld(name, path, onChunk, signal);
   }
 
-  /** Each bundle copied in, by container name, as `copyBundleIn <name> <bundle>` (docs/plans/coding-agent.md R12). */
+  /** Each bundle copied in, by container name, as `copyBundleIn <name> <bundle>` (docs/plans/archive/coding-agent.md R12). */
   copyBundleIn(name: string, bundle: string): Promise<void> {
     this.calls.push(`copyBundleIn ${name} ${bundle}`);
     return Promise.resolve();
@@ -1243,6 +1262,19 @@ export class FakeStore implements ModelStore {
       status: 'cached',
     });
   }
+  /** The ids `installed` answers as not in the cache (cloud-connect-inference R40); every other is installed. */
+  readonly missing = new Set<string>();
+  /** Each `installed` asked, by id, in order. */
+  readonly asked: string[] = [];
+  installed(entry: CatalogueEntry): Promise<CachedModel | undefined> {
+    this.asked.push(entry.id);
+    if (this.missing.has(entry.id)) return Promise.resolve(undefined);
+    return Promise.resolve({
+      dir: `/models/${entry.id}`,
+      weightsPath: `/models/${entry.id}/${entry.weights}`,
+      status: 'cached',
+    });
+  }
 }
 
 /** The key every FakeModelServer endpoint requires. */
@@ -1274,7 +1306,16 @@ export class FakeModelServer implements ModelServer {
       this.servers.set(entry.id, this.launches);
     }
     this.live.add(entry.id);
+    this.entries.set(entry.id, entry);
     return Promise.resolve(this.endpointOf(entry));
+  }
+  /** Each model's entry, as ensureServing last saw it: what `loaded` names while the model is live. */
+  private readonly entries = new Map<string, CatalogueEntry>();
+  /** The live models' entries, in the order they were first served, as the real server's `loaded` gives them. */
+  loaded(): readonly ServedEntry[] {
+    return [...this.live]
+      .map((id) => present(this.entries.get(id), `${id}'s entry`))
+      .filter((entry): entry is ServedEntry => entry.kind === 'chat' || entry.kind === 'embedding');
   }
   /** Each lease's model, in order (docs/plans/archive/idle-shutdown.md R2); and how many are held now. */
   readonly leased: string[] = [];
@@ -1282,8 +1323,11 @@ export class FakeModelServer implements ModelServer {
   /** When set, a lease that must start its model waits for it first: a start that takes as long as the test says. */
   startGate: Promise<void> | undefined;
   /** A lease of a model not live starts it, as the real server does: through ensureServing, so `served` shows it. */
-  async lease(entry: CatalogueEntry): Promise<ModelLease> {
+  /** Each lease's options, in order, undefined where none were given (cloud-connect-inference R40's `evict`). */
+  readonly leaseOptions: (LeaseOptions | undefined)[] = [];
+  async lease(entry: CatalogueEntry, _cached?: CachedModel, options?: LeaseOptions): Promise<ModelLease> {
     this.leased.push(entry.id);
+    this.leaseOptions.push(options);
     if (!this.live.has(entry.id) && this.startGate !== undefined) await this.startGate;
     const endpoint = this.live.has(entry.id) ? this.endpointOf(entry) : await this.ensureServing(entry);
     return this.leaseOf(endpoint, present(this.servers.get(entry.id), `${entry.id}'s server`));
@@ -1479,6 +1523,14 @@ export function fakeVmAllocations(allocatedGiB: number, cpus: number, otherVmsGi
 }
 
 /**
+ * DaemonDependencies' dataset host for a test that stages and searches no dataset (model-training-team R20, D307):
+ * port 1 of the loopback, where nothing listens, so a daemon that did ask it would answer `upstream_error` naming the
+ * GET, never reach a real host. Each composition root names it explicitly; a test that does stage starts its own host
+ * (tests/helpers/dataset-host.ts).
+ */
+export const NO_DATASET_HOST = 'http://127.0.0.1:1';
+
+/**
  * DaemonDependencies' machine as the tests' fakes answer it: a VM no declared environment limit exceeds (3d-modeler
  * R6) on a host with room for it (R11's rule sums the VM beside the models: 64 GiB of VM needs more than 68 GiB of
  * host), so no test's outcome depends on the RAM of the Mac it runs on.
@@ -1493,7 +1545,7 @@ export const FAKE_VM = {
 } as const;
 
 /**
- * The scheduler's readings of an idle machine, the only commands FAKE_PROCESSES answers (docs/plans/resource-scheduler.md
+ * The scheduler's readings of an idle machine, the only commands FAKE_PROCESSES answers (docs/plans/archive/resource-scheduler.md
  * R1, R3, R9: a launch asks the scheduler, which reads the machine): `vm_stat` with 100 GiB free of 16 KiB pages and
  * nothing wired or anonymous, `ps` listing one small process, no other colima VM, and no process holding the VM's disk (the daemon's profile, default).
  */

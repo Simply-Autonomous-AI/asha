@@ -1,4 +1,4 @@
-// The jobs suite runner's channel files (docs/plans/resource-scheduler.md A21), through the SDK's own file tools, so
+// The jobs suite runner's channel files (docs/plans/archive/resource-scheduler.md A21), through the SDK's own file tools, so
 // every byte is written and read by the rules a model member's are: `read_file` answers `{content, size}` or
 // `{error: "not_found"}`, `write_file` `{path, size}`; any other answer is a failure, thrown naming the file.
 

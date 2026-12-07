@@ -1,4 +1,4 @@
-// The jobs routes on the real server (tests/helpers/server-harness.ts; docs/plans/resource-scheduler.md R24, R25,
+// The jobs routes on the real server (tests/helpers/server-harness.ts; docs/plans/archive/resource-scheduler.md R24, R25,
 // R30, the build notes' Routes): each agent route takes the run's token, names its caller by the supervisor's
 // jobCaller and answers JobService's answer as it gave it; the control cancel takes the credential; a path that names
 // no route is a 404.

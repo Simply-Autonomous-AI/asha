@@ -410,6 +410,17 @@ export interface RoundInput {
   readonly director: readonly Open[];
   /** The open set the previous round ended with, after its fix sessions. */
   readonly previous: readonly Open[];
+  /**
+   * A tests-only run's test folders (R16), outside which a confirmed review finding is listed, never open, since no
+   * session of that run may change a path there (A30 attempt 4, 2026-11-29); null on any other run.
+   */
+  readonly scope: readonly string[] | null;
+  /**
+   * From round 2, whether the round reviews the commit the previous round reviewed: its diff from the previous round
+   * is empty, so every judged finding of its reviews lies in code unchanged since then, outside the delta, whatever
+   * the reviewer marked (A30 unit 4, 2026-11-29); false in round 1.
+   */
+  readonly unchanged: boolean;
 }
 
 export interface Settled {
@@ -424,13 +435,29 @@ export interface Settled {
 const UNFIXED = new Set<Open['state']>(['open', 'not-reached', 'fix-failed', 'not-fixed']);
 
 /**
+ * The code review's gates of the briefs' hard floor — an exploitable security hole, data loss, a swallowed error —
+ * whose high is never outside the delta: an unchanged round's high there still counts.
+ */
+const HARD_FLOOR: Readonly<Record<Workflow, readonly string[]>> = {
+  'code-review': ['SECURITY', 'RELIABILITY'],
+  'unit-tests-review': [],
+};
+
+/** Whether a finding of round 2 or later is outside the delta: marked so, or in an unchanged round below the floor. */
+function outsideDelta(workflow: Workflow, f: ReviewFinding, unchanged: boolean): boolean {
+  const floor = f.severity === 'high' && HARD_FLOOR[workflow].includes(f.gate);
+  return f.outsideDelta || (unchanged && !floor);
+}
+
+/**
  * The open set after a round (R20). An earlier finding stays open while no later review of its workflow answered
  * for its file (or the review ended incomplete), unless its session left the tests green: a fixed finding whose file
  * is on no later list — deleted, or put back to the base — closes, since no later review can judge it (the lead's
  * reading of R20 beside the owner's coding-team-same-finding (c), 2026-11-26); otherwise this round's review
  * replaces it. A confirmed high or medium of this round is open; from round 2, one marked outsideDelta only when the
  * previous round left open, unfixed, a finding of the same workflow, file and gate (the owner's
- * coding-team-same-finding (c)); the rest are listed. The director's coverage findings are its own measurement's,
+ * coding-team-same-finding (c)), and in a round reviewing the previous round's commit (`unchanged`) every one
+ * below the hard floor is read as so marked; on a tests-only run, one outside the test folders (`scope`); and a review's own at the coverage gate, the director's alone (R20); the rest are listed. The director's coverage findings are its own measurement's,
  * never carried. A round whose review or skeptic consult ended INCOMPLETE is incomplete, which is never a pass; a
  * round passes when both reviews are complete and nothing is open.
  */
@@ -443,7 +470,7 @@ export function settleRound(input: RoundInput): Settled {
   const listed: Listed[] = [];
   for (const workflow of Object.keys(GATES) as Workflow[]) {
     const earlier = input.previous.filter((o) => o.workflow === workflow);
-    const settled = settleReview(input.round, input.reviews[workflow], earlier, verdicts);
+    const settled = settleReview(input, input.reviews[workflow], earlier, verdicts);
     open.push(...settled.open);
     listed.push(...settled.listed);
   }
@@ -455,11 +482,12 @@ export function settleRound(input: RoundInput): Settled {
 
 /** One workflow's part of settleRound: its earlier findings carried or replaced, and its own confirmed ones sorted. */
 function settleReview(
-  round: number,
+  input: Pick<RoundInput, 'round' | 'scope' | 'unchanged'>,
   reviewed: Review | null,
   earlier: readonly Open[],
   verdicts: ReadonlyMap<string, string>,
 ): { open: Open[]; listed: Listed[] } {
+  const { round, scope, unchanged } = input;
   if (reviewed === null) return { open: [...earlier], listed: [] };
   const open = earlier.filter((o) => o.row !== '' && !reviewed.files.includes(o.row) && o.state !== 'fixed');
   const listed: Listed[] = [];
@@ -469,7 +497,14 @@ function settleReview(
     if (verdict === undefined) throw new Error(`the finding "${key}" has no verdict of the skeptic`);
     if (verdict !== 'confirmed') continue;
     const carries = earlier.some((o) => o.row === f.row && o.gate === f.gate && UNFIXED.has(o.state));
-    if (f.severity === 'low' || (round > 1 && f.outsideDelta && !carries)) {
+    const outOfScope = scope !== null && !under(f.location, scope);
+    // A coverage finding is the director's own (R20): a review's, at the coverage gate, is listed, never open.
+    if (
+      f.severity === 'low' ||
+      f.gate === 'COVERAGE' ||
+      outOfScope ||
+      (round > 1 && outsideDelta(reviewed.workflow, f, unchanged) && !carries)
+    ) {
       listed.push({ id: f.id, severity: f.severity });
       continue;
     }
@@ -502,12 +537,14 @@ const isUnmeasurable = (o: Open): boolean => o.workflow === 'director' && o.seve
  * under the profile's test folders, else to the coder; one session for each member and file, those holding a high
  * first and then by file; at most six. `coverage not measurable` goes to no session, nor does a finding in a file no
  * session may change (`protectedPaths`, R14: a rule file, a frozen file, evidence, an install input), which a session
- * would only fail (A30 attempt 2, 2026-11-29).
+ * would only fail (A30 attempt 2, 2026-11-29). On a tests-only run (R16), which changes no path outside the test
+ * folders, the coder is given no finding (A30 attempt 3, 2026-11-29).
  */
 export function planFixes(
   open: readonly Open[],
   testDirs: readonly string[],
   protectedPaths: readonly string[],
+  testsOnly: boolean,
 ): FixPlan {
   const groups = new Map<string, { member: Session['member']; file: string; findings: Open[] }>();
   const unhanded: Open[] = [];
@@ -517,6 +554,10 @@ export function planFixes(
       continue;
     }
     const member = o.workflow === 'director' || under(o.location, testDirs) ? 'tester' : 'coder';
+    if (testsOnly && member === 'coder') {
+      unhanded.push(o);
+      continue;
+    }
     const key = `${member}\0${o.location}`;
     const group = groups.get(key) ?? { member, file: o.location, findings: [] };
     group.findings.push(o);
@@ -960,11 +1001,13 @@ async function playRound(
     verdicts,
     director: run.measured.coverage,
     previous: context.previous,
+    scope: setup.testsOnly === null ? null : setup.testDirs,
+    unchanged: context.previousCommit === commit,
   });
   run.settled = settled;
   const step = loopResult({ round, ...settled });
   if (step.kind !== 'next' && (round < MAX_ROUNDS || settled.passes)) return step;
-  const plan = planFixes(settled.open, setup.testDirs, setup.protectedPaths);
+  const plan = planFixes(settled.open, setup.testDirs, setup.protectedPaths, setup.testsOnly !== null);
   for (const session of plan.sessions) {
     const fixed = await ports.fix(session, round);
     if (fixed.kind === 'end') throw new RoundsEnded(fixed.result);

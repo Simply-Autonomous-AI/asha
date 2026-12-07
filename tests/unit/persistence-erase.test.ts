@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { IdentityInUse, parseErased, subsetProblem } from '../../src/daemon/agents/index.js';
 import { PendingRecord, nodeStateFs, readStoredEntries } from '../../src/daemon/state/index.js';
@@ -23,10 +23,14 @@ import {
   persistenceRoot,
   until,
   type Harness,
+  DISK_LOAD_TIMEOUT_MS,
 } from '../helpers/persistence.js';
 import { splitRestore } from '../helpers/daemon-fakes.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import { TranscriptWriter, nodeTranscriptFiles } from '../../src/daemon/transcripts/index.js';
+
+// Real writes and fsyncs: the timeout of disk load (tests/helpers/persistence.ts).
+vi.setConfig({ testTimeout: DISK_LOAD_TIMEOUT_MS });
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const IDENTITY = { channel: 'main', team: null, name: 'keeper' };

@@ -1,3 +1,38 @@
+// `ColimaRuntime`: `ensureReady`, confinement (the network, the one `colima ssh`, each failure as
+// `ContainerIsolationFailed`), `reclaim`, the rule scripts, docker operations (`ensureImage`: one tag per source
+// digest, built only when missing, never replaced, one build per tag in flight, D23, under the shared images lock;
+// `stop`: `drain` with its grace in whole seconds, or `kill`); `parseDockerSocket`; the image prune — `selectPrunable`
+// clause by clause, `pruneImages`' commands, skips, refusals, failures, 10 s bound, 50 cap and lock interplay —
+// `remoteExitStatus`, and `--pull never` with `ImageGone` at every create or run
+// (`docs/plans/archive/debt-paydown-2.md` A1–A4); every step past its bound failing typed, and every docker call of a
+// start, a stop or a one-shot past its bound as `DockerTimedOut`, naming the command and its container, never its other
+// arguments; a failed copy into a created container removing it, a space emptied, and the module operations' failures;
+// saved state (`docs/plans/archive/agent-persistence.md` R10, R11, R16): a restore between create and start, a copy out
+// as a tar stream, the one-shots and their output cap; the reclaim's removal of a dead daemon's containers and the
+// sweeps of a home's volumes, run in bash against a scripted docker, and `installScript` against a fake iptables; the
+// channel file spaces' volume, holder, copy and root one-shots (`docs/plans/archive/agent-files.md` R3a, R10); in the
+// cases round 2's review named, each fake's whole record and each error compared whole (the checks still weaker are
+// debt D83's T1), the prune's 10 s bound after a batch is removed, and each of the four rule scripts taking the rules
+// lock once, before it reads the rules; two packs' environment images of one environment id kept by the prune, each its
+// own pack's repository, where under one shared name the older pack's was removed (`docs/plans/nonneural-3d-modeler.md`
+// R5); the image listing's rows read with their zone offsets and an untagged `<none>` row skipped (2026-11-05, removal step
+// 9's R1-SEM-002); `vmResourcesWhenRunning` — the runtime ensured running once before the first VM read, one start and
+// one read shared by askers at once, a read kept once it succeeds and neither a failed start nor a failed read kept —
+// and one `colima start` for an `ensureRunning` and an `ensureReady` at once on a stopped VM
+// (`docs/plans/host-pack-auto-install.md` R15); a copy out's `missing`, set only for docker's own sentence naming the
+// path and the container asked for — not for a daemon it cannot reach, a container that is gone or another path's
+// sentence, each for a path that holds the words (the short review of `c4cbbe21`); asha's own VM
+// (`docs/plans/archive/asha-vm.md` R2–R7; A2–A4, A6's half, A9, A10) — a VM colima does not list created at `vmSizes`'
+// three numbers and one listed `Stopped` started, each with `--mount none`, `--activate=false` and
+// `--ssh-config=false`, and no listing read when the status exits 0; `colima list --json`'s three failures, after which
+// nothing is started; a half-made VM and one listed as anything but `Stopped` refused naming `colima stop --profile
+// asha`; a lost create or start followed by status reads 2,000 fake ms apart, for at most 60,000; the whole-table mount
+// read after the first status and after every start, its refusal with `vm.host_mount`, its 30,000 ms bound, and the
+// boot id that decides whether a launch reads it again; the rule-install script's first step, in its text and run under
+// `/bin/sh` on a planted `virtiofs`, `9p` and `fuse.sshfs` line; the shared VM's unchanged start while `checkMounts` is
+// false; and, after every test of the file, that no runtime ran a colima `stop`, `restart` or `delete` or named a
+// profile but its own
+
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -3025,7 +3060,7 @@ describe('ColimaRuntime docker operations', () => {
       },
     );
 
-    // docs/plans/coding-agent.md R9, R13, A9: the single coding agent's container, given its recipe's folderTask, runs
+    // docs/plans/archive/coding-agent.md R9, R13, A9: the single coding agent's container, given its recipe's folderTask, runs
     // with three capabilities, no new privileges, an init, 256 processes and the task's memory, swap and CPUs, its one
     // mount the channel volume and the agents' network; any other agent's arguments are unchanged.
     it("creates a folder agent's container with R9's capabilities and R13's limits, and nothing else changed (coding-agent A9)", async () => {
@@ -4768,6 +4803,22 @@ describe('ColimaRuntime and saved state (docs/plans/archive/agent-persistence.md
     ]);
   });
 
+  it("bounds a copy out by the caller's own bound when it gives one (a download's, by the file's size: A12, 2026-11-30), else by docker's minute", async () => {
+    const runner = new FakeRunner().on(
+      'docker cp',
+      { code: 0, stdout: Buffer.from('x'), stderr: '' },
+      { code: 0, stdout: Buffer.from('x'), stderr: '' },
+    );
+    const parts = await readyRuntime(runner);
+    const more = (): Promise<'more'> => Promise.resolve('more');
+    expect(await parts.runtime.copyOut('asha-x', '/channel/f', more, undefined, 360_000)).toEqual({ ok: true });
+    expect(await parts.runtime.copyOut('asha-x', '/channel/f', more)).toEqual({ ok: true });
+    expect(recorded(parts).calls).toEqual([
+      call('docker', ['cp', 'asha-x:/channel/f', '-'], { ...DOCKER_CALL, timeoutMs: 360_000 }),
+      dockerCall('cp', 'asha-x:/channel/f', '-'),
+    ]);
+  });
+
   // The short code review of c4cbbe21, R1-DESIGN-001: "the source file is not there" is decided here, where docker's
   // stderr is still alone and the path and the container are known — never from a text that also holds the path.
   it("a copy out says its source is missing only for docker's own sentence naming that path in that container: never for a daemon it cannot reach, nor for a container that is gone — each for a path that holds the words", async () => {
@@ -6119,6 +6170,80 @@ describe('ColimaRuntime and the channel file spaces (docs/plans/archive/agent-fi
       [2, 'abcd'],
       [3, 'abcd'],
     ]);
+  });
+
+  it("evicts files at a space's root by the rollback's one-shot, rm -f -- /channel/<name>… (image-generation R40); a name that is not one entry of the root is refused before anything runs", async () => {
+    const runner = new FakeRunner().on('docker run', ok(''));
+    const parts = await readyRuntime(runner);
+    const { runtime } = parts;
+    expect(
+      await runtime.removeFiles({ volume: VOLUME, image: IMAGE, names: ['b1-preview.png', 'b1.json', '-b1.png'] }),
+    ).toEqual({ kind: 'exited', code: 0, stderr: '' });
+    expect([callAt(runner, 0).command, ...callAt(runner, 0).args]).toEqual([
+      'docker',
+      ...SPACE_ONE_SHOT,
+      'rm',
+      IMAGE,
+      '-f',
+      '--',
+      '/channel/b1-preview.png',
+      '/channel/b1.json',
+      '/channel/-b1.png',
+    ]);
+    for (const names of [[], [''], ['.'], ['..'], ['a/b'], ['ok', 'nul\0']])
+      expect(
+        whole(await runtime.removeFiles({ volume: VOLUME, image: IMAGE, names }).catch((e: unknown) => e)),
+        JSON.stringify(names),
+      ).toEqual({
+        type: Error,
+        message: `removeFiles of ${JSON.stringify(names)}: not names at the space's root or in an upload's folder`,
+        cause: undefined,
+        fields: {},
+      });
+    expect(runner.calls.filter((c) => c.args[0] === 'run')).toHaveLength(1);
+  });
+
+  it("removes a returned attachment in its upload's folder, rm -f -- /channel/upload-<16 hex>/<name>, and refuses every other shape before Docker runs (files-delete-rename R15, A9)", async () => {
+    const runner = new FakeRunner().on('docker run', ok(''));
+    const parts = await readyRuntime(runner);
+    const { runtime } = parts;
+    expect(
+      await runtime.removeFiles({ volume: VOLUME, image: IMAGE, names: ['upload-0123456789abcdef/a.png', 'b1.png'] }),
+    ).toEqual({ kind: 'exited', code: 0, stderr: '' });
+    expect([callAt(runner, 0).command, ...callAt(runner, 0).args]).toEqual([
+      'docker',
+      ...SPACE_ONE_SHOT,
+      'rm',
+      IMAGE,
+      '-f',
+      '--',
+      '/channel/upload-0123456789abcdef/a.png',
+      '/channel/b1.png',
+    ]);
+    for (const names of [
+      ['x/a.png'],
+      ['upload-0123456789abcdef/../a'],
+      ['upload-0123456789abcdef/b/c'],
+      ['upload-0123456789abcdef/.'],
+      ['upload-0123456789abcdef/'],
+      ['upload-0123456789ABCDEF/a.png'],
+      ['upload-0123456789abcde/a.png'],
+      ['plugin-0123456789abcdef/a.png'],
+      ['upload-0123456789abcdef/a\0'],
+      ['/upload-0123456789abcdef/a.png'],
+      ['..'],
+      [''],
+    ])
+      expect(
+        whole(await runtime.removeFiles({ volume: VOLUME, image: IMAGE, names }).catch((e: unknown) => e)),
+        JSON.stringify(names),
+      ).toEqual({
+        type: Error,
+        message: `removeFiles of ${JSON.stringify(names)}: not names at the space's root or in an upload's folder`,
+        cause: undefined,
+        fields: {},
+      });
+    expect(runner.calls.filter((c) => c.args[0] === 'run')).toHaveLength(1);
   });
 
   it("rolls an upload back by exactly R3a's one-shot: --rm --pull never --network none --user 0:0, the home label, the volume, rm -rf -- /channel/<folder> (A4)", async () => {
@@ -9449,7 +9574,7 @@ describe("ColimaRuntime's VM architecture and engine version, when the command f
   });
 });
 
-// docs/plans/coding-agent.md R12: a folder member's base.bundle reaches /bundle/base.bundle as a one-entry archive,
+// docs/plans/archive/coding-agent.md R12: a folder member's base.bundle reaches /bundle/base.bundle as a one-entry archive,
 // root's at 0444, through `docker cp -a -`, within the copy's own bound and the route's signal.
 describe('ColimaRuntime copyBundleIn (coding-agent R12)', () => {
   let bundleDir: string;

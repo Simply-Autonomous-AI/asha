@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { makeImmutable } from '../../src/daemon/images/index.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RUN_TEMP_PREFIX, runTempSetup } from '../helpers/run-temp.js';
 
@@ -19,7 +20,7 @@ describe("a test run's temporary folder", () => {
     expect(existsSync(tmpdir())).toBe(true);
   });
 
-  it('sweeps only the run folders whose vitest process has ended, makes its own, points TMPDIR at it; the teardown puts TMPDIR back and removes it', () => {
+  it('sweeps only the run folders whose vitest process has ended, makes its own, points TMPDIR at it; the teardown puts TMPDIR back and removes it', async () => {
     const base = mkdtempSync(join(tmpdir(), 'base-'));
     for (const name of [
       'asha-run-111-AbC123',
@@ -31,7 +32,7 @@ describe("a test run's temporary folder", () => {
       mkdirSync(join(base, name));
     writeFileSync(join(base, 'asha-run-111-AbC123', 'left.txt'), 'by a run killed before its teardown');
     const env: NodeJS.ProcessEnv = { TMPDIR: '/before' };
-    const { dir, teardown } = runTempSetup({ base, pid: 444, isAlive: (pid) => pid === 222, env });
+    const { dir, teardown } = await runTempSetup({ base, pid: 444, isAlive: (pid) => pid === 222, env });
     expect(dir.startsWith(join(base, `${RUN_TEMP_PREFIX}444-`))).toBe(true);
     expect(env['TMPDIR']).toBe(dir);
     // 111's process has ended: its folder goes. 222's runs on, and the rest are no run folders: they stay.
@@ -45,17 +46,21 @@ describe("a test run's temporary folder", () => {
       ].toSorted(byCodeUnit),
     );
     writeFileSync(join(dir, 'made-by-a-test.txt'), 'x');
-    teardown();
+    // An immutable staged build context, as a daemon's launch leaves one (debt D322), goes with the rest.
+    mkdirSync(join(dir, 'home', 'staging', 'ctx-demo-00'), { recursive: true });
+    writeFileSync(join(dir, 'home', 'staging', 'ctx-demo-00', 'Dockerfile'), 'FROM scratch\n');
+    await makeImmutable([join(dir, 'home', 'staging')]);
+    await teardown();
     expect(env['TMPDIR']).toBe('/before');
     expect(existsSync(dir)).toBe(false);
   });
 
-  it('the teardown removes TMPDIR again when the run began without one', () => {
+  it('the teardown removes TMPDIR again when the run began without one', async () => {
     const base = mkdtempSync(join(tmpdir(), 'base-'));
     const env: NodeJS.ProcessEnv = {};
-    const { teardown } = runTempSetup({ base, pid: 555, isAlive: () => true, env });
+    const { teardown } = await runTempSetup({ base, pid: 555, isAlive: () => true, env });
     expect(env['TMPDIR']).toMatch(/\/asha-run-555-[A-Za-z0-9]{6}$/);
-    teardown();
+    await teardown();
     expect('TMPDIR' in env).toBe(false);
   });
 

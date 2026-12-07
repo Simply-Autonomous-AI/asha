@@ -6,6 +6,6 @@ import { tmpdir } from 'node:os';
 import { isAlive } from '../../src/daemon/process/pid-lock.js';
 import { runTempSetup } from './run-temp.js';
 
-export default function setup(): () => void {
-  return runTempSetup({ base: tmpdir(), pid: process.pid, isAlive, env: process.env }).teardown;
+export default async function setup(): Promise<() => Promise<void>> {
+  return (await runTempSetup({ base: tmpdir(), pid: process.pid, isAlive, env: process.env })).teardown;
 }

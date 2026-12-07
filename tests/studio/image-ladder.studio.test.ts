@@ -37,7 +37,8 @@ const PACK = 'image_generation';
 const SUBJECT = 'a ceramic coffee mug with a blue glaze on a wooden table';
 /** The one edit every edit rung makes, of the input named in its message. */
 const EDIT = 'make the glaze red';
-/** One build's bound: the director's own message bound (modules/image_generation/director.json), and a minute's reads. */
+/** One build's bound (image-generation R37 (g): the director's own message bound until the artist took the commands),
+ * and a minute's reads. */
 const BUILD_MS = 8_945_000;
 const READS_MS = 60_000;
 const CASE_MS = BUILD_MS + READS_MS;
@@ -251,10 +252,10 @@ async function rungBuild(context: TestContext, command: 'generate' | 'edit', run
     [own['command'], own['pipeline'], own['image_sha256'], own['source']],
     `${id}: ${b}'s own record names its rung and its image`,
   ).toEqual([command, rung.value, sha256, command === 'edit' ? INPUT : undefined]);
-  // The build's own command's call: the first of its command by the director in the daemon log since the send (an
+  // The build's own command's call: the first of its command by the artist in the daemon log since the send (an
   // edit build's critic edit, if any, comes after it).
   const call = daemonLog(suite.home, since).find(
-    (r) => r['event'] === 'plugin.call' && r['command'] === command && r['agent'] === 'director-1',
+    (r) => r['event'] === 'plugin.call' && r['command'] === command && r['agent'] === 'artist-1',
   );
   expect(call, `${id}: the daemon logged the ${command} call`).toBeDefined();
   const ended = Date.parse(String(call?.['ts']));
@@ -286,7 +287,7 @@ describe('the generate ladder: every rung once, on one subject (image-generation
         suite.begin(context, {
           id: `ladder-generate-${rung.value}`,
           title: `ladder-generate-${rung.value}: ${SUBJECT}`,
-          agents: ['director-1', 'analyst-1', 'writer-1', 'critic-1'],
+          agents: ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'],
           expectation: `The director aims at ${rung.value}, the message naming it, and runs generate on it as b${String(i + 1)}; the critic looks once; the record names the rung and the image.`,
         });
         await rungBuild(context, 'generate', rung, i + 1);
@@ -305,7 +306,7 @@ describe('the edit ladder: every rung once, on one input this run generated (ima
         suite.begin(context, {
           id: `ladder-edit-${rung.value}`,
           title: `ladder-edit-${rung.value}: ${EDIT}`,
-          agents: ['director-1', 'analyst-1', 'writer-1', 'critic-1'],
+          agents: ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'],
           expectation: `The director finds b${String(INPUT_N)}.png in the listing, aims at ${rung.value}, the message naming it, and runs edit of ${INPUT} on it as b${String(n)}; the critic looks once; the record names the rung, the image and the source.`,
         });
         await rungBuild(context, 'edit', rung, n);

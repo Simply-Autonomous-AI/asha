@@ -3,8 +3,9 @@
 # opencode's, so its 33 Alpine files and no opencode; opencode's program path is a script (the plan's fake-opencode.sh,
 # written here as images/suite-coding/ writes its own), which runs this image's stand-in, src/stand-in.ts, by main.js.
 #
-# Base pinned by digest (node:22-alpine, read from the local image 2026-09-26), coding-agent R5's.
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+# Base pinned by digest (node:24-alpine since node-24-upgrade step 6): the member's, images/coding-team-member/Dockerfile,
+# which tests/unit/base-image-pins.test.ts holds equal (the coding team's completion review, CR-5).
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /workspace && chown node:node /workspace
 COPY vendor/ /tmp/vendor/

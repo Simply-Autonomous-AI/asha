@@ -1,4 +1,4 @@
-# The suite pack's job (docs/plans/resource-scheduler.md step 7, A21): the standard library alone, so its lock pins
+# The suite pack's job (docs/plans/archive/resource-scheduler.md step 7, A21): the standard library alone, so its lock pins
 # nothing (model-training-team Answered 33). The daemon runs it as R17 says:
 #
 #   <bundle>/Python -I -B job.py --job <id> --command <name> --dir <job folder> --attempt <n>

@@ -1,4 +1,4 @@
-// The binding store (docs/plans/cloud-connect-binding.md; the web plan's R19, R24): the binding file present exactly
+// The binding store (docs/plans/archive/cloud-connect-binding.md; the web plan's R19, R24): the binding file present exactly
 // while bound, its secrets in the store under `cloud`; a corrupt or half-made binding never read as unbound; a renewal
 // or a removal for a binding that has since changed (a --login or --logout beside a running daemon) changes nothing.
 
@@ -29,12 +29,14 @@ const BINDING: Binding = {
 async function store() {
   const home = await mkdtemp(join(tmpdir(), 'asha-cloud-binding-'));
   const paths = harnessPaths({ ASHA_HOME: home });
+  const logger = new RecordingLogger();
   return {
     home,
     paths,
+    logger,
     store: bindingStore(
       paths,
-      new RecordingLogger(),
+      logger,
       1,
       () => false,
       () => Promise.resolve(false),
@@ -308,10 +310,17 @@ describe('the binding store', () => {
     });
   });
 
-  it('refuses a last-use file that holds no time', async () => {
+  it('reads a last-use file that holds no time as none, and logs it (D326 F4)', async () => {
     const s = await store();
     await mkdir(s.paths.cloudDir, { recursive: true });
     await writeFile(join(s.paths.cloudDir, 'last-use'), 'soon\n');
-    await expect(s.store.readLastUse()).rejects.toThrow('it does not hold a time');
+    expect(await s.store.readLastUse()).toBeUndefined();
+    expect(s.logger.entries).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.last_use_unreadable',
+        fields: { file: join(s.paths.cloudDir, 'last-use'), detail: 'it does not hold a time; read as no saved time' },
+      },
+    ]);
   });
 });

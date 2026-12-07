@@ -261,12 +261,13 @@ describe('a message send names its user (cli-interactive R16, A15)', () => {
       expect((await stat(file)).mode & 0o777).toBe(0o600);
       const known = await knownItems(REPO, new Map());
       const lists = everyKnownItem(known);
-      // What the shipped tree makes known today: its catalogue's apache-2.0 and MIT models, and no pack's notice. The
-      // items of the packs the public export leaves out are asserted by the internal agent-transcript-tree.test.ts.
+      // What the shipped tree makes known today: its catalogue's apache-2.0 and MIT models, and no pack's notice but the
+      // harness's own, the thumbnail container's (R11). The items of the packs the public export leaves out are
+      // asserted by the internal agent-transcript-tree.test.ts.
       const shipped = knownListsWhere(REPO, known, false);
       expect([shipped.licences.map((l) => l.id), shipped.notices.map((n) => n.pack)]).toEqual([
         ['apache-2.0', 'mit'],
-        [],
+        ['thumbnailer'],
       ]);
       expect(await readLicenceAgreement(file)).toEqual({
         agreements: [{ agreedAt: '2026-11-04T00:00:00.000Z', how: 'flag', harnessVersion: 'test', ...lists }],
@@ -518,6 +519,7 @@ describe("the agent suite's margin check, through finishSuite (prompt-prefix R14
     records: readonly Record<string, unknown>[],
     stopped: { code: number; stdout: string; stderr: string } = { code: 0, stdout: '', stderr: '' },
     agentLines: readonly string[] = [],
+    expectedLosses: (home: string) => readonly string[] = () => [],
   ) {
     const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
@@ -536,6 +538,7 @@ describe("the agent suite's margin check, through finishSuite (prompt-prefix R14
         volumesLeft: () => Promise.resolve(volumesLeft),
         name: 'crowd-fixture',
         home,
+        expectedLosses: expectedLosses(home),
         commit: 'abc1234',
         dirty: false,
         startedAt: 't0',
@@ -788,6 +791,34 @@ describe("the agent suite's margin check, through finishSuite (prompt-prefix R14
   });
 
   // The D2 suite's memory record (image-generation R33): this home's servers only, by `ps -Ao pid=,rss=,args=`.
+  it('passes a loss a scenario declared, matched whole and once, and fails one it declared that the logs do not hold', async () => {
+    const lost = JSON.stringify({ level: 'error', event: 'agent.drain_incomplete', drainMs: 15_000 });
+    const line = (home: string): string => `${join(home, 'logs', 'agents', 'asha-x-memo-1.log')}: ${lost}`;
+    const declared = await fixture([chat('memo-1', 12_000)], undefined, [lost], (home) => [line(home)]);
+    await expect(declared.finish()).resolves.toBeUndefined();
+    const missing = await fixture([chat('memo-1', 12_000)], undefined, ['joining'], (home) => [line(home)]);
+    const error = await missing.finish().then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect([error?.message, (error as Error & { actual?: unknown }).actual]).toEqual([
+      'losses a scenario declared that the logs do not hold: expected [ Array(1) ] to deeply equal []',
+      [line(missing.home)],
+    ]);
+  });
+
+  it('still fails a second loss beside a declared one: a declaration covers its own line only', async () => {
+    const first = JSON.stringify({ level: 'error', event: 'agent.drain_incomplete', drainMs: 15_000 });
+    const second = JSON.stringify({ level: 'error', event: 'memory.write_failed' });
+    const log = (home: string): string => join(home, 'logs', 'agents', 'asha-x-memo-1.log');
+    const f = await fixture([chat('memo-1', 12_000)], undefined, [first, second], (home) => [`${log(home)}: ${first}`]);
+    const error = await f.finish().then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect((error as Error & { actual?: unknown }).actual).toEqual([`${log(f.home)}: ${second}`]);
+  });
+
   it('reads a home’s llama-servers’ memory from ps: its own only, rss in GiB to two decimals, the weights’ name', async () => {
     const { modelServersOf } = await import('../agents/support.js');
     const ps = [

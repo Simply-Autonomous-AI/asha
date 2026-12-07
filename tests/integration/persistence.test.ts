@@ -39,9 +39,10 @@ import {
   asContainer,
   assertNoAgentFailed,
   REAL_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
-import { persistenceRoot, until } from '../helpers/persistence.js';
+import { KEEPER, persistenceRoot, until } from '../helpers/persistence.js';
 import { builtPortal } from '../helpers/portal-folders.js';
 
 const MANIFEST = { tools: [], answerTools: [], keepsMemory: true, eraseUser: true, stateSchema: 1 } as const;
@@ -197,6 +198,7 @@ async function daemon(props: {
     logger,
     dependencies: {
       ...REAL_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer: new FakeModelServer('http://127.0.0.1:9'),
       store: new FakeStore(),
@@ -775,6 +777,205 @@ describe("the git-tree check at the daemon's start (R2; A2)", () => {
     const d = await daemon({ home, handler: replies });
     expect(d.logger.entries.filter((e) => e.event === 'state.orphan_removed').map((e) => e.fields)).toEqual([
       { kind: 'agent', identity: 'main/-/keeper', file: '.current.json.4242.00ff00ff00ff00ff.tmp' },
+    ]);
+  });
+});
+
+// docs/plans/image-generation.md R39 (the owner, 2026-12-06: the Image Generation app's past images all said "The server
+// no longer has this picture"): a team that persists its files keeps each returned file's id with them, so the daemon's
+// file route — what the website's past-image read asks (cloud/app-reads.ts) — answers a reply's file by the same id
+// after a stop and a start: from the saved generation before the team is launched again, and from its restored space
+// after. Before the fix the route answered 404 for every id an earlier daemon returned.
+describe("a returned file across a daemon's stop and start (image-generation R39)", () => {
+  const CHANNEL = 'app-image-generation';
+  const PICTURE = Buffer.alloc(70_000, 0x5a);
+  const PICTURES = {
+    'teams/pictures/team.json': JSON.stringify({
+      id: 'pictures',
+      description: 'Draws one picture and keeps it.',
+      persist: ['files'],
+      entry: 'artist',
+      members: [{ name: 'artist', recipe: 'artist.json' }],
+    }),
+    'teams/pictures/artist.json': JSON.stringify({ ...KEEPER, id: 'artist', persist: [], tools: ['reply_with_files'] }),
+  };
+
+  /** GET the file route: its status and its body's bytes. */
+  async function file(d: Daemon, id: string): Promise<readonly [number, Buffer]> {
+    const response = await fetch(`${d.base}/v1/channel/files/${id}`, {
+      headers: { authorization: `Bearer ${d.credential}` },
+    });
+    return [response.status, Buffer.from(await response.arrayBuffer())] as const;
+  }
+
+  it('the route answers the same bytes by the same id after the restart, the team down and then launched again', async () => {
+    const root = await persistenceRoot(PICTURES);
+    const home = await mkdtemp(join(tmpdir(), 'asha-int-p-'));
+    const box: { first?: Daemon } = {};
+    // The artist "draws" b1.png into the channel's space, as the image team's director does, and replies with it.
+    const draws: DeliveryHandler = async (delivery, context) => {
+      const daemonNow = present(box.first, 'the first daemon');
+      const volume = present(
+        [...daemonNow.runtime.volumes.entries()].find(([name]) => name.endsWith(`-${CHANNEL}`)),
+        "the channel's volume",
+      )[1];
+      volume.entries.set('b1.png', { type: 'file', content: PICTURE, owner: '1000:1000', mode: 0o644 });
+      const posted = await context.post({
+        conversation: delivery.message.conversation,
+        kind: 'output',
+        text: 'b1.png',
+        files: ['/channel/b1.png'],
+      });
+      expect('files' in posted).toBe(true);
+    };
+    const first = await daemon({ root, home, handler: draws });
+    box.first = first;
+    await events(await control(first, Routes.agents, { channel: CHANNEL, team: 'pictures' }));
+    const seen = await converse(first, { channel: CHANNEL, message: 'a blue mug', user: 'ivy' }, replied);
+    const output = present(seen.find(replied), 'the reply') as Extract<ConversationEvent, { type: 'message' }>;
+    const files = 'files' in output.message ? (output.message.files ?? []) : [];
+    expect(files.map((f) => [f.name, f.size])).toEqual([['b1.png', 70_000]]);
+    const id = present(files[0], 'the returned file').id;
+    expect(await file(first, id)).toEqual([200, PICTURE]);
+    // The stop's final checkpoint saves the space and the ids; the volume is removed (agent-files R10a).
+    await first.daemon.stop();
+    running.splice(running.indexOf(first), 1);
+
+    const second = await daemon({ root, home, handler: replies });
+    expect([...second.runtime.volumes.keys()]).toEqual([]);
+    expect(await file(second, id)).toEqual([200, PICTURE]);
+    const unknown = 'e'.repeat(32);
+    const [status, body] = await file(second, unknown);
+    expect([status, JSON.parse(body.toString('utf8'))]).toEqual([
+      404,
+      { error: `no returned file ${unknown}`, reason: 'not_found' },
+    ]);
+    await events(await control(second, Routes.agents, { channel: CHANNEL, team: 'pictures' }));
+    expect(await file(second, id)).toEqual([200, PICTURE]);
+    expect(
+      [...first.logger.entries, ...second.logger.entries].filter((e) => e.level !== 'info').map((e) => e.event),
+    ).toEqual([]);
+  });
+
+  /** DELETE the file route: its status and its JSON body. */
+  async function remove(d: Daemon, id: string): Promise<readonly [number, unknown]> {
+    const response = await fetch(`${d.base}/v1/channel/files/${id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${d.credential}` },
+    });
+    return [response.status, await response.json()] as const;
+  }
+
+  /** The names a ustar archive holds, in order. */
+  function tarNames(bytes: Buffer): string[] {
+    const names: string[] = [];
+    for (let at = 0; at + 512 <= bytes.length;) {
+      const header = bytes.subarray(at, at + 512);
+      if (header.every((b) => b === 0)) break;
+      const field = (from: number, length: number): string => {
+        const text = header.subarray(from, from + length).toString('latin1');
+        return text.includes('\0') ? text.slice(0, text.indexOf('\0')) : text;
+      };
+      names.push(field(0, 100));
+      at += 512 + Math.ceil(parseInt(field(124, 12).trim() || '0', 8) / 512) * 512;
+    }
+    return names;
+  }
+
+  it("a returned file deleted across a daemon's stop and start: gone live and from the saved state, and one deleted with the team down is gone from the next save (files-delete-rename R14, R17 to R19; A11)", async () => {
+    const root = await persistenceRoot(PICTURES);
+    const home = await mkdtemp(join(tmpdir(), 'asha-int-p-'));
+    const B2 = Buffer.alloc(30_000, 0x2b);
+    const box: { now?: Daemon } = {};
+    const volumeOf = (d: Daemon) =>
+      [...d.runtime.volumes.entries()].find(([name]) => name.endsWith(`-${CHANNEL}`))?.[1];
+    const draws: DeliveryHandler = async (delivery, context) => {
+      const volume = present(volumeOf(present(box.now, 'the daemon')), "the channel's volume");
+      volume.entries.set('b1.png', { type: 'file', content: PICTURE, owner: '1000:1000', mode: 0o644 });
+      volume.entries.set('b2.png', { type: 'file', content: B2, owner: '1000:1000', mode: 0o644 });
+      await context.post({
+        conversation: delivery.message.conversation,
+        kind: 'output',
+        text: 'b1.png and b2.png',
+        files: ['/channel/b1.png', '/channel/b2.png'],
+      });
+    };
+    const start = async (handler: DeliveryHandler): Promise<Daemon> => {
+      const d = await daemon({ root, home, handler });
+      box.now = d;
+      return d;
+    };
+    const stop = async (d: Daemon): Promise<void> => {
+      await d.daemon.stop();
+      running.splice(running.indexOf(d), 1);
+    };
+    const launch = async (d: Daemon): Promise<void> => {
+      await events(await control(d, Routes.agents, { channel: CHANNEL, team: 'pictures' }));
+    };
+    const notFound = (id: string) => [
+      404,
+      Buffer.from(JSON.stringify({ error: `no returned file ${id}`, reason: 'not_found' })),
+    ];
+
+    const first = await start(draws);
+    await launch(first);
+    const seen = await converse(first, { channel: CHANNEL, message: 'two mugs', user: 'ivy' }, replied);
+    const output = present(seen.find(replied), 'the reply') as Extract<ConversationEvent, { type: 'message' }>;
+    const files = 'files' in output.message ? (output.message.files ?? []) : [];
+    expect(files.map((f) => [f.name, f.size])).toEqual([
+      ['b1.png', 70_000],
+      ['b2.png', 30_000],
+    ]);
+    const [b1, b2] = files.map((f) => f.id);
+    const id1 = present(b1, 'b1');
+    const id2 = present(b2, 'b2');
+    expect(await remove(first, id1)).toEqual([200, { deleted: [id1], bytes: 'removed' }]);
+    expect(await file(first, id1)).toEqual(notFound(id1));
+    expect(await file(first, id2)).toEqual([200, B2]);
+    await stop(first);
+
+    // A new daemon on the same home: the same answers with no team launched, and again once it is.
+    const second = await start(replies);
+    expect(await file(second, id1)).toEqual(notFound(id1));
+    expect(await file(second, id2)).toEqual([200, B2]);
+    await launch(second);
+    expect(await file(second, id1)).toEqual(notFound(id1));
+    expect(await file(second, id2)).toEqual([200, B2]);
+    expect(
+      [...present(volumeOf(second), "the channel's volume").entries.keys()].filter((n) => n.endsWith('.png')),
+    ).toEqual(['b2.png']);
+    await stop(second);
+
+    // The team down, so no space: b2.png is deleted from the saved state, and gone from the next save.
+    const third = await start(replies);
+    expect(await remove(third, id2)).toEqual([200, { deleted: [id2], bytes: 'saved' }]);
+    expect(await file(third, id2)).toEqual(notFound(id2));
+    const dir = join(third.paths.stateDir, 'channels', CHANNEL);
+    expect(JSON.parse(await readFile(join(dir, 'files-deleted.json'), 'utf8'))).toEqual([
+      expect.objectContaining({ ids: [id2], path: 'b2.png', size: 30_000 }),
+    ]);
+    await launch(third);
+    expect(await file(third, id2)).toEqual(notFound(id2));
+    expect(
+      [...present(volumeOf(third), "the channel's volume").entries.keys()].filter((n) => n.endsWith('.png')),
+    ).toEqual([]);
+    await stop(third);
+    const pointer = JSON.parse(await readFile(join(dir, 'current.json'), 'utf8')) as { generation: number };
+    const saved = tarNames(await readFile(join(dir, `gen-${String(pointer.generation)}`, 'files.tar')));
+    expect(saved.filter((name) => name.endsWith('.png'))).toEqual([]);
+    await expect(readFile(join(dir, 'files-deleted.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(
+      [...first.logger.entries, ...second.logger.entries, ...third.logger.entries]
+        .filter((e) => e.level !== 'info')
+        .map((e) => e.event),
+    ).toEqual([]);
+    expect(
+      [...first.logger.entries, ...third.logger.entries]
+        .filter((e) => e.event === 'files.deleted')
+        .map((e) => [e.fields['name'], e.fields['bytes']]),
+    ).toEqual([
+      ['b1.png', 'removed'],
+      ['b2.png', 'saved'],
     ]);
   });
 });

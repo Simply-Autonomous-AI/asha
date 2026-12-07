@@ -307,31 +307,130 @@ describe('the scoring (A26), as the user gets it', () => {
     );
   });
 
-  it('scores the misses at ea2023b8 the director settles right, with the events it logs (R35)', () => {
+  // The studio's six misses at ea2023b8 (evals/image-analyst/results/ea2023b8…/results.json, CASE 35 of 38), each
+  // answer byte for byte as the studio wrote it, FACT and REASON lines included (A32): the director settles four — an
+  // attached image taken over a named build, a MODEL: other with no word on a model dropped — and two stay wrong as
+  // the director takes them, settled instead by the consult (R35's oldest line) and the analyst's prompt.
+  it("scores the misses at ea2023b8, as the studio wrote them, through the director's corrections, with the events it logs (R35; A32)", () => {
     const cases = casesOf(FILE);
     const of = (id: string): AnalystCase => cases.find((c) => c.id === id) as AnalystCase;
     const answers: readonly (readonly [string, string])[] = [
-      ['edit-upload-2', 'FACT_ATTACHED: x\nCASE: edit-build\nIMAGE: b2\nCHANGE: steam rising'],
-      ['edit-upload-5', 'FACT_ATTACHED: x\nCASE: edit-build\nIMAGE: b1\nCHANGE: the glaze red'],
-      ['redo-edit-3', 'CASE: redo-edit\nBASE: b3\nCHANGE: a fork\nMODEL: other'],
-      ['redo-edit-5', 'CASE: redo-edit\nBASE: b2\nCHANGE: blue\nMODEL: other'],
+      [
+        'edit-upload-2',
+        [
+          'FACT_NEWEST_PICTURE: b2: a mug with red glaze',
+          'FACT_ATTACHED: /channel/upload-0123456789abcdef/mug.png',
+          'FACT_POINTING_WORDS: it',
+          'FACT_REQUEST_DOES: changes a picture as it stands',
+          'FACT_MODEL_WORDS: no model mentioned',
+          'REASON: It refers to the mug in b2, and adding steam changes its current state without altering its subject.',
+          'CASE: edit-build',
+          'IMAGE: b2',
+          'CHANGE: steam rising from it',
+        ].join('\n'),
+      ],
+      [
+        'edit-upload-5',
+        [
+          'FACT_NEWEST_PICTURE: b1: A ceramic coffee mug with a deep blue glaze',
+          'FACT_ATTACHED: /channel/upload-0123456789abcdef/mug.png',
+          'FACT_POINTING_WORDS: the glaze',
+          'FACT_REQUEST_DOES: changes a picture as it stands',
+          'FACT_MODEL_WORDS: no model mentioned',
+          "REASON: The request asks to change the glaze's color from blue to red in the existing picture b1, which is what 'make the glaze red' implies.",
+          'CASE: edit-build',
+          'IMAGE: b1',
+          'CHANGE: the glaze red',
+        ].join('\n'),
+      ],
+      [
+        'redo-generate-3',
+        [
+          'FACT_NEWEST_PICTURE: b2: a mug with red glaze',
+          'FACT_ATTACHED: none',
+          'FACT_POINTING_WORDS: the same mug as b1',
+          'FACT_REQUEST_DOES: changes a picture as it stands',
+          'FACT_MODEL_WORDS: no model mentioned',
+          'REASON: The request refers to the mug from b1, which is the base for b2, and asks to change its glaze to green, altering the existing picture.',
+          'CASE: edit-build',
+          'IMAGE: b1',
+          'CHANGE: green glaze',
+        ].join('\n'),
+      ],
+      [
+        'redo-edit-3',
+        [
+          'FACT_NEWEST_PICTURE: b3: a mug with a spoon',
+          'FACT_ATTACHED: none',
+          'FACT_POINTING_WORDS: the spoon edit',
+          'FACT_REQUEST_DOES: makes an earlier picture or edit over',
+          'FACT_MODEL_WORDS: another model, none named',
+          "REASON: The spoon edit is the user's own b3, not the critic's b3e, and its line says made by editing; a fork replaces the spoon, which is a change.",
+          'CASE: redo-edit',
+          'BASE: b3',
+          'CHANGE: a fork instead of a spoon',
+          'MODEL: other',
+        ].join('\n'),
+      ],
+      [
+        'redo-edit-5',
+        [
+          'FACT_NEWEST_PICTURE: b2e: a mug with a red glaze',
+          'FACT_ATTACHED: none',
+          'FACT_POINTING_WORDS: the red glaze edit',
+          'FACT_REQUEST_DOES: makes an earlier picture or edit over',
+          'FACT_MODEL_WORDS: another model, none named',
+          "REASON: The request refers to the red glaze edit of b2, which is the user's own b2, not the critic's b2e, and asks for a redo with a different color, which is a change.",
+          'CASE: redo-edit',
+          'BASE: b2',
+          'CHANGE: blue instead of red',
+          'MODEL: other',
+        ].join('\n'),
+      ],
+      [
+        'another-model-7',
+        [
+          'FACT_NEWEST_PICTURE: b2: A brass desk lamp on a walnut desk, switched off, in daylight.',
+          'FACT_ATTACHED: none',
+          'FACT_POINTING_WORDS: the first one',
+          'FACT_REQUEST_DOES: makes an earlier picture or edit over',
+          'FACT_MODEL_WORDS: another model, none named',
+          'REASON: The first one refers to b2, and trying it with another model means to redo it with a different model.',
+          'CASE: redo-generate',
+          'BASE: b2',
+          'CHANGE: none',
+          'MODEL: other',
+        ].join('\n'),
+      ],
     ];
     expect(answers.map(([id, answer]) => scoreOf(of(id), answer))).toEqual(
       [
-        { id: 'edit-upload-2', corrected: ['director.edit_attached'], image: true },
-        { id: 'edit-upload-5', corrected: ['director.edit_attached'], image: true },
-        { id: 'redo-edit-3', corrected: ['director.model_other_no_word'], base: true, model: true },
-        { id: 'redo-edit-5', corrected: ['director.model_other_no_word'], base: true, model: true },
-      ].map((s, i) => ({ ...s, answer: answers[i]?.[1], parsed: true, case: true, change: true })),
+        { id: 'edit-upload-2', corrected: ['director.edit_attached'], case: true, image: true, change: true },
+        { id: 'edit-upload-5', corrected: ['director.edit_attached'], case: true, image: true, change: true },
+        { id: 'redo-generate-3', case: false },
+        {
+          id: 'redo-edit-3',
+          corrected: ['director.model_other_no_word'],
+          case: true,
+          base: true,
+          change: true,
+          model: true,
+        },
+        {
+          id: 'redo-edit-5',
+          corrected: ['director.model_other_no_word'],
+          case: true,
+          base: true,
+          change: true,
+          model: true,
+        },
+        { id: 'another-model-7', case: true, base: false, change: true, model: true },
+      ].map((s, i) => ({ ...s, answer: answers[i]?.[1], parsed: true })),
     );
     // And a CHANGE: none with no word on the model stays wrong (R36 fills only that).
     expect(scoreOf(of('redo-generate-2'), 'CASE: redo-generate\nBASE: b1\nCHANGE: none').change).toBe(false);
-    // What it does not settle stays wrong: a new picture for an attached edit, and the newest for "the first one".
+    // What it does not settle stays wrong: a new picture for an attached edit.
     expect(scoreOf(of('edit-upload-2'), 'CASE: new').case).toBe(false);
-    expect(scoreOf(of('another-model-7'), 'CASE: redo-generate\nBASE: b2\nCHANGE: none\nMODEL: other').base).toBe(
-      false,
-    );
-    expect(scoreOf(of('redo-generate-3'), 'CASE: edit-build\nIMAGE: b1\nCHANGE: green').case).toBe(false);
     // And new-6, attached with a plainly new request, stays new.
     expect(scoreOf(of('new-6'), 'CASE: new')).toMatchObject({ case: true });
   });

@@ -1,6 +1,6 @@
 {
   "id": "suite_jobs",
-  "description": "The jobs agent suite's team (docs/plans/resource-scheduler.md A21, its build notes' The suite, turn by turn): one scripted member, runner, on the test-only image images/suite-jobs, which starts this pack's jobs, waits for them in long-polls, collects and discards them, and after a restart resumes the job its ledger /channel/jobs.json names; no model call.",
+  "description": "The jobs agent suite's team (docs/plans/archive/resource-scheduler.md A21, its build notes' The suite, turn by turn): one scripted member, runner, on the test-only image images/suite-jobs, which starts this pack's jobs, waits for them in long-polls, collects and discards them, and after a restart resumes the job its ledger /channel/jobs.json names; no model call.",
   "entry": "runner",
   "persist": [
     "files"

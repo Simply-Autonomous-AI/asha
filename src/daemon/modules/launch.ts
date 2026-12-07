@@ -400,7 +400,10 @@ export async function checkLaunchModules(
     if (resolved.tool.installed.manifest.kind !== 'TeamPack') acquire.add(resolved.tool.module);
     if (resolved.cloud) cloud.add(resolved.tool.module);
   }
-  const chat = recipe.model.includes('/') ? providerModel(props, recipe.model, 'chat', recipe, recipeFile) : undefined;
+  const chat =
+    recipe.model !== null && recipe.model.includes('/')
+      ? providerModel(props, recipe.model, 'chat', recipe, recipeFile)
+      : undefined;
   const embedding =
     recipe.embeddingModel !== null && recipe.embeddingModel.includes('/')
       ? providerModel(props, recipe.embeddingModel, 'embedding', recipe, recipeFile)

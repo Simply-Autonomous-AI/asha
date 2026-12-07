@@ -1,4 +1,4 @@
-// What the scheduler shows of the machine (docs/plans/resource-scheduler.md R33, R34; A22's view and canary halves):
+// What the scheduler shows of the machine (docs/plans/archive/resource-scheduler.md R33, R34; A22's view and canary halves):
 // `asha --resources`' text for the build notes' fixture, character for character, and a foreign process's title and
 // arguments, which the reader never asks for, in no log line and no view. That every event the plan's build notes list
 // is emitted, with its fields at its level, reads the plan's text: the internal tests/unit/resources-inspect-plan.test.ts.

@@ -69,7 +69,7 @@ import {
   type SizeResponse,
   type SpaceResponse,
 } from '../shared/allowance.js';
-import { withTimeout } from '../shared/abort.js';
+import { boundedSignal, withTimeout } from '../shared/abort.js';
 import { present } from '../shared/assert-present.js';
 import {
   TOOL_FAILURE_REASONS,
@@ -152,7 +152,7 @@ export interface ChannelSession {
   /** Its recipe's `maxTokens` (docs/plans/nonneural-3d-modeler.md R26(e)), when it names one. */
   readonly maxTokens?: number;
   /**
-   * Its recipe's `chatTimeoutMs` (docs/plans/coding-agent.md R4), when it names one: the client bounds each of its model
+   * Its recipe's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4), when it names one: the client bounds each of its model
    * calls by it in place of its own `chatTimeoutMs`.
    */
   readonly chatTimeoutMs?: number;
@@ -164,7 +164,7 @@ export interface ChannelSession {
    */
   readonly firstChunkBoundMs?: number;
   readonly idleBoundMs?: number;
-  /** Its recipe's `folderTask` (docs/plans/coding-agent.md R14), when it names one: its task loop's bounds. */
+  /** Its recipe's `folderTask` (docs/plans/archive/coding-agent.md R14), when it names one: its task loop's bounds. */
   readonly folderTask?: FolderTask;
   /** Its recipe's `memberTask` (docs/plans/coding-team.md R34), when it names one: a member session's bounds. */
   readonly memberTask?: FolderTask;
@@ -343,7 +343,7 @@ export interface HarnessClientProps {
   readonly environment: AgentEnvironment;
   /**
    * Bound on one model call, end to end through the harness, until a welcome names its recipe's own `chatTimeoutMs`
-   * (docs/plans/coding-agent.md R4), which then bounds every chat call; an embedding call keeps this bound.
+   * (docs/plans/archive/coding-agent.md R4), which then bounds every chat call; an embedding call keeps this bound.
    */
   readonly chatTimeoutMs: number;
   /** Bound on a post or an ack. */
@@ -504,7 +504,7 @@ type Welcome = Extract<AgentStreamEvent, { type: 'welcome' }>;
 
 /**
  * The welcome's `chatTimeoutMs`, `contextSize`, `firstChunkBoundMs` and `idleBoundMs` checked as data
- * (docs/plans/coding-agent.md R4; helper of {@link requireWelcome}): each absent, or an integer — the first in
+ * (docs/plans/archive/coding-agent.md R4; helper of {@link requireWelcome}): each absent, or an integer — the first in
  * RECIPE_CHAT_TIMEOUT_MIN_MS..AGENT_CHAT_TIMEOUT_MS, the others positive.
  */
 function requireWelcomeChatFields(welcome: Welcome): void {
@@ -556,7 +556,7 @@ function requireWelcomeMaxTokens(welcome: Welcome, maxTokens: unknown): void {
     );
 }
 
-/** The four keys of a welcome's `folderTask` (docs/plans/coding-agent.md R14) and `memberTask` (coding-team R34). */
+/** The four keys of a welcome's `folderTask` (docs/plans/archive/coding-agent.md R14) and `memberTask` (coding-team R34). */
 const FOLDER_TASK_KEYS = ['callLimit', 'opencodeBoundMs', 'memoryGiB', 'cpus'];
 
 /** The welcome's `folderTask` or `memberTask` checked as data (R14, R34): absent, or exactly its four keys, each a positive number. */
@@ -695,7 +695,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
    */
   private spaceBounds: SpaceBounds = DEFAULT_SPACE_BOUNDS;
 
-  /** The welcome's `chatTimeoutMs` (docs/plans/coding-agent.md R4) once a welcome names one: every chat call's bound. */
+  /** The welcome's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4) once a welcome names one: every chat call's bound. */
   private welcomeChatTimeoutMs: number | undefined;
 
   constructor(private readonly props: HarnessClientProps) {}
@@ -704,7 +704,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
     return this.props.requestTimeoutMs;
   }
 
-  /** The jobs routes' client (docs/plans/resource-scheduler.md R32), `context.jobs` of an agent this client serves. */
+  /** The jobs routes' client (docs/plans/archive/resource-scheduler.md R32), `context.jobs` of an agent this client serves. */
   get jobs(): AgentJobs {
     return jobsClient(this.props);
   }
@@ -878,7 +878,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
   async space(): Promise<SpaceResponse> {
     const response = await this.props.fetch(new URL(Routes.agentSpace, this.props.environment.harnessUrl), {
       headers: { authorization: `Bearer ${this.props.environment.agentToken}` },
-      signal: AbortSignal.timeout(this.usageTimeoutMs()),
+      signal: boundedSignal(this.usageTimeoutMs()),
     });
     await this.requireOk(Routes.agentSpace, response);
     return (await response.json()) as SpaceResponse;
@@ -1104,7 +1104,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
   async roster(): Promise<AgentInfo[]> {
     const response = await this.props.fetch(new URL(Routes.agentRoster, this.props.environment.harnessUrl), {
       headers: { authorization: `Bearer ${this.props.environment.agentToken}` },
-      signal: AbortSignal.timeout(this.props.requestTimeoutMs),
+      signal: boundedSignal(this.props.requestTimeoutMs),
     });
     await this.requireOk(Routes.agentRoster, response);
     return [...((await response.json()) as RosterResponse).agents];
@@ -1261,7 +1261,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
         ...(traceparent === undefined ? {} : { [TRACEPARENT_HEADER]: traceparent }),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: boundedSignal(timeoutMs),
     });
   }
 
@@ -1338,7 +1338,7 @@ export interface AgentContext {
   /** The other online agents on the channel right now, with what each does. */
   readonly roster: () => Promise<AgentInfo[]>;
   /**
-   * The channel's jobs (docs/plans/resource-scheduler.md R32): start a granted job command, read, wait for, cancel,
+   * The channel's jobs (docs/plans/archive/resource-scheduler.md R32): start a granted job command, read, wait for, cancel,
    * collect or discard a job of this channel; each request bounded as R32 bounds it, a refusal returned as data. For a
    * scripted image: no tool is offered to a model for them. A member that waits has a `messageTimeoutMs` above its
    * longest single wait.
@@ -1361,7 +1361,7 @@ export interface AgentContext {
    * (docs/plans/nonneural-3d-modeler.md R26(e)). The daemon refuses a call asking for more.
    */
   readonly maxTokens: number;
-  /** Its recipe's `chatTimeoutMs` (docs/plans/coding-agent.md R4), as its welcome gave it; undefined when it names none. */
+  /** Its recipe's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4), as its welcome gave it; undefined when it names none. */
   readonly chatTimeoutMs?: number;
   /** Its chat model's `serve.contextSize` (coding-agent R4), as its welcome gave it; undefined for a provider's model. */
   readonly contextSize?: number;
@@ -1543,7 +1543,7 @@ export interface ServeAgentProps {
   /** On SIGTERM, how long to wait for started work before exiting: AGENT_DRAIN_MS in an image. */
   readonly drainMs: number;
   /**
-   * docs/plans/coding-agent.md R21: when set, each delivery that arrives while another is in hand goes here at once,
+   * docs/plans/archive/coding-agent.md R21: when set, each delivery that arrives while another is in hand goes here at once,
    * with the one in hand, and is acked when it returns, never waiting in the queue while its bound runs; the handler
    * keeps the one in hand. Absent — the default — deliveries are handled one at a time.
    */
@@ -1554,7 +1554,7 @@ export interface ServeAgentProps {
 const FREED = Symbol('freed');
 
 /**
- * serveAgent's loop with whileBusy (docs/plans/coding-agent.md R21): one delivery in hand at a time, started without
+ * serveAgent's loop with whileBusy (docs/plans/archive/coding-agent.md R21): one delivery in hand at a time, started without
  * waiting for it; each that arrives meanwhile goes to `busy` with the one in hand. The in-hand delivery's failure ends
  * the loop at once, as the plain loop's does; at the stream's end it waits for the one in hand.
  */
@@ -1619,7 +1619,7 @@ class StartedWork {
 }
 
 /**
- * The welcome's folder and member task fields a handler's context carries (docs/plans/coding-agent.md R4, R14;
+ * The welcome's folder and member task fields a handler's context carries (docs/plans/archive/coding-agent.md R4, R14;
  * coding-team R34): those it gave.
  */
 function folderTaskFields(

@@ -10,12 +10,25 @@
 # /changed, whose file of changed paths every command of record may read (R13), root's at 0755. Until the
 # plan's step 7 builds its protocol, src/main.ts refuses every delivery by name, and no recipe names this image.
 #
-# Base pinned by digest (node:22-alpine, the same as images/default-image/Dockerfile), coding-agent R5's.
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+# The harness's own unit suite runs as this image's commands of record (debt D277), so it vendors the member image's
+# files for that suite too, entry for entry but opencode: 45 more Alpine files (python3's numpy and Pillow, curl, zip,
+# jq, openssl, perl, lsof, procps-ng's ps, GNU tar and coreutils, dash, with their libraries) and the gitleaks 8.30.1
+# release for linux arm64, whose binary is taken from its archive into /usr/local/bin as root's own file. dash is
+# installed at /usr/bin/dash and the process watch runs /bin/dash, so it is linked there; `os.userInfo()` throws for a
+# uid with no passwd entry, so uid 1001, which every command of record runs as, has one, named for the HOME (/tmp) R13
+# gives its environment and the image's /bin/sh.
+#
+# Base pinned by digest (node:24-alpine, Node v24.22.3 on Alpine 3.24.4, read from Docker Hub by `docker pull` in asha's VM
+# 2026-11-30; docs/plans/node-24-upgrade.md R5, ahead of the other images, which stay on node:22-alpine until its step 6).
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /workspace && chown node:node /workspace
 COPY vendor/ /tmp/vendor/
-RUN apk add --no-network /tmp/vendor/*.apk && rm -rf /tmp/vendor \
+RUN apk add --no-network /tmp/vendor/*.apk \
+ && tar -xzf /tmp/vendor/gitleaks_8.30.1_linux_arm64.tar.gz --no-same-owner -C /usr/local/bin gitleaks \
+ && rm -rf /tmp/vendor \
+ && ln -s /usr/bin/dash /bin/dash \
+ && printf 'runner:x:1001:1001:runner:/tmp:/bin/sh\n' >> /etc/passwd && printf 'runner:x:1001:\n' >> /etc/group \
  && mkdir -p /repo /packages /director/home /director/no-hooks /director/record /director/installed /bundle /result /changed \
  && chown 1001:1001 /repo /packages && chmod 0755 /repo /packages /bundle /changed \
  && chmod 0700 /director /director/home /director/no-hooks /director/record /director/installed /result

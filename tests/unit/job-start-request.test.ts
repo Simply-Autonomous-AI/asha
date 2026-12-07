@@ -1,4 +1,4 @@
-// POST /agent/v1/jobs's body and grant (docs/plans/resource-scheduler.md R16): the body's four fields, the grant
+// POST /agent/v1/jobs's body and grant (docs/plans/archive/resource-scheduler.md R16): the body's four fields, the grant
 // checked by wire name as a module call checks it, the plugin runner's refusal answered as it gives it, and the start
 // the job service is given.
 

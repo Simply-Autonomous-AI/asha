@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { TeamDefinitionError, parseTeam } from '../../src/daemon/definitions/teams.js';
+import { FILM_ALLOWANCE } from '../helpers/allowance.js';
 
 const FOLDER = 'model_training';
 const MEMBERS = ['director', 'data-curator', 'data-reviewer', 'eval-writer', 'eval-reviewer', 'intake'].map((name) => ({
@@ -99,6 +100,33 @@ describe('parseTeam: dataFolder (model-training-team R21, Answered 34)', () => {
   it.each([false, 'true', 1])('refuses dataFolder %j, naming the field', (value) => {
     expect(() => parseTeam({ ...base, dataFolder: value }, 'team.json', FOLDER)).toThrow(
       new TeamDefinitionError('team.json', null, `dataFolder must be true when given, not ${JSON.stringify(value)}`),
+    );
+  });
+});
+
+// docs/plans/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): a team may declare that its
+// channel evicts its oldest files to make room; only "oldest", and never beside an allowance, which drops none.
+describe('parseTeam: evict (image-generation R40)', () => {
+  const base = { id: FOLDER, description: 'd', entry: 'director', members: MEMBERS };
+
+  it('gives evict: "oldest" when team.json says it, and leaves it out when absent', () => {
+    expect(parseTeam({ ...base, evict: 'oldest' }, 'team.json', FOLDER).evict).toBe('oldest');
+    expect('evict' in parseTeam(base, 'team.json', FOLDER)).toBe(false);
+  });
+
+  it.each([true, 'newest', '', null])('refuses evict %j, naming the field', (value) => {
+    expect(() => parseTeam({ ...base, evict: value }, 'team.json', FOLDER)).toThrow(
+      new TeamDefinitionError('team.json', null, `evict must be "oldest" when given, not ${JSON.stringify(value)}`),
+    );
+  });
+
+  it('refuses evict beside an allowance, under which no returned file is dropped (film-crew R32a)', () => {
+    expect(() => parseTeam({ ...base, evict: 'oldest', allowance: FILM_ALLOWANCE }, 'team.json', FOLDER)).toThrow(
+      new TeamDefinitionError(
+        'team.json',
+        null,
+        'evict and allowance are refused together: under an allowance no returned file is dropped',
+      ),
     );
   });
 });

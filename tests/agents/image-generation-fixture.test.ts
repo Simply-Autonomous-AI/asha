@@ -1,12 +1,12 @@
 // The Image Generation team on the suite pack (docs/plans/archive/text-to-image.md R9, A9; image-generation R16, R17, A12, A27):
-// the gate's run of the whole team — the scripted director image unchanged, the real analyst and writer (the 8B) and
+// the gate's run of the whole team — the scripted director and artist image unchanged, the real analyst and writer (the 8B) and
 // the real critic (the vision model) — with generate and edit the container fixture's
 // (modules/suite_image_generation/checks/fixture.py), so no gate run loads an image model (R12). The team is launched
 // directly, not through the D2 page (which launches the real team and runs on the studio,
 // tests/studio/d02-image-generation.studio.test.ts). Thirteen messages, thirteen builds, each asserted by assertBuild
 // (image-generation-support.ts) — the analyst's consult and its reading, the records, the files and the reply's every
 // line against the fixture's ladders as the launch offers them, never the models' prose: the page's two subjects; a
-// message asking for the highest quality, which the director aims at fixture-big and, since it does not fit, draws on
+// message asking for the highest quality, which the artist aims at fixture-big and, since it does not fit, draws on
 // fixture-default without ever calling the big rung; an edit of b1.png named in the text; an edit of an uploaded JPEG;
 // then A27's five, one per case of the analyst's (image-generation R28): a new picture, an edit of a build, an edit of
 // an upload, a generate made again with a change and an edit made again with a change; then the owner's request of
@@ -37,7 +37,8 @@ import {
 } from './image-generation-support.js';
 
 const TEAM = 'suite_image_generation';
-/** The most one build may take: the director's own message bound (modules/suite_image_generation/director.json). */
+/** The most one build may take: the analyst's, writer's and critic's 300 s each, the fixture commands' 60 s each in the
+ * artist's two turns and the 4,445 s margin (image-generation R37 (g); the director's own message bound until then). */
 const BUILD_MS = 5_465_000;
 /** A case's bound: its build's, and a minute for the reads after it. */
 const CASE_MS = BUILD_MS + 60_000;
@@ -154,7 +155,7 @@ async function fixtureBuild(
   return build;
 }
 
-const AGENTS = ['director-1', 'analyst-1', 'writer-1', 'critic-1'];
+const AGENTS = ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'];
 /** A new picture, as the analyst must read it (R28). */
 const NEW = { case: 'new' } as const;
 

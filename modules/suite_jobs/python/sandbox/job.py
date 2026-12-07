@@ -1,4 +1,4 @@
-# The suite pack's sandbox jobs (docs/plans/resource-scheduler.md step 6, its sandbox rules for R17 and R36), in the
+# The suite pack's sandbox jobs (docs/plans/archive/resource-scheduler.md step 6, its sandbox rules for R17 and R36), in the
 # `sandbox` environment, which also runs a server (serve.py): the standard library alone, so its lock pins nothing
 # (byte for byte the `jobs` environment's, so the two share one venv; each still has a bundle, and so a sandbox
 # container, of its own). The daemon runs it as R17 says:

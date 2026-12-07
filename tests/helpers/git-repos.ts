@@ -1,4 +1,4 @@
-// Temporary git repositories for the repository mechanism's tests (docs/plans/coding-agent.md step 5), hostile ones
+// Temporary git repositories for the repository mechanism's tests (docs/plans/archive/coding-agent.md step 5), hostile ones
 // included, and the host git those tests run under the full invocation shape. Every repository is made in the run's
 // temporary folder (run-temp.ts) by plain git in a clean environment, so building a fixture runs none of what it plants;
 // every "program" a hostile repository names is a shell line that touches a sentinel file named for its key and passes

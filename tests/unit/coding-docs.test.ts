@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md A19 (R19): the owner's one workflow, from the tree as committed — teams/coding_docs/, a
+// docs/plans/archive/coding-agent.md A19 (R19): the owner's one workflow, from the tree as committed — teams/coding_docs/, a
 // team of one member whose recipe is recipes/coding.json (R14) in all but its id, and workflows/coding-docs/, which
 // names that team, coder-1 and R17's prompt; a folder set with team=coding_docs is that member's.
 import { readFileSync } from 'node:fs';

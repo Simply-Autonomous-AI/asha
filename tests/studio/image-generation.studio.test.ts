@@ -2,7 +2,7 @@
 // subjects none of the prompts names elsewhere — a ceramic coffee mug, a toy sailboat, a garden snail, a desk lamp —
 // each one message and one build, asserted by assertBuild (tests/agents/image-generation-support.ts): the analyst's
 // reading first, each a new picture (image-generation R28), its `Read as:` line the reply's first; one generate per
-// build, by the director, at most one edit, the critic's one look, the reply's two files. Then the owner's material:
+// build, by the artist (R37), at most one edit, the critic's one look, the reply's two files. Then the owner's material:
 // evals/image-generation/results/<commit>/sheet.png — the four previews (b<n>-preview.png, or b<n>e-preview.png after an
 // edit) in a row, each labelled — and results.json, per subject the analyst's lines, the writer's prompt, the seed, the durations, the
 // critic's verdict and whether it was edited. The results are written to a run-unique folder and promoted on success
@@ -21,7 +21,8 @@ import { assertBuild, channelFile, expectShapedSize, type Build } from '../agent
 import { writeSheet } from './sheet.js';
 
 const SUBJECTS = ['a ceramic coffee mug', 'a toy sailboat', 'a garden snail', 'a desk lamp'] as const;
-/** One build's bound: the director's own message bound (modules/image_generation/director.json). */
+/** One build's bound (image-generation R37 (g)): the analyst's, writer's and critic's 300 s, the artist's two turns'
+ * commands at 1,800 s each and the 4,445 s margin — the director's own message bound until the artist took the commands. */
 const BUILD_MS = 8_945_000;
 
 let suite: AgentSuite;
@@ -72,7 +73,7 @@ describe('the Image Generation team on four subjects (R10)', () => {
         suite.begin(context, {
           id,
           title: `${id}: ${subject}`,
-          agents: ['director-1', 'analyst-1', 'writer-1', 'critic-1'],
+          agents: ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'],
           expectation:
             'One message, one build: the analyst’s reading (a new picture), the caption, the image, the critic’s look, at most one edit, two files.',
         });

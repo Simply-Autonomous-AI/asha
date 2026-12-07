@@ -8,7 +8,9 @@
 # job given its output as a `job` argument — the daemon's copy of that `out/` under `in/<name>/` — can name it in its
 # result's `given` (Answered 80); the twin's `twin.json` is the same rule. Then the block runs, and `out/result.json` is
 # written last: `block` the command with `-` for `_`, `version` "1", `given` the id each job argument's copy names
-# (`<name>.<n>` from 1 for a `jobs` list), `peakGiB` the process's largest resident size, and the block's own fields.
+# (`<name>.<n>` from 1 for a `jobs` list), `peakGiB` the largest resident size of the process or of a child it waited
+# for, with what MLX held on the GPU when the block loaded it (its peak and its cache's bound: neither is resident
+# size, so P3's `train` read 16.75 against mlx-lm's 134.78 GB, Status mtP), and the block's own fields.
 # A refusal or a block's failure is the job's, its reason on stderr, exit 1; exit 0 only once result.json is written.
 
 import importlib
@@ -47,8 +49,6 @@ JOB_ARGUMENTS = {
     "delta": {"adapter": "job"},
     "card": {"fused": "job", "quantised": "job"},
 }
-# The blocks built so far; every other block is step 6's, made from step 4's copied tools.
-BUILT = ("inspect",)
 GIB = 1024**3
 
 
@@ -121,8 +121,17 @@ def given_of(command, arguments):
 
 
 def peak_gib():
-    """The process's largest resident size in GiB, rounded up to 0.01 (macOS gives ru_maxrss in bytes)."""
-    return math.ceil(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / GIB * 100) / 100
+    """The largest resident size of the process or of any child it waited for (a block that runs mlx-lm's own command,
+    as `parity` does), in GiB, rounded up to 0.01 (macOS gives ru_maxrss in bytes); and when the block loaded MLX, what
+    MLX held besides: its peak of memory in use and its buffer cache's bound, which `set_cache_limit` answers when set
+    (and is set back). A child's MLX memory is not seen here (debt D334)."""
+    largest = max(resource.getrusage(who).ru_maxrss for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        bound = mx.set_cache_limit(0)
+        mx.set_cache_limit(bound)
+        largest += mx.get_peak_memory() + bound
+    return math.ceil(largest / GIB * 100) / 100
 
 
 class Job:
@@ -140,8 +149,6 @@ class Job:
 
 def answer(given, models):
     command = given["command"]
-    if command not in BUILT:
-        raise Refused(f"train: the block {command} is not built (step 6, from step 4's copied tools)")
     job_dir = os.path.abspath(given["dir"])
     try:
         with open(os.path.join(job_dir, "args.json"), encoding="utf-8") as f:

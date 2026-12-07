@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R17, A17's unit half: the studio test's checker, given each bad case R17 names, fails it
+// docs/plans/archive/coding-agent.md R17, A17's unit half: the studio test's checker, given each bad case R17 names, fails it
 // naming its check, and passes a good run. The studio run itself is A17's other half, on the studio.
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

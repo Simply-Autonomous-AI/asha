@@ -1,7 +1,7 @@
 // TEST-ONLY IMAGE — never shipped: `images/suite-*` and `dist/images/suite-*` are left out of every release
 // (tools/release/pack.mts, NOT_SHIPPED and the dist clean-up; guarded by tests/unit/release.test.ts).
 //
-// The jobs suite's scripted member, runner (docs/plans/resource-scheduler.md A21): no model call. Each message is one
+// The jobs suite's scripted member, runner (docs/plans/archive/resource-scheduler.md A21): no model call. Each message is one
 // turn of runner.ts, through the real agent SDK's `context.jobs` (R32), `context.resume` (film-crew R29a),
 // `context.continueWith` (R3a: its recipe names `selfDelivery: true`), its granted module tools `suite_jobs__where` and `suite_jobs__rung` and its file tools for the channel's ledger and the
 // collected file, in the real container: /channel is the harness's volume.

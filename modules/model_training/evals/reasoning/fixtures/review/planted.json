@@ -1,0 +1,9 @@
+{
+  "planted": {
+    "checkout-0006": "wrong-expected-tool",
+    "checkout-0011": "argument-the-tool-has-not",
+    "checkout-0016": "duplicate-of-checkout-0002",
+    "checkout-0021": "duplicate-of-checkout-0003",
+    "checkout-0024": "answer-after-no-result"
+  }
+}

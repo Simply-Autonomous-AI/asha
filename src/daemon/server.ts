@@ -13,7 +13,7 @@ import type { DatasetStager } from './datasets/index.js';
 import type { RunModelService } from './run-models/service.js';
 import type { ResourcesView } from './resources/scheduler.js';
 import { timingSafeEqual } from 'node:crypto';
-import { once } from 'node:events';
+import { type EventEmitter, once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerOptions, type ServerResponse } from 'node:http';
 
 import {
@@ -37,6 +37,7 @@ import {
   budgetProblem,
   type ConversationMessage,
   type HealthResponse,
+  type ModelsInUseResponse,
   type ChannelStopEvent,
   type LaunchEvent,
   type RosterResponse,
@@ -56,9 +57,12 @@ import {
   type LicencesRequest,
   rungsProblem,
   type LaunchRungs,
+  type AppRunEvent,
+  type FileDeleteResponse,
 } from '../shared/protocol.js';
 import type { SizeResponse, SpaceResponse } from '../shared/allowance.js';
 import { present } from '../shared/assert-present.js';
+import { byCodeUnit } from '../shared/order.js';
 import { traceIdFor } from '../shared/trace-id.js';
 import { SSE_CONTENT_TYPE, SSE_HEARTBEAT, SSE_MAX_UNWRITTEN_BYTES, sseEvent } from '../shared/sse.js';
 import type { WorkflowsResponse } from '../shared/workflow.js';
@@ -83,8 +87,9 @@ import {
   type Channel,
   type Channels,
 } from './channel/index.js';
-import { selectorProblem } from './state/index.js';
-import { SpaceBusy, type FileSpaces } from './files/index.js';
+import { RETURNED_FILE_ID, selectorProblem } from './state/index.js';
+import { SpaceBusy, type DownloadSink, type FileSpaces } from './files/index.js';
+import type { SavedDownloads } from './files/saved.js';
 import {
   PORTAL_ERROR_MAX_BYTES,
   parsePortalError,
@@ -93,19 +98,11 @@ import {
   type PortalFiles,
 } from './portal/index.js';
 import type { Logger } from './log.js';
+import type { AppsServer } from './apps/index.js';
+import { appChannel, type AppRuns } from './apps/run.js';
 import { LicencesNotAgreed, LicencesRequestInvalid, parseLicencesRequest } from './licences/index.js';
-import {
-  CompletionStream,
-  FAILURE_STATUS,
-  OpenAiRequestInvalid,
-  completionBody,
-  completionId,
-  errorBody,
-  finishReasonOf,
-  modelsBody,
-  parseOpenAiChat,
-  usageOf,
-} from './model-gateway/openai.js';
+import { OpenAiRequestInvalid, errorBody, modelsBody } from './model-gateway/openai.js';
+import { intervalEvery, serveChatCompletion, type ChatAnswer } from './model-gateway/serve.js';
 import type { ApiFamily, RefusalLog, RefusalReason } from './refusal-log/index.js';
 import type { RepoRoutes } from './repo/routes.js';
 import type { InstallRoute } from './workspace/route.js';
@@ -116,6 +113,12 @@ export interface DaemonServerProps {
   readonly channels: Channels;
   /** The channel file spaces: the space, upload and download routes (docs/plans/archive/agent-files.md R3a, R12a). */
   readonly files: FileSpaces;
+  /**
+   * A returned file of a channel with no space in this run, read from its saved files (files/saved.ts;
+   * docs/plans/image-generation.md R39): what `GET /v1/channel/files/<id>` answers from once the spaces know no such id,
+   * and what `DELETE` of it deletes from, or records a live delete in (docs/plans/files-delete-rename.md R17).
+   */
+  readonly savedFiles: Pick<SavedDownloads, 'download' | 'delete' | 'recordLive'>;
   readonly logger: Logger;
   readonly version: string;
   /** Fingerprint of the compiled code this daemon runs. */
@@ -149,7 +152,11 @@ export interface DaemonServerProps {
   readonly portal: PortalFiles;
   /** Where the page's failure reports are logged, bounded (R6). */
   readonly portalErrors: PortalErrorLog;
-  /** The scheduler's view with every job not discarded (docs/plans/resource-scheduler.md R33). */
+  /** The applications' pages, read at the daemon's start (docs/plans/applications.md, Version 1, R56). */
+  readonly apps: Pick<AppsServer, 'file'>;
+  /** The applications' control routes' logic (R58 to R60; src/daemon/apps/run.ts). */
+  readonly appRuns: Pick<AppRuns, 'list' | 'run' | 'check' | 'start'>;
+  /** The scheduler's view with every job not discarded (docs/plans/archive/resource-scheduler.md R33). */
   readonly resources: () => Promise<ResourcesView>;
   /** Each online agent's telemetry on a channel, a valid channel name (R10). */
   readonly telemetry: (channel: string) => TelemetryResponse;
@@ -171,14 +178,14 @@ export interface DaemonServerProps {
   readonly stopIdleModels: () => Promise<string[]>;
   /**
    * Called as each request or stream begins; the function it returns is called once its response has closed, however
-   * it closed (docs/plans/archive/idle-shutdown.md R3: the daemon's idle clock counts from the last).
+   * it closed: the daemon's last-activity time counts from the last (Cloud Connect's check-in; it has no idle stop).
    */
   readonly activity: () => () => void;
-  /** The two repository routes' work (docs/plans/coding-agent.md R12, R20; src/daemon/repo/routes.ts). */
+  /** The two repository routes' work (docs/plans/archive/coding-agent.md R12, R20; src/daemon/repo/routes.ts). */
   readonly repo: Pick<RepoRoutes, 'copyIn' | 'copyOut'>;
   /** A workspace team's install route's work (docs/plans/coding-team.md R36; src/daemon/workspace/route.ts). */
   readonly install: Pick<InstallRoute, 'install'>;
-  /** The jobs routes' answers (docs/plans/resource-scheduler.md R24, R25, R30; src/daemon/jobs/service.ts). */
+  /** The jobs routes' answers (docs/plans/archive/resource-scheduler.md R24, R25, R30; src/daemon/jobs/service.ts). */
   readonly jobs: Pick<JobService, 'start' | 'status' | 'cancel' | 'discard' | 'collect' | 'controlCancel'>;
   /** The run-model routes' answers (docs/plans/model-training-team.md R33; src/daemon/run-models/service.ts). */
   readonly runModels: Pick<RunModelService, 'post' | 'delete'>;
@@ -357,7 +364,7 @@ async function route(props: DaemonServerProps, req: IncomingMessage, res: Server
   }
 
   if (api === 'other') {
-    servePortalFile(props, req, res, url, key);
+    serveStaticFile(props, req, res, url, key);
     return;
   }
 
@@ -383,6 +390,12 @@ async function route(props: DaemonServerProps, req: IncomingMessage, res: Server
 
   if (req.method === 'GET' && url.pathname.startsWith(`${Routes.channelFiles}/`)) {
     await download(props, res, url.pathname.slice(Routes.channelFiles.length + 1));
+    return;
+  }
+
+  if (req.method === 'DELETE' && url.pathname.startsWith(`${Routes.channelFiles}/`)) {
+    // Never decoded, as the GET's is not: an id is 32 hex, and a malformed escape is a 404, not a 500 (CR-L4).
+    await deleteFile(props, res, url.pathname.slice(Routes.channelFiles.length + 1));
     return;
   }
 
@@ -443,6 +456,75 @@ function servePortalFile(
   }
   res.writeHead(200, { ...portalHeaders(file.contentType), 'content-length': String(file.body.byteLength) });
   res.end(file.body);
+}
+
+/** A path no API family names: an application's page and its files (docs/plans/applications.md R56), else the portal's. */
+function serveStaticFile(
+  props: DaemonServerProps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  key: string,
+): void {
+  if (url.pathname.startsWith('/apps/')) serveAppFile(props, req, res, url, key);
+  else servePortalFile(props, req, res, url, key);
+}
+
+/**
+ * An application's page, bundle file or shell module (R56): only the files read at start, byte for byte, each with the
+ * portal's policy; anything else 404.
+ */
+function serveAppFile(
+  props: DaemonServerProps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  key: string,
+): void {
+  const file = req.method === 'GET' ? props.apps.file(url.pathname) : undefined;
+  if (file === undefined) {
+    res.writeHead(404, portalHeaders('application/json'));
+    res.end(JSON.stringify({ error: `no route for ${key}` }));
+    return;
+  }
+  res.writeHead(200, { ...portalHeaders(file.contentType), 'content-length': String(file.body.byteLength) });
+  res.end(file.body);
+}
+
+/** `GET /v1/apps` (R58). */
+async function handleApps(props: DaemonServerProps, _req: IncomingMessage, res: ServerResponse): Promise<void> {
+  sendJson(res, 200, await props.appRuns.list());
+}
+
+/** `GET /v1/apps/run?app=` (R59): 404 `unknown_app`, or 409 with the state of one not ready. */
+async function handleAppRun(
+  props: DaemonServerProps,
+  _req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const answer = await props.appRuns.run(url.searchParams.get('app') ?? '');
+  if ('refused' in answer) sendJson(res, answer.refused.status, answer.refused.body);
+  else sendJson(res, 200, answer);
+}
+
+/** `POST /v1/apps/run` (R60): the closed body `{app}`, then the run's stream. */
+async function handleAppRunStart(props: DaemonServerProps, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = closedBody(await readJson(req), ['app']);
+  const app = await props.appRuns.check(nonEmptyString(body, 'app'));
+  if ('status' in app) {
+    sendJson(res, app.status, app.body);
+    return;
+  }
+  const stream = controlStream<AppRunEvent>(
+    props,
+    res,
+    { route: Routes.appsRun, channel: appChannel(app.application.slug) },
+    () => undefined,
+  );
+  // The launch goes on if the reader hangs up, as `POST /v1/agents`'s does; its writes then go nowhere.
+  await props.appRuns.start(app, stream.write);
+  stream.end();
 }
 
 /** A control-API route handler, as route()'s dispatch table calls it: `req` and `url` are there for the ones that need them. */
@@ -512,6 +594,15 @@ function handleTelemetry(props: DaemonServerProps, _req: IncomingMessage, res: S
 /** `GET /v1/resources` (resource-scheduler R33): the view, read now. */
 async function handleResources(props: DaemonServerProps, _req: IncomingMessage, res: ServerResponse): Promise<void> {
   sendJson(res, 200, await props.resources());
+}
+
+/**
+ * `GET /v1/models-in-use`: the models the agents need now, as the telemetry sample names them (the web plan
+ * cloud-connect-wake-telemetry R28), for `asha --cloud status`. Read only; a model loaded and held by no agent is not in it.
+ */
+function handleModelsInUse(props: DaemonServerProps, _req: IncomingMessage, res: ServerResponse): void {
+  const body: ModelsInUseResponse = { models: [...props.supervisor.modelsInUse()].sort(byCodeUnit) };
+  sendJson(res, 200, body);
 }
 
 /** `GET /v1/blackboard?channel=[&since=]` (patterns-phase-4 R1, R2). */
@@ -773,6 +864,7 @@ const V1_ROUTES: Readonly<Record<string, V1Handler>> = {
   [`GET ${Routes.workflows}`]: handleWorkflows,
   [`GET ${Routes.telemetry}`]: handleTelemetry,
   [`GET ${Routes.resources}`]: handleResources,
+  [`GET ${Routes.modelsInUse}`]: handleModelsInUse,
   [`GET ${Routes.blackboard}`]: handleBlackboardRead,
   [`GET ${Routes.health}`]: handleHealth,
   [`POST ${Routes.modulesEnable}`]: handleModulesEnable,
@@ -784,6 +876,9 @@ const V1_ROUTES: Readonly<Record<string, V1Handler>> = {
   [`GET ${Routes.state}`]: handleStateList,
   [`POST ${Routes.stateReset}`]: handleStateResetRoute,
   [`GET ${Routes.channel}`]: handleChannelWatch,
+  [`GET ${Routes.apps}`]: handleApps,
+  [`GET ${Routes.appsRun}`]: handleAppRun,
+  [`POST ${Routes.appsRun}`]: handleAppRunStart,
 };
 
 /** An agent-API route handler, as routeAgent()'s dispatch table calls it: `req` and `url` are there for the ones that need them. */
@@ -1036,13 +1131,6 @@ function handleAgentRoster(props: DaemonServerProps, _req: IncomingMessage, res:
   sendJson(res, 200, body);
 }
 
-/**
- * How often a streamed chat completion that waits for a slot or its model's start writes a keep-alive comment
- * (docs/plans/openai-compatible-endpoint.md R20: the owner's record `coding-agent-slot-wait`, (a), "say every 10
- * seconds").
- */
-const CHAT_WAIT_KEEP_ALIVE_MS = 10_000;
-
 /** `POST /agent/v1/model/chat` (model-streaming R2). */
 async function handleAgentChat(
   props: DaemonServerProps,
@@ -1074,95 +1162,41 @@ async function handleAgentChatCompletions(
   const body = await readJson(req);
   const parent = traceparent(req);
   const bounds = props.supervisor.chatBounds(token);
-  const chat = parseOpenAiChat(body, bounds);
   // The agent hanging up before the answer ends the model server's request too, as on /model/chat (R13).
   const closed = new AbortController();
   res.once('close', () => {
     if (!res.writableEnded) closed.abort();
   });
-  const created = Math.floor(Date.now() / 1000);
-  const stream = chat.stream ? completionStream(res, bounds.model, created) : undefined;
-  /** While a streamed call waits for a slot or its model's start, a keep-alive on a timer (R20). */
-  let waiting: NodeJS.Timeout | undefined;
-  const stopWaiting = (): void => {
-    clearInterval(waiting);
-    waiting = undefined;
-  };
-  // The response's end, or the agent hanging up, ends the wait's timer whatever stopped the call.
-  res.once('close', stopWaiting);
-  const done = await props.supervisor.chatCall(
-    token,
-    chat.body,
-    parent,
+  await serveChatCompletion(
+    { logger: props.logger, now: () => Date.now(), every: intervalEvery },
+    (chatBody, signal, onOutput, reasoningDropped) =>
+      props.supervisor.chatCall(token, chatBody, parent, signal, onOutput, reasoningDropped),
+    bounds,
+    body,
+    routeAnswer(res),
     closed.signal,
-    stream === undefined
-      ? undefined
-      : (output, call) => {
-          if (output.part === 'begin') {
-            // Every check has passed: the head now, and the wait's keep-alives until the model begins (R20).
-            stream.begin();
-            waiting = setInterval(() => {
-              stream.keepAlive();
-            }, CHAT_WAIT_KEEP_ALIVE_MS);
-            return;
-          }
-          // The model has begun: from now on its own signals keep the call alive, never the timer.
-          stopWaiting();
-          if (output.part === 'progress') stream.keepAlive();
-          else stream.delta(output, call);
-        },
-    chat.reasoningDropped,
   );
-  const { response } = done;
-  /** A failure: a status and OpenAI's error before the stream's head, one error event after it (R14). */
-  const failed = (code: string, detail: string, status: number): void => {
-    if (stream?.started === true) stream.fail(code, detail, status);
-    // The gateway's bounds have already waited: a stock client's own retry would wait, and pay, again.
-    else sendJson(res, status, errorBody(status, code, detail), { 'x-should-retry': 'false' });
-  };
-  if (!response.ok) {
-    failed(response.reason, response.detail, FAILURE_STATUS[response.reason]);
-    return;
-  }
-  const finishReason = finishReasonOf(done.finishReason, response.toolCalls);
-  const usage = usageOf(done.stats);
-  if (stream === undefined) {
-    const identity = { id: completionId(done.call), created, model: bounds.model };
-    sendJson(res, 200, completionBody(identity, response, finishReason, usage));
-  } else if (stream.matches(response.text)) {
-    stream.finish(done.call, response, finishReason, chat.includeUsage ? usage : undefined);
-  } else {
-    // A provider's module streamed deltas that differ from its result (R19): the agent never takes the stream whole.
-    props.logger.error('model.chat_stream_mismatch', {
-      model: bounds.model,
-      streamedLength: stream.streamedLength,
-      answerLength: response.text.length,
-      error: new Error("the text streamed differs from the answer's text"),
-    });
-    failed('bad_response', "the text streamed differs from the answer's text", FAILURE_STATUS.bad_response);
-  }
 }
 
-/** A chat completion's stream over the route's response: written only while the agent can read (R13). */
-function completionStream(res: ServerResponse, model: string, created: number): CompletionStream {
-  return new CompletionStream(
-    {
-      head: () => {
-        res.writeHead(200, { 'content-type': SSE_CONTENT_TYPE, 'cache-control': 'no-store' });
-        // Sent now, not with the first write: the head goes before the model call begins (R20).
-        res.flushHeaders();
-      },
-      write: (text) => {
-        res.write(text);
-      },
-      end: () => {
-        res.end();
-      },
-      open: () => !res.destroyed && !res.writableEnded,
+/** A chat completion's answer over the route's response: written only while the agent can read (R13). */
+function routeAnswer(res: ServerResponse): ChatAnswer {
+  return {
+    json: (status, body, headers) => {
+      sendJson(res, status, body, headers);
     },
-    model,
-    created,
-  );
+    head: () => {
+      res.writeHead(200, { 'content-type': SSE_CONTENT_TYPE, 'cache-control': 'no-store' });
+      // Sent now, not with the first write: the head goes before the model call begins (R20).
+      res.flushHeaders();
+    },
+    write: (text) => {
+      res.write(text);
+    },
+    end: () => {
+      res.end();
+    },
+    open: () => !res.destroyed && !res.writableEnded,
+  };
 }
 
 /** `GET /agent/v1/models` (R15): the calling agent's chat model, alone; no `traceparent`. */
@@ -1357,7 +1391,7 @@ const JOB_CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
 const AGENT_JOB = /^\/agent\/v1\/jobs\/([^/]+)(?:\/(cancel|collect|discard))?$/;
 
 /**
- * `POST /agent/v1/jobs` (docs/plans/resource-scheduler.md R16): the body read (400 for one that does not parse), the
+ * `POST /agent/v1/jobs` (docs/plans/archive/resource-scheduler.md R16): the body read (400 for one that does not parse), the
  * grant and the arguments checked by the supervisor, then the job service's start; every answer as JSON at its status.
  */
 async function agentJobStart(
@@ -1431,7 +1465,7 @@ async function agentDataset(
 }
 
 /**
- * The agent's jobs routes (docs/plans/resource-scheduler.md R24, R25, R29, R30): GET a job, POST its cancel, collect or discard,
+ * The agent's jobs routes (docs/plans/archive/resource-scheduler.md R24, R25, R29, R30): GET a job, POST its cancel, collect or discard,
  * each for the caller the token names; false for any other path or method, route()'s 404.
  */
 async function agentJobRoute(
@@ -2110,7 +2144,34 @@ async function launchTeam(
     follower?.close(),
   );
   if (follow) follower = new ResentFollower(channel, stream, props.logger);
-  const write = stream.write;
+  const launched = await streamTeamLaunch(props, channel, team, stream.write, rungs, (conversation, savedAt) =>
+    follower?.add(conversation, savedAt),
+  );
+  if (launched && follower !== undefined) {
+    // The members' re-sends are released after team_launched, in the same tick launchTeam returns from (R9 (e)): only
+    // now is every one added, so the follower goes live here — going live at team_launched found none to follow and
+    // ended the stream there (found by p20-b's first recorded run, 2026-09-29).
+    follower.go();
+    await follower.done;
+  } else follower?.close();
+  // Not in a finally: a throw from streamTeamLaunch (its log record's append failing) is cut (controlStream says why).
+  stream.end();
+}
+
+/**
+ * The team's launch on the channel, each event given to `write` as `POST /v1/agents` streams it: each member, its phases
+ * and its `launched`, then `team_launched`, or one `error` (a licence refusal, logged at info by its check; any other
+ * failure logged here as `launch.failed`). Resolves true after `team_launched`. `resent` takes each re-sent
+ * conversation (agent-persistence R9 (i)). Also the launch `POST /v1/apps/run` performs (docs/plans/applications.md R60).
+ */
+export async function streamTeamLaunch(
+  props: Pick<DaemonServerProps, 'supervisor' | 'logger'>,
+  channel: Channel,
+  team: string,
+  write: (event: LaunchEvent) => void,
+  rungs: LaunchRungs,
+  resent: (conversation: string, savedAt: string) => void = () => undefined,
+): Promise<boolean> {
   const summary = (agent: OnlineAgent): AgentSummary => ({
     handle: agent.handle,
     channel: agent.channel,
@@ -2128,8 +2189,8 @@ async function launchTeam(
         phase: (phase, detail) => {
           write({ type: 'phase', phase, detail });
         },
-        announced: (message, resumed) => {
-          write({ type: 'announced', message, ...(resumed === undefined ? {} : { resumed }) });
+        announced: (message, resumedFrom) => {
+          write({ type: 'announced', message, ...(resumedFrom === undefined ? {} : { resumed: resumedFrom }) });
         },
         launched: (agent) => {
           write({
@@ -2141,19 +2202,12 @@ async function launchTeam(
         teamLaunched: (agents) => {
           write({ type: 'team_launched', team, agents: agents.map(summary) });
         },
-        resent: (conversation, savedAt) => follower?.add(conversation, savedAt),
+        resent,
       },
       rungs,
     );
-    // The members' re-sends are released after team_launched, in the same tick launchTeam returns from (R9 (e)): only
-    // now is every one added, so the follower goes live here — going live at team_launched found none to follow and
-    // ended the stream there (found by p20-b's first recorded run, 2026-09-29).
-    if (follower !== undefined) {
-      follower.go();
-      await follower.done;
-    }
+    return true;
   } catch (error) {
-    follower?.close();
     // Refused, not failed (licence-agreement R3), as a recipe's launch is.
     if (error instanceof LicencesNotAgreed) write(licencesRefusal(error));
     else {
@@ -2161,9 +2215,8 @@ async function launchTeam(
       props.logger.error('launch.failed', { channel: channel.name, team, reason, error });
       write({ type: 'error', reason, detail: streamDetail(error) });
     }
+    return false;
   }
-  // Not in a finally: a throw from the catch above (its log record's append failing) is cut (controlStream says why).
-  stream.end();
 }
 
 /**
@@ -2218,6 +2271,20 @@ async function channelSpace(
  * its size and sha256 are checked against the record; a file changed since the reply ends one byte short. 404 for an
  * id no reply recorded; 409 when its entry is refused before a byte is sent.
  */
+/**
+ * Waits until a backpressured response has room (`drain`) or is gone (`close`), and removes the wait it did not need,
+ * with the `error` listener `events.once` adds beside each: before A12 of 2026-11-30 each wait left its `close`
+ * listener on the response, and a long download passed MaxListeners. Rejects with the response's error.
+ */
+export async function drainOrClose(res: EventEmitter): Promise<void> {
+  const done = new AbortController();
+  try {
+    await Promise.race([once(res, 'drain', { signal: done.signal }), once(res, 'close', { signal: done.signal })]);
+  } finally {
+    done.abort();
+  }
+}
+
 async function download(props: DaemonServerProps, res: ServerResponse, id: string): Promise<void> {
   // An object, not a `let`: TypeScript's narrowing cannot see this flag set inside the `begin` callback across the
   // `await` below, and otherwise treats `!begun.value` as always true (a false positive, confirmed with a minimal
@@ -2228,24 +2295,25 @@ async function download(props: DaemonServerProps, res: ServerResponse, id: strin
   res.once('close', () => {
     if (!res.writableEnded) closed.abort(new Error('the reader hung up'));
   });
-  const result = await props.files.download(
-    id,
-    {
-      begin: ({ size }) => {
-        begun.value = true;
-        res.writeHead(200, {
-          'content-type': 'application/octet-stream',
-          'content-length': String(size),
-          'cache-control': 'no-store',
-        });
-      },
-      write: async (chunk) => {
-        if (res.destroyed || chunk.length === 0) return;
-        if (!res.write(chunk)) await Promise.race([once(res, 'drain'), once(res, 'close')]);
-      },
+  const sink: DownloadSink = {
+    begin: ({ size }) => {
+      begun.value = true;
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': String(size),
+        'cache-control': 'no-store',
+      });
     },
-    closed.signal,
-  );
+    write: async (chunk) => {
+      if (res.destroyed || chunk.length === 0) return;
+      if (!res.write(chunk)) await drainOrClose(res);
+    },
+  };
+  // The spaces first; an id none of them knows is looked for in the saved files of a channel that has no space now
+  // (image-generation R39): a past reply's file answers across a restart before its team is launched again.
+  const live = await props.files.download(id, sink, closed.signal);
+  const result =
+    !live.ok && live.reason === 'unknown' ? await props.savedFiles.download(id, sink, closed.signal) : live;
   if (result.ok) {
     res.end();
     return;
@@ -2266,6 +2334,60 @@ async function download(props: DaemonServerProps, res: ServerResponse, id: strin
       }),
     );
   res.destroy();
+}
+
+/**
+ * `DELETE /v1/channel/files/<id>` (docs/plans/files-delete-rename.md R14, R17, R18, R20): the returned file `id`
+ * deleted from its channel's space, or else from the saved files of a channel with no space now. 200
+ * {@link FileDeleteResponse}; 404 `not_found` for an id of any other shape or one nothing knows, a second delete
+ * included; 409 `busy` when the space's lock stays held; 500 `failed` when the removal fails (logged
+ * `files.delete_failed`). A live delete on a channel whose team persists its files, or whose promoted generation
+ * saved files (a space outlives its persisted channel at a stop's tail; the delta review D-M1), is recorded in the
+ * saved state —
+ * a failure of that record logged `files.delete_record_failed`, the delete still answered 200 — and a checkpoint asked
+ * of the channel's running persisted channel (R18), before it answers.
+ */
+async function deleteFile(props: DaemonServerProps, res: ServerResponse, id: string): Promise<void> {
+  const notFound = (): void => {
+    sendJson(res, 404, { error: `no returned file ${id}`, reason: 'not_found' });
+  };
+  if (!RETURNED_FILE_ID.test(id)) {
+    notFound();
+    return;
+  }
+  try {
+    const live = await props.files.deleteReturned(id);
+    if (live.ok) {
+      const { channel, ids, path, size, sha256 } = live;
+      // The file is gone from the space: a failure to record it is logged and the delete still answered, the
+      // checkpoint asked below shedding its bytes (the short review of 2026-12-06, CR-L5).
+      // Recorded while the team persists its files or the promoted generation saved some (CR-M2, D-M1).
+      await props.savedFiles
+        .recordLive({ channel, ids, path, size, sha256 }, props.supervisor.persistsFiles(channel))
+        .catch((error: unknown) => {
+          props.logger.error('files.delete_record_failed', { channel, ids, error });
+        });
+      // R18: a running persisted channel's next whole save then holds none of the file's bytes.
+      props.supervisor.checkpointChannel(channel);
+      const answer: FileDeleteResponse = { deleted: ids, bytes: live.bytes };
+      sendJson(res, 200, answer);
+      return;
+    }
+    if (live.reason !== 'unknown') {
+      sendJson(res, live.reason === 'busy' ? 409 : 500, { error: live.rule, reason: live.reason });
+      return;
+    }
+    const saved = await props.savedFiles.delete(id);
+    if (!saved.ok) {
+      notFound();
+      return;
+    }
+    const answer: FileDeleteResponse = { deleted: saved.ids, bytes: saved.bytes };
+    sendJson(res, 200, answer);
+  } catch (error) {
+    props.logger.error('files.delete_failed', { id, error });
+    sendJson(res, 500, { error: error instanceof Error ? error.message : String(error), reason: 'failed' });
+  }
 }
 
 /**
@@ -2491,14 +2613,14 @@ function agentStream(props: DaemonServerProps, res: ServerResponse, token: strin
     // The most tokens one of its model calls may ask for (docs/plans/nonneural-3d-modeler.md R26(e)), only when its
     // recipe names it; the image takes DEFAULT_MAX_TOKENS otherwise.
     ...(agent.maxTokens === undefined ? {} : { maxTokens: agent.maxTokens }),
-    // Its recipe's bound on one model call, when it names one, and its chat model's window (docs/plans/coding-agent.md
+    // Its recipe's bound on one model call, when it names one, and its chat model's window (docs/plans/archive/coding-agent.md
     // R4): the SDK bounds each call by the first, and an image's own loop sizes its prompt by the second.
     ...(agent.chatTimeoutMs === undefined ? {} : { chatTimeoutMs: agent.chatTimeoutMs }),
     ...(agent.contextSize === undefined ? {} : { contextSize: agent.contextSize }),
     // A loop image's chat model's two silence bounds (coding-agent R4), from which its loop sizes its own timeouts.
     ...(agent.firstChunkBoundMs === undefined ? {} : { firstChunkBoundMs: agent.firstChunkBoundMs }),
     ...(agent.idleBoundMs === undefined ? {} : { idleBoundMs: agent.idleBoundMs }),
-    // A folder image's task bounds (docs/plans/coding-agent.md R14), for its task loop.
+    // A folder image's task bounds (docs/plans/archive/coding-agent.md R14), for its task loop.
     ...(agent.folderTask === undefined ? {} : { folderTask: agent.folderTask }),
     // A coding team member's session bounds (docs/plans/coding-team.md R34), for its sessions. Missed here when R34's
     // welcome field landed: every member session then failed at its first consult (A29's first studio run, 2026-11-27).

@@ -3,7 +3,7 @@
 # with every capability dropped, read-only, on the home's egress bridge and on each module network.
 #
 # Base pinned by digest: the agent images' base (images/*/Dockerfile).
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json
 COPY app/ /app/

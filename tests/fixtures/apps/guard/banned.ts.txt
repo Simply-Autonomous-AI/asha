@@ -1,0 +1,37 @@
+// A page source that breaks each of the apps guard's rules once a line (tests/unit/apps-guard.test.ts, A51). It is
+// text, never compiled; a mention in a comment, like this one's innerHTML and fetch(, is not a use.
+node.innerHTML = name;
+node.outerHTML = name;
+node.insertAdjacentHTML('beforeend', name);
+document.write(name);
+frame.srcdoc = name;
+const parsed = new DOMParser();
+void fetch('/v1/apps');
+const request = new XMLHttpRequest();
+const socket = new WebSocket(address);
+const events = new EventSource(address);
+navigator.sendBeacon(address, body);
+localStorage.setItem('k', 'v');
+sessionStorage.setItem('k', 'v');
+const store = indexedDB.open('k');
+const crumbs = document.cookie;
+eval(text);
+const made = new Function(text);
+window.open(address);
+location = address;
+win.location.href = address;
+const picture = new Image();
+const later = await import('./later.js');
+image.src = address;
+link.href = address;
+form.action = address;
+node.setAttribute('src', address);
+node.setAttribute('style', 'color: red');
+node.style.color = 'red';
+node.style.cssText = 'color: red';
+node.append(`<b>${name}</b>`);
+console.log(name);
+const timer = setTimeout(go, 10);
+const every = setInterval(go, 10);
+const address = URL.createObjectURL(file);
+URL.revokeObjectURL(address);

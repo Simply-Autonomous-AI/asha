@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ChannelFileSpaces,
   DRAIN_MAX_BYTES,
+  DOWNLOAD_BOUND_CAP_MS,
+  downloadBoundMs,
   FileSpaceRemoveFailed,
   FileSpaceUnavailable,
   SPACE_LOCK_WAIT_MS,
@@ -2573,6 +2575,9 @@ describe('returning files (R12, R12a, A6)', () => {
       ['write', 1],
     ]);
     expect(Buffer.concat(bytes).equals(report)).toBe(true);
+    // The copy is bounded by the file's own size, not docker's fixed 60 s (A12 of 2026-11-30: a 150 MB return could
+    // never finish in 60 s through a 10 Mbit/s upload, which paces the copy).
+    expect(runtime.copyOutBounds.at(-1)).toBe(`/channel/upload-0123456789abcdef ${String(downloadBoundMs(1_000_000))}`);
     // out.txt's record downloads too: its tar's one chunk, its 7 bytes but the last written, then the last.
     const out = recordingSink();
     expect(await spaces.download(draw(1, 16), out.sink)).toEqual({ ok: true });
@@ -4212,6 +4217,547 @@ describe("a command plugin call's read of the space and its write-back (extensio
     // Measured twice, nothing copied: the held w.txt is as it was.
     expect([runtime.calls, runtime.copyIns.length, entries.get('w.txt')]).toEqual([[MEASURE, MEASURE], 2, file('w')]);
     expect(logger.entries).toEqual([CREATED]);
+  });
+
+  // docs/plans/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): at the space's bound a channel
+  // whose team evicts its oldest files keeps the newest picture — the oldest build's files and their returned ids go.
+  describe('a channel whose team evicts its oldest files (image-generation R40)', () => {
+    /** At the root: build 1 (mtime 1,000–1,001), build 2 (2,000), its critic's edit 2e (2,500), a temp file (0). */
+    /** A regular file as file() makes it, its listed mtime `mtimeMs`. */
+    const aged = (content: Buffer, mtimeMs: number): FakeEntry => ({
+      type: 'file',
+      content,
+      owner: '1000:1000',
+      mode: 0o644,
+      mtimeMs,
+    });
+    const held = (): [string, FakeEntry][] => [
+      ['b1.png', aged(Buffer.alloc(100, 1), 1_000)],
+      ['b1-preview.png', aged(Buffer.alloc(50, 2), 1_000)],
+      ['b1.json', aged(Buffer.alloc(10, 3), 1_001)],
+      ['b2.png', aged(Buffer.alloc(100, 4), 2_000)],
+      ['b2.json', aged(Buffer.alloc(10, 5), 2_000)],
+      ['b2e.png', aged(Buffer.alloc(100, 6), 2_500)],
+      ['.asha-0123456789ab.tmp', aged(Buffer.alloc(5, 7), 0)],
+    ];
+    /** What `held` holds: 375 bytes in 7 entries. */
+    const HELD_BYTES = 375;
+    /** The returned ids, randomFrom's draws 1 to 3 after the space's label: b1.png, b1.json, b2.png. */
+    const [B1_PNG, B1_JSON, B2_PNG] = [draw(1, 16), draw(2, 16), draw(3, 16)];
+
+    async function evicting(evicts = true) {
+      const t = await ready();
+      const entries = present(t.runtime.volumes.get(VOLUME), 'the lab volume').entries;
+      for (const [name, entry] of held()) entries.set(name, entry);
+      const returned = await t.spaces.returnFiles({
+        channel: 'lab',
+        conversation: 'c1',
+        user: 'alice',
+        handle: 'hewo-1',
+        paths: ['/channel/b1.png', '/channel/b1.json', '/channel/b2.png'],
+      });
+      expect(returned.ok && returned.files.map((f) => f.id)).toEqual([B1_PNG, B1_JSON, B2_PNG]);
+      if (evicts) t.spaces.evictOldest('lab');
+      t.runtime.calls.length = 0;
+      t.logger.entries.length = 0;
+      return { ...t, entries };
+    }
+
+    /** A download's outcome alone. */
+    const outcome = (t: Awaited<ReturnType<typeof evicting>>, id: string) =>
+      t.spaces.download(id, { begin: () => undefined, write: () => Promise.resolve() });
+
+    /** A ready space whose team evicts, its root holding `files` — each name, size and listed mtime — none returned. */
+    async function rooted(files: readonly (readonly [string, number, number])[]) {
+      const t = await ready();
+      const entries = present(t.runtime.volumes.get(VOLUME), 'the lab volume').entries;
+      for (const [name, size, mtimeMs] of files) entries.set(name, aged(Buffer.alloc(size, 1), mtimeMs));
+      t.spaces.evictOldest('lab');
+      t.runtime.calls.length = 0;
+      t.logger.entries.length = 0;
+      return { ...t, entries };
+    }
+    /** A one-file write-back's figures beside `held` bytes: `over` bytes past the space's 256,000,000. */
+    const past = (held: number, over: number) => ({ entries: 1, bytes: 256_000_000 - held + over });
+    /** The removals a test's calls hold, in order. */
+    const removals = (t: { runtime: FakeRuntime }) => t.runtime.calls.filter((c) => c.startsWith('removeFiles'));
+    /** The root's names now, in code-unit order. */
+    const rootNames = (t: { entries: Map<string, FakeEntry> }) =>
+      [...t.entries.keys()].filter((name) => !name.includes('/')).sort(byCodeUnit);
+
+    it("a write-back 60 bytes past the bound removes build 1's three files, drops b1.png's and b1.json's ids and writes the new picture; build 2, its edit and the temp file are kept", async () => {
+      const t = await evicting();
+      const adds = { entries: 1, bytes: 256_000_000 - HELD_BYTES + 60 };
+      expect(await t.spaces.writeFromPlugin('lab', adds, written('b3.png', 'new'), live())).toEqual({ ok: true });
+      expect([...t.entries.keys()].sort(byCodeUnit)).toEqual([
+        '.asha-0123456789ab.tmp',
+        'b2.json',
+        'b2.png',
+        'b2e.png',
+        'b3.png',
+      ]);
+      // Removed only once the write is staged whole and checked, just before it is moved into place (low 3).
+      expect(t.runtime.calls).toEqual([
+        MEASURE,
+        `copyIn ${HOLDER}`,
+        `copyIn ${HOLDER} input ended, end blocks present`,
+        `copyIn ${HOLDER} exit 0`,
+        `removeFiles ${VOLUME} b1-preview.png b1.json b1.png`,
+        `copyIn ${HOLDER}`,
+        `copyIn ${HOLDER} input ended, end blocks present`,
+        `copyIn ${HOLDER} exit 0`,
+        // The staging folder: the draw after the three returned ids.
+        `rollback ${VOLUME} plugin-${draw(4, 8)}`,
+      ]);
+      expect(t.logger.entries).toEqual([
+        {
+          level: 'info',
+          event: 'files.evicted',
+          fields: {
+            channel: 'lab',
+            names: ['b1-preview.png', 'b1.json', 'b1.png'],
+            bytes: 160,
+            returned: [B1_PNG, B1_JSON],
+          },
+        },
+      ]);
+      // An evicted id is unknown — the route's 404 not_found, the website's "gone" — and b2.png still downloads.
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` });
+      expect(await outcome(t, B1_JSON)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_JSON}` });
+      expect(await outcome(t, B2_PNG)).toEqual({ ok: true });
+    });
+
+    it('past the entries bound alone, the oldest group whole is evicted, never part of one', async () => {
+      const t = await evicting();
+      // 7 held + the staging folder + 993 written: 1,001, one past; build 1 is evicted whole, three entries.
+      expect(
+        await t.spaces.writeFromPlugin('lab', { entries: 993, bytes: 3 }, written('b3.png', 'new'), live()),
+      ).toEqual({ ok: true });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b1-preview.png b1.json b1.png`]);
+    });
+
+    it('when every group would not make room, nothing is evicted and the write-back is refused space_full as before; nor is anything on a channel whose team does not evict', async () => {
+      for (const t of [await evicting(), await evicting(false)]) {
+        const over = 256_000_000;
+        expect(
+          await t.spaces.writeFromPlugin('lab', { entries: 1, bytes: over }, written('b3.png', 'new'), live()),
+        ).toEqual({
+          ok: false,
+          reason: 'space_full',
+          detail: `the space would hold ${String(over + HELD_BYTES)} bytes, over its bound of 256000000`,
+        });
+        expect([t.runtime.calls, t.logger.entries, t.entries.size]).toEqual([[MEASURE], [], 7]);
+      }
+      const t = await evicting(false);
+      const adds = { entries: 1, bytes: 256_000_000 - HELD_BYTES + 60 };
+      expect(await t.spaces.writeFromPlugin('lab', adds, written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'space_full',
+        detail: 'the space would hold 256000060 bytes, over its bound of 256000000',
+      });
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+    });
+
+    it('an upload past the bound evicts likewise, once its copy has exited 0', async () => {
+      const t = await evicting();
+      // 7 held, 992 more in a folder no group holds, the upload's folder and its file: 1,001, one past.
+      for (let i = 0; i < 992; i += 1) t.entries.set(`keep/${String(i)}`, file('k'));
+      const answer = await t.spaces.upload({
+        channel: 'lab',
+        user: 'alice',
+        body: body([{ name: 'a.txt', content: Buffer.from('a') }]).iterable,
+      });
+      expect(answer.ok).toBe(true);
+      expect(t.runtime.calls).toEqual([...UPLOAD_CALLS, `removeFiles ${VOLUME} b1-preview.png b1.json b1.png`]);
+      expect([t.entries.has('b1.png'), t.entries.has(`upload-${draw(4, 8)}/a.txt`)]).toEqual([false, true]);
+    });
+
+    it('a removal that fails is logged files.evict_failed and refuses the write-back failed, its staging rolled back and every record kept', async () => {
+      const t = await evicting();
+      t.runtime.onRemoveFiles = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: read-only' });
+      const adds = { entries: 1, bytes: 256_000_000 - HELD_BYTES + 60 };
+      const detail = 'evicting 3 files failed: exit 1: rm: read-only';
+      expect(await t.spaces.writeFromPlugin('lab', adds, written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail,
+      });
+      expect(t.logger.entries).toEqual([
+        {
+          level: 'error',
+          event: 'files.evict_failed',
+          fields: {
+            channel: 'lab',
+            names: ['b1-preview.png', 'b1.json', 'b1.png'],
+            removed: [],
+            returned: [],
+            error: new Error(detail),
+          },
+        },
+      ]);
+      // The space listed again after the failure, and the staged write undone: nothing moved into place.
+      expect(t.runtime.calls.slice(4)).toEqual([
+        `removeFiles ${VOLUME} b1-preview.png b1.json b1.png`,
+        MEASURE,
+        `rollback ${VOLUME} plugin-${draw(4, 8)}`,
+      ]);
+      expect(rootNames(t)).toEqual([
+        '.asha-0123456789ab.tmp',
+        'b1-preview.png',
+        'b1.json',
+        'b1.png',
+        'b2.json',
+        'b2.png',
+        'b2e.png',
+      ]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+      t.runtime.onRemoveFiles = () => Promise.resolve({ kind: 'timeout' });
+      expect(await t.spaces.writeFromPlugin('lab', adds, written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail: 'evicting 3 files failed: timed out',
+      });
+    });
+
+    // The round-2 short review of 2026-12-06 (.qa/reviews/2026-12-06-short-review-round2-persist-table.md):
+    // R2-ASSERT-001's eight rules, each by a case that fails without it, and the lows that change what a user gets.
+
+    it('a build is as old as its newest file: b3, an old b3.json beside a fresh b3.png, outlives b4, newer than b3.json but older than b3.png (R2-ASSERT-001 item 1)', async () => {
+      const t = await rooted([
+        ['b3.json', 10, 100],
+        ['b3.png', 10, 3_000],
+        ['b4.png', 10, 2_000],
+      ]);
+      expect(await t.spaces.writeFromPlugin('lab', past(30, 1), written('b5.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b4.png`]);
+      expect(rootNames(t)).toEqual(['b3.json', 'b3.png', 'b5.png']);
+    });
+
+    it('builds of one age go in build order, each run of digits by its value: b9 before b10 (low 6; R2-ASSERT-001 item 2)', async () => {
+      const t = await rooted([
+        ['b10.png', 10, 2_000],
+        ['b9.png', 10, 2_000],
+      ]);
+      expect(await t.spaces.writeFromPlugin('lab', past(20, 1), written('b11.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b9.png`]);
+      expect(rootNames(t)).toEqual(['b10.png', 'b11.png']);
+      // Runs of one length by their digits, b12 before b13; one value written two ways by code unit, b07 before b7.
+      for (const [pair, first] of [
+        [['b13.png', 'b12.png'], 'b12.png'],
+        [['b7.png', 'b07.png'], 'b07.png'],
+      ] as const) {
+        const u = await rooted(pair.map((name) => [name, 10, 2_000] as const));
+        expect(await u.spaces.writeFromPlugin('lab', past(20, 1), written('c1.png', 'new'), live())).toEqual({
+          ok: true,
+        });
+        expect(removals(u)).toEqual([`removeFiles ${VOLUME} ${first}`]);
+      }
+    });
+
+    it('takes as many builds as both bounds need: 4 entries past, or 200 bytes past, takes builds 1 and 2 (R2-ASSERT-001 item 3)', async () => {
+      // 7 held + the staging folder + 996 written: 1,004, four past; build 1 frees three entries, build 2 two more.
+      const byEntries = await evicting();
+      expect(
+        await byEntries.spaces.writeFromPlugin('lab', { entries: 996, bytes: 3 }, written('b3.png', 'new'), live()),
+      ).toEqual({ ok: true });
+      // Build 1 frees 160 bytes, build 2 110 more.
+      const byBytes = await evicting();
+      expect(
+        await byBytes.spaces.writeFromPlugin('lab', past(HELD_BYTES, 200), written('b3.png', 'new'), live()),
+      ).toEqual({ ok: true });
+      for (const t of [byEntries, byBytes]) {
+        expect(removals(t)).toEqual([`removeFiles ${VOLUME} b1-preview.png b1.json b1.png b2.json b2.png`]);
+        expect(rootNames(t)).toEqual(['.asha-0123456789ab.tmp', 'b2e.png', 'b3.png']);
+      }
+    });
+
+    it('a name beginning with "-" is never evicted, though it is the oldest (R2-ASSERT-001 item 4)', async () => {
+      const t = await rooted([
+        ['-x.png', 5, 0],
+        ['b1.png', 10, 1_000],
+        ['b2.png', 10, 2_000],
+      ]);
+      expect(await t.spaces.writeFromPlugin('lab', past(25, 1), written('b3.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b1.png`]);
+      expect(rootNames(t)).toEqual(['-x.png', 'b2.png', 'b3.png']);
+    });
+
+    it("an attachment named as an evicted root file keeps its returned id: only the root file's is dropped (R2-ASSERT-001 item 5)", async () => {
+      const t = await evicting();
+      t.entries.set('upload-0123456789abcdef', { type: 'dir', owner: '1000:1000' });
+      t.entries.set('upload-0123456789abcdef/b1.png', file('attached'));
+      const returned = await t.spaces.returnFiles({
+        channel: 'lab',
+        conversation: 'c1',
+        user: 'alice',
+        handle: 'hewo-1',
+        paths: ['/channel/upload-0123456789abcdef/b1.png'],
+      });
+      const attached = draw(4, 16);
+      expect(returned.ok && returned.files.map((f) => f.id)).toEqual([attached]);
+      // 9 entries and 383 bytes held now.
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES + 8, 60), written('b3.png', 'new'), live())).toEqual(
+        { ok: true },
+      );
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b1-preview.png b1.json b1.png`]);
+      expect(await outcome(t, attached)).toEqual({ ok: true });
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` });
+    });
+
+    it('a channel stopped and made again evicts nothing until its team is launched again (R2-ASSERT-001 item 7)', async () => {
+      const t = await evicting();
+      await t.spaces.remove('lab');
+      await t.spaces.ensure('lab', IMAGE);
+      const entries = present(t.runtime.volumes.get(VOLUME), 'the lab volume, made again').entries;
+      for (const [name, entry] of held()) entries.set(name, entry);
+      t.runtime.calls.length = 0;
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'space_full',
+        detail: 'the space would hold 256000060 bytes, over its bound of 256000000',
+      });
+      expect(removals(t)).toEqual([]);
+    });
+
+    it('an upload whose eviction fails is refused measure_failed, its copied folder rolled back and every build kept (R2-ASSERT-001 item 8; low 3)', async () => {
+      const t = await evicting();
+      for (let i = 0; i < 992; i += 1) t.entries.set(`keep/${String(i)}`, file('k'));
+      t.runtime.onRemoveFiles = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: read-only' });
+      const answer = await uploadOne(t.spaces);
+      expect(!answer.ok && [answer.reason, answer.detail]).toEqual([
+        'measure_failed',
+        'evicting 3 files failed: exit 1: rm: read-only',
+      ]);
+      // Evicted only once the copy had exited 0; that copy undone when the eviction failed.
+      expect(t.runtime.rollbacks).toEqual([{ volume: VOLUME, image: IMAGE, folder: `upload-${draw(4, 8)}` }]);
+      expect([t.entries.has(`upload-${draw(4, 8)}/a.txt`), t.entries.has('b1.png')]).toEqual([false, true]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+    });
+
+    it('a write that fails after it was planned evicts nothing: a write-back whose staging copy fails, an upload whose copy fails (low 3)', async () => {
+      const t = await evicting();
+      t.runtime.onCopyIn = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'cannot overwrite' });
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail: 'the copy into the space failed: docker cp exited 1: cannot overwrite',
+      });
+      for (let i = 0; i < 992; i += 1) t.entries.set(`keep/${String(i)}`, file('k'));
+      const answer = await uploadOne(t.spaces);
+      expect(!answer.ok && answer.reason).toBe('copy_failed');
+      expect(removals(t)).toEqual([]);
+      expect(rootNames(t)).toEqual([
+        '.asha-0123456789ab.tmp',
+        'b1-preview.png',
+        'b1.json',
+        'b1.png',
+        'b2.json',
+        'b2.png',
+        'b2e.png',
+      ]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+    });
+
+    it('a write-back never evicts the build its call read: an edit of b1, the oldest, takes build 2 instead (low 11)', async () => {
+      const t = await evicting();
+      expect(
+        await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live(), undefined, [
+          'b1.png',
+        ]),
+      ).toEqual({ ok: true });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b2.json b2.png`]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+      expect(await outcome(t, B2_PNG)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B2_PNG}` });
+    });
+
+    it('a download racing an eviction answers unknown — the route\'s 404, the website\'s "gone" — and logs no refusal (low 4)', async () => {
+      const t = await evicting();
+      let raced: unknown;
+      t.runtime.onRemoveFiles = async () => {
+        // The files are gone while the removal runs; a download of one of them is read now.
+        for (const name of ['b1.png', 'b1-preview.png', 'b1.json']) t.entries.delete(name);
+        raced = await outcome(t, B1_PNG);
+        return undefined;
+      };
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(raced).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` });
+      expect(t.logger.entries.map((e) => e.event)).toEqual(['files.evicted']);
+    });
+
+    it("a removal that fails part-way drops the records of the files it did remove, and keeps the others' (low 5)", async () => {
+      const t = await evicting();
+      t.runtime.onRemoveFiles = () => {
+        t.entries.delete('b1.png');
+        return Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: b1.json: read-only' });
+      };
+      const detail = 'evicting 3 files failed: exit 1: rm: b1.json: read-only';
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail,
+      });
+      expect(t.logger.entries).toEqual([
+        {
+          level: 'error',
+          event: 'files.evict_failed',
+          fields: {
+            channel: 'lab',
+            names: ['b1-preview.png', 'b1.json', 'b1.png'],
+            removed: ['b1.png'],
+            returned: [B1_PNG],
+            error: new Error(detail),
+          },
+        },
+      ]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` });
+      expect(await outcome(t, B1_JSON)).toEqual({ ok: true });
+    });
+
+    it("a team space of an evicting channel evicts nothing: only the channel's own space does (low 2)", async () => {
+      const t = await ready();
+      await t.spaces.ensurePrivate('lab', { name: 'eval', bytes: 1_000, entries: 100 }, IMAGE);
+      present(t.runtime.volumes.get(`${VOLUME}.eval`), 'the eval volume').entries.set(
+        'b1.png',
+        aged(Buffer.alloc(500, 1), 1_000),
+      );
+      t.spaces.evictOldest('lab');
+      t.runtime.calls.length = 0;
+      expect(
+        await t.spaces.writeFromPlugin('lab', { entries: 1, bytes: 600 }, written('b2.png', 'x'), live(), 'eval'),
+      ).toEqual({ ok: false, reason: 'space_full', detail: 'the space would hold 1100 bytes, over its bound of 1000' });
+      expect(removals(t)).toEqual([]);
+    });
+
+    // The round-3 short review of 2026-12-06 (.qa/reviews/2026-12-06-short-review-round3-persist-table.md): lows 1, 2,
+    // 3 and 7, each a case that fails without the code it names.
+
+    it('a delete that waited out an eviction of its file answers unknown, removing nothing more (the short review UT-M2)', async () => {
+      const t = await evicting();
+      let waited: ReturnType<typeof watch<unknown>> | undefined;
+      t.runtime.onRemoveFiles = async () => {
+        // The eviction holds the space's lock while its rm runs: a delete of b1.png asked now waits for it.
+        waited = watch(t.spaces.deleteReturned(B1_PNG));
+        await vi.advanceTimersByTimeAsync(5);
+        expect(waited.settled).toBe(false);
+        return undefined;
+      };
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      await vi.advanceTimersByTimeAsync(5);
+      expect(waited).toEqual({
+        settled: true,
+        value: { ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` },
+      });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} b1-preview.png b1.json b1.png`]);
+      expect(t.logger.entries.map((e) => e.event)).toEqual(['files.evicted']);
+    });
+
+    it('a download that finds its file gone once the eviction has finished answers unknown and logs no refusal (round-3 low 1)', async () => {
+      const t = await evicting();
+      let raced = false;
+      t.runtime.onCopy = async (_name, path) => {
+        if (path !== '/channel/b1.png' || raced) return undefined;
+        raced = true;
+        // The whole eviction runs while this copy is under way: b1's files removed, its records dropped.
+        expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+          ok: true,
+        });
+        return undefined;
+      };
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${B1_PNG}` });
+      expect(t.logger.entries.map((e) => e.event)).toEqual(['files.evicted']);
+    });
+
+    it('a returned file gone with no eviction is refused, logged files.refused, never answered unknown (round-3 low 2)', async () => {
+      const t = await evicting();
+      t.entries.delete('b2.png');
+      expect(await outcome(t, B2_PNG)).toEqual({ ok: false, reason: 'refused', rule: 'no such file in the space' });
+      expect(t.logger.entries).toEqual([
+        {
+          level: 'error',
+          event: 'files.refused',
+          fields: {
+            channel: 'lab',
+            reason: 'download_refused',
+            name: 'b2.png',
+            error: new Error('no such file in the space'),
+          },
+        },
+      ]);
+    });
+
+    it('a download refused for another reason while its file is being evicted stays refused (round-3 low 2)', async () => {
+      const t = await evicting();
+      let raced: unknown;
+      t.runtime.onRemoveFiles = async () => {
+        // b1.png is still there while the removal runs, but no longer the file returned: one byte longer.
+        t.entries.set('b1.png', aged(Buffer.alloc(101, 1), 1_000));
+        raced = await outcome(t, B1_PNG);
+        return undefined;
+      };
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(raced).toEqual({
+        ok: false,
+        reason: 'refused',
+        rule: 'b1.png: the file changed since the reply: 101 bytes, not 100',
+      });
+      expect(t.logger.entries.map((e) => e.event)).toEqual(['files.refused', 'files.evicted']);
+    });
+
+    it('a removal whose client fails is logged files.evict_failed and refuses the write-back failed, every record kept (round-3 low 3)', async () => {
+      const t = await evicting();
+      t.runtime.onRemoveFiles = () => Promise.reject(new Error('the docker client exited'));
+      const detail = 'evicting 3 files failed: the docker client exited';
+      expect(await t.spaces.writeFromPlugin('lab', past(HELD_BYTES, 60), written('b3.png', 'new'), live())).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail,
+      });
+      expect(t.logger.entries).toEqual([
+        {
+          level: 'error',
+          event: 'files.evict_failed',
+          fields: {
+            channel: 'lab',
+            names: ['b1-preview.png', 'b1.json', 'b1.png'],
+            removed: [],
+            returned: [],
+            error: new Error(detail),
+          },
+        },
+      ]);
+      expect(await outcome(t, B1_PNG)).toEqual({ ok: true });
+    });
+
+    // Each pair is listed in code-unit order, the first named first; the build order takes `first`. Where the two
+    // differ, a comparator that answered 0 would keep the listing's order and fail.
+    it.each([
+      // A non-digit run by code unit, though shorter: b1 (run "b") before b# (run "b#"), listed b# first.
+      [['b#.png', 'b1.png'], 'b1.png'],
+      // A non-digit run by code unit, though longer: ab1 before b1.
+      [['ab1.png', 'b1.png'], 'ab1.png'],
+      // Digit runs of one length by their digits, not as written: b12 before b013, listed b013 first.
+      [['b013.png', 'b12.png'], 'b12.png'],
+      // Every run alike as far as the shorter goes: the shorter first, b before b1.
+      [['b.png', 'b1.png'], 'b.png'],
+    ] as const)('builds of one age %j: %s is evicted first (round-3 low 7)', async (pair, first) => {
+      const t = await rooted(pair.map((name) => [name, 10, 2_000] as const));
+      expect(await t.spaces.writeFromPlugin('lab', past(20, 1), written('c1.png', 'new'), live())).toEqual({
+        ok: true,
+      });
+      expect(removals(t)).toEqual([`removeFiles ${VOLUME} ${first}`]);
+    });
   });
 
   it('a write-back whose staging copy exits non-zero answers failed and leaves the held names as they were, the staging folder rolled back (agent-files R3a; the s2 review R1-DESIGN-003)', async () => {
@@ -5968,5 +6514,288 @@ describe("a checkpoint's listing and copies, without a lock held across them (fi
       free: 100_000_000_000,
       volumeBytes: 200_000_000_000,
     });
+  });
+});
+
+describe("a download's bound (A12, 2026-11-30)", () => {
+  it('is a minute, plus the file at half a megabyte a second, capped at four hours, which 5 GiB fits inside', () => {
+    expect(downloadBoundMs(1_000)).toBe(60_002);
+    expect(downloadBoundMs(150_000_000)).toBe(360_000);
+    expect(downloadBoundMs(5_368_709_120)).toBe(10_797_419);
+    expect(DOWNLOAD_BOUND_CAP_MS).toBe(14_400_000);
+    expect(downloadBoundMs(5_368_709_120)).toBeLessThan(DOWNLOAD_BOUND_CAP_MS);
+    expect(downloadBoundMs(100_000_000_000)).toBe(DOWNLOAD_BOUND_CAP_MS);
+    // Docker's fixed bound, which the A12 run hit: too short for the 150 MB file at the rate the upload allowed.
+    expect(downloadBoundMs(150_000_000)).toBeGreaterThan(60_000);
+  });
+
+  it('refuses a size that is not a whole number of bytes', () => {
+    expect(() => downloadBoundMs(-1)).toThrow('a file size');
+    expect(() => downloadBoundMs(1.5)).toThrow('a file size');
+  });
+});
+
+describe('a returned file deleted (docs/plans/files-delete-rename.md R15, R16, R20; A7)', () => {
+  const ret = (spaces: ChannelFileSpaces, paths: string[]) =>
+    spaces.returnFiles({ channel: 'lab', conversation: 'c1', user: 'alice', handle: 'hewo-1', paths });
+  const fetched = async (spaces: ChannelFileSpaces, id: string) => spaces.download(id, recordingSink().sink);
+  const unknown = (id: string) => ({ ok: false, reason: 'unknown', rule: `no returned file ${id}` });
+  const deletedLog = (name: string, ids: string[], bytes: string) => ({
+    level: 'info',
+    event: 'files.deleted',
+    fields: { channel: 'lab', name, ids, bytes },
+  });
+
+  it('removes a root file returned twice by one rm, drops both ids and keeps another file; a second delete is unknown', async () => {
+    const { runtime, spaces, logger } = await ready();
+    const entries = present(runtime.volumes.get(VOLUME), 'the lab volume').entries;
+    entries.set('b1.png', file('one'));
+    entries.set('b2.png', file('two!'));
+    await ret(spaces, ['/channel/b1.png']);
+    await ret(spaces, ['/channel/b1.png', '/channel/b2.png']);
+    const [x, y, z] = [draw(1, 16), draw(2, 16), draw(3, 16)];
+    runtime.calls.length = 0;
+    logger.entries.length = 0;
+    expect(await spaces.deleteReturned(x)).toEqual({
+      ok: true,
+      channel: 'lab',
+      ids: [x, y],
+      path: 'b1.png',
+      size: 3,
+      sha256: sha('one'),
+      bytes: 'removed',
+    });
+    expect(runtime.calls).toEqual([MEASURE, `removeFiles ${VOLUME} b1.png`]);
+    expect(entries.has('b1.png')).toBe(false);
+    expect(logger.entries).toEqual([deletedLog('b1.png', [x, y], 'removed')]);
+    expect(await fetched(spaces, x)).toEqual(unknown(x));
+    expect(await fetched(spaces, y)).toEqual(unknown(y));
+    expect(await fetched(spaces, z)).toEqual({ ok: true });
+    expect(await spaces.deleteReturned(x)).toEqual({ ok: false, reason: 'unknown', rule: `no returned file ${x}` });
+    expect(await spaces.deleteReturned('../x')).toEqual({
+      ok: false,
+      reason: 'unknown',
+      rule: 'no returned file ../x',
+    });
+  });
+
+  it('keeps a file written again since: only the records of the deleted sha256 go, and the newer one downloads', async () => {
+    const { runtime, spaces, logger } = await ready();
+    const entries = present(runtime.volumes.get(VOLUME), 'the lab volume').entries;
+    entries.set('report.md', file('old'));
+    await ret(spaces, ['/channel/report.md']);
+    entries.set('report.md', file('new text'));
+    await ret(spaces, ['/channel/report.md']);
+    const [p, q] = [draw(1, 16), draw(2, 16)];
+    runtime.calls.length = 0;
+    logger.entries.length = 0;
+    expect(await spaces.deleteReturned(p)).toEqual({
+      ok: true,
+      channel: 'lab',
+      ids: [p],
+      path: 'report.md',
+      size: 3,
+      sha256: sha('old'),
+      bytes: 'kept',
+    });
+    expect(runtime.calls).toEqual([]);
+    expect(logger.entries).toEqual([deletedLog('report.md', [p], 'kept')]);
+    expect(await fetched(spaces, p)).toEqual(unknown(p));
+    expect(await fetched(spaces, q)).toEqual({ ok: true });
+  });
+
+  it('keeps a root file whose listed size is not the record’s: it was written again and never returned since', async () => {
+    const { runtime, spaces } = await ready();
+    const entries = present(runtime.volumes.get(VOLUME), 'the lab volume').entries;
+    entries.set('b1.png', file('one'));
+    await ret(spaces, ['/channel/b1.png']);
+    entries.set('b1.png', file('a newer build'));
+    runtime.calls.length = 0;
+    const x = draw(1, 16);
+    expect(await spaces.deleteReturned(x)).toEqual({
+      ok: true,
+      channel: 'lab',
+      ids: [x],
+      path: 'b1.png',
+      size: 3,
+      sha256: sha('one'),
+      bytes: 'kept',
+    });
+    expect(runtime.calls).toEqual([MEASURE]);
+    expect(entries.has('b1.png')).toBe(true);
+  });
+
+  it("removes a returned attachment by its upload's folder, and its file-table record with it", async () => {
+    const { runtime, spaces, logger } = await ready();
+    const uploaded = await spaces.upload({
+      channel: 'lab',
+      user: 'alice',
+      body: body([{ name: 'a.png', content: Buffer.from('pic') }]).iterable,
+    });
+    expect(uploaded.ok).toBe(true);
+    expect(spaces.table('lab').map((r) => r.path)).toEqual([`/channel/${FIRST_FOLDER}/a.png`]);
+    await ret(spaces, [`/channel/${FIRST_FOLDER}/a.png`]);
+    const x = draw(3, 16);
+    runtime.calls.length = 0;
+    logger.entries.length = 0;
+    expect(await spaces.deleteReturned(x)).toEqual({
+      ok: true,
+      channel: 'lab',
+      ids: [x],
+      path: `${FIRST_FOLDER}/a.png`,
+      size: 3,
+      sha256: sha('pic'),
+      bytes: 'removed',
+    });
+    expect(runtime.calls).toEqual([`removeFiles ${VOLUME} ${FIRST_FOLDER}/a.png`]);
+    expect(spaces.table('lab')).toEqual([]);
+    expect(logger.entries).toEqual([deletedLog('a.png', [x], 'removed')]);
+  });
+
+  it('a removal that exits 1 drops no record, answers failed and logs files.delete_failed', async () => {
+    const { runtime, spaces, logger } = await ready();
+    present(runtime.volumes.get(VOLUME), 'the lab volume').entries.set('b1.png', file('one'));
+    await ret(spaces, ['/channel/b1.png']);
+    const x = draw(1, 16);
+    runtime.onRemoveFiles = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: read-only' });
+    logger.entries.length = 0;
+    const why = 'the removal of b1.png failed: exit 1: rm: read-only';
+    expect(await spaces.deleteReturned(x)).toEqual({ ok: false, reason: 'failed', rule: why });
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        event: 'files.delete_failed',
+        fields: { channel: 'lab', name: 'b1.png', ids: [x], error: new Error(why) },
+      },
+    ]);
+    expect(await fetched(spaces, x)).toEqual({ ok: true });
+  });
+
+  it('a listing that fails answers failed, removing and dropping nothing', async () => {
+    const { runtime, spaces, logger } = await ready();
+    present(runtime.volumes.get(VOLUME), 'the lab volume').entries.set('b1.png', file('one'));
+    await ret(spaces, ['/channel/b1.png']);
+    const x = draw(1, 16);
+    runtime.onListSpace = () => Promise.resolve(listed({ code: 1, stderr: 'no such volume' }));
+    runtime.calls.length = 0;
+    logger.entries.length = 0;
+    const result = await spaces.deleteReturned(x);
+    const why =
+      'the removal of b1.png failed: the space could not be listed: listing the space exited 1: no such volume';
+    expect(result).toEqual({ ok: false, reason: 'failed', rule: why });
+    expect(runtime.calls).toEqual([MEASURE]);
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        event: 'files.delete_failed',
+        fields: { channel: 'lab', name: 'b1.png', ids: [x], error: new Error(why) },
+      },
+    ]);
+    expect(await fetched(spaces, x)).toEqual({ ok: true });
+  });
+
+  it('two deletes of one id at once: the first removes, the second waits for the lock and answers unknown (the short review UT-M2)', async () => {
+    const { runtime, spaces, logger } = await ready();
+    const entries = present(runtime.volumes.get(VOLUME), 'the lab volume').entries;
+    entries.set('b1.png', file('one'));
+    await ret(spaces, ['/channel/b1.png']);
+    const x = draw(1, 16);
+    let release: () => void = () => undefined;
+    // The first delete holds the lock at its rm until released; the fake then removes the file.
+    runtime.onRemoveFiles = () =>
+      new Promise((resolve) => {
+        release = () => {
+          resolve(undefined);
+        };
+      });
+    runtime.calls.length = 0;
+    logger.entries.length = 0;
+    const first = watch(spaces.deleteReturned(x));
+    await vi.advanceTimersByTimeAsync(5);
+    const second = watch(spaces.deleteReturned(x));
+    await vi.advanceTimersByTimeAsync(5);
+    expect([first.settled, second.settled]).toEqual([false, false]);
+    release();
+    await vi.advanceTimersByTimeAsync(5);
+    expect([first, second]).toEqual([
+      {
+        settled: true,
+        value: { ok: true, channel: 'lab', ids: [x], path: 'b1.png', size: 3, sha256: sha('one'), bytes: 'removed' },
+      },
+      { settled: true, value: unknown(x) },
+    ]);
+    expect(runtime.calls.filter((c) => c.startsWith('removeFiles'))).toEqual([`removeFiles ${VOLUME} b1.png`]);
+    expect(logger.entries).toEqual([deletedLog('b1.png', [x], 'removed')]);
+  });
+
+  it('waits RETURN_LOCK_WAIT_MS for a held lock, then answers busy, removing nothing', async () => {
+    const { runtime, spaces } = await ready();
+    present(runtime.volumes.get(VOLUME), 'the lab volume').entries.set('b1.png', file('one'));
+    await ret(spaces, ['/channel/b1.png']);
+    const x = draw(1, 16);
+    runtime.onCopyIn = async () => new Promise(() => undefined);
+    void spaces.upload({ channel: 'lab', user: 'u', body: body([{ name: 'a', content: Buffer.from('a') }]).iterable });
+    await vi.advanceTimersByTimeAsync(5);
+    runtime.calls.length = 0;
+    const deleted = watch(spaces.deleteReturned(x));
+    await vi.advanceTimersByTimeAsync(RETURN_LOCK_WAIT_MS - 1);
+    expect(deleted.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deleted).toEqual({
+      settled: true,
+      value: { ok: false, reason: 'busy', rule: 'the space was busy for 10000 ms' },
+    });
+    expect(runtime.calls.filter((c) => c.startsWith('removeFiles') || c.startsWith('listSpace'))).toEqual([]);
+  });
+});
+
+describe("a fill's deleted returned files (docs/plans/files-delete-rename.md R17; A10)", () => {
+  const archive = () =>
+    sends(
+      Buffer.concat([
+        tarDirectory('channel/', 1),
+        tarFile('channel/b1.png', Buffer.from('one'), 1),
+        tarFile('channel/b2.png', Buffer.from('two'), 1),
+        Buffer.alloc(1024),
+      ]),
+    );
+  const deleted = [
+    { path: 'b1.png', size: 3 },
+    // Written again since at another size: kept, as R16 keeps it.
+    { path: 'b2.png', size: 99 },
+  ];
+  const steps = (runtime: FakeRuntime) =>
+    runtime.calls.filter((c) => /^(listSpace|removeFiles|copyIn \S+$)/.test(c)).map((c) => c.split(' ')[0]);
+
+  it('into an empty space: removes b1.png once the archive is in, never before, and keeps b2.png at another size', async () => {
+    const { spaces, runtime, logger } = await ready();
+    logger.entries.length = 0;
+    expect(await spaces.fillIfEmpty('lab', { archive, table: [], deleted })).toBe(true);
+    expect(steps(runtime)).toEqual(['listSpace', 'copyIn', 'listSpace', 'removeFiles']);
+    expect(runtime.calls.filter((c) => c.startsWith('removeFiles'))).toEqual([`removeFiles ${VOLUME} b1.png`]);
+    const entries = present(runtime.volumes.get(VOLUME), 'the lab volume').entries;
+    expect([entries.has('b1.png'), entries.has('b2.png')]).toEqual([false, true]);
+    expect(logger.entries).toEqual([
+      { level: 'info', event: 'files.fill_deleted', fields: { channel: 'lab', names: ['b1.png'] } },
+    ]);
+  });
+
+  it('into a new space: the same, before the space is made known; a removal that fails fails the fill', async () => {
+    const t = await setup();
+    expect(await t.spaces.ensure('lab', IMAGE, { archive, table: [], deleted })).toBe(VOLUME);
+    expect(t.runtime.calls.filter((c) => c.startsWith('removeFiles'))).toEqual([`removeFiles ${VOLUME} b1.png`]);
+    const u = await setup();
+    u.runtime.onRemoveFiles = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: read-only' });
+    const error = await u.spaces.ensure('lab', IMAGE, { archive, table: [], deleted }).catch((e: unknown) => e);
+    expect(error).toStrictEqual(
+      new FileSpaceUnavailable('lab', 'fill', 'removing its deleted files exited 1: rm: read-only'),
+    );
+    expect(u.spaces.exists('lab')).toBe(false);
+  });
+
+  it('removes nothing and lists nothing more for a fill with none', async () => {
+    const { spaces, runtime } = await ready();
+    expect(await spaces.fillIfEmpty('lab', { archive, table: [] })).toBe(true);
+    expect(steps(runtime)).toEqual(['listSpace', 'copyIn']);
   });
 });

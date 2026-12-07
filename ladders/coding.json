@@ -5,6 +5,12 @@
   "evalRuns": 15,
   "minContextSize": 262144,
   "rungs": [
-    { "model": "deepseek-v4.1-flash-1017-ud-q4_k_xl", "passed": null }
+    {
+      "model": "deepseek-v4.1-flash-1017-ud-q4_k_xl",
+      "passed": {
+        "file": "evals/coding-team/results/deepseek-v4.1-flash-1017-ud-q4_k_xl.json",
+        "sha256": "b7ddc1c3932a73f0b8efcafe93ede5b2586190f56f8936ec2c13de8f9b9fd04e"
+      }
+    }
   ]
 }

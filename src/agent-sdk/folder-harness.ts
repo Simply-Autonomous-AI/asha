@@ -1,4 +1,4 @@
-// The coding image's task loop wired to the harness and the container (docs/plans/coding-agent.md R8, R12, R14, R20):
+// The coding image's task loop wired to the harness and the container (docs/plans/archive/coding-agent.md R8, R12, R14, R20):
 // the two repository routes and the model list as a FolderTaskHarness, each route waited on for its bound and
 // ROUTE_MARGIN_MS; a task's programs spawned by Node as the task's uid with standard input closed; and the task's
 // bounds read from what the welcome gave the agent's context.
@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { boundedSignal } from '../shared/abort.js';
 import { LOOP_SILENCE_MARGIN_MS, Routes, TRACEPARENT_HEADER } from '../shared/protocol.js';
 import {
   COPY_IN_BOUND_MS,
@@ -36,7 +37,7 @@ export interface FolderHarnessProps {
   readonly fetch: typeof fetch;
   /** The model list's bound. */
   readonly requestTimeoutMs: number;
-  /** A signal aborted after `ms`: AbortSignal.timeout unless a test names its own. */
+  /** A signal aborted after `ms`: boundedSignal (AbortSignal.timeout, rounded up) unless a test names its own. */
   readonly timeout?: (ms: number) => AbortSignal;
 }
 
@@ -76,7 +77,7 @@ async function answerOf(route: string, response: Response): Promise<Record<strin
 export function folderTaskHarness(props: FolderHarnessProps): FolderTaskHarness {
   const url = (route: string): URL => new URL(route, props.environment.harnessUrl);
   const authorization = `Bearer ${props.environment.agentToken}`;
-  const timeout = props.timeout ?? ((ms: number) => AbortSignal.timeout(ms));
+  const timeout = props.timeout ?? ((ms: number) => boundedSignal(ms));
   const post = (
     route: string,
     traceparent: string,
@@ -151,7 +152,7 @@ function stageOf(value: unknown): InstallStage | undefined {
 export function workspaceInstall(
   props: FolderHarnessProps,
 ): (request: InstallRequest) => Promise<InstallAnswer | RepoRefusal> {
-  const timeout = props.timeout ?? ((ms: number) => AbortSignal.timeout(ms));
+  const timeout = props.timeout ?? ((ms: number) => boundedSignal(ms));
   return async (request) => {
     const route = Routes.agentWorkspaceInstall;
     const response = await props.fetch(new URL(route, props.environment.harnessUrl), {

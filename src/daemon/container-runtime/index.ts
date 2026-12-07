@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { reservedVariableName } from '../../shared/modules.js';
 import { present } from '../../shared/assert-present.js';
+import { UPLOAD_FOLDER_PATTERN } from '../../shared/files.js';
 import { byCodeUnit, byNumber } from '../../shared/order.js';
 import { ensureHostTool } from '../host-tools/index.js';
 import type { Logger } from '../log.js';
@@ -185,7 +186,7 @@ export interface ContainerSpec {
    */
   readonly spaces?: readonly { readonly name: string; readonly volume: string }[];
   /**
-   * The single coding agent's task limits (docs/plans/coding-agent.md R9, R13), from its recipe's `folderTask`: its
+   * The single coding agent's task limits (docs/plans/archive/coding-agent.md R9, R13), from its recipe's `folderTask`: its
    * container then runs with SETUID, SETGID and DAC_OVERRIDE alone, no new privileges, an init, at most 256 processes,
    * and this memory (swap equal to it) and these CPUs. Absent for every other agent.
    */
@@ -228,7 +229,33 @@ export interface RollbackSpec {
   readonly folder: string;
 }
 
+/** One entry's name: not empty, `.` or `..`, holding no `/` or NUL. */
+function entryName(name: string): boolean {
+  return name !== '' && name !== '.' && name !== '..' && !/[/\0]/.test(name);
+}
+
+/**
+ * A name {@link ContainerRuntime.removeFiles} may take: one entry at the space's root, or one entry in an upload's
+ * folder, `upload-<16 hex>/<entry>` (files-delete-rename R15).
+ */
+function removableName(name: string): boolean {
+  const slash = name.indexOf('/');
+  if (slash === -1) return entryName(name);
+  return UPLOAD_FOLDER_PATTERN.test(name.slice(0, slash)) && entryName(name.slice(slash + 1));
+}
+
 /** A space emptied after a failed fill (agent-files R15): every entry under /channel removed as root, by a one-shot of the holder's image. */
+/** The files {@link ContainerRuntime.removeFiles} removes from a space's root (image-generation R40). */
+export interface RemoveFilesSpec {
+  readonly volume: string;
+  readonly image: string;
+  /**
+   * 1 or more names at the space's root, never empty, `.`, `..`, nor holding a `/` or a NUL; or such a name in an
+   * upload's folder, `upload-<16 hex>/<name>` (files-delete-rename R15).
+   */
+  readonly names: readonly string[];
+}
+
 export interface EmptySpaceSpec {
   readonly volume: string;
   readonly image: string;
@@ -426,17 +453,19 @@ export interface ContainerRuntime {
   stop(name: string, mode: 'kill'): Promise<void>;
   /**
    * Copies `path` out of a running container as a tar stream (`docker cp <c>:<path> -`), each chunk to `onChunk`,
-   * which may stop it; bounded by DOCKER_TIMEOUT_MS and by `signal`. A failed copy is data.
+   * which may stop it; bounded by `timeoutMs` (DOCKER_TIMEOUT_MS when none is given) and by `signal`. A failed copy
+   * is data.
    */
   copyOut(
     name: string,
     path: string,
     onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<CopyOutcome>;
   /**
    * Copies a folder member's `base.bundle` into its running container as `/bundle/base.bundle`, root's at mode 0444
-   * (docs/plans/coding-agent.md R12): an archive of that one entry through `docker cp -a -`, since root in the
+   * (docs/plans/archive/coding-agent.md R12): an archive of that one entry through `docker cp -a -`, since root in the
    * container holds no CHOWN and could not fix an owner. Bounded by `timeoutMs` (DockerTimedOut) and by `signal`; a copy
    * that exits non-zero throws, naming it and what docker said.
    */
@@ -495,6 +524,12 @@ export interface ContainerRuntime {
   copyIn(name: string, archive: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<DockerOutcome>;
   /** agent-files R3a's rollback one-shot, exactly; `signal` aborting kills its client (and rejects with its reason). */
   rollback(spec: RollbackSpec, signal?: AbortSignal): Promise<DockerOutcome>;
+  /**
+   * Removes regular files at a space's root as root, `rm -f -- /channel/<name>…` in the rollback's one-shot: a team's
+   * eviction of its oldest files (image-generation R40). A name that is not one entry of the root is a defect and
+   * throws before anything runs; `signal` aborting kills its client.
+   */
+  removeFiles(spec: RemoveFilesSpec, signal?: AbortSignal): Promise<DockerOutcome>;
   /**
    * Removes every entry under a space's /channel as root, its root kept (a failed fill's undoing, agent-files R15):
    * a one-shot like the rollback's, running one fixed command; `signal` aborting kills its client.
@@ -921,12 +956,12 @@ export const DOCKER_TIMEOUT_MS = 60_000;
 /** The agent's workspace in its container (agent-tools R9): where a recipe's documents go (collaborating-agents R2). */
 const WORKSPACE_DIR = '/workspace';
 /**
- * The user every agent image runs as: `node` of the pinned node:22-alpine base (USER node in each Dockerfile),
+ * The user every agent image runs as: `node` of the pinned node:24-alpine base (USER node in each Dockerfile),
  * uid and gid 1000 — assumed, not read from the image: debt D34 (docs/plans/debt.md). An agent-suite append to a
  * placed document (collaborating-agents A2, A3) proves it end to end.
  */
 const AGENT_WORKSPACE_OWNER: ArchiveOwner = { uid: 1000, gid: 1000 };
-/** Where a folder member's base.bundle is copied (docs/plans/coding-agent.md R12). */
+/** Where a folder member's base.bundle is copied (docs/plans/archive/coding-agent.md R12). */
 const BUNDLE_DIR = '/bundle';
 
 /**
@@ -2251,8 +2286,9 @@ export class ColimaRuntime implements ContainerRuntime {
     path: string,
     onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
     signal?: AbortSignal,
+    timeoutMs: number = DOCKER_TIMEOUT_MS,
   ): Promise<CopyOutcome> {
-    return this.copyFrom(name, path, onChunk, this.requireDockerHost(), signal);
+    return this.copyFrom(name, path, onChunk, this.requireDockerHost(), signal, timeoutMs);
   }
 
   private async copyFrom(
@@ -2261,11 +2297,12 @@ export class ColimaRuntime implements ContainerRuntime {
     onChunk: (chunk: Buffer) => Promise<'more' | 'stop'>,
     dockerHost: string,
     signal?: AbortSignal,
+    timeoutMs: number = DOCKER_TIMEOUT_MS,
   ): Promise<CopyOutcome> {
     let result;
     try {
       result = await this.props.runner.stream('docker', ['cp', `${name}:${path}`, '-'], {
-        timeoutMs: DOCKER_TIMEOUT_MS,
+        timeoutMs,
         env: { DOCKER_HOST: dockerHost },
         onStdout: onChunk,
         ...(signal === undefined ? {} : { signal }),
@@ -2624,6 +2661,20 @@ export class ColimaRuntime implements ContainerRuntime {
     if (!/^(?:upload|plugin)-[0-9a-f]{16}$/.test(spec.folder))
       throw new Error(`rollback of ${JSON.stringify(spec.folder)}: not an upload's or a plugin write-back's folder`);
     return this.spaceOneShot(spec, ['rm', spec.image, '-rf', '--', `/channel/${spec.folder}`], signal);
+  }
+
+  async removeFiles(spec: RemoveFilesSpec, signal?: AbortSignal): Promise<DockerOutcome> {
+    // Each name goes after rm's `--`, so none is an option; a name that could reach outside the root, or past one
+    // upload's folder (files-delete-rename R15), is refused.
+    if (spec.names.length === 0 || !spec.names.every(removableName))
+      throw new Error(
+        `removeFiles of ${JSON.stringify(spec.names)}: not names at the space's root or in an upload's folder`,
+      );
+    return this.spaceOneShot(
+      spec,
+      ['rm', spec.image, '-f', '--', ...spec.names.map((name) => `/channel/${name}`)],
+      signal,
+    );
   }
 
   async emptySpace(spec: EmptySpaceSpec, signal?: AbortSignal): Promise<DockerOutcome> {
@@ -3155,7 +3206,7 @@ function workspaceMount(workspace: NonNullable<ContainerSpec['workspace']>): str
 }
 
 /**
- * The coding agent's container (docs/plans/coding-agent.md R9, R13): its SDK runs as root and spawns the task as uid
+ * The coding agent's container (docs/plans/archive/coding-agent.md R9, R13): its SDK runs as root and spawns the task as uid
  * 1001, so it keeps SETUID, SETGID and DAC_OVERRIDE and nothing else; `--init` reaps what the task leaves; its memory,
  * swap and CPUs are its recipe's folderTask's.
  */

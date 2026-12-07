@@ -1,3 +1,9 @@
+// `parseRecipe`, `parseCatalogueEntry` (with `license.id` and `license.source` refused as
+// `docs/plans/licence-agreement.md` R8 and A8 say, and every module's catalogue entry parsed), `Definitions` ; since
+// film-crew step 6 (2026-11-17, decision 48) an image manifest's `scripted`, only `true`, and a scripted image's
+// recipe of 4 selected and 9 granted tools resolved, refused at 13 on any other image; a recipe naming neither `model`
+// nor `modelLadder` read as naming no model, fixed to model null (stage-e2e G3)
+
 import { readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -207,9 +213,15 @@ describe('parseRecipe: model or modelLadder (docs/plans/model-ladder.md R2, A2)'
     expect(parseRecipe(validRecipe, 'r.json')).toMatchObject({ model: 'm-1', modelLadder: null });
   });
 
+  it('reads a recipe naming neither as naming no model, which fixes to model null (stage-e2e G3)', () => {
+    const parsed = parseRecipe(withoutModel, 'r.json');
+    const { model, modelLadder, ...fields } = parsed;
+    expect([model, modelLadder]).toEqual([null, null]);
+    expect(fixedRecipe(parsed)).toEqual({ ...fields, model: null, ladder: null });
+  });
+
   it.each([
     [{ ...validRecipe, modelLadder: 'coding' }, 'names both model and modelLadder'],
-    [withoutModel, 'names neither model nor modelLadder'],
     [{ ...withoutModel, modelLadder: 'other/coding' }, 'modelLadder "other/coding" does not match'],
   ])('refuses %j: %s', (raw, problem) => {
     expect(() => parseRecipe(raw, 'r.json')).toThrow(problem);
@@ -476,6 +488,7 @@ describe("parseRecipe, a recipe's optional fields: documents, persist, restart, 
           nestedCalls: true,
           singleConsult: true,
           selfDelivery: true,
+          progressBound: true,
         },
         'r.json',
       ),
@@ -497,8 +510,11 @@ describe("parseRecipe, a recipe's optional fields: documents, persist, restart, 
       singleConsult: true,
       // docs/plans/film-crew.md R3a: kept only when true, as each flag is.
       selfDelivery: true,
+      // docs/plans/coding-team.md R27: messageTimeoutMs bounds the time between its statuses.
+      progressBound: true,
     });
     expect('selfDelivery' in parseRecipe(validRecipe, 'r.json')).toBe(false);
+    expect('progressBound' in parseRecipe(validRecipe, 'r.json')).toBe(false);
     for (const restart of [
       { max: 1, withinMs: 1_000 },
       { max: 5, withinMs: 3_600_000 },
@@ -646,6 +662,7 @@ describe("parseRecipe, a recipe's optional fields: documents, persist, restart, 
     refusedRecipe({ singleConsult: 'yes' }, 'r.json: singleConsult must be true when given, not "yes"');
     refusedRecipe({ selfDelivery: false }, 'r.json: selfDelivery must be true when given, not false');
     refusedRecipe({ selfDelivery: 1 }, 'r.json: selfDelivery must be true when given, not 1');
+    refusedRecipe({ progressBound: false }, 'r.json: progressBound must be true when given, not false');
     refusedRecipe(
       { restart: { max: 1, withinMs: 1_000 }, persist: ['workspace'] },
       "r.json: restart cannot be named beside persist: a persisted agent's deliveries are re-sent from its saved record (agent-persistence R9), never by a restart",
@@ -753,7 +770,7 @@ describe('parseCatalogueEntry, embedding models', () => {
   it('resident peak: refuses a chat entry and an embedding entry with no serve.residentPeakGiB, naming the field (resource-scheduler R6, A29)', () => {
     const missing = new DefinitionError(
       'e.json',
-      'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+      'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
     );
     expect(() =>
       parseCatalogueEntry({ ...validEmbedding(), serve: { contextSize: 8192, pooling: 'last' } }, 'e.json'),
@@ -1897,12 +1914,13 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
     // leads, which joined the list in that plan's step 4, replaced the Video Generation team's scripted generator in
     // its step 6 and, in its step 7, the generator's image itself, deleted with the suite's move to the crew. The
     // Non-neural 3D Modeler's two step-agent images left with its team (docs/plans/nonneural-3d-modeler-removal.md R1).
-    // coding and suite-coding: the coding agent's image and its agent suite's (docs/plans/coding-agent.md R5, R7, R18).
+    // coding and suite-coding: the coding agent's image and its agent suite's (docs/plans/archive/coding-agent.md R5, R7, R18).
     // model-training-director: the model training team's scripted director (docs/plans/model-training-team.md R12),
     // its pure modules built ahead of its turns; scripted, and given the run-model routes by a pack (Answered 60).
     // coding-team-director: the coding team's scripted director (docs/plans/coding-team.md R13), its pure modules built
     // ahead of its protocol; coding-team-member: the team's six model members' image (R11, R12, R34).
-    // suite-jobs: the jobs agent suite's scripted member (docs/plans/resource-scheduler.md A21).
+    // suite-jobs: the jobs agent suite's scripted member (docs/plans/archive/resource-scheduler.md A21).
+    // suite-app-stage: the web stage suite's scripted stub member, which calls no model (the web plan stage-e2e.md, R12).
     // suite-model-training-members: the model training twin's eleven model members (model-training-team Answered 32).
     // suite-coding-team-member: the coding team twin's six model members, opencode a script (coding-team R29).
     // thumbnailer: not an agent, the daemon's one-shot thumbnail image (web plan cloud-connect-artifacts R42), its
@@ -1915,6 +1933,7 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       'image-generation-director',
       'memory',
       'model-training-director',
+      'suite-app-stage',
       'suite-coding',
       'suite-coding-team-member',
       'suite-erase-fails',
@@ -1933,6 +1952,7 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       'suite-erase-fails': { tools: [], answerTools: [], ...persists },
       'suite-files': { tools: [], answerTools: [], ...none },
       'suite-jobs': { tools: [], answerTools: [], ...none, scripted: true },
+      'suite-app-stage': { tools: [], answerTools: [], ...none, scripted: true },
       'suite-model-training-members': { tools: [], answerTools: [], ...none, scripted: true },
       'image-generation-director': { tools: [], answerTools: [], ...none },
       'model-training-director': { tools: [], answerTools: [], ...none, scripted: true, runModels: true },
@@ -1952,14 +1972,20 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
         loopTools: codingKeys('coding').loopTools,
         vendor: vendorOf('coding-team-member'),
       },
-      // The twin's: the member's but for opencode, which it does not vendor (coding-team R29).
+      // The twin's: the member's but for opencode and the unit suite's files, which it does not vendor (coding-team R29):
+      // its 33 Alpine files, the director's first 33.
       'suite-coding-team-member': {
         tools: [],
         answerTools: [],
         ...none,
         workspace: true,
         loopTools: codingKeys('coding').loopTools,
-        vendor: vendorOf('coding-team-member')?.filter((v) => v.name !== 'opencode-linux-arm64-musl'),
+        vendor: vendorOf('coding-team-member')?.filter(
+          (v) =>
+            vendorOf('coding-team-director')
+              ?.slice(0, 33)
+              .some((d) => d.file === v.file) === true,
+        ),
       },
       // Their seven loop tools and vendored files, each checked by tests/unit/coding-image.test.ts.
       coding: { tools: [], answerTools: [], ...none, ...codingKeys('coding') },
@@ -2470,10 +2496,17 @@ describe('parseCatalogueEntry, hosted models (docs/plans/archive/text-to-image.m
 
 describe('the catalogue guard (agent-tools A9)', () => {
   it("every module's checked-in catalogue entry the public export ships parses under R8 too, and its id is its file name (licence-agreement A8)", () => {
-    // None: the packs that hold one, image_generation and video_generation, are left out of the export, and their
-    // entries are tests/unit/definitions-tree.test.ts's (docs/plans/oss-release.md R12).
+    // model_training's two bases and their two servedAs entries (model-training-team Status mt6s, mtP):
+    // image_generation and video_generation, which hold
+    // the others, are left out of the export, and their entries are tests/unit/definitions-tree.test.ts's
+    // (docs/plans/oss-release.md R12).
     const files = moduleCatalogueFiles(REPO_ROOT).filter(([pack]) => shipsPublicly(`modules/${pack}/`));
-    expect(files.map(([pack, f]) => `${pack}/${f}`).sort(byCodeUnit)).toEqual([]);
+    expect(files.map(([pack, f]) => `${pack}/${f}`).sort(byCodeUnit)).toEqual([
+      'model_training/ministral-3-8b-instruct-2512-bf16.json',
+      'model_training/ministral-3-8b-instruct-2512-q8_0.json',
+      'model_training/qwen3-0.6b-base-q8_0.json',
+      'model_training/qwen3-0.6b-base.json',
+    ]);
     files.forEach(([pack, file]) => {
       const text = readFileSync(join(REPO_ROOT, 'modules', pack, 'catalogue', file), 'utf8');
       expect(`${parseCatalogueEntry(JSON.parse(text), file).id}.json`).toBe(file);
@@ -3132,7 +3165,7 @@ describe('a chat entry with an engine (docs/plans/archive/model-builds.md R2, R1
     expectError(
       refusedFor({ ...validEntry(), serve: { contextSize: 2048 }, engine: 'llama-cpp-1.0.0' }),
       DefinitionError,
-      'catalogue/m-1.json: serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+      'catalogue/m-1.json: serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
     );
   });
 

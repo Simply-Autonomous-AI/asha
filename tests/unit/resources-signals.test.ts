@@ -1,4 +1,4 @@
-// asha signals only what it started (docs/plans/resource-scheduler.md R5, A5; Enforcement's second row): across every
+// asha signals only what it started (docs/plans/archive/resource-scheduler.md R5, A5; Enforcement's second row): across every
 // scheduler and job-runner test scenario, each signal goes to a process the launcher returned, or to the one process
 // the start's sweep matched by a record's pid, its start time and `--job <id>`; the sweep leaves a process alone that
 // matches on fewer; and under src/daemon/resources/ and src/daemon/jobs/ a `kill(` is made only by the function that

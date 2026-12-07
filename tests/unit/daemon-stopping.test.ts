@@ -20,6 +20,7 @@ import {
   TEST_LIFETIME,
   fixtureRoot,
   FAKE_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
 import { portalStub } from '../helpers/portal-folders.js';
@@ -157,6 +158,7 @@ describe("a real daemon's stop (R14)", () => {
       logger,
       dependencies: {
         ...FAKE_PROCESSES,
+        datasetHost: NO_DATASET_HOST,
         runtime,
         modelServer,
         store,

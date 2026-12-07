@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseTeam } from '../../src/daemon/definitions/index.js';
-import { offeredTools, parseModuleManifest } from '../../src/shared/modules.js';
+import { offeredTools, parseAnyModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { moduleToolWireName } from '../../src/shared/tools.js';
 import { runGit } from './bounded-git.js';
@@ -69,8 +69,10 @@ export function referenceModuleIds(modules: string): string[] {
 export function moduleWireNames(modules: string, ids: readonly string[]): string[] {
   return ids.flatMap((id) => {
     const raw: unknown = JSON.parse(readFileSync(join(modules, id, 'module.json'), 'utf8'));
-    const manifest = parseModuleManifest(raw, 'module.json', id);
-    // A provider offers no tool: it is used by naming its model (R29).
+    const manifest = parseAnyModuleManifest(raw, 'module.json', id);
+    // An Application offers no tool (docs/plans/applications.md R54); a provider offers none either: it is used by
+    // naming its model (R29).
+    if (manifest.kind === 'Application') return [];
     return offeredTools(manifest).map((t) => moduleToolWireName(manifest.id, t.name));
   });
 }

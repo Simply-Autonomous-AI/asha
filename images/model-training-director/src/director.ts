@@ -150,8 +150,18 @@ function nextAfter(run: BlockRun, ended: JobView, lowMemory: number, started: re
   if (state === 'interrupted') return { again: run.resumable ? id : undefined };
   if (state === 'cancelled')
     return { end: { result: failed(run.block, 'cancelled'), detail: `job ${id} ended cancelled` } };
-  const why = ended.failure?.reason ?? state;
+  const why = ended.failure === null ? state : failureWhy(ended.failure);
   return { end: { result: failureLine(run.block, why), detail: why } };
+}
+
+/**
+ * Why a failed job failed, as R3's `block <name> failed (<why>)` names it: the block's own message, the last line its
+ * job wrote to its output (a twin or pack block prints its failure there and exits 1), else the daemon's reason (an
+ * exit with no output, a spawn failure). The daemon's reason alone is only the exit (`exited with code 1, signal null`).
+ */
+function failureWhy(failure: { readonly stderrTail: string; readonly reason: string }): string {
+  const lines = failure.stderrTail.split('\n').filter((l) => l.trim() !== '');
+  return lines.at(-1) ?? failure.reason;
 }
 
 /** What a wait's refusal ends the run with: the director's bound passed (R3b), or the route's refusal (R3). */
@@ -484,6 +494,7 @@ function closingBlock(lines: readonly string[]): {
   readonly head: string | undefined;
   readonly predicts: readonly string[];
   readonly extraChanges: number;
+  readonly cited: string | undefined;
 } {
   const reason = lines.at(-1);
   let top = lines.length - 1;
@@ -493,28 +504,64 @@ function closingBlock(lines: readonly string[]): {
   let extraChanges = 0;
   const isForm = (line: string): boolean => CHANGE_LINE.test(line) || SWEEP_LINE.test(line);
   while (top - 2 - extraChanges >= 0 && isForm(lines[top - 2 - extraChanges] as string)) extraChanges += 1;
-  return { reason, head, predicts, extraChanges };
+  return { reason, head, predicts, extraChanges, cited: top >= 2 ? lines[top - 2] : undefined };
+}
+
+/** The closing block's fault before its form line is read: no reason, no change or several, or no cause cited. */
+function blockFault(block: ReturnType<typeof closingBlock>, events: readonly LedgerEvent[]): string | null {
+  const { reason, head, extraChanges, cited } = block;
+  if (reason === undefined || /^(CHANGE|PREDICT|SWEEP) /.test(reason)) return 'the answer ends with no line of reason';
+  if (head?.startsWith('CHANGE ') !== true && head?.startsWith('SWEEP ') !== true)
+    return 'the answer names 0 changes, not one';
+  if (extraChanges > 0) return `the answer names ${String(extraChanges + 1)} changes, not one`;
+  return causeFault(cited, events);
+}
+
+/** `CAUSE <n>: <the cause's words>; <why the change does not repeat it>`, the line directly above the change. */
+const CAUSE_LINE = /^CAUSE (\d+): \S/;
+
+/**
+ * Once the ledger holds a verdict, the line above the change cites the cause bearing most on its target (the strategy
+ * cases' seventh run, 2026-12-02, Status mtC: the misses read past the cause the ledger gave for the shape they chose).
+ * Its iteration is one with a verdict; what it quotes is read by no check, as a reason is not.
+ */
+function causeFault(cited: string | undefined, events: readonly LedgerEvent[]): string | null {
+  const caused = [...new Set(events.flatMap((e) => (e.event === 'verdict' ? [e.iteration] : [])))];
+  if (caused.length === 0) return null;
+  const parts = cited === undefined ? null : CAUSE_LINE.exec(cited);
+  if (parts === null)
+    return (
+      'no CAUSE <iteration>: line directly above the change, quoting the cause of the ledger that bears most on its ' +
+      'target and saying why the change does not repeat it'
+    );
+  const n = Number(parts[1]);
+  return caused.includes(n)
+    ? null
+    : `CAUSE ${String(n)} names no iteration with a cause in the ledger: ${caused.join(', ')}`;
 }
 
 /**
- * The strategist's answer (R13; the build notes' answer forms): its last lines one `CHANGE` line, one `PREDICT` line
- * for every objective in force and one line of reason, in that order; prose above them is read for nothing. A `SWEEP`
+ * The strategist's answer (R13; the build notes' answer forms): its last lines one `CAUSE` line once the ledger holds
+ * a verdict, one `CHANGE` line, one `PREDICT` line for every objective in force and one line of reason, in that order; prose above them is read for nothing. A `SWEEP`
  * form in the `CHANGE` line's place declares a sweep (R3a; Answered 48). A fault is asked once more, then ends the run
  * (R13).
  */
-export function parseStrategist(answer: string, objectives: readonly Predicted[]): StrategistAnswer {
+export function parseStrategist(
+  answer: string,
+  objectives: readonly Predicted[],
+  events: readonly LedgerEvent[],
+): StrategistAnswer {
   const fault = (why: string): StrategistAnswer => ({ ok: false, fault: why });
   const lines = answer
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');
-  const { reason, head, predicts, extraChanges } = closingBlock(lines);
-  if (reason === undefined || /^(CHANGE|PREDICT|SWEEP) /.test(reason))
-    return fault('the answer ends with no line of reason');
-  const isSweep = head?.startsWith('SWEEP ') === true;
-  if (head?.startsWith('CHANGE ') !== true && !isSweep) return fault('the answer names 0 changes, not one');
-  if (extraChanges > 0) return fault(`the answer names ${String(extraChanges + 1)} changes, not one`);
-  if (isSweep) {
+  const block = closingBlock(lines);
+  const { reason, head, predicts } = block;
+  const wrong = blockFault(block, events);
+  if (wrong !== null) return fault(wrong);
+  if (reason === undefined || head === undefined) throw new Error('blockFault passed an answer with no reason or form');
+  if (head.startsWith('SWEEP ')) {
     const sweep = sweepOf(head);
     if (!sweep.ok) return sweep;
     const predicted = predictionsOf(predicts, objectives);
@@ -522,8 +569,14 @@ export function parseStrategist(answer: string, objectives: readonly Predicted[]
     const { predictions } = predicted;
     return { ok: true, change: null, sweep: sweep.sweep, actsOn: sweep.actsOn, predictions, text: reason };
   }
+  // A sweep written as a change's target (the strategy cases' tenth run, 2026-12-02, Status mtF).
+  if (/^CHANGE (\S+ )?SWEEP\b/.test(head)) return fault(`"${head}": SWEEP is its own line, not a CHANGE target`);
   const parts = CHANGE_LINE.exec(head);
-  if (parts === null) return fault(`"${head}" is not CHANGE <kind> <target> [= <value>] [ON <finding>]`);
+  if (parts === null) {
+    // A data target with a space for its colon (the strategy cases' third run, 2026-12-01): the re-ask names its form.
+    const form = head.startsWith('CHANGE data ') ? ': a data target is one word, <operation>:<shape>' : '';
+    return fault(`"${head}" is not CHANGE <kind> <target> [= <value>] [ON <finding>]${form}`);
+  }
   const [, kind = '', target = '', value, actsOn] = parts;
   const made = changeOf(kind, target, value === undefined ? null : Number(value));
   if (!made.ok) return fault(made.message);

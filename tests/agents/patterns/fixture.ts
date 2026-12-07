@@ -184,7 +184,14 @@ function applyEntry(
       name: f.model.name,
       text: JSON.stringify(f.model.args),
     });
-    events.push({ type: 'model_done', handle: f.model.handle, conversation: CONVERSATION, call, outcome: 'ok' });
+    events.push({
+      type: 'model_done',
+      handle: f.model.handle,
+      conversation: CONVERSATION,
+      call,
+      outcome: 'ok',
+      model: 'chat-model',
+    });
     return false;
   }
   if ('leaves' in f) {

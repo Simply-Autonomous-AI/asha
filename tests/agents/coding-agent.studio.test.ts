@@ -1,4 +1,4 @@
-// The coding agent's studio test (docs/plans/coding-agent.md R17; A17's studio run). The plan named
+// The coding agent's studio test (docs/plans/archive/coding-agent.md R17; A17's studio run). The plan named
 // `tests/studio/coding-agent.studio.test.ts`; it is here, a file outside that folder, by the owner's answer (b) to
 // `resource-scheduler-sandbox-test-location` (2026-11-27, `f76a1cbd`), "A new file outside that folder, run on the
 // studio the same way", applied to this plan by the lead (Answered 21), in the folder and runner of model-builds'
@@ -6,9 +6,10 @@
 // them. On the studio only, under the GPU lock, by evals/probes/coding-agent-2026-11-27/studio/lock.sh a17, which runs:
 //   npx vitest run --config vitest.studio.config.mts tests/agents/coding-agent.studio.test.ts
 // It reads the VM's mount table first and fails on a host mount; makes R17's repository; sets it as the recipe's
-// folder; launches `recipe=coding rung=coding:gemma-4-12b-it-q8_0`; sends R17's message; and passes only on R17's five
-// checks (tests/helpers/coding-agent-check.ts), recording each repository route's span for step 9 (routeSpans) and
-// failing one past its bound. Its bound is the recipe's startupTimeoutMs + messageTimeoutMs + 120,000 ms. The dry
+// folder; launches `recipe=coding rung=coding:deepseek-v4.1-flash-1017-ud-q4_k_xl`, the coding ladder's one rung
+// (Gemma's until 2026-12-01, held to the ladder by tests/unit/probe-coding-m1.test.ts); sends R17's message; and
+// passes only on R17's five checks (tests/helpers/coding-agent-check.ts), recording each repository route's span for
+// step 9 (routeSpans) and failing one past its bound. Its bound is the recipe's startupTimeoutMs + messageTimeoutMs + 120,000 ms. The dry
 // run alone names another recipe and rung, by CODING_STUDIO_RECIPE and CODING_STUDIO_RUNG, which lock.sh refuses on
 // the studio's own lock.
 
@@ -33,7 +34,7 @@ import {
 import { REPO, agentSuite, type AgentSuite } from './support.js';
 
 const RECIPE = process.env['CODING_STUDIO_RECIPE'] ?? 'coding';
-const RUNG = process.env['CODING_STUDIO_RUNG'] ?? 'coding:gemma-4-12b-it-q8_0';
+const RUNG = process.env['CODING_STUDIO_RUNG'] ?? 'coding:deepseek-v4.1-flash-1017-ud-q4_k_xl';
 const CHANNEL = 'docs';
 const USER = 'sam';
 /** R17's message, exactly. */

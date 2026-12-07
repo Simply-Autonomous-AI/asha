@@ -1,4 +1,4 @@
-// The repository services as the daemon makes them (src/daemon/repo/services.ts; docs/plans/coding-agent.md R10–R12):
+// The repository services as the daemon makes them (src/daemon/repo/services.ts; docs/plans/archive/coding-agent.md R10–R12):
 // the shape's folders and the temporary root under ASHA_HOME/repo made fresh, mode 0700, nothing an earlier daemon
 // left in them kept; the results folder made and kept; and the folder gate running R11 on a set folder with the
 // shape's git, its every git call under the shape's own HOME and hooks folders.

@@ -1,5 +1,5 @@
 // How the coding agent's two suites read a reply and its delivered tip (tests/agents/coding-support.ts;
-// docs/plans/coding-agent.md R17, R18): the reply's outcome from R24's own text (outcomeText), and the tip a kept
+// docs/plans/archive/coding-agent.md R17, R18): the reply's outcome from R24's own text (outcomeText), and the tip a kept
 // result bundle of `<base>..<branch>` holds, which a bare `git clone <bundle>` refuses for want of the base's commits
 // (A18's dry run of 2026-11-27, "Repository lacks these prerequisite commits").
 

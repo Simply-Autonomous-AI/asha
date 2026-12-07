@@ -14,22 +14,39 @@
 # - `target`, a file, with `intake` (a staged dataset's licence file, Answered 68): the file copied whole under the
 #   write path `intake` when it is of at most 65,536 bytes, the most a member is given, and not otherwise; `bytes` its
 #   size and `count` 1.
-# - `target`, a folder, with `intake` (input/, R36): refused, since its listing gives each file's `readsAs` by the
-#   readers of `import-rows`, `score` and `measure`, step 4's copied tools; with one missing a held-out set would be
-#   listed as text and copied to the intake.
+# - `target`, a folder, with `intake` (input/, R36): the listing, `listing.json` under the write path
+#   `intake` — every file of the folder once, in path order, its path as `input/<path>`, its size, sha256, count of
+#   lines and the formats it reads as (blocks/formats.py), and, for a file that reads as `text` or `tools` and as
+#   nothing else, a `copy` of it at `files/<path>` beside the listing when it is at most 262,144 bytes and the copies
+#   so far with it are at most 4,194,304; `bytes` and `count` the folder's. A name the intake's paths cannot hold (a
+#   character outside A-Z, a-z, 0-9, ".", "_" and "-") is refused, and so is a file over 268,435,456 bytes, which is
+#   read whole to be classified.
 #
+# A folder read as the rows or one supplied set (`target` with no `intake`), and the folder `input/`, are at most
+# 1 GiB and 10,000 files (input/: 1,000, R36), refused naming the bound before any file is read (R21, Answered 45).
 # A link or a special file anywhere is refused, naming it.
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 
 from blocks import Refused
+from blocks.formats import reads_as
 
 FILE_MOST = 65_536
 CHUNK = 1 << 20
+FOLDER_BYTES_MOST = 1 << 30
+FOLDER_FILES_MOST = 10_000
+INPUT_FILES_MOST = 1_000
+COPY_MOST = 262_144
+COPIES_MOST = 4_194_304
+READ_MOST = 268_435_456
+# One path segment the intake's paths hold, as the director's own check of a listing has it. Accepts "ITERATIONS.md" and
+# "a_b-1.jsonl"; rejects "my notes.md" and "caf\u00e9.md". https://regex101.com/?regex=%5E%5BA-Za-z0-9._-%5D%2B%24&testString=ITERATIONS.md
+SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _regular(path, what):
@@ -127,17 +144,64 @@ def _spec(job, folder, copy):
     return {"bytes": sum(sizes), "count": len(sizes)}
 
 
+def _bounded(folder, intake):
+    """Every file under `folder` in path order, refused before any is read when there are over 10,000 (over 1,000 for
+    input/, R36) or over 1 GiB."""
+    names = _files_under(folder)
+    if intake and len(names) > INPUT_FILES_MOST:
+        raise Refused(f"inspect: input/ holds {len(names)} files, over the {INPUT_FILES_MOST} it may hold")
+    if not intake and len(names) > FOLDER_FILES_MOST:
+        raise Refused(f"inspect: the folder holds {len(names)} files, over the {FOLDER_FILES_MOST} a folder may hold")
+    total = sum(os.path.getsize(os.path.join(folder, rel)) for rel in names)
+    if total > FOLDER_BYTES_MOST:
+        raise Refused(f"inspect: the folder holds {total} bytes, over the 1 GiB ({FOLDER_BYTES_MOST} bytes) a folder may hold")
+    return names
+
+
 def _folder(job, folder):
-
-
     files = []
-    for rel in _files_under(folder):
+    for rel in _bounded(folder, False):
         path = os.path.join(folder, rel)
         files.append({"path": rel, "bytes": os.path.getsize(path), "sha256": _sha256(path)})
     with open(os.path.join(job.out, "digest.json"), "w", encoding="utf-8") as f:
         json.dump({"files": files}, f, sort_keys=True)
         f.write("\n")
     return {"bytes": sum(f["bytes"] for f in files), "count": len(files)}
+
+
+def _listing(folder, intake):
+    """The listing of input/ (R36) and the copies it names, written under `intake`; the folder's size and file count."""
+    listed, copies, total = [], 0, 0
+    for rel in _bounded(folder, True):
+        if not all(SEGMENT.match(part) for part in rel.split("/")):
+            raise Refused(
+                f'inspect: input/{rel} has characters outside A-Z, a-z, 0-9, ".", "_" and "-" in its name; rename it'
+            )
+        path = os.path.join(folder, *rel.split("/"))
+        size = os.path.getsize(path)
+        if size > READ_MOST:
+            raise Refused(f"inspect: input/{rel} is {size} bytes, over the {READ_MOST} a file of input/ may be")
+        with open(path, "rb") as f:
+            data = f.read()
+        formats, lines = reads_as(data)
+        entry = {
+            "path": f"input/{rel}",
+            "bytes": size,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "lines": lines,
+            "readsAs": formats,
+        }
+        if all(f in ("text", "tools") for f in formats) and size <= COPY_MOST and copies + size <= COPIES_MOST:
+            entry["copy"] = f"files/{rel}"
+            _copy(path, os.path.join(intake, "files", *rel.split("/")))
+            copies += size
+        listed.append(entry)
+        total += size
+    os.makedirs(intake, exist_ok=True)
+    with open(os.path.join(intake, "listing.json"), "w", encoding="utf-8") as f:
+        json.dump({"files": listed}, f, sort_keys=True)
+        f.write("\n")
+    return {"bytes": total, "count": len(listed)}
 
 
 def _licence(target, intake):
@@ -169,9 +233,7 @@ def run(job):
         raise Refused(f"inspect: {target} is not there")
     if os.path.isdir(target) and not os.path.islink(target):
         if "intake" in args:
-            raise Refused(
-                "inspect: listing input/ needs the rows, tool-gate-set and loop-gate-set readers of step 4's copied tools"
-            )
+            return _listing(target, args["intake"])
         return _folder(job, target)
     if "intake" not in args:
         raise Refused(f"inspect: {target} is a file: a file is read with an intake, a folder without one")

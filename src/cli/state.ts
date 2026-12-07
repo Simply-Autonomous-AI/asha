@@ -8,6 +8,7 @@ import { access } from 'node:fs/promises';
 import { LockHeld, acquirePidLock } from '../daemon/process/index.js';
 import { StateInsideGitTree, StateStore, nodeStateFs, selectorProblem } from '../daemon/state/index.js';
 import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../daemon/transcripts/index.js';
+import { boundedSignal } from '../shared/abort.js';
 import { present } from '../shared/assert-present.js';
 import { harnessPaths, insideGitTree } from '../shared/paths.js';
 import {
@@ -211,7 +212,7 @@ async function control(
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(ctx.timing.streamIdleMs),
+    signal: boundedSignal(ctx.timing.streamIdleMs),
   });
 }
 

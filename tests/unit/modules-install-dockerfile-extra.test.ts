@@ -1,3 +1,7 @@
+// The Dockerfile rules `src/daemon/modules/install.ts` `dockerfileProblem` checks: the shipped plugins pass; every line
+// where its reading of a continuation, a comment, a space or a here-document could differ from BuildKit's is refused;
+// and so is every builder flag, however quoted or escaped, and a byte that is not UTF-8
+
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

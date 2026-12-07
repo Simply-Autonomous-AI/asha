@@ -1,4 +1,4 @@
-// The resource scheduler's reader (docs/plans/resource-scheduler.md R1, R3; A1): `vm_stat` and `ps` parsed from the
+// The resource scheduler's reader (docs/plans/archive/resource-scheduler.md R1, R3; A1): `vm_stat` and `ps` parsed from the
 // studio's 00:24Z sample, the arguments `ps` is given, the bound, and the VM processes found by their disk files.
 
 import { readFileSync } from 'node:fs';

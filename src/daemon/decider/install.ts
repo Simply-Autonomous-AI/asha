@@ -104,7 +104,7 @@ async function folderBytes(path: string): Promise<number> {
 /** What the install and the removal act through (R15, R15b), chosen in the CLI's composition (src/cli/main.ts). */
 export interface DeciderHost {
   readonly runner: CommandRunner;
-  readonly store: ModelStore;
+  readonly store: Pick<ModelStore, 'ensure'>;
   /** Takes `<models>/.lock` (acquirePidLock with the CLI's pid): its release, or LockHeld naming the holder. */
   readonly lock: (file: string) => Promise<() => Promise<void>>;
   readonly fs: DeciderFs;

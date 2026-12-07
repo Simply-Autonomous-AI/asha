@@ -1,8 +1,9 @@
-// The preflight (docs/plans/coding-agent.md R11, A11): the host's real git under the full invocation shape, on
+// The preflight (docs/plans/archive/coding-agent.md R11, A11): the host's real git under the full invocation shape, on
 // temporary repositories, hostile ones included. Each case is refused naming its own rule, in the order 1, 2, 3, 8, 9,
 // 5, 6, 7, 4; no program a repository's settings name runs; every call has exactly the shape's environment and
 // overrides.
 
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -103,6 +104,10 @@ describe('preflight: check 1, git itself', () => {
     async () => {
       const repo = makeRepo();
       const empty = tempFolder('asha-empty-path-');
+      // The detail is env's own words, which differ between macOS's (`env: git: No such file or directory`) and GNU's
+      // (`env: 'git': ...`, in quotes of the locale's): what this machine's env says of the same empty PATH.
+      const envSays = spawnSync('/usr/bin/env', ['git'], { env: { PATH: empty }, encoding: 'utf8' }).stderr.trim();
+      expect(envSays).toMatch(/^env: .*git.*: No such file or directory$/);
       const r = await run(repo, { path: empty });
       expect(refusal(r)).toEqual({ check: '1', reason: 'git is not installed on this machine' });
       expectShape(r, repo, empty);
@@ -115,7 +120,7 @@ describe('preflight: check 1, git itself', () => {
             delivery: 'd-1',
             check: '1',
             rule: 'git is not installed on this machine',
-            detail: 'env: git: No such file or directory',
+            detail: envSays,
           },
         },
       ]);

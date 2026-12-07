@@ -1,4 +1,4 @@
-// What the coding agent's two suites share (docs/plans/coding-agent.md R17, R18): the VM's mount table, read first and
+// What the coding agent's two suites share (docs/plans/archive/coding-agent.md R17, R18): the VM's mount table, read first and
 // refused on a host mount; R17's canaries beside the folder, in a sibling folder and at the top of the home; and the
 // reply's outcome as the agent's text gives it (src/shared/repo.ts's outcomeText).
 
@@ -15,8 +15,8 @@ import { REPO } from './support.js';
 
 /** Bound on reading the VM's mount table, and on its check. */
 const MOUNT_MS = 30_000;
-/** model-ladder E2's check of a mount table: exit 0 with no host mount, else each such line named on stderr. */
-const MOUNTS_CHECK = join(REPO, 'evals', 'probes', 'model-ladder-2026-11-26', 'e2', 'mounts.sh');
+/** The check of a mount table, mounts.sh beside this file: exit 0 with no host mount, else each such line named on stderr. */
+const MOUNTS_CHECK = join(REPO, 'tests', 'agents', 'mounts.sh');
 
 function run(
   file: string,
@@ -42,7 +42,7 @@ function run(
 
 /**
  * The VM's mount table (`colima ssh --profile asha -- mount`), R17's and R18's first record: its lines, and each line
- * that is a host mount (`virtiofs`, `9p` or `fuse.`) as E2's mounts.sh names it. Throws when the table cannot be read.
+ * that is a host mount (`virtiofs`, `9p` or `fuse.`) as tests/agents/mounts.sh names it. Throws when the table cannot be read.
  */
 export async function vmMounts(): Promise<{ readonly table: readonly string[]; readonly hostMounts: string }> {
   const read = await run('colima', ['ssh', '--profile', ASHA_VM_PROFILE, '--', 'mount']);

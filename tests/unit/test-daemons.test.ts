@@ -27,14 +27,12 @@ function sources(dir: string): string[] {
 }
 
 describe("a test run's daemons (idle-shutdown R6)", () => {
-  it('TEST_DAEMON_ENV: this process, a 10-minute idle bound, a model kept a day — and asha --server accepts it', () => {
+  it('TEST_DAEMON_ENV: this process and a model kept a day, no idle bound (removed 2026-12-05) — and asha --server accepts it', () => {
     expect(TEST_DAEMON_ENV).toEqual({
       ASHA_EXIT_WITH_PID: String(process.pid),
-      ASHA_IDLE_EXIT_MS: '600000',
       ASHA_MODEL_IDLE_MS: '86400000',
     });
     expect(lifetimeFrom(TEST_DAEMON_ENV, processRunning)).toEqual({
-      idleExitMs: 600_000,
       modelIdleMs: 86_400_000,
       exitWithPid: process.pid,
     });
@@ -55,6 +53,7 @@ describe("a test run's daemons (idle-shutdown R6)", () => {
       if (!readFileSync(file, 'utf8').includes('...TEST_DAEMON_ENV')) missing.push(relative(ROOT, file));
     }
     expect(setsHome.toSorted(byCodeUnit)).toEqual([
+      'tests/agents/disk-reading-daemon-start.ts',
       'tests/agents/patterns/recorder.ts',
       'tests/agents/persistence-support.ts',
       'tests/agents/support.ts',

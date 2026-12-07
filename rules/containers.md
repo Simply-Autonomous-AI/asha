@@ -52,5 +52,17 @@ colima) and §2 (§11).
   `-q`, to show that none was made during a run (A22, A23). Every other command
   against `default` or any other profile stays forbidden, `colima stop` and
   `restart` included, and no other profile is ever deleted.
+- **A team pack's install reaches the package registries, and nothing else
+  does** (docs/plans/coding-team.md R35–R37; the owner, 2026-11-15: "They
+  cannot install anything on the host server"). A TeamPack's manifest may list
+  in `hosts` only names from the closed set `PACK_REGISTRY_HOSTS`
+  (`src/shared/modules.ts`): `registry.npmjs.org`, `pypi.org`,
+  `files.pythonhosted.org`. Only the install's fetch container, holding the
+  manifest and lock files and no source, reaches them, on port 443, through the
+  egress proxy on the run's own fetch network (`ModuleHost.openFetch`); every
+  other connection is refused and logged `egress.refused`. The build container
+  that follows has no network, no package manager runs as a host process, and
+  what they install stays in the run's two volumes inside asha's VM, removed
+  with the team.
 - **Errors (§11).** The daemon's logging facade is `src/daemon/log.ts`; every
   failure goes through it. The 3am query is in docs/architecture/index.html#logs.

@@ -1070,6 +1070,10 @@ describe("the store's side of files saved in increments (R34)", () => {
     [{ filesIncrements: [] }, 'filesIncrements must be {generations, bytes, entries}'],
     [{ filesReturned: { bytes: 1, files: 1, sha256: 'x' } }, 'filesReturned must be {bytes, files, sha256}'],
     [{ filesLeft: { bytes: 1, files: 1, sha256: 'a'.repeat(64) } }, 'filesLeft is saved only beside filesIncrements'],
+    [
+      { assets: {}, filesReturned: { bytes: 1, files: 1, sha256: 'a'.repeat(64) } },
+      'filesReturned is saved only beside files',
+    ],
   ])('a channel pointer with %j is corrupt: %s', (fields, problem) => {
     const record = { bytes: 1, files: 1, sha256: 'a'.repeat(64) };
     const pointer = {
@@ -1109,6 +1113,9 @@ describe("the store's side of files saved in increments (R34)", () => {
       filesLeft: record,
     };
     expect(parsePointer(Buffer.from(JSON.stringify(whole)), 'current.json')).toEqual(whole);
+    // Saved whole, the returned files are kept beside the files too (image-generation R39, 2026-12-06).
+    const savedWhole = { ...base, assets: { files: record }, filesTable: record, filesReturned: record };
+    expect(parsePointer(Buffer.from(JSON.stringify(savedWhole)), 'current.json')).toEqual(savedWhole);
     expect(present(store, 'the store').knownIncrements('lab')).toBeUndefined();
   });
 });
@@ -1559,7 +1566,7 @@ describe("a team space's failures in a persisted channel's checkpoint (model-tra
         calls.push(['snapshot', space]);
         const failed = script.snapshot?.(space);
         if (failed !== undefined) return { ok: false as const, detail: failed };
-        const push = start({ skip: () => false, table: [] });
+        const push = start({ skip: () => false, table: [], returned: [] });
         await push(
           Buffer.concat([
             tarDirectory('channel', 1),

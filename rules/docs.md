@@ -36,7 +36,22 @@ The detail behind [AGENTS.md](../AGENTS.md) §4.
   ([conventions](../docs/project/documentation.html#diagrams)).
 - **Generated pages.** `docs/testing/agent-tests.html` is written by
   `npm run report` (`evals/report.ts`) from `tests/agents/results/*.json`, not
-  by the renderer; never edit it by hand.
+  by the renderer; never edit it by hand. Testing's unit table, between its
+  `unit-table` markers in `docs/testing/index.md`, is written by `npm run docs`
+  (`tools/docs/unit-table.mts`, before rendering) from each
+  `tests/unit/**/*.test.ts` file's header comment: document a test file in its
+  header, never in the row; the docs guard fails on a table that differs. In
+  the public export's tree the internal test files are absent, and their rows
+  are carried from the page as it stands. The debt register's counts and the
+  plans index's counts and open-debt lists, between `generated:` markers, are
+  written by `npm run docs` (`tools/docs/plans-counts.mts`) from the register's
+  headings and each plan's **Retires:** line: add, pay or withdraw an entry, or
+  change a plan's status, then run it; never edit them by hand, and keep no
+  history beside them (git holds it). `tests/unit/docs-plans.test.ts` fails on
+  a region that differs. A merge conflict in a generated line (two agents
+  each adding debt) is resolved by taking either side, then running
+  `npm run docs`, which rewrites the line from the merged register; a
+  conflict left in the page fails the run, naming this rule.
 - **Files under `docs/`** are Markdown, renders, `.svg` diagrams, the stylesheet
   and the demo videos with their sidecars only; anything else (an image for the README, say) lives
   outside `docs/`.

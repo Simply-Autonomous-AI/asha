@@ -1,7 +1,7 @@
 # A written item of a frozen behaviour set, checked against the build notes' schema (docs/plans/model-training-team.md
-# R30; its build notes "A written item"). New code. A draft's `{"toolSet": …}` is not accepted here: `validate-evals`
-# writes the tools out, and the scorer is given frozen items alone. The window (R31) is `validate-evals`' to check, by
-# the base's tokenizer.
+# R30; its build notes "A written item"; `source`, which the eval-writer's items carry, is optional, as in
+# `validate-evals`). New code. A draft's `{"toolSet": …}` is not accepted here: `validate-evals` writes the tools out,
+# and the scorer is given frozen items alone. The window (R31) is `validate-evals`' to check, by the base's tokenizer.
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ MOST_TOOLS = 16
 MOST_MESSAGES = 64
 ASSERTIONS = ("call", "one-of", "no-call", "answer")
 
-_KEYS = {"id", "system", "tools", "messages", "expect", "source"}
+_REQUIRED = {"id", "system", "tools", "messages", "expect"}
 _EXPECT_KEYS = {
     "call": ({"type", "tool"}, {"arguments"}),
     "one-of": ({"type", "tools"}, set()),
@@ -92,7 +92,7 @@ def _expect(expect: object) -> str:
 
 
 def _check(item: object) -> None:
-    it = _closed(item, _KEYS, set(), "the item")
+    it = _closed(item, _REQUIRED, {"source"}, "the item")
     if not isinstance(it["id"], str) or ID.fullmatch(it["id"]) is None:
         raise ValueError(f"its id does not match ^{ID.pattern}$")
     size = len(json.dumps(it, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -117,7 +117,8 @@ def _check(item: object) -> None:
         raise ValueError(f"an answer item's last message is a tool's result, not {last}")
     if kind != "answer" and last != "user":
         raise ValueError(f"a {kind} item's last message is a user's, not {last}")
-    _closed(it["source"], {"by", "target", "revises"}, set(), "its source")
+    if "source" in it:
+        _closed(it["source"], {"by", "target", "revises"}, set(), "its source")
 
 
 def check_item(item: object, position: int) -> None:

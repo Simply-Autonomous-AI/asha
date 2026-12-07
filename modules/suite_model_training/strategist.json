@@ -19,7 +19,7 @@
   "documents": [
     {
       "path": "answers.md",
-      "fullText": true
+      "fullText": false
     }
   ]
 }

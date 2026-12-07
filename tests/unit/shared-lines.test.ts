@@ -370,6 +370,24 @@ describe("a laddered tool call's estimate and progress (docs/plans/image-generat
     observeWatchEvent(progress, { ...NOBODY, toolProgress: (e) => seen.push(e) });
     expect(seen).toEqual([progress]);
   });
+  it('prints nothing for a model call begun and hands it to no observer (applications R125)', () => {
+    const begun: WatchEvent = {
+      type: 'model_start',
+      handle: 'analyst-1',
+      conversation: 'c1',
+      call: 'k1',
+      model: 'chat-model',
+    };
+    const sink = collect();
+    expect(formatWatchEvent(begun)).toBeUndefined();
+    expect(new WatchPrinter(sink, new DeltaPrinter(sink.progress), 'Ctrl-C').handle(begun)).toBeUndefined();
+    const called: string[] = [];
+    const told = Object.fromEntries(
+      Object.keys(NOBODY).map((name) => [name, () => called.push(name)]),
+    ) as unknown as typeof NOBODY;
+    observeWatchEvent(begun, told);
+    expect([sink.out, sink.err, sink.progressed, called]).toEqual([[], [], [], []]);
+  });
 });
 
 describe('an event a printer’s protocol does not have is a defect, raised naming it', () => {

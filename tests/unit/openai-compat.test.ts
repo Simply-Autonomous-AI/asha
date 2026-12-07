@@ -74,6 +74,39 @@ describe('parseOpenAiChat: the subset, translated into the /model/chat body (R4â
     );
   });
 
+  it("a remote caller's bounds lower a max_tokens over the bound to the bound and say what was asked (cloud-connect-inference D332)", () => {
+    const remote = { ...BOUNDS, lowersMaxTokens: true as const };
+    // OpenAI's max_tokens is an upper bound: opencode's 32,000 for a model it does not know is served at the bound.
+    expect(parseOpenAiChat(request({ max_tokens: 32_000 }), remote)).toEqual({
+      body: { messages: HI, maxTokens: 4096 },
+      stream: false,
+      includeUsage: false,
+      reasoningDropped: 0,
+      maxTokensAsked: 32_000,
+    });
+    expect(parseOpenAiChat(request({ max_completion_tokens: 4097 }), remote).body).toEqual({
+      messages: HI,
+      maxTokens: 4096,
+    });
+    expect(parseOpenAiChat(request({ max_completion_tokens: 4097 }), remote).maxTokensAsked).toBe(4097);
+    // At or under the bound: as given, nothing said.
+    const plain = { stream: false, includeUsage: false, reasoningDropped: 0 };
+    expect(parseOpenAiChat(request({ max_tokens: 4096 }), remote)).toEqual({
+      body: { messages: HI, maxTokens: 4096 },
+      ...plain,
+    });
+    expect(parseOpenAiChat(request({ max_tokens: 50 }), remote).body).toEqual({ messages: HI, maxTokens: 50 });
+    expect(parseOpenAiChat(request(), remote)).toEqual({ body: { messages: HI, maxTokens: 4096 }, ...plain });
+    // Not a whole number above zero: never lowered, left for parseChatRequest's refusal.
+    expect(parseOpenAiChat(request({ max_tokens: '9000' }), remote).body).toEqual({ messages: HI, maxTokens: '9000' });
+    expect(parseOpenAiChat(request({ max_tokens: 9000.5 }), remote).body).toEqual({ messages: HI, maxTokens: 9000.5 });
+    // An agent's bounds never lower: over the bound stays over, for its refusal (R2).
+    expect(parseOpenAiChat(request({ max_tokens: 32_000 }), BOUNDS)).toEqual({
+      body: { messages: HI, maxTokens: 32_000 },
+      ...plain,
+    });
+  });
+
   it('maps every role: system and developer to system, user, assistant with its tool calls, tool (R7)', () => {
     expect(
       bodyOf(

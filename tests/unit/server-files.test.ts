@@ -17,14 +17,23 @@ import { NoAgentToRead, type AgentSupervisor } from '../../src/daemon/agents/ind
 import { ContainerRuntimeError } from '../../src/daemon/container-runtime/index.js';
 import { FileUserLedger } from '../../src/daemon/channel/index.js';
 import { UnknownRecipe } from '../../src/daemon/definitions/index.js';
-import type { ChannelFileSpaces } from '../../src/daemon/files/index.js';
+import { savedFiles as fillOf } from '../../src/daemon/agents/persisted.js';
+import {
+  downloadBoundMs,
+  type ChannelFileSpaces,
+  type DownloadResult,
+  type DownloadSink,
+} from '../../src/daemon/files/index.js';
+import { SavedDownloads } from '../../src/daemon/files/saved.js';
 import type { LogFields } from '../../src/daemon/log.js';
+import type { DaemonServerProps } from '../../src/daemon/server.js';
+import { StateStore, nodeStateFs, type ChannelPointer } from '../../src/daemon/state/index.js';
 import { DEFAULT_SPACE_BOUNDS } from '../../src/shared/allowance.js';
 import { present } from '../../src/shared/assert-present.js';
 import { Routes } from '../../src/shared/protocol.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
 import { SseDecoder } from '../../src/shared/sse.js';
-import type { RecordingLogger } from '../helpers/fakes.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 import { serverHarness, type ServerHarness } from '../helpers/server-harness.js';
 import { diskFull, failingErrorRecord, readThenFail } from '../helpers/stream-cut.js';
 
@@ -657,8 +666,8 @@ describe('the download route (R12a, A6)', () => {
   };
 
   /** lab's space holding out.txt ("the result\n"), returned by hewo-1 under FILE_ID: the returned file. */
-  async function returned() {
-    h = await serverHarness({});
+  async function returned(overrides: Parameters<typeof serverHarness>[1] = {}) {
+    h = await serverHarness({}, overrides);
     await spaceReady('lab', LAB_LABEL);
     present(h.runtime.volumes.get(VOLUME), 'the lab volume').entries.set('out.txt', {
       type: 'file',
@@ -761,6 +770,69 @@ describe('the download route (R12a, A6)', () => {
     ]);
   });
 
+  // image-generation R39 (the short review of 2026-12-06, R1-COVERAGE-001): the saved files of a channel with no space
+  // are asked only when the spaces answer `unknown` — once, with the id — never after a refusal, and what they stream
+  // is the answer.
+  describe("the saved files' download behind the spaces'", () => {
+    /** A recording stand-in for the saved files: each id asked, and what it answers (bytes it streams, or why not). */
+    function savedStub(answer: 'unknown' | Buffer) {
+      const asked: string[] = [];
+      const savedFiles = {
+        download: async (id: string, sink: DownloadSink): Promise<DownloadResult> => {
+          asked.push(id);
+          if (answer === 'unknown') return { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
+          sink.begin({ name: 'b1.png', size: answer.length });
+          await sink.write(answer);
+          return { ok: true };
+        },
+        delete: () => Promise.reject(new Error('no delete is asked here')),
+        recordLive: () => Promise.reject(new Error('no delete is asked here')),
+      };
+      return { asked, savedFiles };
+    }
+
+    it('an id no space knows is asked of the saved files once, with the id: their unknown answers 404 not_found', async () => {
+      const stub = savedStub('unknown');
+      await returned({ savedFiles: stub.savedFiles });
+      const id = '0'.repeat(32);
+      const response = await present(h, 'h').request(`${Routes.channelFiles}/${id}`);
+      expect(await answered(response)).toEqual({
+        status: 404,
+        body: { error: `no returned file ${id}`, reason: 'not_found' },
+      });
+      expect([stub.asked, present(h, 'h').runtime.calls]).toEqual([[id], []]);
+    });
+
+    it('an id the saved files hold answers 200 with exactly their bytes and length', async () => {
+      const bytes = Buffer.from('a saved picture');
+      const stub = savedStub(bytes);
+      await returned({ savedFiles: stub.savedFiles });
+      const id = '1'.repeat(32);
+      const response = await present(h, 'h').request(`${Routes.channelFiles}/${id}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-length')).toBe(String(bytes.length));
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+      expect(stub.asked).toEqual([id]);
+    });
+
+    it("a space's refusal is the answer: the saved files are never asked", async () => {
+      const stub = savedStub(Buffer.from('never sent'));
+      await returned({ savedFiles: stub.savedFiles });
+      present(present(h, 'h').runtime.volumes.get(VOLUME), 'the lab volume').entries.set('out.txt', {
+        type: 'file',
+        content: Buffer.from('the result, longer\n'),
+        owner: '1000:1000',
+        mode: 0o644,
+      });
+      const response = await present(h, 'h').request(`${Routes.channelFiles}/${FILE_ID}`);
+      expect(await answered(response)).toEqual({
+        status: 409,
+        body: { error: 'out.txt: the file changed since the reply: 19 bytes, not 11', reason: 'file_refused' },
+      });
+      expect(stub.asked).toEqual([]);
+    });
+  });
+
   it('answers 404 for a random id, copying nothing and logging nothing', async () => {
     await returned();
     const response = await present(h, 'h').request(`${Routes.channelFiles}/${'0'.repeat(32)}`);
@@ -768,6 +840,212 @@ describe('the download route (R12a, A6)', () => {
     expect(await response.json()).toEqual({ error: `no returned file ${'0'.repeat(32)}`, reason: 'not_found' });
     expect(present(h, 'h').runtime.calls).toEqual([]);
     expect(present(h, 'h').logger.entries).toEqual([created('lab', VOLUME), RETURNED]);
+  });
+});
+
+describe('the delete route (docs/plans/files-delete-rename.md R14, R17, R18, R20; A8)', () => {
+  const RESULT_SHA = shaOf('the result\n');
+  /** A recording stand-in for the saved files: each delete asked and each live delete recorded. */
+  function savedStub(
+    answer: 'unknown' | 'saved' = 'unknown',
+    recordLive: () => Promise<boolean> = () => Promise.resolve(true),
+  ) {
+    const deletes: string[] = [];
+    const live: unknown[] = [];
+    const savedFiles = {
+      download: (id: string): Promise<DownloadResult> =>
+        Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
+      delete: (id: string) => {
+        deletes.push(id);
+        return Promise.resolve(
+          answer === 'unknown'
+            ? ({ ok: false, reason: 'unknown', rule: `no returned file ${id}` } as const)
+            : ({
+                ok: true,
+                channel: 'lab',
+                ids: [id],
+                path: 'b1.png',
+                size: 3,
+                sha256: RESULT_SHA,
+                bytes: 'saved',
+              } as const),
+        );
+      },
+      recordLive: (deleted: unknown, persisting: boolean) => {
+        live.push([deleted, persisting]);
+        return recordLive();
+      },
+    };
+    return { deletes, live, savedFiles };
+  }
+  const remove = (id: string) => present(h, 'h').request(`${Routes.channelFiles}/${id}`, { method: 'DELETE' });
+
+  /** lab's space holding out.txt, returned as FILE_ID; `persists` whether lab's team persists its files. */
+  async function returned(stub: { readonly savedFiles: DaemonServerProps['savedFiles'] }, persists = true) {
+    const checkpoints: string[] = [];
+    // R18: the channel whose persisted channel is asked for a checkpoint after a live delete.
+    const checkpointChannel = (name: string): boolean => {
+      checkpoints.push(name);
+      return persists;
+    };
+    const persistsFiles = (name: string): boolean => name === 'lab' && persists;
+    h = await serverHarness({ checkpointChannel, persistsFiles }, { savedFiles: stub.savedFiles });
+    await spaceReady('lab', LAB_LABEL);
+    present(h.runtime.volumes.get(VOLUME), 'the lab volume').entries.set('out.txt', {
+      type: 'file',
+      content: Buffer.from('the result\n'),
+      owner: '1000:1000',
+      mode: 0o644,
+    });
+    drawing(FILE_ID);
+    await h.files.returnFiles({
+      channel: 'lab',
+      conversation: 'c',
+      user: 'alice',
+      handle: 'hewo-1',
+      paths: ['/channel/out.txt'],
+    });
+    h.runtime.calls.length = 0;
+    return checkpoints;
+  }
+
+  it('deletes a live file: 200 with its ids and removed, the live delete recorded and a checkpoint asked; then GET and a second DELETE answer 404', async () => {
+    const stub = savedStub();
+    const checkpoints = await returned(stub);
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 200,
+      body: { deleted: [FILE_ID], bytes: 'removed' },
+    });
+    expect(present(h, 'h').runtime.calls).toEqual([`listSpace ${VOLUME} "" 10000`, `removeFiles ${VOLUME} out.txt`]);
+    expect(stub.live).toEqual([
+      [{ channel: 'lab', ids: [FILE_ID], path: 'out.txt', size: 11, sha256: RESULT_SHA }, true],
+    ]);
+    expect(checkpoints).toEqual(['lab']);
+    expect(await answered(await present(h, 'h').request(`${Routes.channelFiles}/${FILE_ID}`))).toEqual({
+      status: 404,
+      body: { error: `no returned file ${FILE_ID}`, reason: 'not_found' },
+    });
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 404,
+      body: { error: `no returned file ${FILE_ID}`, reason: 'not_found' },
+    });
+    expect(stub.deletes).toEqual([FILE_ID]);
+  });
+
+  it('a live delete on a channel with no persisted channel that saves files is still handed to the saved state, which records it only when the promoted generation saved files (the delta review D-M1)', async () => {
+    const stub = savedStub();
+    const checkpoints = await returned(stub, false);
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 200,
+      body: { deleted: [FILE_ID], bytes: 'removed' },
+    });
+    // A space outlives its persisted channel (a stop's tail, a failed stop, a launch failed after its fill): the
+    // saved state judges the delete by its promoted generation (files/saved.ts recordLive).
+    expect([stub.live, checkpoints]).toEqual([
+      [[{ channel: 'lab', ids: [FILE_ID], path: 'out.txt', size: 11, sha256: RESULT_SHA }, false]],
+      ['lab'],
+    ]);
+  });
+
+  it("a live delete on a space with no persisted channel, its promoted generation holding the file's id, is recorded, and the next fill does not restore the file (the delta review D-M1)", async () => {
+    // The saved state draws its temporary names from randomBytes: real draws for it, the space's still handed in order.
+    const actual = await vi.importActual<typeof import('node:crypto')>('node:crypto');
+    vi.mocked(randomBytes).mockImplementation(actual.randomBytes);
+    const state = new StateStore({
+      dir: join(await mkdtemp(join(tmpdir(), 'asha-server-files-')), 'state'),
+      fs: nodeStateFs,
+      logger: new RecordingLogger(),
+      clock: () => new Date(),
+      insideGitTree: () => Promise.resolve(false),
+    });
+    // lab's promoted generation saved out.txt with its id; its persisted channel is gone (a stop's tail, a failed
+    // stop, a launch failed after its fill) while its space holds the file still.
+    const gen = await state.begin(state.channelDir('lab'));
+    await gen.writeBytes('files', Buffer.alloc(1_024), 0);
+    await gen.writeFilesReturned([{ id: FILE_ID, name: 'out.txt', size: 11, sha256: RESULT_SHA, conversation: 'c' }]);
+    const pointer = await gen.promote<ChannelPointer>(
+      { kind: 'channel', team: 'kept', lastDelivery: null, memoryTainted: false },
+      'lab',
+    );
+    const savedFiles = new SavedDownloads({
+      state,
+      logger: new RecordingLogger(),
+      live: () => true,
+      boundMs: downloadBoundMs,
+    });
+    const checkpoints = await returned({ savedFiles }, false);
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 200,
+      body: { deleted: [FILE_ID], bytes: 'removed' },
+    });
+    expect([(await state.readFilesDeleted('lab')).map((entry) => entry.ids), checkpoints]).toEqual([
+      [[FILE_ID]],
+      ['lab'],
+    ]);
+    const fill = await fillOf(state, pointer, 'lab');
+    expect([fill?.returned, fill?.deleted]).toEqual([[], [{ path: 'out.txt', size: 11 }]]);
+  });
+
+  it('an id only the saved files hold: 200 saved, no checkpoint; an id none holds 404 not_found', async () => {
+    const stub = savedStub('saved');
+    const checkpoints = await returned(stub);
+    const id = '1'.repeat(32);
+    expect(await answered(await remove(id))).toEqual({ status: 200, body: { deleted: [id], bytes: 'saved' } });
+    expect([stub.deletes, stub.live, checkpoints]).toEqual([[id], [], []]);
+  });
+
+  it('any other shape of path is 404 not_found, asking nothing; without the credential it is refused as the GET is', async () => {
+    const stub = savedStub();
+    await returned(stub);
+    // A malformed escape is a path like any other, never decoded: 404, not a 500 (the short review CR-L4).
+    for (const id of ['0'.repeat(31), 'F'.repeat(32), '%2E%2E%2Fx', `${FILE_ID}/x`, '%E0%A4%A'])
+      expect(await answered(await remove(id)), id).toEqual({
+        status: 404,
+        body: { error: `no returned file ${id}`, reason: 'not_found' },
+      });
+    expect(present(h, 'h').logger.entries.filter((e) => e.event === 'files.delete_failed')).toEqual([]);
+    expect([stub.deletes, present(h, 'h').runtime.calls]).toEqual([[], []]);
+    const bare = (method: string) => fetch(`${present(h, 'h').base}${Routes.channelFiles}/${FILE_ID}`, { method });
+    const get = await answered(await bare('GET'));
+    expect(get.status).toBe(401);
+    expect(await answered(await bare('DELETE'))).toEqual(get);
+    expect(present(h, 'h').runtime.calls).toEqual([]);
+  });
+
+  it('busy is 409 busy and a failed removal 500 failed, nothing recorded; a live delete whose record fails is still 200 with a checkpoint asked, logged files.delete_record_failed (the short review CR-L5)', async () => {
+    const stub = savedStub('unknown', () => Promise.reject(new Error('the disk is full')));
+    const checkpoints = await returned(stub);
+    present(h, 'h').runtime.onRemoveFiles = () => Promise.resolve({ kind: 'exited', code: 1, stderr: 'rm: read-only' });
+    const failed = 'the removal of out.txt failed: exit 1: rm: read-only';
+    expect(await answered(await remove(FILE_ID))).toEqual({ status: 500, body: { error: failed, reason: 'failed' } });
+    expect(checkpoints).toEqual([]);
+    present(h, 'h').runtime.onRemoveFiles = () => Promise.resolve(undefined);
+    // The file is gone from the space: the delete is answered as one, and the checkpoint asked sheds its bytes.
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 200,
+      body: { deleted: [FILE_ID], bytes: 'removed' },
+    });
+    expect(
+      present(h, 'h')
+        .logger.entries.filter((e) => e.event === 'files.delete_failed' || e.event === 'files.delete_record_failed')
+        .map((e) => [e.level, e.event, e.fields]),
+    ).toEqual([
+      ['error', 'files.delete_failed', { channel: 'lab', name: 'out.txt', ids: [FILE_ID], error: new Error(failed) }],
+      ['error', 'files.delete_record_failed', { channel: 'lab', ids: [FILE_ID], error: new Error('the disk is full') }],
+    ]);
+    expect(checkpoints).toEqual(['lab']);
+  });
+
+  it('a space whose lock stays held answers 409 busy', async () => {
+    const busy = { ok: false, reason: 'busy', rule: 'the space was busy for 10000 ms' } as const;
+    h = await serverHarness(
+      {},
+      { files: { deleteReturned: () => Promise.resolve(busy) } as unknown as ChannelFileSpaces },
+    );
+    expect(await answered(await remove(FILE_ID))).toEqual({
+      status: 409,
+      body: { error: 'the space was busy for 10000 ms', reason: 'busy' },
+    });
   });
 });
 

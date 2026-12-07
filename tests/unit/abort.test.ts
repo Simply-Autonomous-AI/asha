@@ -5,10 +5,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../src/shared/assert-present.js';
-import { withTimeout } from '../../src/shared/abort.js';
+import { boundedSignal, withTimeout } from '../../src/shared/abort.js';
 import { collectGarbage } from '../helpers/gc.js';
 
 /** Whether `signal` aborts within `ms`, and its reason's name. */
@@ -27,6 +27,38 @@ function outcome(signal: AbortSignal, ms: number): Promise<string> {
     );
   });
 }
+
+describe('boundedSignal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('asks AbortSignal.timeout for the bound rounded up to a whole millisecond: 2995.15 is 2996, 1 is 1', () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fractional = boundedSignal(2995.15);
+    const whole = boundedSignal(1);
+    expect(timeout.mock.calls).toEqual([[2996], [1]]);
+    expect([fractional.aborted, whole.aborted]).toEqual([false, false]);
+  });
+
+  it('throws on a bound that is not a finite number above 0, and asks for no timeout', () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const thrown = [0, -1, -0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map((ms) => {
+      try {
+        boundedSignal(ms);
+        return 'no error';
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    });
+    expect(thrown).toEqual(
+      ['0', '-1', '-0.5', 'NaN', 'Infinity', '-Infinity'].map(
+        (ms) => `RangeError: a timeout bound must be a finite number of ms above 0: ${ms}`,
+      ),
+    );
+    expect(timeout).not.toHaveBeenCalled();
+  });
+});
 
 describe('withTimeout', () => {
   it('aborts at its timeout with a TimeoutError across garbage collections, with another signal beside it', async () => {

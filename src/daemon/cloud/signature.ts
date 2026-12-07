@@ -1,4 +1,4 @@
-// The host's request signature (Cloud Connect 1, docs/plans/cloud-connect-binding.md; the web plan's R10, R40 and its
+// The host's request signature (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md; the web plan's R10, R40 and its
 // "API contract § Signed requests"). A bound host signs `bind/poll`, `checkin` and `unbind` with its Ed25519 key. The
 // signed bytes are, joined by `\n` with no trailing newline:
 //

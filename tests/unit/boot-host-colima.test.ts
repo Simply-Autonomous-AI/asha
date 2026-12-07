@@ -6,13 +6,14 @@
 // ensureRunning, and installs the pack; a space made ready for a launch while that start is held shares it, so colima
 // starts once; a start that fails is the install's failure, with the start's own error, and the VM is never read.
 
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startDaemon } from '../../src/daemon/compose.js';
+import { removeStagedTree } from '../../src/daemon/images/index.js';
 import {
   ContainerRuntimeError,
   type RuntimeReadiness,
@@ -33,6 +34,7 @@ import {
   TEST_LIFETIME,
   fixtureRoot,
   fakeVmAllocations,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { FakeFetch, FakeRunner, ManualSchedule, RecordingLogger, ok } from '../helpers/fakes.js';
 import { agreeToLicences } from '../helpers/licences.js';
@@ -44,7 +46,8 @@ const made: string[] = [];
 const daemons: { stop(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const daemon of daemons.splice(0)) await daemon.stop();
-  for (const dir of made.splice(0)) await rm(dir, { recursive: true, force: true });
+  // A home's staged contexts are immutable (debt D322): removed as the daemon removes one.
+  for (const dir of made.splice(0)) await removeStagedTree(dir);
 });
 
 /** What `docker --context colima info` said on the studio, 2026-11-05, while colima was not running (its home folder written `~`). */
@@ -171,6 +174,7 @@ async function started(runtime: StoppedColima) {
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       commandRunner: runner,
       runtime,
       modelServer: new FakeModelServer('http://127.0.0.1:1'),

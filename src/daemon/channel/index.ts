@@ -74,6 +74,7 @@ import {
   type MessageKind,
   type ModelDeltaEvent,
   type ModelDoneEvent,
+  type ModelStartEvent,
   type ToolDoneEvent,
   type ToolProgressEvent,
   type ToolStartEvent,
@@ -208,6 +209,13 @@ export interface Member {
    * posted, and delivered to it once it acks the delivery it posted it from. Not when absent: refused, as ever.
    */
   readonly selfDelivery?: boolean;
+  /**
+   * Its recipe names `progressBound: true` (docs/plans/coding-team.md R27, the owner's record
+   * `coding-team-production-bounds` (b)): `deliveryTimeoutMs` bounds the time between its statuses, not the whole
+   * delivery. Each status it posts in the conversation of a delivery it holds restarts that delivery's bound. Not when
+   * absent: a status restarts nothing, as ever.
+   */
+  readonly progressBound?: boolean;
   /**
    * A persisted agent's journal (docs/plans/archive/agent-persistence.md R9, R10): the channel records each delivery in it
    * before making it, hands the agent one delivery at a time, and releases the next only once the checkpoint that
@@ -490,8 +498,18 @@ export class Channel {
   private readonly questionsWithChild = new Set<string>();
   /** Nested calls' gathers by delivery id (R35): the parent call's question whose outcome each decides. */
   private readonly nestedGathers = new Map<string, { readonly question: Delivery; readonly parent: string }>();
+  /** The newest message's time, as its `at` (docs/plans/archive/console-live-fields.md R7, R8); null until one is posted. */
+  private newestAt: string | null = null;
 
   constructor(private readonly props: ChannelProps) {}
+
+  /**
+   * When the channel's newest message was posted, ISO 8601 UTC, or null when it has had none since the daemon started
+   * (console-live-fields R7, R8): set only by a message, never by a join, a leave, a model's or a tool's output.
+   */
+  lastMessageAt(): string | null {
+    return this.newestAt;
+  }
 
   /** The channel's name. */
   get name(): string {
@@ -616,7 +634,7 @@ export class Channel {
 
   /**
    * The deliveries `handle` holds now, each by its id and traceparent, in the order they were made: what a repository
-   * route's request is matched against (docs/plans/coding-agent.md known gap 15).
+   * route's request is matched against (docs/plans/archive/coding-agent.md known gap 15).
    */
   heldDeliveries(handle: string): { readonly deliveryId: string; readonly traceparent: string }[] {
     return [...this.pending.values()]
@@ -1769,6 +1787,7 @@ export class Channel {
             user: present(this.conversations.get(conversation), 'conversation').asker,
           };
     this.props.logger.info('channel.status', { channel: this.name, from, conversation: message.conversation, text });
+    this.progressed(from, message.conversation, text);
     if (message.conversation !== null) {
       const state = present(this.conversations.get(message.conversation), 'conversation');
       if (state.involved.has(from))
@@ -1779,6 +1798,31 @@ export class Channel {
       this.notify(message.conversation, { type: 'message', message, working: this.working(message.conversation) });
     }
     return message;
+  }
+
+  /**
+   * A progressBound member's status in `conversation`, none for a presence (docs/plans/coding-team.md R27): each delivery it holds there
+   * whose bound is running has that bound restarted at its full length. A held or suspended delivery has no running
+   * bound and stays as it is; a member without the flag restarts nothing.
+   */
+  private progressed(handle: string, conversation: string | null, text: string): void {
+    const member = this.members.get(handle);
+    if (conversation === null || member?.progressBound !== true) return;
+    for (const [deliveryId, p] of this.pending) {
+      if (p.handle !== handle || p.delivery.message.conversation !== conversation || p.timer === undefined) continue;
+      clearTimeout(p.timer);
+      p.timer = setTimeout(() => {
+        this.expire(deliveryId);
+      }, member.deliveryTimeoutMs);
+      this.props.logger.info('channel.delivery_progress', {
+        channel: this.name,
+        handle,
+        deliveryId,
+        conversation,
+        boundMs: member.deliveryTimeoutMs,
+        text,
+      });
+    }
   }
 
   /** `handle` acknowledges a delivery it holds, which ends it; refused when it holds no such delivery (agent-calls R7). */
@@ -2379,6 +2423,14 @@ export class Channel {
   }
 
   /**
+   * A model call begun (docs/plans/applications.md R125): to every watcher of the channel, before the call's first
+   * delta; not to the conversation's stream, whose readers have its pieces. Never logged, never delivered to an agent.
+   */
+  publishModelStart(event: ModelStartEvent): void {
+    this.notifyChannel(event);
+  }
+
+  /**
    * A module tool call's start, progress or end (docs/plans/portal-agent-activity.md R3; image-generation R25), as
    * publishModel's: to the conversation's watchers and every watcher of the channel; never logged here and never
    * delivered to an agent.
@@ -2389,6 +2441,7 @@ export class Channel {
   }
 
   private notifyChannel(event: WatchEvent): void {
+    if (event.type === 'message') this.newestAt = event.message.at;
     // The transcript first (R1): a watcher that throws must not keep an event out of the record.
     this.props.transcript?.channelEvent(this.name, event);
     for (const watcher of this.channelWatchers) watcher(event);

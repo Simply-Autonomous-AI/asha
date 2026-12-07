@@ -495,11 +495,14 @@ export function demoReadiness(state: PackState): string[] {
 /** The eval's repeats of each case (R30). */
 const EVAL_REPEATS = 3;
 
-/** Which cases a run of the eval's file makes, how often, and whether it may write the results record (R30, A30). */
+/**
+ * Which cases a run of the eval's file makes, how often, and what it may write (R30, A30): the results record (the
+ * whole eval), one case's unit record (units.ts; the owner, 2026-11-29), or nothing (a diagnostic pass).
+ */
 export interface EvalSelection {
   readonly cases: readonly CaseId[];
   readonly repeats: number;
-  readonly writes: boolean;
+  readonly writes: 'record' | 'unit' | 'none';
 }
 
 /** CODING_TEAM_EVAL_CASES's ids, each a case of the eval and named once, in the eval's order; else it throws. */
@@ -521,15 +524,16 @@ function selectedCases(listed: string, all: readonly CaseId[]): readonly CaseId[
 
 /**
  * The run's selection, from `CODING_TEAM_EVAL_CASES` (ids, comma-separated) and `CODING_TEAM_EVAL_REPEATS` (1 to 3).
- * With neither set it is the eval, every case three times, which writes the record at 15 of 15. With either it is a
- * diagnostic pass (the lead, 2026-11-28: each case not yet tried, once, before a fix), which never writes a record.
+ * With neither set it is the eval, every case three times, which writes the record at 15 of 15. One case three times
+ * is a unit (the owner, 2026-11-29), which writes its unit record at 3 of 3. Any other selection is a diagnostic pass
+ * (the lead, 2026-11-28: each case not yet tried, once, before a fix), which never writes a record.
  * A bad value throws, naming it.
  */
 export function evalSelection(env: Readonly<Record<string, string | undefined>>): EvalSelection {
   const all = CODING_TEAM_CASES.map((c) => c.id);
   const listed = env['CODING_TEAM_EVAL_CASES'];
   const repeatsText = env['CODING_TEAM_EVAL_REPEATS'];
-  if (listed === undefined && repeatsText === undefined) return { cases: all, repeats: EVAL_REPEATS, writes: true };
+  if (listed === undefined && repeatsText === undefined) return { cases: all, repeats: EVAL_REPEATS, writes: 'record' };
   const cases = listed === undefined ? all : selectedCases(listed, all);
   let repeats = EVAL_REPEATS;
   if (repeatsText !== undefined) {
@@ -537,5 +541,5 @@ export function evalSelection(env: Readonly<Record<string, string | undefined>>)
       throw new Error(`CODING_TEAM_EVAL_REPEATS is "${repeatsText}", not a whole number from 1 to 3`);
     repeats = Number(repeatsText);
   }
-  return { cases, repeats, writes: false };
+  return { cases, repeats, writes: cases.length === 1 && repeats === EVAL_REPEATS ? 'unit' : 'none' };
 }

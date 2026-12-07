@@ -29,6 +29,8 @@ export async function main(steps: readonly GateStep[]): Promise<void> {
 const deps = (steps: readonly GateStep[]): GateDeps => ({
   argv: process.argv.slice(2),
   platform: process.platform,
+  nodeVersion: process.version,
+  nvmrc: readIfPresent(resolve(ROOT, '.nvmrc')),
   pid: process.pid,
   root: ROOT,
   steps,

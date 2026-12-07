@@ -24,9 +24,10 @@ import { SpawnInteractiveLauncher, SpawnProcessLauncher } from '../../src/daemon
 import { byCodeUnit } from '../../src/shared/order.js';
 import { ashaDockerHost } from '../helpers/asha-vm.js';
 import { ASHA_VM_PROFILE, VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 /** The base every agent image is built from, pinned by digest (images/*\/Dockerfile). */
-const BASE = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
+const BASE = pinnedBase('default-image');
 const REPOSITORY = `asha-image-tagtest-${String(process.pid)}`;
 
 let dir: string;

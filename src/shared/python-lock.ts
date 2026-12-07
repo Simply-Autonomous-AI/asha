@@ -33,7 +33,7 @@ const HASH = /--hash=sha256:([0-9a-f]{64})/g;
  * specifications/name-normalization, read 2026-11-03). Every comparison of a lock's names — the OpenCascade refusal,
  * the licences lookup, the by-name admissions — goes through it, so `CadQuery_OCP` is `cadquery-ocp`.
  */
-function canonicalName(name: string): string {
+export function canonicalName(name: string): string {
   return name.replace(/[-_.]+/g, '-').toLowerCase();
 }
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

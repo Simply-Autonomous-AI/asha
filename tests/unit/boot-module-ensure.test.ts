@@ -532,11 +532,11 @@ describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () 
     expect(doubles(u)).toEqual(STOPPED);
   });
 
-  it('the idle shutdown counts the ensure as work, and its end as activity (host-pack-auto-install R4, A5)', async () => {
+  it('an ensure held past any length of time, and its end, never stop the daemon: it has no idle stop (host-pack-auto-install R4, A5; idle-shutdown R3 as amended 2026-12-05)', async () => {
     let release!: () => void;
     ensure.holdHosts = new Promise<void>((resolve) => (release = resolve));
     const schedule = new ManualSchedule();
-    const idleExitMs = 60_000;
+    const day = 86_400_000;
     let clock = 1_000_000;
     const u = await started(
       async (root) => {
@@ -546,41 +546,31 @@ describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () 
           join(root, 'modules'),
         );
       },
-      { schedule: schedule.schedule, lifetime: { ...TEST_LIFETIME, idleExitMs }, now: () => clock },
+      { schedule: schedule.schedule, lifetime: TEST_LIFETIME, now: () => clock },
     );
     const startedEntry = startedRecord(u.home, u.daemon.port);
     const progress = { level: 'info', event: 'module.install_progress', fields: { line: FIRST_PROGRESS } };
     try {
-      // Held in its second stage past the bound: a check finds the daemon at work, and it goes on.
-      clock += idleExitMs * 2;
+      // Held in its second stage for a day: a check runs, and the daemon goes on.
+      clock += day;
       schedule.fire();
-      expect(u.logger.entries).toEqual([startedEntry, progress]);
-      // Held a whole bound more, unchecked: only the ensure's end can now keep the daemon from being idle.
-      clock += idleExitMs;
+      expect([u.logger.entries, schedule.pending()]).toEqual([[startedEntry, progress], [60_000]]);
       release();
       await u.services.ensured?.(['pack_h/h_tool']);
-      // Its end was activity: a bound less a millisecond later, the daemon is not yet idle long enough.
-      clock += idleExitMs - 1;
+      // A month after its end, with nothing more: still no stop.
+      clock += 30 * day;
       schedule.fire();
+      await new Promise((resolve) => setImmediate(resolve));
       const hostProgress = {
         level: 'info',
         event: 'module.install_progress',
         fields: { line: '› python h: building its venv' },
       };
-      expect(u.logger.entries).toEqual([startedEntry, progress, hostProgress]);
-      // A whole bound after its end, with nothing more: the idle stop.
-      clock += 1;
-      schedule.fire();
-      await u.daemon.stopped;
-      expect(u.logger.entries).toEqual([
-        startedEntry,
-        progress,
-        hostProgress,
-        ...stopRecords({ source: 'idle', idleMs: idleExitMs }),
-      ]);
-      // Both stages ran once. The model check asked the model servers to unload with their bound at the first two
-      // fires; at the third, fired in the same turn as the second, that unload was still running, so it asked none
-      // (lifetime.ts's unload). The idle stop reclaimed and stopped them once — nothing else asked of the doubles.
+      expect([u.logger.entries, schedule.pending()]).toEqual([[startedEntry, progress, hostProgress], [60_000]]);
+      await u.daemon.stop();
+      expect(u.logger.entries).toEqual([startedEntry, progress, hostProgress, ...stopRecords({ source: 'call' })]);
+      // Both stages ran once; the model check asked the model servers to unload with their bound at each of its two
+      // fires, and the stop reclaimed and stopped them once — nothing else asked of the doubles.
       expect([ensure.calls.map((c) => c.which), doubles(u)]).toEqual([
         ['others', 'hosts'],
         { ...STOPPED, unloadCalls: [MODEL_IDLE_UNLOAD_MS, MODEL_IDLE_UNLOAD_MS] },

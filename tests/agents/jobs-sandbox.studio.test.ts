@@ -1,4 +1,4 @@
-// Step 6's sandbox test (docs/plans/resource-scheduler.md step 6; outside tests/studio/ by the owner's answer (b) to
+// Step 6's sandbox test (docs/plans/archive/resource-scheduler.md step 6; outside tests/studio/ by the owner's answer (b) to
 // `resource-scheduler-sandbox-test-location`, 2026-11-27, run on the studio by vitest.studio.config.mts and never by
 // the gate's agent step, whose config leaves out every `*.studio.test.ts`). This file holds its GPU half, the step's last
 // rule, with the job the owner's answer (a) to `resource-scheduler-gpu-job-package` chose (MLX 0.32.5): the suite pack's

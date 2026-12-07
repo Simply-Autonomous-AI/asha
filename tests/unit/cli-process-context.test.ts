@@ -78,7 +78,7 @@ describe('serverSpawner: the daemon --server spawned detached', () => {
     const paths = await home();
     const child = new Child(4242);
     const { calls, spawn, spawned } = recordingSpawn(child);
-    const env = { ASHA_HOME: paths.home, ASHA_IDLE_EXIT_MS: '1800000' };
+    const env = { ASHA_HOME: paths.home, ASHA_MODEL_IDLE_MS: '900000' };
     const started = serverSpawner(spawn, '/usr/bin/node', '/asha/dist/src/cli/main.js')(paths, env);
     await spawned;
     expect(calls).toHaveLength(1);

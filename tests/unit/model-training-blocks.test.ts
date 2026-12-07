@@ -118,7 +118,10 @@ describe('model training blocks: a result in its closed shape (R5, Answered 46)'
       defects: {
         set: { id: 'select', version: 0, sha256: T2, items: 266 },
         numbers: { 'defects.malformed-pct': 0.38 },
-        byTool: { lookup_order: 2, other: 1 },
+        byTool: {
+          lookup_order: { base: 2, same: 1, none: 1, other: 0 },
+          other: { base: 1, same: 0, none: 0, other: 1 },
+        },
         positions: defectPositions(266),
       },
       influence: { numbers: { 'row-1': 0.2 } },
@@ -132,6 +135,40 @@ describe('model training blocks: a result in its closed shape (R5, Answered 46)'
     expect(read).toEqual(inputs.map(([block, input]) => [block, { ok: true, result: input }]));
     const imported = { ...importRows({}) };
     expect(readResult('import-rows', imported, {})).toEqual({ ok: true, result: imported });
+    // `train` gives its steps and whether stopAfter bound them (Status mtE); a twin's row may leave both out.
+    const stepped = { ...common('train'), tokens: 900_000, checkpoints: 6, steps: 150, stopAfterBound: true };
+    expect(readResult('train', stepped, {})).toEqual({ ok: true, result: stepped });
+    expect(readResult('train', { ...stepped, stopAfterBound: 1 }, {}).ok).toBe(false);
+  });
+
+  // A37: a number is taken from a score, a measure or a defects job alone; a block of any other offers none.
+  it('fails the result of a block that measures nothing when it offers numbers, naming the key', () => {
+    const others: Record<string, Record<string, unknown>> = {
+      inspect: { bytes: 1, count: 1 },
+      leak: { matches: 0 },
+      parity: { tensors: 531 },
+      train: { tokens: 900_000, checkpoints: 4 },
+      fuse: { tensors: 531, chatTemplateSha256: T1 },
+      card: {},
+    };
+    const read = Object.entries(others).map(([block, fields]) => [
+      block,
+      readResult(
+        block as (typeof BLOCKS)[number],
+        { ...common(block), ...fields, numbers: { 'loop-gate.stop.share': 99 } },
+        {},
+      ),
+    ]);
+    expect(read).toEqual(
+      Object.keys(others).map((block) => [
+        block,
+        {
+          ok: false,
+          result: `stopped: block ${block} failed (result: the result holds numbers, which it has not)`,
+          detail: 'the result holds numbers, which it has not',
+        },
+      ]),
+    );
   });
 
   it('fails a quantise result with no engine id and commit (R26, A29), naming it', () => {
@@ -264,6 +301,34 @@ describe('model training blocks: a result in its closed shape (R5, Answered 46)'
     ]);
   });
 
+  it("reads defects' table by tool as rows of four whole counts, as the block writes it, and refuses any other row (R15)", () => {
+    const set = { id: 'select', version: 0, sha256: T2, items: 3 };
+    const defects = (byTool: unknown) => ({
+      ...common('defects'),
+      set,
+      numbers: { 'defects.malformed-pct': 33.33 },
+      byTool,
+      positions: { defect: [1, 0, 0] },
+    });
+    const fault = (r: ReturnType<typeof readResult>) => (r.ok ? 'ok' : r.detail);
+    const row = { base: 2, same: 1, none: 1, other: 0 };
+    expect([
+      fault(readResult('defects', defects({ lookup_order: row, other: row }), {})),
+      fault(readResult('defects', defects({}), {})),
+      fault(readResult('defects', defects({ lookup_order: 2 }), {})),
+      fault(readResult('defects', defects({ lookup_order: { base: 2, same: 1, none: 1 } }), {})),
+      fault(readResult('defects', defects({ lookup_order: { ...row, runaway: 0 } }), {})),
+      fault(readResult('defects', defects({ lookup_order: { ...row, same: 0.5 } }), {})),
+    ]).toEqual([
+      'ok',
+      'ok',
+      'byTool.lookup_order is not an object',
+      'byTool.lookup_order has no other',
+      'byTool.lookup_order holds runaway, which it has not',
+      'byTool.lookup_order.same is not a whole number',
+    ]);
+  });
+
   it("cuts a result fault's quoted detail at 200 characters", () => {
     const long = { ...quantise(), ['x'.repeat(300)]: 1 };
     const r = readResult('quantise', long, { fused: JOB_A });
@@ -379,7 +444,7 @@ describe('model training blocks: the rows half of one change (R13, A25)', () => 
 
 describe("model training blocks: the blocks' arguments (Answered 50)", () => {
   const BASE = 'ministral-3-8b-instruct-2512-bf16';
-  const PROFILES = [BASE, 'qwen3.5-2b-base'];
+  const PROFILES = [BASE, 'qwen3-0.6b-base'];
   const FROZEN = [JOB_A, JOB_B];
 
   it('declares every block, every required argument, and job arguments of block commands alone', () => {
@@ -509,7 +574,7 @@ describe("model training blocks: the blocks' arguments (Answered 50)", () => {
       ),
     );
     expect(paths.filter(([, mode, recursive]) => (mode === 'read') !== recursive)).toEqual([]);
-    expect(paths.filter(([, mode]) => mode === 'read')).toHaveLength(20);
+    expect(paths.filter(([, mode]) => mode === 'read')).toHaveLength(21);
     expect(BLOCK_ARGUMENTS.inspect).toEqual({
       arguments: {
         spec: { type: 'path', mode: 'read', recursive: true },

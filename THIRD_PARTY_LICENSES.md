@@ -63,12 +63,12 @@ An engine that lists tools (R26) also keeps the tree's `gguf-py/` (MIT, `gguf-py
 
 Pulled by digest and built on in the colima VM, never shipped: Docker's official `node` images, whose build files are MIT and which hold Node.js (MIT) and their distribution's packages, each under its own licence.
 
-- `node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32`
-- `node:22-bookworm-slim@sha256:d415caac2f1f77b98caaf9415c5f807e14bc8d7bdea62561ea2fef4fbd08a73c`
+- `node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5` (every Alpine image under `images/` and `harness-images/`, 17 Dockerfiles; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-alpine`, by `docker pull` in asha's VM, image created 2026-11-11, Node v24.22.3, Alpine 3.24.4; docs/plans/node-24-upgrade.md R5)
+- `node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f` (`harness-images/plugin-base/`; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-bookworm-slim`, by `docker pull` in asha's VM on the studio, image created 2026-12-01 00:20Z, Node v24.23.0, Debian 12.15; docs/plans/node-24-upgrade.md R5)
 
 ## Files the coding images vendor
 
-Downloaded by the user's machine when it stages `images/coding/` or `images/suite-coding/` (docs/plans/coding-agent.md R5), checked by the sha256 each image's `image.json` pins (and opencode's also by npm's sha512), installed into the image with no network, never in the repository and never shipped. Read on 2026-11-26: opencode's licence at its tag, the Alpine packages' from the `APKINDEX` of Alpine v3.24's aarch64 repository that holds each; `suite-coding` vendors all but opencode.
+Downloaded by the user's machine when it stages `images/coding/` or `images/suite-coding/` (docs/plans/archive/coding-agent.md R5), checked by the sha256 each image's `image.json` pins (and opencode's also by npm's sha512), installed into the image with no network, never in the repository and never shipped. Read on 2026-11-26: opencode's licence at its tag, the Alpine packages' from the `APKINDEX` of Alpine v3.24's aarch64 repository that holds each; `suite-coding` vendors all but opencode.
 
 | File | Package | Version | Licence | Source |
 |---|---|---|---|---|
@@ -100,7 +100,7 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `gdbm-1.26-r0.apk` | gdbm | 1.26-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libbz2-1.0.8-r6.apk` | libbz2 | 1.0.8-r6 | bzip2-1.0.6 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libcap2-2.78-r0.apk` | libcap2 | 2.78-r0 | BSD-3-Clause OR GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `libffi-3.8.1-r0.apk` | libffi | 3.8.1-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libffi-3.8.2-r0.apk` | libffi | 3.8.2-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libpanelw-6.6_p20260516-r0.apk` | libpanelw | 6.6_p20260516-r0 | X11 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `mpdecimal-4.0.1-r0.apk` | mpdecimal | 4.0.1-r0 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `py3-pip-26.1.2-r1.apk` | py3-pip | 26.1.2-r1 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
@@ -113,6 +113,59 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `sqlite-libs-3.53.4-r0.apk` | sqlite-libs | 3.53.4-r0 | blessing | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `xz-libs-5.8.4-r0.apk` | xz-libs | 5.8.4-r0 | GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `zsh-5.9-r7.apk` | zsh | 5.9-r7 | MIT-Modern-Variant AND GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+
+## Files the coding team's member image vendors for the unit suite
+
+Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11, the build notes' "The unit suite's files"), so that the harness's own unit suite can run in a member's container and as the director's commands of record (debt D277); both images vendor the same files, and the twin's none of them, and none is in the repository or shipped. Read on 2026-11-29 from the `APKINDEX` of Alpine v3.24's aarch64 `main` and `community` repositories, each Alpine file's sha256 checked against its download the same day, and gitleaks from its own release at github.com, its sha256 the line of the release's `gitleaks_8.30.1_checksums.txt`. The GPL-licensed files, libimagequant (GPL-3.0-or-later, which Alpine's Pillow requires) among them, run as separate programs or are loaded by them in the container: asha links none into its own code and redistributes none.
+
+| File | Package | Version | Licence | Source |
+|---|---|---|---|---|
+| `acl-libs-2.3.2-r1.apk` | acl-libs | 2.3.2-r1 | LGPL-2.1-or-later AND GPL-2.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `coreutils-9.11-r0.apk` | coreutils | 9.11-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `coreutils-env-9.11-r0.apk` | coreutils-env | 9.11-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `coreutils-fmt-9.11-r0.apk` | coreutils-fmt | 9.11-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `coreutils-sha512sum-9.11-r0.apk` | coreutils-sha512sum | 9.11-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `curl-8.23.0-r0.apk` | curl | 8.23.0-r0 | curl | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `dash-0.5.13.1-r2.apk` | dash | 0.5.13.1-r2 | BSD-3-Clause AND GPL-2.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `freetype-2.14.3-r0.apk` | freetype | 2.14.3-r0 | FTL OR GPL-2.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `jq-1.8.2-r0.apk` | jq | 1.8.2-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `lcms2-2.19-r0.apk` | lcms2 | 2.19-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libattr-2.5.2-r2.apk` | libattr | 2.5.2-r2 | LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libbsd-0.12.2-r0.apk` | libbsd | 0.12.2-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libcrypto3-3.5.9-r1.apk` | libcrypto3 | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libgfortran-15.2.0-r5.apk` | libgfortran | 15.2.0-r5 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libimagequant-4.2.2-r0.apk` | libimagequant | 4.2.2-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `libintl-1.0-r0.apk` | libintl | 1.0-r0 | LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libjpeg-turbo-3.1.3-r0.apk` | libjpeg-turbo | 3.1.3-r0 | BSD-3-Clause AND IJG AND Zlib | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libmd-1.2.0-r0.apk` | libmd | 1.2.0-r0 | BSD-3-Clause AND BSD-2-Clause AND ISC AND Beerware AND Public Domain | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libpng-1.6.59-r0.apk` | libpng | 1.6.59-r0 | Libpng | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libproc2-4.0.6-r0.apk` | libproc2 | 4.0.6-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libsharpyuv-1.6.0-r0.apk` | libsharpyuv | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libssl3-3.5.9-r1.apk` | libssl3 | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libwebp-1.6.0-r0.apk` | libwebp | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libwebpdemux-1.6.0-r0.apk` | libwebpdemux | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libwebpmux-1.6.0-r0.apk` | libwebpmux | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libxau-1.0.12-r0.apk` | libxau | 1.0.12-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libxcb-1.17.0-r2.apk` | libxcb | 1.17.0-r2 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libxdmcp-1.1.5-r1.apk` | libxdmcp | 1.1.5-r1 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `lsof-4.99.6-r0.apk` | lsof | 4.99.6-r0 | custom | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `oniguruma-6.9.10-r0.apk` | oniguruma | 6.9.10-r0 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `openblas-0.3.30-r2.apk` | openblas | 0.3.30-r2 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `openjpeg-2.5.4-r2.apk` | openjpeg | 2.5.4-r2 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `openssl-3.5.9-r1.apk` | openssl | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `perl-5.42.3-r0.apk` | perl | 5.42.3-r0 | Artistic-1.0-Perl OR GPL-1.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `procps-ng-4.0.6-r0.apk` | procps-ng | 4.0.6-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `py3-numpy-2.4.6-r0.apk` | py3-numpy | 2.4.6-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `py3-numpy-pyc-2.4.6-r0.apk` | py3-numpy-pyc | 2.4.6-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `py3-pillow-12.2.0-r0.apk` | py3-pillow | 12.2.0-r0 | custom:PIL | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `py3-pillow-pyc-12.2.0-r0.apk` | py3-pillow-pyc | 12.2.0-r0 | custom:PIL | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
+| `skalibs-libs-2.15.0.0-r0.apk` | skalibs-libs | 2.15.0.0-r0 | ISC | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `tar-1.35-r5.apk` | tar | 1.35-r5 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `tiff-4.7.2-r0.apk` | tiff | 4.7.2-r0 | libtiff | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `unzip-6.0-r16.apk` | unzip | 6.0-r16 | custom | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `utmps-libs-0.1.3.3-r0.apk` | utmps-libs | 0.1.3.3-r0 | ISC | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `zip-3.0-r13.apk` | zip | 3.0-r13 | Info-ZIP | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `gitleaks_8.30.1_linux_arm64.tar.gz` | gitleaks | 8.30.1 | MIT | <https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE> |
 
 ## Files the thumbnail image vendors
 
@@ -134,6 +187,14 @@ Three of these licences were admitted by the owner for this sealed thumbnail con
 - **cairo 1.18.6, MPL-1.1.** Its `COPYING` at tag 1.18.6 (<https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.6/COPYING>) offers cairo under LGPL-2.1 or MPL-1.1, at the user's choice; the bundle names MPL-1.1.
 - **aom 3.15.1, the Alliance for Open Media Patent License 1.0**, beside its BSD-2-Clause `LICENSE`: the `PATENTS` file at tag v3.15.1 (<https://aomedia.googlesource.com/aom/+/refs/tags/v3.15.1/PATENTS>).
 - **libvips 8.18.7 and the GLib family above, LGPL-3.0.** libvips's own `LICENSE` at tag v8.18.7 (<https://raw.githubusercontent.com/libvips/libvips/v8.18.7/LICENSE>) is LGPL-2.1, whose "any later version" clause the bundle's README uses to distribute the whole library under LGPL-3.0.
+
+## Files the model training pack ports
+
+Source code of another project carried, changed, in `modules/model_training/` (docs/plans/model-training-team.md, Answered 88), each with its licence's notice in the pack's `NOTICE` and the licence's text in its `LICENSE-APACHE-2.0`. Read on 2026-11-29 at the commit named, the file's sha256 checked against the copy the Pico V3 tools' pinned install holds:
+
+| File | Ported from | Commit | sha256 of the original | Licence | Licence file |
+|---|---|---|---|---|---|
+| `python/train/scorer/ast_checker.py` | ShishirPatil/gorilla, `berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py` | `f7cf7359b7ac615a0b294831c5ba2bc95ee4a000` | `2aae7a68461a8f76c0be3894c8901b66b56967a1989d3ab066051e3fb97f1538` | Apache-2.0 | <https://github.com/ShishirPatil/gorilla/blob/f7cf7359b7ac615a0b294831c5ba2bc95ee4a000/LICENSE> (no copyright line; the text is the one under [Licence texts](#apache-20)) |
 
 ## Models
 

@@ -5,14 +5,26 @@ import { PassThrough } from 'node:stream';
 
 import { readLines } from '../../src/cli/interactive.js';
 
-/** What a command left on its standard input: the listeners still attached, and whether it was destroyed. */
+/**
+ * What a command left on its standard input: the listeners still attached, whether it is paused, and whether it was
+ * destroyed before its end (an input that ended is destroyed by the stream itself, and reads nothing more anyway).
+ */
 export interface StdinLeft {
   readonly listeners: { readonly data: number; readonly end: number; readonly error: number };
-  readonly destroyed: boolean;
+  readonly paused: boolean;
+  readonly destroyedBeforeItsEnd: boolean;
 }
 
-/** A standard input every command must leave as this: nothing listening, the stream destroyed. */
-export const STDIN_RELEASED: StdinLeft = { listeners: { data: 0, end: 0, error: 0 }, destroyed: true };
+/**
+ * A standard input every command must leave as this: nothing listening, the stream paused — so a terminal's stdin
+ * holds the process no longer — and never destroyed before its end, so a later question still reads it (the owner's
+ * `--cloud channels on`, 2026-12-01).
+ */
+export const STDIN_RELEASED: StdinLeft = {
+  listeners: { data: 0, end: 0, error: 0 },
+  paused: true,
+  destroyedBeforeItsEnd: false,
+};
 
 /**
  * A terminal's standard input, read by the CLI's own readLines (src/cli/interactive.ts): `typed` and its newline,
@@ -35,7 +47,8 @@ export function terminalStdin(typed: string | undefined): {
         end: stream.listenerCount('end'),
         error: stream.listenerCount('error'),
       },
-      destroyed: stream.destroyed,
+      paused: stream.isPaused(),
+      destroyedBeforeItsEnd: stream.destroyed && !stream.readableEnded,
     }),
   };
 }

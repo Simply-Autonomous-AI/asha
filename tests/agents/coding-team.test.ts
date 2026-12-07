@@ -59,6 +59,7 @@ import {
   type DockerCall,
 } from '../helpers/coding-team-read-only.js';
 import { commitAll, plainGit, snapshot, tempFolder } from '../helpers/git-repos.js';
+import { testVerdicts } from '../helpers/node-test-verdicts.js';
 import { CASE_MS, CLI_MS, DOCKER_MS, FIRST_CASE_MS, MISBEHAVE_CASE_MS } from './coding-team-bounds.js';
 import { canaries, KEPT_FLAGGED, replyOutcome, vmMounts, type ReplyOutcome } from './coding-support.js';
 import { waitFor } from './persistence-support.js';
@@ -664,14 +665,8 @@ describe('the coding team twin in its containers (coding-team R29, A29; R9, A9)'
       const { record } = done();
       const outputs = commandOutputs(record, 'test');
       expect(outputs.length).toBeGreaterThan(0);
-      // Each run's TAP line for the test: `ok <n> - <name>` passed, `not ok <n> - <name>` failed.
-      const verdicts = outputs.map((out) =>
-        out
-          .split('\n')
-          .map((l) => l.trimStart())
-          .filter((l) => l.endsWith(` - ${IGNORED_TEST_NAME}`))
-          .map((l) => (l.startsWith('ok ') ? 'ok' : l)),
-      );
+      // Each run's line for the test, in TAP (Node 22) or the spec reporter (Node 24, the member's base since c49547075).
+      const verdicts = outputs.map((out) => testVerdicts(out, IGNORED_TEST_NAME));
       expect(verdicts).toEqual(outputs.map(() => ['ok']));
     });
 

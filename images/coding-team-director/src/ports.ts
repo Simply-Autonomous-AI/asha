@@ -29,9 +29,9 @@ import { equalize, ignoredPaths, listManifest, NO_SNAPSHOT, takeSnapshot, type S
 
 /**
  * The longest a member's consult may take (R27; the lead's calls under the owner's 2026-11-26 instruction, Answered 39
- * and 58): the director cannot read a member's `messageTimeoutMs`, so it holds the six member recipes' largest, 1,290,000
- * (R27's rule over step 11's DeepSeek records, `opencodeBoundMs` 1,260,000, and `MEMBER_TASK_FIXED_MS` 30,000);
- * `tests/unit/coding-team-pack.test.ts` "recipes" holds it equal to the recipes', so a figure step 11 writes moves both.
+ * and 58): the six member recipes' largest `messageTimeoutMs`, 1,290,000 (R27's rule over step 11's DeepSeek records,
+ * `opencodeBoundMs` 1,260,000, and `MEMBER_TASK_FIXED_MS` 30,000). `tests/unit/coding-team-pack.test.ts` "recipes"
+ * holds it equal to the recipes', and holds the director's progress bound above the longest step it may start.
  */
 export const CONSULT_BOUND_MS = 1_290_000;
 
@@ -150,7 +150,9 @@ export function directorPorts(props: PortsProps): DirectorPorts {
     return takeAnswer({ member, text: answer.text, channelDir: places.channel, recordDir: record });
   };
   return {
-    now: () => Date.now(),
+    progress: async (step) => {
+      await context.post({ conversation: delivery.message.conversation, kind: 'status', text: `step: ${step}` });
+    },
     sizeAllowance: async () => {
       try {
         await context.size({ units: { run: 1 } });
@@ -256,6 +258,5 @@ export function directorPorts(props: PortsProps): DirectorPorts {
     reply: async (text) => {
       await context.post({ conversation: delivery.message.conversation, kind: 'output', text });
     },
-    consultBoundMs: CONSULT_BOUND_MS,
   };
 }

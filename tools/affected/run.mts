@@ -1,6 +1,12 @@
-// `npm run test:affected` (CONTRIBUTING.md): the unit tests related to the changed files, and ESLint and Prettier on
-// them, from the repository's root. Exits non-zero when any of the three fails or a changed file under src/ has no
-// unit test that imports it. The paths and the programs are select.mts's; this file reads git and runs them.
+// `npm run test:affected` (CONTRIBUTING.md): the unit tests related to the changed files (and the ladder guard when a path
+// a committed ladder hashes changed, select.mts LADDER_GUARD; and the relay's and the daemon's integration tests when a
+// path each guards changed, select.mts INTEGRATION_GUARDS, each the public export leaves out noted and not run in the
+// published clone, which lacks it), the guards (each unit test whose recorded reads of the
+// tree, tests/unit/tree-reads.json, hold a changed path, since no import shows what it reads: tree-reads.mts), ESLint,
+// knip, Prettier and the whole-project typecheck as the change needs them, and the secret scan of the changed files
+// (tools/oss/scan-secrets.mts), from the repository's root. Exits non-zero when any step fails or a changed file under
+// src/ has no unit test that imports it. The paths and the programs are select.mts's, what the tests read of the tree
+// inputs.mts's; this file reads git and runs them.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -8,7 +14,8 @@ import { resolve } from 'node:path';
 
 import { createVitest } from 'vitest/node';
 
-import { changedPaths, missingTests, plan, selection } from './select.mjs';
+import { affectedInputs } from './inputs.mjs';
+import { changedPaths, failedSteps, missingTests, plan, selection } from './select.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
@@ -42,17 +49,19 @@ async function relatedCounts(files: readonly string[]): Promise<ReadonlyMap<stri
 
 const changed = changedPaths({ env: process.env, readFile: (path) => readFileSync(path, 'utf8'), git });
 if (changed.note !== null) console.log(changed.note);
-const chosen = selection(changed.paths, (path) => existsSync(resolve(ROOT, path)));
-console.log(`test:affected: ${String(changed.paths.length)} changed paths, ${String(chosen.prettier.length)} present`);
+const chosen = selection(changed.paths, (path) => existsSync(resolve(ROOT, path)), affectedInputs(ROOT));
+for (const note of chosen.notes) console.log(note);
+console.log(
+  `test:affected: ${String(changed.paths.length)} changed paths, ${String(chosen.prettier.length)} present, ${String(chosen.guards.length)} guards`,
+);
 const counts = await relatedCounts(chosen.source);
 const untested = missingTests(chosen.source, (path) => counts.get(path) ?? 0);
-const failed: string[] = [];
-for (const step of plan(chosen)) {
-  console.log(`test:affected: ${step.name}`);
-  const result = spawnSync(step.file, step.args, { cwd: ROOT, stdio: 'inherit', timeout: STEP_BOUND_MS });
-  if (result.error !== undefined) failed.push(`${step.name} (${result.error.message})`);
-  else if (result.status !== 0) failed.push(`${step.name} (exit ${String(result.status ?? result.signal)})`);
-}
+const failed = [
+  ...failedSteps(plan(chosen), (step) => {
+    console.log(`test:affected: ${step.name}`);
+    return spawnSync(step.file, step.args, { cwd: ROOT, stdio: 'inherit', timeout: STEP_BOUND_MS });
+  }),
+];
 for (const path of untested) console.log(`test:affected: ${path} changed and no unit test imports it`);
 if (untested.length > 0) failed.push(`${String(untested.length)} src/ files with no unit test`);
 if (failed.length > 0) {

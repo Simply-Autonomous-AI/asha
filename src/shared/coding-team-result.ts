@@ -7,12 +7,11 @@
 /** A profiled command, by its profile key (R15). */
 type ProfiledCommand = 'test' | 'lint' | 'typecheck' | 'coverage';
 
-/** Each reason another requirement words, in its words (R8, R15, R16, R27, R33, R36). */
+/** Each reason another requirement words, in its words (R8, R15, R16, R33, R36; R27's `time budget reached` withdrawn with the director's deadline, the owner's record `coding-team-production-bounds` (b)). */
 type WordedReason =
   | 'workspace over 16 GiB'
   | 'no test procedure found'
   | 'the new tests pass before the change'
-  | 'time budget reached'
   | 'the post budget could not be raised'
   | 'consult budget reached'
   | 'install failed'

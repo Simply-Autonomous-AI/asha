@@ -1,4 +1,4 @@
-// The job runner (docs/plans/resource-scheduler.md R16–R23, R26's stop, R28, R31): a job admitted, recorded,
+// The job runner (docs/plans/archive/resource-scheduler.md R16–R23, R26's stop, R28, R31): a job admitted, recorded,
 // verified and launched as one process of its environment's bundle; its pid, progress, log and stderr's tail; its
 // bound and its stops; its exit read and its output sealed; the watchdog (R21); a new attempt of an ended job (R27);
 // the start's sweep of the records an earlier daemon left (R26). Its caller (step 6's route) has checked the grant and
@@ -246,8 +246,21 @@ export class JobRunner {
   private stopping = false;
   /** The preparations under way of the starts already answered (R16, Answered 12): folders, copies, check, launch. */
   private readonly preparations = new Set<Promise<void>>();
+  /** Who is told of each change of a job's record (docs/plans/archive/console-live-fields.md R4: the console's `app_job`). */
+  private readonly watchers = new Set<(record: JobRecord) => void>();
 
   constructor(private readonly props: JobRunnerProps) {}
+
+  /**
+   * Tells `watcher` of every change of a job's record from now on, until the result is called (console-live-fields R4).
+   * A watcher that throws is logged `job.watcher_failed` and told of the next change all the same; the job is not.
+   */
+  observe(watcher: (record: JobRecord) => void): () => void {
+    this.watchers.add(watcher);
+    return () => {
+      this.watchers.delete(watcher);
+    };
+  }
 
   /**
    * The record as this daemon holds it: a job's that has not ended, or an ended job's whose record could not be
@@ -406,6 +419,7 @@ export class JobRunner {
     };
     live.markEnded = markEnded;
     this.live.set(id, live);
+    this.told(record);
     this.logState(record, from, 'starting', {});
     const timedOut = passed();
     if (timedOut !== undefined) {
@@ -1217,6 +1231,7 @@ export class JobRunner {
    */
   private update(live: Live, change: Partial<JobRecord>): void {
     live.record = { ...live.record, ...change };
+    this.told(live.record);
     if (live.unwritable) return;
     const record = live.record;
     live.writes = live.writes.then(async () => {
@@ -1231,6 +1246,17 @@ export class JobRunner {
           error,
         });
         this.stop(live, 'record_unwritable');
+      }
+    });
+  }
+
+  /** Each watcher told of a record's change (console-live-fields R4): one that throws is logged, never the job's end. */
+  private told(record: JobRecord): void {
+    this.watchers.forEach((watcher) => {
+      try {
+        watcher(record);
+      } catch (error) {
+        this.props.logger.error('job.watcher_failed', { job: record.id, error });
       }
     });
   }

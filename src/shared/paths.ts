@@ -38,7 +38,7 @@ export interface HarnessPaths {
   readonly modulesDir: string;
   /** Module secrets, one 0600 file per module in a 0700 directory (R7). */
   readonly secretsDir: string;
-  /** Cloud Connect's folder (docs/plans/cloud-connect-binding.md), 0700, and its binding file: present only while bound. */
+  /** Cloud Connect's folder (docs/plans/archive/cloud-connect-binding.md), 0700, and its binding file: present only while bound. */
   readonly cloudDir: string;
   readonly cloudBindingFile: string;
   /** The append-only audit of consequential calls (R14). */

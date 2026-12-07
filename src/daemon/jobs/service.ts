@@ -1,4 +1,4 @@
-// The jobs routes' answers (docs/plans/resource-scheduler.md R24, R25, R30; the build notes' Routes), apart from the
+// The jobs routes' answers (docs/plans/archive/resource-scheduler.md R24, R25, R30; the build notes' Routes), apart from the
 // HTTP server: a caller is the agent the run's token names, reduced to its channel and its grant. Only an agent on the
 // job's channel whose recipe is granted the job's command reads, waits for, cancels or discards it; any other is
 // answered `job_unknown`, as an id that names no job is, so a job's existence is never told to another channel.

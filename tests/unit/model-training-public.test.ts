@@ -581,7 +581,7 @@ describe('model training director: the turns run the public datasets, one step a
     expect(jobs.calls.filter((c) => c.startsWith('start '))).toEqual([
       `start inspect {"target":"${ENTRY_FILES}/LICENSE","intake":"space:measure/licences/${ENTRY}"}`,
       `start adapt_dataset {"dataset":"${ENTRY_FILES}","measure":"function-calling"}`,
-      `start validate_evals {"spec":"${SPEC_TARGET}","set":"public-1","version":0,"adapted":"${jid(2)}","frozen":["${jid(7)}"],"train":"${ROWS}","base":"${BASE}","dropped":"space:eval/dropped/public-1.0","measure":"space:measure/public-1.0.jsonl"}`,
+      `start validate_evals {"spec":"${SPEC_TARGET}","set":"public-1","version":0,"adapted":"${jid(2)}","frozen":["${jid(7)}"],"train":"${ROWS}","base":"${BASE}","dropped":"space:eval/dropped/public-1.0","measure":"space:measure/public-1.0"}`,
     ]);
     const consults = held.calls.filter((c) => c.startsWith('consult '));
     expect(consults.map((c) => c.split('\n').slice(0, 2).join(' | '))).toEqual([

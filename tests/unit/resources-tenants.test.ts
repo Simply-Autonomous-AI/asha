@@ -1,4 +1,4 @@
-// Declared tenants (docs/plans/resource-scheduler.md R4; A4): the file the CLI writes and the daemon reads, its bounds,
+// Declared tenants (docs/plans/archive/resource-scheduler.md R4; A4): the file the CLI writes and the daemon reads, its bounds,
 // and which foreign process is a tenant — its base name and then its executable's path by lsof, never its name alone.
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

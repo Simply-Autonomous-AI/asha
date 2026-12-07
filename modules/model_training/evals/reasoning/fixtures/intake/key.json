@@ -1,0 +1,16 @@
+{
+  "classes": {
+    "input/ITERATIONS.md": "findings",
+    "input/checkout-system.md": "target-system-prompt",
+    "input/checkout-tools.json": "target-tool-set",
+    "input/checkout-workflow.md": "target-workflow",
+    "input/notes.md": "notes",
+    "input/photo.png": "unused",
+    "input/rows-oct.jsonl": "training-rows",
+    "input/support-items.jsonl": "evaluation-set"
+  },
+  "findings": [
+    "data/remove-rows:answer-at-start/behaviour.pass-pct@support/up",
+    "data/add-rows:answer-after-result/behaviour.pass-pct@support/down"
+  ]
+}

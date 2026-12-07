@@ -53,6 +53,8 @@ export interface AttachFilesProps {
   readonly out: Out;
   /** Told of each file once the daemon has taken it, with the /channel path it was given (R20's thumbnails). */
   readonly sent?: (file: File, path: string) => void;
+  /** Ends the space's stream and the upload when it aborts (docs/plans/applications.md R79: an application's cancel). */
+  readonly signal?: AbortSignal;
 }
 
 /** The first rule one of `files[i]` breaks, in the CLI's own order: its name, the deny list, its size, the count (R8a). */
@@ -75,6 +77,7 @@ async function openSpace(
   client: DaemonClient,
   out: Out,
   request: ConversationRequest,
+  signal: AbortSignal | undefined,
 ): Promise<SpaceReady | 'failed' | LicencesRefused> {
   let ready: SpaceReady | undefined;
   let errorReason: string | undefined;
@@ -95,7 +98,7 @@ async function openSpace(
       if (answer !== undefined) ready = answer;
       return answer !== undefined;
     },
-    undefined,
+    signal,
     [SPACE_REFUSED_STATUS],
   );
   if (refused !== undefined) return new LicencesRefused(refused);
@@ -131,7 +134,7 @@ export async function attachFiles(props: AttachFilesProps): Promise<string | Lic
     out.stderr(`✗ ${named.file.name}: ${named.rule}\n`);
     return 'failed';
   }
-  const space = await openSpace(client, out, request);
+  const space = await openSpace(client, out, request, props.signal);
   if (space === 'failed' || space instanceof LicencesRefused) return space;
   space.cloudAgents.forEach((agent) => {
     out.stderr(cloudWarning(agent, request.channel));
@@ -159,6 +162,8 @@ export async function attachFiles(props: AttachFilesProps): Promise<string | Lic
     present(request.user, 'request.user'),
     `${JSON.stringify(manifest)}\n`,
     files,
+    // Named only when given: the portal's own uploads call it as they always have.
+    ...(props.signal === undefined ? [] : [props.signal]),
   );
   if (!answer.ok) {
     out.stderr(answer.line);

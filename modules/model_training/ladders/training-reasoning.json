@@ -1,0 +1,11 @@
+{
+  "id": "training-reasoning",
+  "description": "The model training team's reasoning members' models, best first: a rung is earned by evals/reasoning alone.",
+  "eval": "evals/reasoning",
+  "evalRuns": 18,
+  "minContextSize": 32768,
+  "rungs": [
+    { "model": "deepseek-v4.1-flash-1017-ud-q4_k_xl", "passed": null },
+    { "model": "gpt-oss-120b-mxfp4", "passed": null }
+  ]
+}

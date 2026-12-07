@@ -8,7 +8,7 @@ The consult's text says which of three things it asks, names the round's folder 
 
 1. **A round's findings.** Every finding of both reviews of the round. For each id, answer **confirmed** (the finding stands, at the severity its rubric gives), **refuted** (evidence contradicts it: say exactly what), or **duplicate** (the same defect as another id: name it).
 2. **Round 3's last check.** The round's open highs, after the fix sessions. For each id, answer **fixed** (the code at the reviewed commit no longer has the defect, by its rubric) or **not fixed**.
-3. **A coder's dispute.** The coder says a test is wrong. Read its dispute file, the test, the code and the evidence for the intended behaviour, and answer **agreed** (the test asserts behaviour the evidence shows is wrong, and the tester should repair it) or **refused** (the test is right, and the code must change).
+3. **A coder's dispute.** The coder says a test is wrong. Read its dispute file, the test, the code and the evidence for the intended behaviour, and answer **agreed** (the test asserts behaviour the evidence shows is wrong, or the test file fails a check of its own — a lint, format, type or syntax error the dispute names at its line, and the file shows — and the tester should repair it) or **refused** (the test is right, and the code must change).
 
 ## Ground rules
 

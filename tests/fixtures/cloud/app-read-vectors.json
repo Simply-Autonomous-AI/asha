@@ -1,0 +1,540 @@
+{
+  "about": "A picture read to the website over the encrypted session (the harness plan docs/plans/applications.md, Version 1.1, R92): the same frames, counts and digests for the harness (src/daemon/cloud/app-reads.ts) and the website (auth-src/console/live/file-frames.ts, auth-src/console/app-read.ts). The two repositories hold this file byte for byte; each test pins its sha256.",
+  "partBytes": 45000,
+  "maxBytes": 8388608,
+  "fileInfoBytes": 61440,
+  "file": {
+    "size": 90007,
+    "fill": "byte i is (i * 31 + 7) mod 256",
+    "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+  },
+  "request": {
+    "k": "file_req",
+    "id": 2147483000,
+    "form": "read",
+    "app": "image-generation",
+    "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+  },
+  "cancel": {
+    "k": "file_req",
+    "id": 2147483000,
+    "form": "read",
+    "cancel": true
+  },
+  "head": {
+    "k": "file_info",
+    "id": 2147483000,
+    "form": "read",
+    "size": 90007,
+    "parts": 3
+  },
+  "parts": [
+    {
+      "seq": 0,
+      "bytes": 45000,
+      "dataSha256": "e21cce2da89eaa6e80c834e890e1d3fa2f7463f4528218cf35834ea5733d20e4",
+      "plainBytes": 60065
+    },
+    {
+      "seq": 1,
+      "bytes": 45000,
+      "dataSha256": "e69dc18b566238d094380943dc30eb5427f2454fafd750e53a68c1c531dce10b",
+      "plainBytes": 60065
+    },
+    {
+      "seq": 2,
+      "bytes": 7,
+      "dataSha256": "fd72dee950effaaf3cc60bebd6b4d4bdfd77f0b01d23e70a8ec49ec401e7074c",
+      "plainBytes": 77
+    }
+  ],
+  "lastPart": {
+    "k": "file_info",
+    "id": 2147483000,
+    "form": "part",
+    "seq": 2,
+    "data": "d5a11PMSMQ=="
+  },
+  "refusals": [
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "off"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "unknown"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "gone"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "too_large"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "busy"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "why": "failed"
+    }
+  ],
+  "badRequests": [
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "app": "image-generation"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "app": "Image",
+      "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "app": "image-generation",
+      "sha256": "305D5A5965370A20F2BFB84482DD2A4C0FDA4F4F9FDF18B20AEAEB4601F8ED54"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "app": "image-generation",
+      "sha256": "05d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "app": "image-generation",
+      "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54",
+      "file": "0123456789abcdef0123456789abcdef"
+    },
+    {
+      "k": "file_req",
+      "id": -1,
+      "form": "read",
+      "app": "image-generation",
+      "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483648,
+      "form": "read",
+      "app": "image-generation",
+      "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "cancel": false
+    },
+    {
+      "k": "file_req",
+      "id": 2147483000,
+      "form": "read",
+      "cancel": true,
+      "app": "image-generation"
+    }
+  ],
+  "badInfos": [
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "read",
+      "size": 90007,
+      "parts": 2
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "read",
+      "size": 0,
+      "parts": 0
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "read",
+      "size": 8388609,
+      "parts": 187
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "read",
+      "size": 90007,
+      "parts": 3,
+      "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": -1,
+      "data": "AA=="
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 187,
+      "data": "AA=="
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0,
+      "data": ""
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0,
+      "data": "A-_B"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0,
+      "data": "AAA"
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0,
+      "data": "AB=="
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0
+    },
+    {
+      "k": "file_info",
+      "id": 2147483000,
+      "form": "part",
+      "seq": 0,
+      "data": "AA==",
+      "size": 1
+    }
+  ],
+  "views": {
+    "about": "When the website may see a returned picture (Version 1.3, R105 to R107; the owner's \"through the encrypted session, nothing in the cloud\" and the 2026-12-05 bug, no picture with file storage off). host: the server's switches and whether an owner's app_res states files.view and the server answers a read; the read stores nothing in the cloud, so file storage alone never decides it. page: what the website's show does with files.view stated or not and a stored copy or none: the stored copy's address, the read over the session, or the sentence that says why, never 'gone' and never a wait without end; a storedCopy of null is a stage that stores no files.",
+    "host": [
+      {
+        "filesOn": true,
+        "appsOn": true,
+        "mode": "on",
+        "filesView": true
+      },
+      {
+        "filesOn": false,
+        "appsOn": true,
+        "mode": "on",
+        "filesView": true
+      },
+      {
+        "filesOn": false,
+        "appsOn": true,
+        "mode": "watch",
+        "filesView": true
+      },
+      {
+        "filesOn": true,
+        "appsOn": false,
+        "mode": "on",
+        "filesView": true
+      },
+      {
+        "filesOn": false,
+        "appsOn": false,
+        "mode": "on",
+        "filesView": false
+      },
+      {
+        "filesOn": false,
+        "appsOn": true,
+        "mode": "off",
+        "filesView": false
+      }
+    ],
+    "page": [
+      {
+        "filesView": true,
+        "storedCopy": true,
+        "shows": "stored"
+      },
+      {
+        "filesView": true,
+        "storedCopy": false,
+        "shows": "read"
+      },
+      {
+        "filesView": true,
+        "storedCopy": null,
+        "shows": "read"
+      },
+      {
+        "filesView": false,
+        "storedCopy": false,
+        "shows": "sentence"
+      },
+      {
+        "filesView": false,
+        "storedCopy": null,
+        "shows": "sentence"
+      }
+    ]
+  },
+  "files": {
+    "about": "Applications Version 1.6, R121: the Files tab's read of a file of the host's list, named by its record's id (32 lower-case hex), answered as an application's read is.",
+    "request": {
+      "k": "file_req",
+      "id": 2147483001,
+      "form": "read",
+      "rid": "fedcba9876543210fedcba9876543210"
+    },
+    "badRequests": [
+      {
+        "k": "file_req",
+        "id": 2147483001,
+        "form": "read",
+        "rid": "fedcba9876543210fedcba987654321"
+      },
+      {
+        "k": "file_req",
+        "id": 2147483001,
+        "form": "read",
+        "rid": "FEDCBA9876543210FEDCBA9876543210"
+      },
+      {
+        "k": "file_req",
+        "id": 2147483001,
+        "form": "read",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "app": "image-generation"
+      },
+      {
+        "k": "file_req",
+        "id": 2147483001,
+        "form": "read",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "sha256": "305d5a5965370a20f2bfb84482dd2a4c0fda4f4f9fdf18b20aeaeb4601f8ed54"
+      },
+      {
+        "k": "file_req",
+        "id": 2147483001,
+        "form": "read",
+        "rid": 7
+      }
+    ]
+  },
+  "thumbs": {
+    "about": "Applications Version 1.7, R124 (the website's plan files-tab-redesign, R29): the Files tab's read of a thumbnail of a file of the host's list, named by its record's id and thumb true, answered as a read with a JPEG of at most 320 px and 102,400 bytes; asked only of a host whose switches frame says thumbs true.",
+    "request": {
+      "k": "file_req",
+      "id": 7,
+      "form": "read",
+      "rid": "fedcba9876543210fedcba9876543210",
+      "thumb": true
+    },
+    "badRequests": [
+      {
+        "k": "file_req",
+        "id": 7,
+        "form": "read",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "thumb": false
+      },
+      {
+        "k": "file_req",
+        "id": 7,
+        "form": "read",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "thumb": true,
+        "app": "image-generation"
+      }
+    ]
+  },
+  "manage": {
+    "about": "The owner's Delete and Rename of a host record (the harness's plan files-delete-rename, R8 to R12; the website's W1): asked only of a host whose switches frame says manage true, by the owner's session alone. requests: the two forms as the tab writes them. badRequests: each one the host's reader drops (a delete carrying a name, a rename with no name, an empty name, a name of 256 UTF-8 bytes, a record id of 31 hex, a key more). answers: a delete answered with no online copy and with one, a rename answered with the name it took, and the refusal invalid. badAnswers: each one the website drops. names: for a record named current, the names the host takes as a rename (accepted) and the ones it answers invalid (refused), R12.",
+    "requests": [
+      {
+        "k": "file_req",
+        "id": 7,
+        "form": "delete",
+        "rid": "fedcba9876543210fedcba9876543210"
+      },
+      {
+        "k": "file_req",
+        "id": 8,
+        "form": "rename",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "name": "cat.png"
+      }
+    ],
+    "badRequests": [
+      {
+        "k": "file_req",
+        "id": 7,
+        "form": "delete",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "name": "cat.png"
+      },
+      {
+        "k": "file_req",
+        "id": 8,
+        "form": "rename",
+        "rid": "fedcba9876543210fedcba9876543210"
+      },
+      {
+        "k": "file_req",
+        "id": 8,
+        "form": "rename",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "name": ""
+      },
+      {
+        "k": "file_req",
+        "id": 8,
+        "form": "rename",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"
+      },
+      {
+        "k": "file_req",
+        "id": 7,
+        "form": "delete",
+        "rid": "edcba9876543210fedcba9876543210"
+      },
+      {
+        "k": "file_req",
+        "id": 8,
+        "form": "rename",
+        "rid": "fedcba9876543210fedcba9876543210",
+        "name": "cat.png",
+        "thumb": true
+      }
+    ],
+    "answers": [
+      {
+        "k": "file_info",
+        "id": 7,
+        "form": "delete",
+        "stored": null
+      },
+      {
+        "k": "file_info",
+        "id": 7,
+        "form": "delete",
+        "stored": "0123456789abcdef0123456789abcdef"
+      },
+      {
+        "k": "file_info",
+        "id": 8,
+        "form": "rename",
+        "name": "cat.png"
+      },
+      {
+        "k": "file_info",
+        "id": 9,
+        "why": "invalid"
+      }
+    ],
+    "badAnswers": [
+      {
+        "k": "file_info",
+        "id": 7,
+        "form": "delete"
+      },
+      {
+        "k": "file_info",
+        "id": 7,
+        "form": "delete",
+        "stored": "123456789abcdef0123456789abcdef"
+      },
+      {
+        "k": "file_info",
+        "id": 7,
+        "form": "delete",
+        "stored": null,
+        "name": "cat.png"
+      },
+      {
+        "k": "file_info",
+        "id": 8,
+        "form": "rename",
+        "name": ""
+      },
+      {
+        "k": "file_info",
+        "id": 8,
+        "form": "rename",
+        "name": "cat.png",
+        "stored": null
+      },
+      {
+        "k": "file_info",
+        "id": 9,
+        "why": "renamed"
+      }
+    ],
+    "names": {
+      "current": "b1.png",
+      "accepted": [
+        "cat.png",
+        "CAT.PNG",
+        "cat.Png",
+        "a b.png",
+        "my.cat.png",
+        "café.png",
+        "日本.png"
+      ],
+      "refused": [
+        "cat.jpg",
+        "cat",
+        " cat.png",
+        "cat.png ",
+        " cat.png",
+        "a\\b.png",
+        "a/b.png",
+        ".png",
+        ".cat.png",
+        "ca\u202et.png",
+        "ca\u2066t.png",
+        "ca\u0007t.png",
+        "ca\u0085t.png",
+        "ca\u200bt.png",
+        "ca\u200ct.png",
+        "ca\u200dt.png",
+        "ca\u200et.png",
+        "ca\u200ft.png",
+        "ca\u061ct.png",
+        "ca\u2060t.png",
+        "ca\ufefft.png",
+        "café.png",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"
+      ]
+    }
+  }
+}

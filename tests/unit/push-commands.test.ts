@@ -1,4 +1,10 @@
 // Nothing shipped publishes (docs/plans/oss-release.md R36, A27): no shipped source, script, package.json script or
+// workflow runs a push, a release or a publish command, as a command string or an argument array, so only the owner's
+// manual procedure ever publishes (R33). Named by file and line.
+
+// The header above is the Testing page's row (tools/docs/unit-table.mts), so it names no forbidden example; the detail:
+//
+// Nothing shipped publishes (docs/plans/oss-release.md R36, A27): no shipped source, script, package.json script or
 // workflow runs `git push`, `gh release`, `gh repo`, `npm publish` or `brew tap` — as a command string, or as the
 // argument array of an execFile or spawn — so only the owner's manual procedure, from the export repository, ever
 // publishes (R33). Named by file and line. The tests are not read: theirs push only to the local bare repositories

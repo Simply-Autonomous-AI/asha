@@ -1,4 +1,4 @@
-// The HTTPS client of the cloud's host routes (docs/plans/cloud-connect-binding.md; the web plan's "API contract", R17,
+// The HTTPS client of the cloud's host routes (docs/plans/archive/cloud-connect-binding.md; the web plan's "API contract", R17,
 // R20): each route's exact request — URL, method, headers, body, no redirect followed — and each answer of the
 // contract decoded as data, every other answer named; the 30 s bound on a request that hangs; the cloud address rule.
 

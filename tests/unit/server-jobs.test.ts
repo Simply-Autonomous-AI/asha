@@ -1,4 +1,4 @@
-// A17 (docs/plans/resource-scheduler.md R24, R25, R32): the jobs routes end to end — the agent SDK's `context.jobs`
+// A17 (docs/plans/archive/resource-scheduler.md R24, R25, R32): the jobs routes end to end — the agent SDK's `context.jobs`
 // client, over real HTTP, to the daemon's real server, its real JobService and a real JobRunner over a real JobStore
 // in a scratch home, the job's process a fake one. The answer is R24's twelve public fields and nothing else; a wait
 // of 240,000 ms answers `running` at its bound, and one on a job that ends answers at its end; `waitMs=240001` is a
@@ -23,6 +23,7 @@ import { present } from '../../src/shared/assert-present.js';
 import { Routes } from '../../src/shared/protocol.js';
 import { FakeLauncher, RecordingLogger, type FakeProcess } from '../helpers/fakes.js';
 import { serverHarness, type ServerHarness } from '../helpers/server-harness.js';
+import { httpFetch } from '../helpers/http-fetch.js';
 
 const ID = '9f3c2a7b1d4e5f60';
 const T0 = '2026-11-26T10:00:00.000Z';
@@ -149,7 +150,7 @@ describe('the jobs routes through the SDK, the server, the service and the runne
     const client = (agentToken: string) =>
       jobsClient({
         environment: { harnessUrl: h.base, agentToken },
-        fetch: globalThis.fetch,
+        fetch: httpFetch,
         requestTimeoutMs: 10_000,
       });
     jobs = client(TOKEN);
@@ -245,7 +246,7 @@ describe('the jobs routes through the SDK, the server, the service and the runne
 
   it('waitMs=240001 is a 400 bad_request, and the runner is not asked to wait', async () => {
     const before = vi.getTimerCount();
-    const response = await fetch(`${h.base}${Routes.agentJobs}/${ID}?waitMs=240001`, {
+    const response = await httpFetch(`${h.base}${Routes.agentJobs}/${ID}?waitMs=240001`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
     expect([response.status, await response.json()]).toEqual([

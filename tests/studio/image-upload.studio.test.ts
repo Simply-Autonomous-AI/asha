@@ -36,14 +36,15 @@ const UPLOAD_NAME = 'mug.png';
  * "/channel/upload-0123456789abcdef/mug.png"; rejects "/channel/b1.png". Tester:
  * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2Fupload-%5B0-9a-f%5D%7B16%7D%5C%2Fmug%5C.png%24&testString=%2Fchannel%2Fupload-0123456789abcdef%2Fmug.png%0A%2Fchannel%2Fb1.png */
 const UPLOADED = /^\/channel\/upload-[0-9a-f]{16}\/mug\.png$/;
-/** One build's bound: the director's own message bound (modules/image_generation/director.json), and a minute's reads. */
+/** One build's bound (image-generation R37 (g): the director's own message bound until the artist took the commands),
+ * and a minute's reads. */
 const BUILD_MS = 8_945_000;
 const READS_MS = 60_000;
 const CASE_MS = BUILD_MS + READS_MS;
 /** The launch's bound, and the setup's: the launch waits for the host pack's install in this home. */
 const LAUNCH_MS = 600_000;
 const SETUP_MS = 4_300_000;
-const AGENTS = ['director-1', 'analyst-1', 'writer-1', 'critic-1'];
+const AGENTS = ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'];
 /** The builds: the generate that makes the input, then the edit of its upload. */
 const INPUT_N = 1;
 const EDIT_N = 2;

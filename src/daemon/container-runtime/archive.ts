@@ -5,7 +5,7 @@
 // regular files and the directories above them, nothing else — no links, no
 // devices — each owned by the user the agent runs as, so its file tools can
 // overwrite and append to them (R3), and each directory entry before its files.
-// It also carries a folder member's base.bundle into /bundle (docs/plans/coding-agent.md R12): one entry, root's at
+// It also carries a folder member's base.bundle into /bundle (docs/plans/archive/coding-agent.md R12): one entry, root's at
 // 0444, streamed from the daemon's own file. Its headers are the harness's one tar writer's (src/shared/tar-write.ts,
 // docs/plans/coding-team.md Answered 36), which holds every ustar field.
 
@@ -69,7 +69,7 @@ const READ_CHUNK = 1_048_576;
 
 /**
  * The ustar archive of one entry, `base.bundle`, owned by root at mode 0444 and dated `mtime`, its bytes streamed from
- * `path` (docs/plans/coding-agent.md R12). `path` is opened without following a link and must be a regular file; a
+ * `path` (docs/plans/archive/coding-agent.md R12). `path` is opened without following a link and must be a regular file; a
  * file that ends before the size it had when opened throws, naming it, since its header has already been sent.
  */
 export async function* bundleArchive(path: string, mtime: number): AsyncIterable<Uint8Array> {

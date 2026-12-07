@@ -22,6 +22,7 @@ import {
   StateStore,
   StateStoreCorrupt,
   TAR_BLOCK,
+  filesDeletedHeld,
   parsePending,
   parsePointer,
   selectorProblem,
@@ -890,5 +891,89 @@ describe("a channel's resume record (film-crew R29a)", () => {
     await store.cleanupAtStart();
     expect(await readdir(store.channelDir('lab'))).toEqual(['resume.json']);
     expect(await store.readResume('lab')).toEqual(RECORD);
+  });
+});
+
+// docs/plans/files-delete-rename.md R17: the returned files deleted while only the channel's saved state held them, kept
+// beside current.json, as resume.json is, until the promoted generation's returned files hold none of their ids.
+describe("a channel's deleted returned files (files-delete-rename R17, A10)", () => {
+  const X = 'a'.repeat(32);
+  const Y = 'b'.repeat(32);
+  const ENTRY = { ids: [X], path: 'b1.png', size: 3, sha256: 'c'.repeat(64) };
+  const AT = '2026-09-29T10:00:00.000Z';
+  const file = () => join(store.channelDir('lab'), 'files-deleted.json');
+
+  it('is added beside current.json with exactly its five fields at the store clock, by a temporary file renamed over it; an update to none removes the file', async () => {
+    expect(await store.readFilesDeleted('lab')).toEqual([]);
+    const from = spy.calls.length;
+    expect(await store.addFilesDeleted('lab', { ...ENTRY, extra: 1 } as typeof ENTRY)).toEqual([{ ...ENTRY, at: AT }]);
+    expect(spy.calls.slice(from).filter((c) => !c.startsWith('mkdirp ') && !c.startsWith('fsyncDir '))).toEqual([
+      'replace state/channels/lab/files-deleted.json',
+    ]);
+    expect(await readFile(file(), 'utf8')).toBe(`${JSON.stringify([{ ...ENTRY, at: AT }])}\n`);
+    expect((await lstat(file())).mode & 0o777).toBe(0o600);
+    await store.addFilesDeleted('lab', { ...ENTRY, ids: [Y], path: 'upload-0123456789abcdef/a.png' });
+    expect(await store.readFilesDeleted('lab')).toEqual([
+      { ...ENTRY, at: AT },
+      { ...ENTRY, ids: [Y], path: 'upload-0123456789abcdef/a.png', at: AT },
+    ]);
+    expect(await store.updateFilesDeleted('lab', (entries) => entries.slice(1))).toEqual([
+      { ...ENTRY, ids: [Y], path: 'upload-0123456789abcdef/a.png', at: AT },
+    ]);
+    expect(await store.updateFilesDeleted('lab', () => [])).toEqual([]);
+    expect(await readdir(store.channelDir('lab'))).toEqual([]);
+    expect(await store.readFilesDeleted('other')).toEqual([]);
+  });
+
+  it('runs one update at a time for a channel: two adds together both land', async () => {
+    await Promise.all([store.addFilesDeleted('lab', ENTRY), store.addFilesDeleted('lab', { ...ENTRY, ids: [Y] })]);
+    expect((await store.readFilesDeleted('lab')).map((e) => e.ids)).toEqual([[X], [Y]]);
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['an object', '{}'],
+    ['an entry with no ids', JSON.stringify([{ ...ENTRY, ids: [], at: AT }])],
+    ['an id that is not 32 hex', JSON.stringify([{ ...ENTRY, ids: ['A'.repeat(32)], at: AT }])],
+    ['a sixth field', JSON.stringify([{ ...ENTRY, at: AT, name: 'b1.png' }])],
+    ['a size that is no whole number', JSON.stringify([{ ...ENTRY, size: 1.5, at: AT }])],
+    ['an empty path', JSON.stringify([{ ...ENTRY, path: '', at: AT }])],
+  ])('a file that is %s is StateStoreCorrupt, never a guess', async (what, content) => {
+    await mkdir(store.channelDir('lab'), { recursive: true });
+    await writeFile(file(), content);
+    await expect(store.readFilesDeleted('lab')).rejects.toThrow(
+      new StateStoreCorrupt(
+        file(),
+        what === 'not JSON'
+          ? 'not JSON (SyntaxError)'
+          : 'not a list of deleted returned files: expected [{ids, path, size, sha256, at}]',
+      ),
+    );
+  });
+
+  it('keeps an entry only while the returned files hold one of its ids', () => {
+    const entries = [
+      { ...ENTRY, at: AT },
+      { ...ENTRY, ids: [Y], at: AT },
+    ];
+    const returned = [{ id: Y, name: 'b1.png', size: 3, sha256: ENTRY.sha256, conversation: 'c1' }];
+    expect(filesDeletedHeld(entries, returned)).toEqual([{ ...ENTRY, ids: [Y], at: AT }]);
+    expect(filesDeletedHeld(entries, [])).toEqual([]);
+  });
+
+  it("the start's clean-up keeps it, and a reset of the channel removes it with the channel's generation", async () => {
+    const gen = await store.begin(store.channelDir('lab'));
+    await gen.writeJson('board', { session: 1, entries: [] }, 0);
+    await gen.promote<ChannelPointer>(
+      { kind: 'channel', team: 'crew', lastDelivery: null, memoryTainted: false },
+      'lab',
+    );
+    await store.addFilesDeleted('lab', ENTRY);
+    await store.cleanupAtStart();
+    expect(await store.readFilesDeleted('lab')).toEqual([{ ...ENTRY, at: AT }]);
+    expect(await store.reset({ channel: 'lab' })).toEqual([
+      { kind: 'channel', identity: 'lab', asset: 'board', bytes: 27 },
+    ]);
+    expect(await store.readFilesDeleted('lab')).toEqual([]);
   });
 });

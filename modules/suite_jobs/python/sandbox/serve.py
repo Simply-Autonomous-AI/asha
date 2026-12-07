@@ -1,4 +1,4 @@
-"""The suite pack's `sandbox` host server (docs/plans/resource-scheduler.md step 6, its R17 rule): the server a job of
+"""The suite pack's `sandbox` host server (docs/plans/archive/resource-scheduler.md step 6, its R17 rule): the server a job of
 the same environment runs beside. The standard library alone; it loads no model.
 
 Launched by the daemon as ``<venv>/Python-<key>.app/Python -I -B serve.py --key-file <path>`` inside the App Sandbox

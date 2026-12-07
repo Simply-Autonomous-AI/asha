@@ -277,6 +277,8 @@ interface World {
   readonly timers: TestTimers;
   readonly space: Map<string, Buffer>;
   readonly written: Buffer[];
+  /** Each write-back's `keep`, in the order of `written`: the root names its eviction may not take (R40). */
+  readonly keeps: (readonly string[] | undefined)[];
   /**
    * Every call the runner made to a double, in order, with its arguments (its signal aside): `['secrets']`,
    * `['read', channel, rel]`, `['write', channel, measure]`, `['slot', module, channel]`, and a container's
@@ -348,6 +350,7 @@ async function world(bounds?: PluginBounds): Promise<World> {
   const timers = new TestTimers();
   const space = new Map<string, Buffer>();
   const written: Buffer[] = [];
+  const keeps: (readonly string[] | undefined)[] = [];
   const calls: unknown[][] = [];
   const w: World = {
     home,
@@ -363,6 +366,7 @@ async function world(bounds?: PluginBounds): Promise<World> {
     timers,
     space,
     written,
+    keeps,
     calls,
     files: {
       // The space as docker cp gives it: a tar of the named path, its top entry the path's last component.
@@ -374,10 +378,11 @@ async function world(bounds?: PluginBounds): Promise<World> {
         for (let i = 0; i < tar.length; i += 4096) if ((await onChunk(tar.subarray(i, i + 4096))) === 'stop') break;
         return { ok: true };
       },
-      writeFromPlugin: async (_channel, _adds, archive) => {
+      writeFromPlugin: async (_channel, _adds, archive, _signal, _teamSpace, keep) => {
         const parts: Buffer[] = [];
         for await (const chunk of archive()) parts.push(Buffer.from(chunk));
         written.push(Buffer.concat(parts));
+        keeps.push(keep);
         return { ok: true };
       },
     },
@@ -416,9 +421,9 @@ async function world(bounds?: PluginBounds): Promise<World> {
         calls.push(teamSpace === undefined ? ['read', channel, rel] : ['read', channel, rel, teamSpace]);
         return w.files.readForPlugin(channel, rel, onChunk, signal, teamSpace);
       },
-      writeFromPlugin: (channel, adds, archive, signal, teamSpace) => {
+      writeFromPlugin: (channel, adds, archive, signal, teamSpace, keep) => {
         calls.push(teamSpace === undefined ? ['write', channel, adds] : ['write', channel, adds, teamSpace]);
-        return w.files.writeFromPlugin(channel, adds, archive, signal, teamSpace);
+        return w.files.writeFromPlugin(channel, adds, archive, signal, teamSpace, keep);
       },
     },
     storedSecrets: () => {
@@ -2656,6 +2661,43 @@ describe("a team space's path (model-training-team R29)", () => {
   });
 });
 
+// image-generation R40 (the round-3 short review's R3-BEHAVIOUR-001): a container command's write-back hands the file
+// space the root names its own call read there, so that write's eviction never takes the build the call read; a read in
+// a team space, or under a named root, names nothing in the channel's space.
+describe("a container command's write-back keeps what the call read (image-generation R40)", () => {
+  const copied = { ok: true, result: { exit_code: 0, stdout: 'copied', stderr: '' } };
+  /** A world whose call writes the empty `/channel` back, as an edit writing to `/channel/` does. */
+  async function writing(): Promise<World> {
+    const w = await world();
+    w.runtime.onPlugin = (p) => {
+      prints(p, 'copied');
+      p.outputs.set('/channel', Buffer.concat([tarDirectory('channel', 0), END]));
+    };
+    return w;
+  }
+
+  it('a read of /channel/b1.png, written to /channel/, keeps exactly b1.png', async () => {
+    const w = await writing();
+    w.space.set('b1.png', Buffer.concat([tarFile('b1.png', Buffer.from('PNG'), 0), END]));
+    expect(await w.run('copy', { src: '/channel/b1.png', dst: '/channel/' })).toEqual(copied);
+    expect(w.keeps).toEqual([['b1.png']]);
+  });
+
+  it("a read in a team space keeps nothing in the channel's space", async () => {
+    const w = await writing();
+    w.space.set('eval:b1.png', Buffer.concat([tarFile('b1.png', Buffer.from('PNG'), 0), END]));
+    expect(await w.run('copy', { src: 'space:eval/b1.png', dst: '/channel/' }, { spaces: ['eval'] })).toEqual(copied);
+    expect(w.keeps).toEqual([[]]);
+  });
+
+  it("a read under a named root keeps nothing in the channel's space", async () => {
+    const w = await writing();
+    await writeFile(join(w.project, 'b1.png'), 'PNG');
+    expect(await w.run('copy', { src: '/roots/project/b1.png', dst: '/channel/' })).toEqual(copied);
+    expect(w.keeps).toEqual([[]]);
+  });
+});
+
 describe('bounds (R30, A28)', () => {
   it("ends timeout at the command's timeoutMs when the copy in stalls, the container removed, nothing written back", async () => {
     const w = await world();
@@ -3671,10 +3713,12 @@ describe("a file handle's failures, every one kept (the s2 review R1-DESIGN-079)
     const w = await world();
     const host = join(w.project, 'ok.txt');
     await writeFile(host, 'before');
-    // Another file in its place (a new inode) once the check has passed; the copy's open of it fails to close.
+    // Another file in its place (a new inode) once the check has passed; the copy's open of it fails to close. It is
+    // written beside the file and renamed over it, so it is made while the old one still holds its inode number: a Linux
+    // filesystem gives a removed file's number to the next file made, and then the two would not differ.
     w.hook = async () => {
-      await rm(host);
-      await writeFile(host, 'after!');
+      await writeFile(`${host}.new`, 'after!');
+      await rename(`${host}.new`, host);
     };
     const close = closeError();
     fault({ match: (p) => p === host, nth: 2, close });

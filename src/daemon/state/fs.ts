@@ -2,7 +2,7 @@
 // call-recording double (docs/plans/archive/agent-persistence.md A3). Every directory is made mode 0700 and every file 0600
 // (R2); the pointer is replaced with writePrivateFile (write, fsync, rename).
 
-import { constants, createReadStream } from 'node:fs';
+import { constants, createReadStream, type Dirent } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 
 import { writePrivateFile } from '../private-file/index.js';
@@ -140,7 +140,7 @@ export const nodeStateFs: StateFs = {
   remove: (path) => rm(path, { recursive: true, force: true }),
 };
 
-function kindOf(e: Awaited<ReturnType<typeof readdir>>[number]): StateEntry['kind'] {
+function kindOf(e: Dirent): StateEntry['kind'] {
   if (e.isDirectory()) return 'directory';
   if (e.isFile()) return 'file';
   if (e.isSymbolicLink()) return 'symlink';

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t">
+  <title id="t">SimplyAutonomous.AI — Crew Member (animated)</title>
+  <style>
+    /* One 8 s loop: blink at 1.6 s and 3.6 s; arms swing up at 4.8 s, hold, and are down by 6.9 s. */
+    .sa-crew-bot, .sa-crew-arm, .sa-crew-eyes { transform-box: view-box; animation-duration: 8s; animation-iteration-count: infinite; animation-timing-function: cubic-bezier(.45,0,.25,1); }
+    .sa-crew-bot { animation-name: sa-crew-hop; }
+    .sa-crew-arm-l { transform-origin: 16.5px 31px; animation-name: sa-crew-raise-l; }
+    .sa-crew-arm-r { transform-origin: 47.5px 31px; animation-name: sa-crew-raise-r; }
+    .sa-crew-eyes { transform-origin: 32px 30.5px; animation-name: sa-crew-blink; animation-timing-function: linear; }
+    @keyframes sa-crew-raise-l { 0%, 60% { transform: rotate(0deg); } 66%, 80% { transform: rotate(126deg); } 86%, 100% { transform: rotate(0deg); } }
+    @keyframes sa-crew-raise-r { 0%, 60% { transform: rotate(0deg); } 66%, 80% { transform: rotate(-126deg); } 86%, 100% { transform: rotate(0deg); } }
+    @keyframes sa-crew-hop { 0%, 62% { transform: translateY(0); } 66% { transform: translateY(-1.5px); } 70%, 100% { transform: translateY(0); } }
+    @keyframes sa-crew-blink { 0%, 19% { transform: scaleY(1); } 20% { transform: scaleY(.12); } 21%, 44% { transform: scaleY(1); } 45% { transform: scaleY(.12); } 46%, 100% { transform: scaleY(1); } }
+    @media (prefers-reduced-motion: reduce) { .sa-crew-bot, .sa-crew-arm, .sa-crew-eyes { animation: none; } }
+  </style>
+  <g class="sa-crew-bot">
+  <path d="M32 18 V10" fill="none" stroke="#2F6BFF" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="32" cy="7.5" r="3.6" fill="#FFC53D"/>
+  <path class="sa-crew-arm sa-crew-arm-l" d="M16.5 31 L10.5 44" fill="none" stroke="#2F6BFF" stroke-width="4" stroke-linecap="round"/>
+  <path class="sa-crew-arm sa-crew-arm-r" d="M47.5 31 L53.5 44" fill="none" stroke="#2F6BFF" stroke-width="4" stroke-linecap="round"/>
+  <rect x="19" y="51" width="26" height="8" rx="4" fill="#173A8C"/>
+  <rect x="16" y="17" width="32" height="36" rx="11" fill="#2F6BFF"/>
+  <rect x="20" y="23" width="24" height="15" rx="6.5" fill="#0E1B3D"/>
+  <g class="sa-crew-eyes">
+    <circle cx="26.8" cy="30.5" r="3.1" fill="#FFFFFF"/>
+    <circle cx="37.2" cy="30.5" r="3.1" fill="#FFFFFF"/>
+  </g>
+  </g>
+</svg>

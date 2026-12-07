@@ -1,4 +1,4 @@
-// The one resource scheduler (docs/plans/resource-scheduler.md R2, R3, R5–R8, R37): every start asks it first; it
+// The one resource scheduler (docs/plans/archive/resource-scheduler.md R2, R3, R5–R8, R37): every start asks it first; it
 // answers from a reading taken for that decision, one decision at a time in arrival order, and refuses what does not
 // fit — after stopping asha's own idle holders when that alone makes it fit — waiting for nothing. It signals no
 // process: an eviction is asked of the server that started the holder (`Evictable`).
@@ -19,6 +19,22 @@ import { processKey, type Tenant, type TenantMatcher, TenantsUnreadable } from '
 
 /** How long a request may wait for the decisions ahead of it (R6). */
 const DECISION_WAIT_MS = 60_000;
+/**
+ * How long a released holder's memory is waited for (the settle after a stop): macOS returns a stopped process's pages
+ * after its exit is seen, so a reading taken at once can lack them. The probe of 2026-12-01 read a DeepSeek server's
+ * 294.5 GiB 150 GiB short 0.2 s after its stop and whole 1.2 s or more after
+ * (evals/probes/model-training-2026-12-01/records/rerun3/model-server.jsonl); 10,000 ms is that 1.2 s eight times over.
+ */
+const SETTLE_MS = 10_000;
+/** The interval between readings while a decision waits for released memory. */
+const SETTLE_POLL_MS = 250;
+/**
+ * A released holder has settled once the memory measured available, having risen since its release, has risen no
+ * further for this long: what it held is back, whether or not it was all it was counted at.
+ */
+const SETTLE_FLAT_MS = 1_000;
+/** A rise of the measured figure smaller than this is noise, not memory coming back. */
+const SETTLE_RISE_GIB = 0.1;
 /** The sampling loop's interval while anything is held (R3). */
 const SAMPLE_INTERVAL_MS = 5_000;
 /** A foreign process is claimed from this RSS (R3). */
@@ -43,6 +59,11 @@ export interface AdmitRequest {
   readonly needGiB: number;
   /** A job whose command declares `gpu: true` (R12): its pack and command, for the GPU's holder. */
   readonly gpu?: { readonly pack: string; readonly command: string };
+  /**
+   * `false` for a remote caller's start (the web plan cloud-connect-inference, R40): no idle holder is stopped for it,
+   * and one that does not fit as measured is refused as any no-fit is. Absent, idle holders may be evicted (R8).
+   */
+  readonly evict?: false;
 }
 
 export interface Refusal {
@@ -277,6 +298,37 @@ interface Pending {
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+/**
+ * A released holder whose memory may still be coming back: its name, the GiB it was counted at, until when it is
+ * waited for, and the memory measured available (wired, anonymous and compressor pages only, no holder's promise) at
+ * the last reading before its release (`base`; the first after it when none was taken before) and at most since.
+ */
+interface Settling {
+  readonly name: string;
+  readonly GiB: number;
+  readonly until: number;
+  base: number | undefined;
+  high: number | undefined;
+  highAt: number;
+}
+
+/** A reading's memory measured available, before any holder's unfilled promise is taken from it. */
+function availableGiB(free: FreeMemory): number {
+  const { terms } = free;
+  return measuredFreeGiB({
+    totalGiB: terms.machineGiB,
+    wiredGiB: terms.wiredGiB,
+    anonymousGiB: terms.anonymousGiB,
+    compressorGiB: terms.compressorGiB,
+  });
+}
+
+/** What of a settling holder's GiB has not yet come back, by the memory measured available now. */
+function stillReturningGiB(s: Settling, availableNowGiB: number): number {
+  const risen = availableNowGiB - (s.base ?? availableNowGiB);
+  return Math.min(s.GiB, Math.max(0, s.GiB - risen));
+}
+
 /** One reading's figures, or why there are none. */
 type Measured = { readonly ok: true; readonly free: FreeMemory } | Refusal;
 
@@ -333,6 +385,8 @@ export class Scheduler implements ResourceScheduler {
   private deciding: Pending | undefined;
   /** The most each foreign process has been seen to hold, by pid and start time (R3). */
   private readonly foreignPeaks = new Map<string, number>();
+  /** The holders released in the last SETTLE_MS, whose memory a reading may not yet show (the settle after a stop). */
+  private settling: Settling[] = [];
   private last: FreeMemory | null = null;
   private sampler: ReturnType<typeof setInterval> | undefined;
   private sampling = false;
@@ -359,7 +413,7 @@ export class Scheduler implements ResourceScheduler {
           ),
         );
       }
-      return this.decide(request.name, request.needGiB, open, (free) => {
+      return this.decide(request.name, request.needGiB, open, request.evict !== false, (free) => {
         holder = new Holder(request.kind, request.name, request.needGiB, this.now(), this);
         holder.gpu = request.gpu;
         this.holders.push(holder);
@@ -377,7 +431,7 @@ export class Scheduler implements ResourceScheduler {
   }
 
   check(what: string, needGiB: number): Promise<{ readonly ok: true } | Refusal> {
-    return this.enqueue(what, (open) => this.decide(what, needGiB, open, () => undefined));
+    return this.enqueue(what, (open) => this.decide(what, needGiB, open, true, () => undefined));
   }
 
   holding(name: string): boolean {
@@ -423,7 +477,7 @@ export class Scheduler implements ResourceScheduler {
         if (open()) done = holder.carry(needGiB);
         return Promise.resolve({ ok: true as const });
       }
-      return this.decide(holder.name, gapGiB, open, (free) => {
+      return this.decide(holder.name, gapGiB, open, true, (free) => {
         this.props.logger.info('resources.admitted', {
           kind: holder.kind,
           name: holder.name,
@@ -436,11 +490,26 @@ export class Scheduler implements ResourceScheduler {
     return outcome.ok ? { ok: true, done: present(done, 'the held rung') } : outcome;
   }
 
-  /** A released holder leaves the count, logged; the sampling loop ends with the last one. */
+  /**
+   * A released holder leaves the count, logged, and settles for SETTLE_MS: a decision in that time that the measured
+   * figure alone refuses waits for its memory to come back. The sampling loop ends with the last holder.
+   */
   drop(holder: Holder): void {
     const at = this.holders.indexOf(holder);
     if (at === -1) return;
     this.holders.splice(at, 1);
+    const now = this.now();
+    this.settling = [
+      ...this.settling.filter((s) => s.until > now),
+      {
+        name: holder.name,
+        GiB: holder.countedGiB,
+        until: now + SETTLE_MS,
+        base: this.last === null ? undefined : availableGiB(this.last),
+        high: undefined,
+        highAt: now,
+      },
+    ];
     this.props.logger.info('resources.released', { kind: holder.kind, name: holder.name, GiB: holder.countedGiB });
     if (this.holders.length === 0) void this.stop();
   }
@@ -510,20 +579,23 @@ export class Scheduler implements ResourceScheduler {
 
   /**
    * One decision (R7, R8): a reading; if `needGiB` fits, `grant`; else the idle holders whose stop makes it fit are
-   * stopped together and a second reading decides once. None stopped when no set of them would do.
+   * stopped together and a second reading decides once. None stopped when no set of them would do, nor ever when
+   * `evict` is false (R40 of the web plan cloud-connect-inference): that request is refused as one no set would do.
    */
   private async decide(
     what: string,
     needGiB: number,
     open: () => boolean,
+    evict: boolean,
     grant: (freeGiB: number) => void,
   ): Promise<{ readonly ok: true } | Refusal> {
-    const first = await this.measure();
+    const first = await this.settled(what, needGiB);
     if (!first.ok) return this.refused(what, needGiB, null, first);
     if (needGiB <= first.free.freeGiB) {
       if (open()) grant(first.free.freeGiB);
       return { ok: true };
     }
+    if (!evict) return this.refused(what, needGiB, first.free, this.detail(what, needGiB, first.free));
     const idle = this.holders
       .filter((h) => h.kind !== 'job' && h.state === 'idle')
       .sort((a, b) => a.lastUsed - b.lastUsed)
@@ -531,13 +603,99 @@ export class Scheduler implements ResourceScheduler {
     const chosen = chooseEvictions(idle, first.free.freeGiB, needGiB);
     if (chosen.length === 0) return this.refused(what, needGiB, first.free, this.detail(what, needGiB, first.free));
     await Promise.all(chosen.map(({ holder }) => this.evict(holder, what)));
-    const second = await this.measure();
+    const second = await this.settled(what, needGiB);
     if (!second.ok) return this.refused(what, needGiB, null, second);
     if (needGiB <= second.free.freeGiB) {
       if (open()) grant(second.free.freeGiB);
       return { ok: true };
     }
     return this.refused(what, needGiB, second.free, this.detail(what, needGiB, second.free));
+  }
+
+  /**
+   * Each settling holder against a reading (the settle after a stop): its base set if it had none, its high mark
+   * raised; it has settled, and goes, once its SETTLE_MS have passed, once the memory measured available has risen by
+   * all it was counted at, or once that memory has risen and then held for SETTLE_FLAT_MS.
+   */
+  private observeSettling(free: FreeMemory): void {
+    if (this.settling.length === 0) return;
+    const now = this.now();
+    const available = availableGiB(free);
+    this.settling = this.settling.filter((s) => {
+      if (s.until <= now) return false;
+      s.base ??= available;
+      if (available > (s.high ?? s.base) + SETTLE_RISE_GIB) {
+        s.high = available;
+        s.highAt = now;
+      }
+      if (stillReturningGiB(s, available) === 0) return false;
+      return s.high === undefined || now - s.highAt < SETTLE_FLAT_MS;
+    });
+  }
+
+  /**
+   * A reading for a decision, waiting out the settle after a stop: while `needGiB` does not fit, fits by accounting,
+   * and would fit as measured with what the settling holders have not yet given back, it reads again every
+   * SETTLE_POLL_MS until it fits or they have settled, logged `resources.settling` at the start and `resources.settled`
+   * with its figures at the end. A wait ended by a holder's SETTLE_MS, with the request still short, is logged
+   * `resources.settle_timeout` at error instead. Either way a request still short is returned for the caller to
+   * refuse: nothing is granted that a reading does not show.
+   */
+  private async settled(what: string, needGiB: number): Promise<Measured> {
+    let measured = await this.measure();
+    let wait: { readonly since: number; readonly returning: readonly Settling[] } | undefined;
+    while (measured.ok && needGiB > measured.free.freeGiB) {
+      const now = this.now();
+      const available = availableGiB(measured.free);
+      const returningGiB = this.settling.reduce((n, s) => n + stillReturningGiB(s, available), 0);
+      const { accountingGiB, measuredGiB } = measured.free;
+      if (returningGiB === 0 || needGiB > accountingGiB || needGiB > measuredGiB + returningGiB) {
+        if (wait !== undefined) this.waited(what, needGiB, measured.free, wait);
+        return measured;
+      }
+      if (wait === undefined) {
+        wait = { since: now, returning: [...this.settling] };
+        this.props.logger.info('resources.settling', {
+          what,
+          needGiB,
+          measuredGiB,
+          returning: this.settling.map((s) => ({ name: s.name, GiB: floorTenth(stillReturningGiB(s, available)) })),
+          deadlineMs: Math.max(...this.settling.map((s) => s.until)) - now,
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+      measured = await this.measure();
+    }
+    // A reading that failed mid-wait is logged where it failed; the caller refuses it.
+    if (wait !== undefined && measured.ok) this.waited(what, needGiB, measured.free, wait);
+    return measured;
+  }
+
+  /**
+   * The end of a settle: `resources.settled` with the figures it ended on; `resources.settle_timeout` at error when
+   * the request is still short and a holder it waited for reached its SETTLE_MS without its memory coming back.
+   */
+  private waited(
+    what: string,
+    needGiB: number,
+    free: FreeMemory,
+    wait: { readonly since: number; readonly returning: readonly Settling[] },
+  ): void {
+    const now = this.now();
+    const waitedMs = now - wait.since;
+    const figures = { what, needGiB, freeGiB: free.freeGiB, measuredGiB: free.measuredGiB, waitedMs };
+    if (needGiB <= free.freeGiB || !wait.returning.some((s) => s.until <= now)) {
+      this.props.logger.info('resources.settled', figures);
+      return;
+    }
+    this.props.logger.error('resources.settle_timeout', {
+      ...figures,
+      accountingGiB: free.accountingGiB,
+      returning: wait.returning.map((s) => ({ name: s.name, GiB: s.GiB })),
+      error: new Error(
+        `${what}: ${gib(free.measuredGiB)} GiB measured available after ${waitedMs.toLocaleString('en-US')} ms, ${String(needGiB)} GiB needed; the memory released holders held did not come back`,
+      ),
+    });
   }
 
   /** Stops one idle holder through its server (R8): released when its exit was seen, `stopping` when not (R37). */
@@ -603,6 +761,7 @@ export class Scheduler implements ResourceScheduler {
     if (!parts.ok) return parts;
     const { reading, allocations, foreign } = parts;
     this.last = this.figures(reading, allocations, foreign);
+    this.observeSettling(this.last);
     const now = this.holders.reduce((n, h) => n + h.rssNowGiB, 0);
     const claimed = foreign.reduce((n, f) => n + f.GiB, 0);
     const accounting =
@@ -623,6 +782,7 @@ export class Scheduler implements ResourceScheduler {
     if (!parts.ok) return parts;
     const free = this.figures(parts.reading, parts.allocations, parts.foreign);
     this.last = free;
+    this.observeSettling(free);
     return { ok: true, free };
   }
 

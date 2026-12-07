@@ -1,4 +1,4 @@
-// `asha --set-folder` and `asha --unset-folder` (docs/plans/coding-agent.md R10; A10's CLI half): the CLI alone writes
+// `asha --set-folder` and `asha --unset-folder` (docs/plans/archive/coding-agent.md R10; A10's CLI half): the CLI alone writes
 // ASHA_HOME/folders.json, never through the daemon (the lead's call of 2026-11-26, following --set-secret). The
 // target is read from the tree's definitions: a recipe's image's "folder", its model or ladder rungs, a team's folder
 // members; the places from the CLI's own home, ASHA_HOME and root; every recipe's and team's roots; and R11's checks
@@ -31,6 +31,13 @@ const SET_USAGE = 'usage: asha --set-folder recipe=<id>|team=<id> path=<path>\n'
 const UNSET_USAGE = 'usage: asha --unset-folder recipe=<id>|team=<id>\n';
 /** A pid the test's liveness probe calls live: another writer holding folders.json's lock. */
 const LIVE_WRITER = 424_242;
+/**
+ * The lock case's timeout: its clock is fake, but each of its 401 tries at the lock is real file work (a pid file
+ * written, linked, read and removed: pid-lock.ts), so its time is the disk's and the CPU's. 575 ms alone; under load
+ * 2026-11-30 (four copies of it, the persistence files and the audio probe at once) 8.1 s to 14.9 s with no try stuck,
+ * past vitest's 5 s, at which whole-suite runs failed it. 40 s is 2.7 times the slowest.
+ */
+const LOCK_CASE_TIMEOUT_MS = 40_000;
 
 interface World {
   readonly root: string;
@@ -432,33 +439,37 @@ describe('asha --set-folder and --unset-folder (coding-agent R10, A10)', () => {
     expect(await stored()).toStrictEqual({ recipes: {}, teams: {}, dataFolders: { model_training: data } });
   });
 
-  it("answers folders.json's lock held by another live writer past the bound with one ✗ line naming it, and clears a dead one's", async () => {
-    const repo = repository(join(w.home, 'app'));
-    const before = JSON.stringify({ recipes: { solo: repo }, teams: {} });
-    const file = join(w.ashaHome, 'folders.json');
-    writeFileSync(file, before);
-    const lock = join(w.ashaHome, 'folders.json.lock');
-    writeFileSync(lock, String(LIVE_WRITER));
-    clock = 0;
-    slept.length = 0;
-    const held = await asha(['--unset-folder', 'recipe=solo']);
-    expect([held.code, held.out, held.err]).toEqual([
-      EXIT.failed,
-      '',
-      `✗ ${lock} is held by live process ${String(LIVE_WRITER)}; waited ${String(FOLDERS_LOCK_WAIT_MS)} ms for it\n`,
-    ]);
-    // Tried every 25 ms of the CLI's clock until the 10,000 ms bound: 400 pauses, and the clock at the bound.
-    expect([FOLDERS_LOCK_WAIT_MS, slept.length, new Set(slept), clock]).toEqual([10_000, 400, new Set([25]), 10_000]);
-    expect(await readFile(file, 'utf8')).toBe(before);
-    // A lock its dead holder left is cleared, logged, and the unset goes ahead.
-    writeFileSync(lock, '999999');
-    const cleared = await asha(['--unset-folder', 'recipe=solo']);
-    expect([cleared.code, cleared.out, cleared.err]).toEqual([EXIT.ok, 'folder of recipe solo removed\n', '']);
-    expect(cleared.logger.entries.map((e) => [e.level, e.event, e.fields])).toEqual([
-      ['warn', 'lock.stale_cleared', { file: lock, holder: 999_999 }],
-    ]);
-    expect(await stored()).toStrictEqual({ recipes: {}, teams: {} });
-  });
+  it(
+    "answers folders.json's lock held by another live writer past the bound with one ✗ line naming it, and clears a dead one's",
+    async () => {
+      const repo = repository(join(w.home, 'app'));
+      const before = JSON.stringify({ recipes: { solo: repo }, teams: {} });
+      const file = join(w.ashaHome, 'folders.json');
+      writeFileSync(file, before);
+      const lock = join(w.ashaHome, 'folders.json.lock');
+      writeFileSync(lock, String(LIVE_WRITER));
+      clock = 0;
+      slept.length = 0;
+      const held = await asha(['--unset-folder', 'recipe=solo']);
+      expect([held.code, held.out, held.err]).toEqual([
+        EXIT.failed,
+        '',
+        `✗ ${lock} is held by live process ${String(LIVE_WRITER)}; waited ${String(FOLDERS_LOCK_WAIT_MS)} ms for it\n`,
+      ]);
+      // Tried every 25 ms of the CLI's clock until the 10,000 ms bound: 400 pauses, and the clock at the bound.
+      expect([FOLDERS_LOCK_WAIT_MS, slept.length, new Set(slept), clock]).toEqual([10_000, 400, new Set([25]), 10_000]);
+      expect(await readFile(file, 'utf8')).toBe(before);
+      // A lock its dead holder left is cleared, logged, and the unset goes ahead.
+      writeFileSync(lock, '999999');
+      const cleared = await asha(['--unset-folder', 'recipe=solo']);
+      expect([cleared.code, cleared.out, cleared.err]).toEqual([EXIT.ok, 'folder of recipe solo removed\n', '']);
+      expect(cleared.logger.entries.map((e) => [e.level, e.event, e.fields])).toEqual([
+        ['warn', 'lock.stale_cleared', { file: lock, holder: 999_999 }],
+      ]);
+      expect(await stored()).toStrictEqual({ recipes: {}, teams: {} });
+    },
+    LOCK_CASE_TIMEOUT_MS,
+  );
 
   it("a stored folder that cannot be resolved (EACCES) is one ✗ line naming it, not a stack, and nothing is stored (the evening review's R1-RELIABILITY-004)", async () => {
     // chmod 000 does not stop root, so the case would pass for the wrong reason: it says so instead.

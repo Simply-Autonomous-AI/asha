@@ -1,3 +1,7 @@
+// `buildFingerprint` (src/shared/build.ts), the build the CLI compares with the daemon's: 12 hex digits over every
+// compiled .js file by path and content, the same wherever the code lives, changed by any file's content, path or
+// addition, leaving out agent-packages/ at the top only, and failing loudly on a directory with no compiled code.
+
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

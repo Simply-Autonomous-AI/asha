@@ -1,4 +1,4 @@
-// `asha --login`, `asha --logout` and `asha --cloud status` (Cloud Connect 1, docs/plans/cloud-connect-binding.md; the
+// `asha --login`, `asha --logout` and `asha --cloud status` (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md; the
 // web plan's R17–R19, R23, R44, R46, R52–R54 and its recovery table). `--login` binds this host to a SimplyAutonomous.AI
 // account by the device flow: a new Ed25519 key pair, `bind/start` with the computer's own name (D-0011), the address
 // and code shown — in the browser when there is one, else printed with a QR code — then `bind/poll` at the cloud's
@@ -38,6 +38,19 @@ import {
   type FilesAgreement,
 } from '../daemon/cloud/artifacts-settings.js';
 import { MS_PER_SECOND } from '../daemon/cloud/fields.js';
+import { HARDWARE_NOTICE, HARDWARE_NOTICE_NUMBER, HostFactsFile } from '../daemon/cloud/host-facts.js';
+import { APPS_LOGIN_LINE, AppsFiles } from '../daemon/cloud/apps-settings.js';
+import {
+  ALL_OFF_LINE,
+  NOT_BOUND_NO_TERMINAL_LINE,
+  ALL_ON_COMMAND,
+  allOff,
+  allOn,
+  allWords,
+  type AllStep,
+  type AllWords,
+} from './cloud-all.js';
+import { appLines, setApps } from './cloud-apps.js';
 import { bindingStore, hostPlatform } from '../daemon/cloud/index.js';
 import { NO_LONGER_BOUND, describe } from '../daemon/cloud/scheduler.js';
 import { relayTokenRequest, type RequestRelayToken } from '../daemon/cloud/relay-api.js';
@@ -51,7 +64,16 @@ import { ensureHome, harnessPaths, insideGitTree } from '../shared/paths.js';
 import { visible } from '../shared/visible.js';
 import type { Ctx } from './commands.js';
 import { artifactLines, artifactWords, setArtifacts } from './cloud-artifacts.js';
-import { channelLines, channelWords, setChannels } from './cloud-channels.js';
+import { agreeToThumbnailer, thumbnailerLicence, type ThumbnailerLicence } from './thumbnailer-licence.js';
+import { agreeWord, channelLines, channelWords, setChannels } from './cloud-channels.js';
+import {
+  INFERENCE_USAGE,
+  cloudInferenceIo,
+  inferenceLines,
+  setInference,
+  type CloudInferenceIo,
+} from './cloud-inference.js';
+import { hostLines, statusHost, type StatusHost } from './cloud-host.js';
 import { defaultUserOf, type DefaultUser } from './default-user.js';
 import { readAnswer } from './interactive.js';
 import { encodeQr, qrFits, renderQr } from './qr.js';
@@ -91,8 +113,8 @@ const UNAUTHORIZED = 401;
 
 /**
  * Every character a server's name may not hold (R36: letters, digits, space, dot, underscore and hyphen), each made a
- * hyphen. Matches `"'"` in `"Andrew's Mac"`; does not match `"lab-mac 2.local"`.
- * https://regex101.com/?regex=%5B%5EA-Za-z0-9%20._-%5D&testString=Andrew%27s%20Mac
+ * hyphen. Matches `"'"` in `"Alice's Mac"`; does not match `"lab-mac 2.local"`.
+ * https://regex101.com/?regex=%5B%5EA-Za-z0-9%20._-%5D&testString=Alice%27s%20Mac
  */
 const NAME_OUTSIDE = /[^A-Za-z0-9 ._-]/g;
 
@@ -106,7 +128,10 @@ export const LINES = {
   again: 'Run asha --login again.',
   /** After the cloud bound the host but the binding could not be saved here: the server is listed with nothing on this machine. */
   notSaved:
-    'The cloud has already bound this server, so it may now be listed on the SimplyAutonomous.AI website; it can be removed at /account/hosts. Run asha --login again to bind it.',
+    'The cloud has already bound this server, so it may now be listed on the SimplyAutonomous.AI website; it can be removed from its Settings in the console, at /console/servers. Run asha --login again to bind it.',
+  /** The files text was agreed but the thumbnail container's notice was not (licence-agreement R11): the binding goes on without file storage. */
+  filesStayOff:
+    "File storage stays off until the thumbnail container's licences are agreed: asha --cloud artifacts on shows them and switches it on.",
 } as const;
 
 /** What `--login`, `--logout` and `--cloud` reach beyond the CLI's context: injected, so each is testable. */
@@ -129,13 +154,39 @@ export interface LoginIo {
    * Cloud Connect 3's channels.json and the mint it asks before raising the mode (R1, R36). Absent, `--login` treats
    * `channels` as not offered and `--cloud` knows no `channels` verb.
    */
-  readonly channels?: Pick<ChannelFiles, 'stored' | 'write'>;
+  readonly channels?: Pick<ChannelFiles, 'stored' | 'write' | 'report'>;
   readonly relayToken?: RequestRelayToken;
   /**
    * Cloud Connect 4's artifacts.json (the web plan cloud-connect-artifacts R3). Absent, `--login` treats `artifacts` as
    * not offered and `--cloud` knows no `artifacts` verb.
    */
   readonly artifacts?: Pick<ArtifactFiles, 'stored' | 'write'>;
+  /**
+   * The thumbnail container's notice (licence-agreement R11), agreed before file storage is switched on. Given with
+   * `artifacts`: absent, `--cloud` knows no `artifacts` verb and `--login` offers no file storage.
+   */
+  readonly thumbnailer?: ThumbnailerLicence;
+  /**
+   * What `--cloud status` reads of this machine beyond its files: its memory now, and the models the running daemon's
+   * agents use (the web plan cloud-connect-wake-telemetry R28, A16's Metrics clause). Absent, `--cloud status` prints
+   * neither line. Asked only where the relay's lines are printed: bound, and the relay offered.
+   */
+  readonly host?: StatusHost;
+  /**
+   * Cloud Connect 6's switch at the machine (the web plan cloud-connect-inference R38, R41). Absent, `--cloud` knows no
+   * `inference` verb and `--cloud status` prints no inference lines.
+   */
+  readonly inference?: CloudInferenceIo;
+  /**
+   * host-facts.json (docs/plans/archive/host-facts.md R8, R11): the texts this binding's owner was shown, by number, written at
+   * each bind and removed at `--logout`. Absent, neither happens.
+   */
+  readonly hostFacts?: Pick<HostFactsFile, 'write' | 'remove'>;
+  /**
+   * An application's launch switch (docs/plans/applications.md R64): `ASHA_HOME/cloud/apps.json`. Absent, `--cloud`
+   * knows no `apps` verb, `--cloud status` prints no `apps` line and `--login` neither says nor stores it.
+   */
+  readonly apps?: Pick<AppsFiles, 'stored' | 'write'>;
 }
 
 /** The production effects. */
@@ -151,8 +202,38 @@ function productionIo(ctx: Ctx): LoginIo {
     relay: new RelayFiles(paths.cloudDir),
     channels: new ChannelFiles(paths.cloudDir),
     artifacts: new ArtifactFiles(paths.cloudDir),
+    thumbnailer: thumbnailerLicence(ctx, paths),
     relayToken: relayTokenRequest({ fetch: ctx.fetch, schedule: timerSchedule }),
+    host: statusHost(ctx),
+    inference: cloudInferenceIo(ctx, paths),
+    hostFacts: new HostFactsFile(paths.cloudDir),
+    apps: new AppsFiles(paths.cloudDir),
   };
+}
+
+/**
+ * Which of the five features `asha --cloud all on` covers are off for this binding (cloud-connect-all R10), by the
+ * names its last line uses. A settings file that cannot be read names nothing here: `asha --cloud status` says why.
+ */
+async function offFeatures(io: LoginIo, hostId: string): Promise<string[]> {
+  if (io.relay === undefined) return [];
+  try {
+    const relay = await io.relay.settings(hostId);
+    const channels = io.channels === undefined || (await io.channels.stored(hostId))?.mode === 'on';
+    const files = io.artifacts === undefined || (await io.artifacts.stored(hostId))?.on === true;
+    const apps = io.apps === undefined || (await io.apps.stored(hostId))?.on === true;
+    const each: readonly (readonly [string, boolean])[] = [
+      ['live', relay.live],
+      ['telemetry', relay.telemetry],
+      ['channels', channels],
+      ['file storage', files],
+      ['apps', apps],
+    ];
+    return each.filter(([, on]) => !on).map(([name]) => name);
+  } catch (error) {
+    if (error instanceof RelayFileCorrupt) return [];
+    throw error;
+  }
 }
 
 /** The computer's name made a server name (D-0011): each character outside R36's set a hyphen, cut to 40. */
@@ -200,24 +281,33 @@ interface LoginWords {
   readonly cloud: string;
   readonly noBrowser: boolean;
   readonly agree: boolean;
+  /**
+   * `agree=<user name>`'s name (the security review of 2026-11-30, M1): without a terminal, channels open only where it
+   * is the bound account's. Undefined for the bare word, or none.
+   */
+  readonly account: string | undefined;
   /** `user=<id>`, or undefined for the login name. */
   readonly user: string | undefined;
 }
 
-/** `--login`'s words: `no-browser`, `agree`, `user=<id>` and `cloud=<address>`, each at most once. */
+/** `--login`'s words: `no-browser`, `agree` or `agree=<user name>`, `user=<id>` and `cloud=<address>`, each at most once. */
 function loginWords(ctx: Ctx, args: readonly string[]): LoginWords | undefined {
   let cloud: string | undefined;
   let user: string | undefined;
   let noBrowser = false;
   let agree = false;
+  let account: string | undefined;
   for (const arg of args) {
+    const word = agreeWord(arg);
     if (arg === 'no-browser' && !noBrowser) noBrowser = true;
-    else if (arg === 'agree' && !agree) agree = true;
-    else if (arg.startsWith('cloud=') && cloud === undefined) cloud = arg.slice('cloud='.length);
+    else if (word !== undefined && !agree) {
+      agree = true;
+      account = word.account;
+    } else if (arg.startsWith('cloud=') && cloud === undefined) cloud = arg.slice('cloud='.length);
     else if (arg.startsWith('user=') && user === undefined) user = arg.slice('user='.length);
     else {
       ctx.stderr(
-        `--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: ${JSON.stringify(arg)}\n`,
+        `--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: ${JSON.stringify(arg)}\n`,
       );
       return undefined;
     }
@@ -232,13 +322,16 @@ function loginWords(ctx: Ctx, args: readonly string[]): LoginWords | undefined {
     ctx.stderr(`✗ user=: ${problem}\n`);
     return undefined;
   }
-  return { cloud: address.origin, noBrowser, agree, user };
+  return { cloud: address.origin, noBrowser, agree, account, user };
 }
 
-/** Cloud Connect 2's telemetry lines (the web plan's Telemetry, R27), printed before the code where `relay` is true. */
-const TELEMETRY_LINES = [
+/**
+ * Cloud Connect 2's telemetry lines (the web plan's Telemetry, R27), printed before the code where `relay` is true; its
+ * second line names CPU use and GPU use since 2026-12-02 (docs/plans/archive/host-facts.md R10), the text of AGREEMENT_NUMBER.
+ */
+export const TELEMETRY_LINES = [
   "While you have this server's page open, the account you bind can also see its load:",
-  'CPU, memory, free disk, the number of running agents and the ids of the loaded models,',
+  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models,',
   'every 15 seconds, encrypted between your browser and your server and stored nowhere.',
   'Turn it off at any time on this machine:  asha --cloud telemetry off',
 ].join('\n');
@@ -260,6 +353,16 @@ const CHANNELS_LAST = {
     `${account}'s browser cannot read or write this server's channels: asha --cloud channels on opens them.`,
 } as const;
 
+/** Why channels stay off after a binding without a terminal (the security review of 2026-11-30, M1). */
+function channelsStayOff(account: string | undefined): string {
+  return account === undefined
+    ? 'Channels stay off: without a terminal they open only with agree=<user name>, naming the account just bound.'
+    : `Channels stay off: agree=${visible(account)} does not name the account just bound.`;
+}
+
+/** A yes to the last question (cloud-connect-all R6): an empty line, `y` or `yes`, in any case, spaces around it aside. */
+const YES: ReadonlySet<string> = new Set(['', 'y', 'yes']);
+
 /** One `--login`: its interrupt, its waits and its attempts. */
 class LoginRun {
   /** Settles at the first Ctrl-C: armed by `run`, before anything waits on it. */
@@ -272,11 +375,10 @@ class LoginRun {
   private agreement: NonNullable<ChannelSettings['agreement']> | undefined;
   /** Cloud Connect 4's files agreement once answered in this run: given, declined (null), or not offered. */
   private files: FilesAgreement | null | undefined;
-  /** The binding Enter chose to replace, kept until `bind/start` has answered and no refusal stands (R54, R1). */
-  private stale: BoundHost | undefined;
   private readonly cloud: string;
   private readonly noBrowser: boolean;
   private readonly agree: boolean;
+  private readonly account: string | undefined;
 
   constructor(
     private readonly ctx: Ctx,
@@ -289,6 +391,7 @@ class LoginRun {
     this.cloud = words.cloud;
     this.noBrowser = words.noBrowser;
     this.agree = words.agree;
+    this.account = words.account;
   }
 
   private armInterrupt(): void {
@@ -314,6 +417,12 @@ class LoginRun {
     return line === undefined ? 'ended' : 'enter';
   }
 
+  /** The line typed, undefined at the input's end, or Ctrl-C. */
+  private async answer(): Promise<string | undefined | Interrupted> {
+    const line = await this.wait(readAnswer(this.ctx.input, this.stop.signal));
+    return line === INTERRUPTED || this.stop.signal.aborted ? INTERRUPTED : line;
+  }
+
   async run(): Promise<number> {
     this.armInterrupt();
     const refused = await this.prepare();
@@ -321,10 +430,14 @@ class LoginRun {
     const name = serverName(this.io.hostName());
     if (name === '') throw new Error("this computer's name is empty: the server cannot be named after it");
     this.out(`This server is named ${name}, after this computer; you can rename it on the website.`);
+    // host-facts R7: said on every login, before the cloud is asked for a code and so before anything else is sent.
+    this.out(HARDWARE_NOTICE);
+    // Applications R64: said with the other notices, so the switch it names may be stored on for the binding made.
+    if (this.io.apps !== undefined) this.out(APPS_LOGIN_LINE);
     return this.attempts(this.io.newKey(), name);
   }
 
-  /** The home checked and made, and a binding already here offered for rebinding: an exit code ends the run. */
+  /** The home checked and made; a binding already here ends the run (`alreadyBound`): an exit code ends the run. */
   private async prepare(): Promise<number | undefined> {
     if (await this.io.insideGitTree(this.paths.home)) {
       this.ctx.stderr(`✗ ${new SecretsInsideGitTree(this.paths.home).message}\n`);
@@ -339,7 +452,7 @@ class LoginRun {
       this.ctx.stderr(`✗ ${visible(error.message)}\n`);
       return EXIT.failed;
     }
-    return existing === undefined ? undefined : this.rebind(existing);
+    return existing === undefined ? undefined : this.alreadyBound(existing);
   }
 
   /** One code after another, while each expires and a terminal asks for a new one (R44). */
@@ -364,36 +477,18 @@ class LoginRun {
     }
   }
 
-  /** R54: a bound host names its account; Enter unbinds it and goes on (undefined), Ctrl-C keeps it (an exit code). */
-  private async rebind(existing: BoundHost): Promise<number | undefined> {
-    const { userName } = existing.binding;
+  /**
+   * R54 as the owner amended it on 2026-12-01: a bound host is already logged in, a plain success that names its account
+   * and asks nothing; binding another account is `asha --logout`, then `asha --login`.
+   */
+  private async alreadyBound(existing: BoundHost): Promise<number> {
     this.out(
-      `This server is bound to ${visible(userName)}. Press Enter to unbind it and bind again, or Ctrl-C to keep it.`,
+      `✓ already bound to ${visible(existing.binding.userName)}. To bind another account: asha --logout, then asha --login.`,
     );
-    if (!this.ctx.input.isTerminal) {
-      this.ctx.stderr('✗ not at a terminal, so the binding is kept: run asha --logout first, then asha --login\n');
-      return EXIT.failed;
-    }
-    const pressed = await this.enter();
-    if (pressed !== 'enter') {
-      this.out(`The binding to ${visible(userName)} is kept.`);
-      return pressed === INTERRUPTED ? EXIT.interrupted : EXIT.failed;
-    }
-    // A login name that cannot be the user is refused only where `bind/start` offers channels (R1), which only it says:
-    // so the old binding stays until then, and a refusal, or a cloud that does not answer, finds it unchanged.
-    if ('refusal' in this.user) {
-      this.stale = existing;
-      return undefined;
-    }
-    const removed = await unbindAndRemove(this.ctx, this.io, existing);
-    return removed === EXIT.ok ? undefined : removed;
-  }
-
-  /** The binding `rebind` kept, unbound and removed now that `bind/start` has answered and nothing refuses: an exit code. */
-  private async removeStale(): Promise<number> {
-    const { stale } = this;
-    this.stale = undefined;
-    return stale === undefined ? EXIT.ok : unbindAndRemove(this.ctx, this.io, stale);
+    // cloud-connect-all R10: the features that are off, and the one command that turns them on.
+    const off = await offFeatures(this.io, existing.binding.hostId);
+    if (off.length > 0) this.out(`Off for this server: ${off.join(', ')}. To turn them all on: ${ALL_ON_COMMAND}`);
+    return EXIT.ok;
   }
 
   /** One code: start, show, poll until bound, expired or refused. */
@@ -415,18 +510,20 @@ class LoginRun {
       if (
         started.value.artifacts === true &&
         this.io.artifacts !== undefined &&
-        (await this.agreeToFiles()) === INTERRUPTED
+        this.io.thumbnailer !== undefined &&
+        (await this.agreeToFiles(this.io.thumbnailer)) === INTERRUPTED
       )
         return INTERRUPTED;
     }
-    if ((await this.removeStale()) !== EXIT.ok) return 'failed';
     await this.show(started.value);
     return this.poll(key, started.value);
   }
 
   /**
-   * R1: the agreement's text, after `bind/start` and before the code; Enter at a terminal, or the word `agree`, goes on.
-   * Ctrl-C, a closed terminal, or no terminal and no `agree`, end the attempt with nothing bound.
+   * R1: the agreement's text, after `bind/start` and before the code; Enter at a terminal, or the word `agree` (or
+   * `agree=<user name>`), goes on. Ctrl-C, a closed terminal, or no terminal and neither, end the attempt with nothing
+   * bound; the last says the command that binds without a terminal (cloud-connect-all R9). Neither word answers the
+   * question naming the bound account (`askChannels`).
    */
   private async agreeToChannels(): Promise<'agreed' | 'failed' | 'usage' | Interrupted> {
     if (this.agreement !== undefined) return 'agreed';
@@ -441,7 +538,11 @@ class LoginRun {
       this.agreement = { number: AGREEMENT_NUMBER, at: at(), how: 'flag' };
       return 'agreed';
     }
-    if (!this.ctx.input.isTerminal) return 'usage';
+    // cloud-connect-all R9: nothing is agreed to silently, so nothing is bound; the line names the word that agrees.
+    if (!this.ctx.input.isTerminal) {
+      this.ctx.stderr(`${NOT_BOUND_NO_TERMINAL_LINE}\n`);
+      return 'usage';
+    }
     const pressed = await this.enter();
     if (pressed !== 'enter') return pressed === INTERRUPTED ? INTERRUPTED : 'failed';
     this.agreement = { number: AGREEMENT_NUMBER, at: at(), how: 'terminal' };
@@ -452,21 +553,38 @@ class LoginRun {
    * Cloud Connect 4's R3: the files text; Enter at a terminal, or the word `agree`, gives the agreement; `no`, a closed
    * terminal, or no terminal and no `agree`, declines it, and the binding goes on without file storage.
    */
-  private async agreeToFiles(): Promise<'answered' | Interrupted> {
+  private async agreeToFiles(licence: ThumbnailerLicence): Promise<'answered' | Interrupted> {
     if (this.files !== undefined) return 'answered';
     this.out(filesAgreementText());
     const at = (): string => new Date(this.ctx.now()).toISOString();
     if (this.agree) {
       this.files = { number: FILES_AGREEMENT_NUMBER, at: at(), how: 'flag' };
-      return 'answered';
-    }
-    if (!this.ctx.input.isTerminal) {
+    } else if (!this.ctx.input.isTerminal) {
       this.files = null;
       return 'answered';
+    } else {
+      const line = await this.wait(readAnswer(this.ctx.input, this.stop.signal));
+      if (line === INTERRUPTED || this.stop.signal.aborted) return INTERRUPTED;
+      this.files = line?.trim() === '' ? { number: FILES_AGREEMENT_NUMBER, at: at(), how: 'terminal' } : null;
     }
-    const line = await this.wait(readAnswer(this.ctx.input, this.stop.signal));
-    if (line === INTERRUPTED || this.stop.signal.aborted) return INTERRUPTED;
-    this.files = line?.trim() === '' ? { number: FILES_AGREEMENT_NUMBER, at: at(), how: 'terminal' } : null;
+    return this.files === null ? 'answered' : this.agreeToThumbnailer(licence);
+  }
+
+  /**
+   * R11: file storage is on only once the thumbnail container's notice is agreed — shown on stderr, `yes` at a terminal,
+   * `--accept-all-licenses` without one. Not agreed, the binding goes on with it off, and says how to switch it on.
+   */
+  private async agreeToThumbnailer(licence: ThumbnailerLicence): Promise<'answered' | Interrupted> {
+    const refused = await agreeToThumbnailer(this.ctx, licence, async (question) => {
+      this.ctx.stderr(question);
+      const line = await this.wait(readAnswer(this.ctx.input, this.stop.signal));
+      if (line === INTERRUPTED || this.stop.signal.aborted) return undefined;
+      return line === 'yes';
+    });
+    if (refused === undefined) return 'answered';
+    if (refused === EXIT.interrupted) return INTERRUPTED;
+    this.files = null;
+    this.out(LINES.filesStayOff);
     return 'answered';
   }
 
@@ -613,26 +731,39 @@ class LoginRun {
   }
 
   /**
-   * R1: at a terminal without `agree`, the question naming the bound account; Enter opens the channels and telemetry,
-   * Ctrl-C or a closed terminal leaves both off. The agreement and the user are stored either way.
+   * cloud-connect-all R6 to R9, over R1: at a terminal, `agree` or not, the question naming the bound account, yes by
+   * default; an empty line, `y` or `yes` turns on the channels, telemetry, apps and, where its text and licences were
+   * agreed before the code, file storage; any other line, Ctrl-C or a closed terminal leaves them off. Without a
+   * terminal only `agree=<user name>` naming the bound account turns them on; the bare word, or another name, leaves
+   * them off and says why (the security review of 2026-11-30, M1: a person talked into `asha --login agree` and
+   * reading out the code must never open them to whoever entered it). The question records no agreement: each text was accepted by its own step, before the code, and is
+   * stored as given whatever the answer.
    */
   private async askChannels(hostId: string, userName: string): Promise<Attempt> {
     const { agreement, user } = this;
     if (agreement === undefined || 'refusal' in user || this.io.channels === undefined)
       throw new Error('channels were offered, but the agreement was not given before the code');
-    let on = true;
-    if (agreement.how === 'terminal') {
-      this.out(
-        `Bound to ${visible(userName)}. If this is your own account, press Enter to let its browser read and write this server's channels and see its load; Ctrl-C leaves them off.`,
-      );
-      on = (await this.enter()) === 'enter';
-    } else this.out(`Bound to ${visible(userName)}.`);
+    const on = await this.allOn(userName);
     await this.io.channels.write({ hostId, mode: on ? 'on' : 'off', agreement, user: user.user });
     if (this.files !== undefined && this.io.artifacts !== undefined)
-      await this.io.artifacts.write({ hostId, on: this.files !== null, agreement: this.files });
-    await this.storeTelemetry(hostId, on);
+      await this.io.artifacts.write({ hostId, on: on && this.files !== null, agreement: this.files });
+    await this.storeTelemetry(hostId, on, on);
     this.out(`${CHANNELS_LAST[on ? 'on' : 'off'](visible(userName))} asha --logout undoes the binding.`);
+    if (!on) this.out(ALL_OFF_LINE);
     return 'bound';
+  }
+
+  /** The answer to "turn on all Cloud Connect features?" (R6, R9), the bound account named first. */
+  private async allOn(userName: string): Promise<boolean> {
+    if (!this.ctx.input.isTerminal) {
+      this.out(`Bound to ${visible(userName)}.`);
+      const named = this.account === userName;
+      if (!named) this.out(channelsStayOff(this.account));
+      return named;
+    }
+    this.out(`Bound to ${visible(userName)}. If this is your own account: turn on all Cloud Connect features? [Y/n]`);
+    const line = await this.answer();
+    return typeof line === 'string' && YES.has(line.trim().toLowerCase());
   }
 
   /**
@@ -642,7 +773,8 @@ class LoginRun {
   private async askTelemetry(hostId: string, userName: string): Promise<Attempt> {
     if (!this.ctx.input.isTerminal) {
       this.out(`Bound to ${visible(userName)}.`);
-      await this.storeTelemetry(hostId, this.agree);
+      // An agree=<user name> naming another account opens nothing (the security review of 2026-11-30, M1).
+      await this.storeTelemetry(hostId, this.agree && (this.account === undefined || this.account === userName));
       return 'bound';
     }
     this.out(
@@ -654,9 +786,20 @@ class LoginRun {
   }
 
   /** The binding's switches (Cloud Connect 2): live on, as binding is its opt-in (D-0020 (a)), and telemetry as R27 says. */
-  private async storeTelemetry(hostId: string, telemetry: boolean): Promise<void> {
+  private async storeTelemetry(hostId: string, telemetry: boolean, apps = true): Promise<void> {
+    // host-facts R8, R11: this login printed the hardware notice (R7), so its number is stored with the binding; the
+    // usage figures' text is agreed exactly when telemetry is turned on here.
+    await this.io.hostFacts?.write({
+      hostId,
+      notice: HARDWARE_NOTICE_NUMBER,
+      usageText: telemetry ? AGREEMENT_NUMBER : null,
+    });
+    // Applications R64: this login printed the launch switch's line, so the binding it made starts with it on; where
+    // the last question was asked, only with a yes (cloud-connect-all R8).
+    await this.io.apps?.write({ hostId, on: apps });
     if (this.io.relay === undefined) return;
-    await this.io.relay.writeSettings({ hostId, live: true, telemetry });
+    // CC5's R13: binding never turns sharing on; a binding starts with it off.
+    await this.io.relay.writeSettings({ hostId, live: true, telemetry, sharing: false });
     if (this.offered.relay === true) this.out(`Telemetry is ${telemetry ? 'on' : 'off'} for this server.`);
   }
 
@@ -749,6 +892,7 @@ async function unbindAndRemove(ctx: Ctx, io: LoginIo, host: BoundHost): Promise<
 async function removeLocal(ctx: Ctx, io: LoginIo, done: string): Promise<number> {
   try {
     await io.store.remove();
+    await io.hostFacts?.remove();
   } catch (error) {
     if (!(error instanceof LockHeld)) throw error;
     ctx.stderr(
@@ -798,17 +942,39 @@ function lastCheckinLine(status: Awaited<ReturnType<LoginIo['store']['readStatus
   return `${status.at}, failed: ${visible(status.detail ?? status.result)}`;
 }
 
-/** The relay's switches `--cloud` sets (Cloud Connect 2's R21, R27): `live` and `telemetry`, each `on` or `off`. */
-const SWITCHES = ['live', 'telemetry'] as const;
+/**
+ * The relay's switches `--cloud` sets (Cloud Connect 2's R21, R27; Cloud Connect 5's R13): `live`, `telemetry` and
+ * `sharing`, each `on` or `off`.
+ */
+const SWITCHES = ['live', 'telemetry', 'sharing'] as const;
 type Switch = (typeof SWITCHES)[number];
+const SWITCH_NAMES: Readonly<Record<Switch, string>> = { live: 'Live', telemetry: 'Telemetry', sharing: 'Sharing' };
+
+/**
+ * Cloud Connect 5's R13: what `asha --cloud sharing on` prints before it takes effect, in six statements (who can see
+ * what, what an operator can send, what the agents can be made to do, the two statements of D-0040 (a), the sentence
+ * on shared agents, and what each person can notice of the others). Drafted with the invitation's sentences in setup
+ * `legal/terms-and-privacy/cloud-connect-5.md` (its section 6 holds these six); approved by the owner as written on 2026-11-29 at 10:52 PM US Central (harness decision record `web-cc5-legal-sentences`, answer (a)).
+ */
+export const SHARING_STATEMENTS: readonly string[] = [
+  'Sharing lets the accounts you invite on the SimplyAutonomous.AI website, and no others, open sessions on this server as operators. Turning it off ends their sessions within 5 seconds.',
+  "An operator can send messages to this server's agents, answer them when they ask, and stop a channel, which stops its work for everyone on it.",
+  "The agents act on an operator's messages with every tool their recipes give them: they can run code on this machine in their containers, read, change and delete the channel's files and their workspaces, use the network, use this machine's GPU, memory and disk for as long as the work takes, add to the files and downloads counted against your account on the website, and start further agents where a recipe allows.",
+  "The SimplyAutonomous.AI website shows each person only the conversations they started themselves: you will not see an operator's there, nor they yours. You can read everything at this machine, an operator's conversations included, in its local portal and its records.",
+  'The agents on a shared server keep one working state for everyone who uses them, and may tell one person, or use in their work for them, what they learned from or made for another, you included. Sharing covers the whole server.',
+  "Each person can notice a little of the others' use: the names of this server's channels, that an agent is busy (never with what or for whom), this machine's telemetry, and that their own work was stopped (never by whom).",
+];
 
 /** `--cloud`'s verbs, as its usage line names them. */
 function cloudUsage(io: LoginIo): string {
   if (io.relay === undefined) return '--cloud takes one verb: status\n';
-  if (io.channels === undefined) return '--cloud takes status, live on|off or telemetry on|off\n';
-  return io.artifacts === undefined
-    ? '--cloud takes status, live on|off, telemetry on|off or channels off|watch|on with user=<id> and agree\n'
-    : '--cloud takes status, live on|off, telemetry on|off, channels off|watch|on with user=<id> and agree, or artifacts on [agree]|off\n';
+  const apps = io.apps === undefined ? '' : ', apps on|off';
+  const inference = apps + (io.inference === undefined ? '' : `, or ${INFERENCE_USAGE}`);
+  if (io.channels === undefined)
+    return `--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off${inference}\n`;
+  return io.artifacts === undefined || io.thumbnailer === undefined
+    ? `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>${inference}\n`
+    : `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off${inference}\n`;
 }
 
 /**
@@ -819,20 +985,156 @@ export async function cloud(ctx: Ctx, args: readonly string[], io: LoginIo): Pro
   const [verb, value] = args;
   const { relay, channels, relayToken } = io;
   const which = SWITCHES.find((each) => each === verb);
+  if (relay !== undefined && verb === 'all') return setAll(ctx, io, relay, args.slice(1));
   if (relay !== undefined && which !== undefined && args.length === 2 && (value === 'on' || value === 'off'))
     return setSwitch(ctx, io, relay, which, value === 'on');
+  if (relay !== undefined && io.inference !== undefined && verb === 'inference')
+    return setInference(ctx, io.store, io.inference, args.slice(1));
+  if (relay !== undefined && io.apps !== undefined && verb === 'apps')
+    return setApps(ctx, io.store, io.apps, args.slice(1));
   const words = verb === 'channels' ? channelWords(args.slice(1)) : undefined;
   if (relay !== undefined && channels !== undefined && relayToken !== undefined && words !== undefined)
     return setChannels(ctx, { store: io.store, channels, relayToken }, words);
   const files = verb === 'artifacts' ? artifactWords(args.slice(1)) : undefined;
-  const { artifacts } = io;
-  if (relay !== undefined && artifacts !== undefined && relayToken !== undefined && files !== undefined)
-    return setArtifacts(ctx, { store: io.store, artifacts, relayToken }, files);
+  const { artifacts, thumbnailer } = io;
+  if (
+    relay !== undefined &&
+    artifacts !== undefined &&
+    thumbnailer !== undefined &&
+    relayToken !== undefined &&
+    files !== undefined
+  )
+    return setArtifacts(ctx, { store: io.store, artifacts, relayToken, thumbnailer }, files);
   if (args.length !== 1 || verb !== 'status') {
     ctx.stderr(cloudUsage(io));
     return EXIT.usage;
   }
   return cloudStatus(ctx, io);
+}
+
+/** `all on`'s steps (cloud-connect-all R1), in its order: each the function the switch's own command runs. */
+function allOnSteps(
+  ctx: Ctx,
+  io: LoginIo,
+  relay: NonNullable<LoginIo['relay']>,
+  words: Extract<AllWords, { readonly on: true }>,
+  hostId: string,
+): AllStep[] {
+  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference } = io;
+  const { user, agree, account } = words;
+  return [
+    { name: 'live', run: () => setSwitch(ctx, io, relay, 'live', true) },
+    ...(channels === undefined || relayToken === undefined
+      ? []
+      : [
+          {
+            name: 'channels',
+            run: () => setChannels(ctx, { store, channels, relayToken }, { mode: 'on', user, agree, account }),
+          },
+        ]),
+    // After channels: the load figures are named by the channels text, so telemetry is on only once it is agreed.
+    { name: 'telemetry', run: () => telemetryOn(ctx, io, relay, hostId) },
+    ...(artifacts === undefined || thumbnailer === undefined || relayToken === undefined
+      ? []
+      : [
+          {
+            name: 'file storage',
+            run: () => setArtifacts(ctx, { store, artifacts, relayToken, thumbnailer }, { on: true, agree }),
+          },
+        ]),
+    ...(apps === undefined ? [] : [{ name: 'apps', run: () => setApps(ctx, store, apps, ['on']) }]),
+    // The owner's answer (b) to `cloud-all-includes-sharing`, 2026-12-05: "Yes, all means all". Last, its six
+    // statements printed by its own command before it takes effect.
+    { name: 'sharing', run: () => setSwitch(ctx, io, relay, 'sharing', true) },
+    // Inference only where `models=` names its models: no model is guessed (AGENTS.md §3).
+    ...(inference === undefined || words.inference.length === 0
+      ? []
+      : [{ name: 'inference', run: () => setInference(ctx, store, inference, ['on', ...words.inference]) }]),
+  ];
+}
+
+/**
+ * `all on`'s telemetry step (cloud-connect-all R1): `telemetry on`, but only where the text that names the load
+ * figures, the channels agreement, is stored agreed for this binding; else it stays as it is and says why.
+ */
+async function telemetryOn(
+  ctx: Ctx,
+  io: LoginIo,
+  relay: NonNullable<LoginIo['relay']>,
+  hostId: string,
+): Promise<number> {
+  const agreed =
+    io.channels === undefined || (await io.channels.stored(hostId))?.agreement?.number === AGREEMENT_NUMBER;
+  if (agreed) return setSwitch(ctx, io, relay, 'telemetry', true);
+  ctx.stderr('✗ telemetry is not turned on: the text that names it, the channels agreement, is not agreed to\n');
+  return EXIT.failed;
+}
+
+/** `all off`'s steps (cloud-connect-all R3): all seven switches, none of which asks anything. */
+function allOffSteps(ctx: Ctx, io: LoginIo, relay: NonNullable<LoginIo['relay']>): AllStep[] {
+  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference } = io;
+  const off = { user: undefined, agree: false, account: undefined };
+  return [
+    ...(inference === undefined
+      ? []
+      : [{ name: 'inference', run: () => setInference(ctx, store, inference, ['off']) }]),
+    { name: 'sharing', run: () => setSwitch(ctx, io, relay, 'sharing', false) },
+    ...(apps === undefined ? [] : [{ name: 'apps', run: () => setApps(ctx, store, apps, ['off']) }]),
+    ...(artifacts === undefined || thumbnailer === undefined || relayToken === undefined
+      ? []
+      : [
+          {
+            name: 'file storage',
+            run: () => setArtifacts(ctx, { store, artifacts, relayToken, thumbnailer }, { on: false, agree: false }),
+          },
+        ]),
+    ...(channels === undefined || relayToken === undefined
+      ? []
+      : [{ name: 'channels', run: () => setChannels(ctx, { store, channels, relayToken }, { mode: 'off', ...off }) }]),
+    { name: 'telemetry', run: () => setSwitch(ctx, io, relay, 'telemetry', false) },
+    { name: 'live', run: () => setSwitch(ctx, io, relay, 'live', false) },
+  ];
+}
+
+/** cloud-connect-all R4: where inference is off and no model was named, the words that turn it on; read after the steps. */
+async function leftAlone(io: LoginIo, hostId: string): Promise<string[]> {
+  const inference = io.inference === undefined || (await io.inference.files.stored(hostId))?.on === true;
+  return inference
+    ? []
+    : [
+        'Remote inference is left off, since it needs its models named: asha --cloud all on models=<id>[,<id>…] turns it on too.',
+      ];
+}
+
+/** `asha --cloud all on|off` (cloud-connect-all R1 to R5): every switch by its own command's function. */
+async function setAll(
+  ctx: Ctx,
+  io: LoginIo,
+  relay: NonNullable<LoginIo['relay']>,
+  args: readonly string[],
+): Promise<number> {
+  const words = allWords(args);
+  if (words === undefined) {
+    ctx.stderr(cloudUsage(io));
+    return EXIT.usage;
+  }
+  let binding: Binding | undefined;
+  try {
+    binding = await io.store.readBinding();
+  } catch (error) {
+    if (!(error instanceof BindingCorrupt)) throw error;
+    ctx.stderr(`✗ ${visible(error.message)}\n`);
+    return EXIT.failed;
+  }
+  if (binding === undefined) {
+    ctx.stderr('This server is not bound to a SimplyAutonomous.AI account. Run asha --login to bind it.\n');
+    return EXIT.failed;
+  }
+  if (!words.on) return allOff(ctx, allOffSteps(ctx, io, relay));
+  const { hostId } = binding;
+  return allOn(ctx, allOnSteps(ctx, io, relay, words, hostId), () =>
+    words.inference.length > 0 ? Promise.resolve([]) : leftAlone(io, hostId),
+  );
 }
 
 /** Stores one switch for this binding (R21, R27): the daemon reads it within 2 s and, for `live`, checks in at once. */
@@ -857,8 +1159,17 @@ async function setSwitch(
     ctx.stderr(`✗ ${visible(error.message)}\n`);
     return EXIT.failed;
   }
+  // Asked for what already holds, nothing would change: a plain success (the owner, 2026-12-01).
+  if (settings[which] === on) {
+    ctx.stdout(`✓ ${which} already ${on ? 'on' : 'off'}\n`);
+    return EXIT.ok;
+  }
+  // CC5's R13: the six statements come before sharing takes effect.
+  if (which === 'sharing' && on) ctx.stdout(`${SHARING_STATEMENTS.join('\n\n')}\n\n`);
   await relay.writeSettings({ ...settings, [which]: on });
-  ctx.stdout(`${which === 'live' ? 'Live' : 'Telemetry'} is ${on ? 'on' : 'off'} for this server.\n`);
+  ctx.stdout(`${SWITCH_NAMES[which]} is ${on ? 'on' : 'off'} for this server.\n`);
+  if (which === 'sharing' && !on)
+    ctx.stdout("The daemon closes every operator's session within 5 seconds and checks in at once.\n");
   return EXIT.ok;
 }
 
@@ -867,6 +1178,7 @@ function relayLines(settings: RelaySettings, status: RelayStatus | undefined): s
   const lines = [
     `live:           ${settings.live ? 'on' : 'off (asha --cloud live on turns it on)'}`,
     `telemetry:      ${settings.telemetry ? 'on' : 'off (asha --cloud telemetry on turns it on)'}`,
+    `sharing:        ${settings.sharing ? 'on' : 'off (asha --cloud sharing on turns it on)'}`,
   ];
   const doorbell = status?.subscribedAt === undefined ? 'not subscribed' : `subscribed ${status.subscribedAt}`;
   if (status === undefined) return [...lines, 'relay:          not reported by the daemon yet'];
@@ -877,32 +1189,52 @@ function relayLines(settings: RelaySettings, status: RelayStatus | undefined): s
     `open sessions:  ${String(status.sessions)}`,
     `doorbell:       ${doorbell}`,
     ...(status.capped === undefined ? [] : [`limit reached:  ${status.capped.scope}, until ${status.capped.until}`]),
+    // CC5's R14: each shared person by user name, role and the daemon user their conversations carry here.
+    ...(status.shared ?? []).map(
+      (each) => `shared with:    ${visible(each.userName)}, ${each.role}, user=${each.user}`,
+    ),
   ];
 }
 
-/** The relay's, the channels' and the files' lines of `--cloud status`, each where this harness stores them. */
+/**
+ * The relay's, this machine's (memory and models in use), the channels' and the files' lines of `--cloud status`, each
+ * where this harness stores or reads them; `ok` is false when a reading of this machine failed.
+ */
 async function statusRelayLines(
   ctx: Ctx,
   io: LoginIo,
   relay: NonNullable<LoginIo['relay']>,
   hostId: string,
-): Promise<string[]> {
-  const lines = relayLines(await relay.settings(hostId), await relay.status(hostId));
+): Promise<{ readonly lines: string[]; readonly ok: boolean }> {
+  const status = await relay.status(hostId);
+  const lines = [
+    ...relayLines(await relay.settings(hostId), status),
+    ...(io.inference === undefined ? [] : await inferenceLines(io.inference, hostId, status)),
+    ...(io.apps === undefined ? [] : await appLines(io.apps, hostId)),
+  ];
+  const machine = io.host === undefined ? { lines: [], ok: true } : await hostLines(io.host);
   const channels = io.channels === undefined ? [] : await channelLines(ctx, io.channels, hostId);
   const files = io.artifacts === undefined ? [] : await artifactLines(io.artifacts, hostId);
-  return [...lines, ...channels, ...files];
+  return { lines: [...lines, ...machine.lines, ...channels, ...files], ok: machine.ok };
 }
 
-/** `asha --cloud status` (R23, R24, R46; Cloud Connect 2's R21, R27, R49). */
+/**
+ * `asha --cloud status` (R23, R24, R46; Cloud Connect 2's R21, R27, R49). Exits 1 when a reading of this machine the
+ * relay's lines include failed (memory could not be read, or the daemon should have said its models and did not).
+ */
 async function cloudStatus(ctx: Ctx, io: LoginIo): Promise<number> {
   let binding: Binding | undefined;
   let status: Awaited<ReturnType<LoginIo['store']['readStatus']>>;
   let relay: string[] = [];
+  let readings = true;
   try {
     binding = await io.store.readBinding();
     status = await io.store.readStatus();
-    if (binding !== undefined && io.relay !== undefined)
-      relay = await statusRelayLines(ctx, io, io.relay, binding.hostId);
+    if (binding !== undefined && io.relay !== undefined) {
+      const lines = await statusRelayLines(ctx, io, io.relay, binding.hostId);
+      relay = lines.lines;
+      readings = lines.ok;
+    }
   } catch (error) {
     if (!(error instanceof BindingCorrupt) && !(error instanceof RelayFileCorrupt)) throw error;
     ctx.stderr(`✗ ${visible(error.message)}\n`);
@@ -932,5 +1264,5 @@ async function cloudStatus(ctx: Ctx, io: LoginIo): Promise<number> {
       '',
     ].join('\n'),
   );
-  return EXIT.ok;
+  return readings ? EXIT.ok : EXIT.failed;
 }

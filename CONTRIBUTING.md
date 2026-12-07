@@ -30,13 +30,38 @@ npm install && npm run build
   models, about 45 minutes on an Apple M4 Pro, after their models are downloaded. A change is done only when it is
   green.
 - **What an agent changing the code runs, and you may too:** `npm run test:affected`, the unit tests related to the
-  changed files, then ESLint and Prettier on them. It fails when any of the three fails, and when a changed file under
-  `src/` has no unit test that imports it. In the coding team's container it reads the run's changed paths from the
+  changed files (and `tests/unit/model-ladder.test.ts`, which loads every committed ladder, when a path a ladder hashes
+  changed: its file, its eval folder, its eval's recipes and inputs; and the relay's integration test,
+  `tests/integration/cloud-relay-paths.test.ts`, on a real daemon and the wall clock, when a path under `src/daemon/cloud/`,
+  `src/daemon/apps/`, `src/daemon/jobs/` or `src/shared/`, or `src/daemon/compose.ts`, changed, in the internal
+  repository only: the public tree leaves it out, and `test:affected` says so and runs the rest (debt D355); and the daemon's,
+  `tests/integration/daemon.test.ts`, when its routes, its wiring or its watched stream changed: `src/daemon/server.ts`,
+  `src/daemon/compose.ts`, `src/daemon/repo/routes.ts`, `src/shared/protocol.ts`, `src/shared/sse.ts`,
+  `src/shared/lines.ts`, or a path under `src/daemon/channel/`, `src/daemon/agents/`, `src/daemon/model-gateway/`,
+  `src/daemon/run-models/` or `src/cli/`; and the guards: each unit test whose recorded reads of the tree hold a changed
+  path, present or deleted, from `tests/unit/tree-reads.json`, since no import shows what a test reads from disk. The
+  unit config's setup file watches every file a test reads or lists and every child process it starts, through
+  `util.promisify` too (git in the checkout, or a program given a path in it, counts as reading the whole tree; a
+  program given only a working folder in the checkout is not seen, debt D353), and fails the test when it read a path
+  its line does not hold, so the record cannot fall behind a test that ran: `npm run tree-reads -- <test files>`
+  rewrites their lines, and the record goes in the same commit (a run narrowed by `-t` or a test's line that skips a
+  case keeps that file's line and fails; a case the file skips itself, as off macOS, only adds to it; in the published
+  tree the lines of the tests the export leaves out are kept); a test that reads the tree where the setup file cannot
+  see, a worker thread or a native reader, carries the line `// whole-tree guard:` and runs for any change), then
+  ESLint on
+  them, knip (`npm run lint:unused`) when code, `package.json`, `knip.jsonc` or a tsconfig changed, Prettier on them,
+  the whole-project typecheck (`npm run typecheck`) when a TypeScript file, a tsconfig, `package.json` or
+  `package-lock.json` changed, and the secret scan on them (`npm run scan:secrets` given those files: gitleaks'
+  default rules over a copy of exactly them, with no git, so a file not yet added is scanned too). It fails when any
+  step fails, and when a changed file under `src/` has no unit test that imports it. The typecheck and knip add about
+  17 s to a small TypeScript change; the guards about 75 s to any change (326 tests read the tree, 95 of them all
+  of it, among them `docs.test.ts`), against about 160 s for the whole unit suite (2026-12-06). In the coding team's container it reads the run's changed paths from the
   file `ASHA_CHANGED_PATHS` names; without that variable it takes the diff against `origin/main` and the untracked
   files, and says so.
 - **The commands of a coding team's run on this repository** (its director runs them in a container of 4 GiB, where
   the whole unit suite does not pass and `npm run lint` does not fit, D277): test, `npm run test:affected`; lint, none
-  of its own, since `npm run test:affected` lints and formats the changed files; typecheck, `npm run typecheck`;
+  of its own, since `npm run test:affected` lints and formats the changed files, runs knip and scans them for secrets; typecheck, `npm run typecheck`
+  (which `npm run test:affected` also runs when a TypeScript file changed);
   coverage, none yet.
 
 ## What a change carries

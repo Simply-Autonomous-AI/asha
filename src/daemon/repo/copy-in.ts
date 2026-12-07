@@ -1,4 +1,4 @@
-// The copy-in (docs/plans/coding-agent.md R12): after the preflight, a `git bundle` of the checked-out branch alone,
+// The copy-in (docs/plans/archive/coding-agent.md R12): after the preflight, a `git bundle` of the checked-out branch alone,
 // at most 1 GiB, refused when any object reachable from it holds a stored secret value (the refusal of a path on the
 // credential deny list withdrawn by the owner, 2026-11-28: the harness's own src/shared/credentials.ts was refused) (blobs, and commit and tag messages, read with `rev-list --objects` and
 // `cat-file --batch`, which applies no filter). The bundle is kept as `base.bundle` in the task's folder,

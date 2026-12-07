@@ -378,6 +378,31 @@ describe("model training: a sweep's row in the report (R17, R3a, Answered 48)", 
   });
 });
 
+// R32 (A35): "An iteration that meets every objective in force goes to the release check at once: a `GAP` in its own
+// answers writes no set, and is carried in the report … as a gap named and not measured."
+describe('model training: the gap of an iteration that met every objective (R32, A35)', () => {
+  const met = (gap?: string): VerdictEvent => ({
+    ...verdict(1, 81.5, 7.5),
+    met: ['tool-gate.score'],
+    missed: [],
+    better: true,
+    ...(gap === undefined ? {} : { gap }),
+  });
+
+  it('lists the gap as named and not measured, by the analyst, after any gap event', () => {
+    const html = render([...start(), prereg(1, 0, 'rows'), met('refunds are not measured')]);
+    expect(html).toContain(
+      '<ul class="gaps"><li>iteration 1, analyst: gap named and not measured: refunds are not measured (it met every objective)</li></ul>',
+    );
+  });
+
+  it("lists no gap for a met iteration that named none, nor a missed iteration's gap that a gap event settles", () => {
+    expect(render([...start(), prereg(1, 0, 'rows'), met()])).not.toContain('class="gaps"');
+    const missed: VerdictEvent = { ...verdict(1, 80.9, 7.5), gap: 'refunds are not measured' };
+    expect(render([...start(), prereg(1, 0, 'rows'), missed])).not.toContain('class="gaps"');
+  });
+});
+
 describe("model training: the intake's table in the report (R36, A39)", () => {
   const sha = (c: string): string => c.repeat(64);
   const INTAKE: LedgerEvent = {

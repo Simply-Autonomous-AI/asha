@@ -1,4 +1,4 @@
-// The coding agent's isolation, in a real container (docs/plans/coding-agent.md R18; A18): the test-only image
+// The coding agent's isolation, in a real container (docs/plans/archive/coding-agent.md R18; A18): the test-only image
 // images/suite-coding — R5–R9 and R14 as the coding image has them, with git but no opencode, whose program path is a
 // script (src/opencode-stand-in.ts) — from recipes/suite-coding-isolation.json (pico-v2-q8_0, folderTask
 // {callLimit 2, opencodeBoundMs 60,000, memoryGiB 2, cpus 1}), on a repository `asha-coding-test-<random>` in the real

@@ -4,27 +4,37 @@
 // Docker (FakeRuntime keeps each volume's entries) and the real state store on disk, on a fixed clock.
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentRequestInvalid, PersistMismatch, TeamLaunchFailed, classify } from '../../src/daemon/agents/index.js';
 import { PersistedChannel, savedFiles } from '../../src/daemon/agents/persisted.js';
-import { FileSpaceUnavailable, SpaceHoldsFiles } from '../../src/daemon/files/index.js';
+import { FileSpaceUnavailable, SpaceHoldsFiles, downloadBoundMs } from '../../src/daemon/files/index.js';
+import { SavedDownloads } from '../../src/daemon/files/saved.js';
 import { ChannelLock } from '../../src/daemon/files/lock.js';
 import {
+  StateStore,
   StateStoreCorrupt,
   TarParser,
+  nodeStateFs,
   readStoredEntries,
   tarDirectory,
   tarFile,
+  tarSymlink,
+  type ChannelPointer,
+  type SavedIndexEntry,
+  type SavedReturnedFile,
 } from '../../src/daemon/state/index.js';
+import { DEFAULT_CHANNEL_BOUNDS } from '../../src/shared/allowance.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { present } from '../../src/shared/assert-present.js';
 import type { DockerOutcome } from '../../src/daemon/container-runtime/index.js';
 import { FILM_ALLOWANCE } from '../helpers/allowance.js';
 import { FIXTURE_RECIPE, applyTar, type FakeEntry } from '../helpers/daemon-fakes.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 import { KEEPER, harness, persistenceRoot, until, type Harness } from '../helpers/persistence.js';
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
@@ -171,6 +181,13 @@ function snapshotOf(volume: { readonly entries: ReadonlyMap<string, unknown> }):
   return [...volume.entries].map(([name, entry]) => [name, structuredClone(entry)]);
 }
 
+/**
+ * The over_bound case's timeout, above its suite's 30 s: it saves a space of 1,001 entries twice on the real disk, 2.5 s
+ * alone and 20.7 s at the slowest measured under load (2026-11-30, three or four copies of the persistence files at
+ * once). 60 s is 2.9 times that.
+ */
+const OVER_BOUND_TIMEOUT_MS = 60_000;
+
 // Each case writes generations to the real disk, fsync included, and waits on them with `until`, which bounds a wait by
 // its test's timeout less a second (29 s here): bounded at 30 s, not vitest's 5 s, which legitimate work passed under
 // disk load — a case that takes about 0.34 s alone (measured 2026-10-11) took over 5 s in a full shuffled run while
@@ -210,6 +227,30 @@ describe("a persisted channel's files (R15, A12)", { timeout: 30_000 }, () => {
       filesTable: { bytes: Buffer.byteLength(tableText), files: 1, sha256: sha(tableText) },
       lastDelivery: null,
       memoryTainted: true,
+    });
+    expect(failures(h)).toEqual([]);
+  });
+
+  it('a persisted channel whose team saves no files does not persist files, and is still asked a checkpoint (files-delete-rename R17, R18; the delta review DU-L1)', async () => {
+    const h = await harness({ root: await persistenceRoot(TEAMS), clock });
+    await h.supervisor.launchTeam('boardonly', h.main, h.teamSink);
+    expect([h.supervisor.persistsFiles('main'), h.supervisor.checkpointChannel('main')]).toEqual([false, true]);
+    expect(failures(h)).toEqual([]);
+  });
+
+  it('a promotion drops each deleted returned file entry none of whose ids its returned files hold (files-delete-rename R17, A10)', async () => {
+    const h = await harness({ root: await persistenceRoot(TEAMS), clock });
+    await h.supervisor.launchTeam('kept', h.main, h.teamSink);
+    await ackOne(h, 'one');
+    await until(async () => {
+      expect((await h.state.readChannelPointer('main'))?.generation).toBe(1);
+    });
+    const entry = { ids: ['f'.repeat(32)], path: 'b1.png', size: 3, sha256: sha('one') };
+    expect(await h.state.addFilesDeleted('main', entry)).toEqual([{ ...entry, at: NOW }]);
+    await ackOne(h, 'two');
+    await until(async () => {
+      expect((await h.state.readChannelPointer('main'))?.generation).toBe(2);
+      expect(await h.state.readFilesDeleted('main')).toEqual([]);
     });
     expect(failures(h)).toEqual([]);
   });
@@ -258,46 +299,55 @@ describe("a persisted channel's files (R15, A12)", { timeout: 30_000 }, () => {
     expect([failures(first), failures(second)]).toEqual([[], []]);
   });
 
-  it('a space over its bound fails the save over_bound, keeps the previous generation, and says so on the channel once', async () => {
-    const h = await harness({ root: await persistenceRoot(TEAMS), clock });
-    await h.supervisor.launchTeam('kept', h.main, h.teamSink);
-    await ackOne(h, 'one');
-    await until(async () => {
+  it(
+    'a space over its bound fails the save over_bound, keeps the previous generation, and says so on the channel once',
+    async () => {
+      const h = await harness({ root: await persistenceRoot(TEAMS), clock });
+      await h.supervisor.launchTeam('kept', h.main, h.teamSink);
+      await ackOne(h, 'one');
+      await until(async () => {
+        expect((await h.state.readChannelPointer('main'))?.generation).toBe(1);
+      });
+      const space = present(h.runtime.volumes.get(VOLUME), `volume ${VOLUME}`);
+      for (let i = 0; i < 1_001; i++)
+        space.entries.set(`f${String(i)}`, {
+          type: 'file',
+          content: Buffer.from('x'),
+          owner: '1000:1000',
+          mode: 0o644,
+        });
+      const notices: string[] = [];
+      h.main.watchAll((e) => {
+        if (e.type === 'message' && e.message.text.startsWith('⚠')) notices.push(e.message.text);
+      });
+      await ackOne(h, 'two');
+      await until(() => {
+        expect(h.logger.entries.some((e) => e.event === 'state.save_failed')).toBe(true);
+      });
+      await ackOne(h, 'three');
+      await until(() => {
+        expect(h.logger.entries.filter((e) => e.event === 'state.save_failed')).toHaveLength(2);
+      });
+      // The two failed saves, whole, and nothing else above info: the space's root and f0 to f999 are 1,001 entries, f999
+      // the one past the space's bound of 1,000.
+      const overBound = {
+        level: 'error',
+        event: 'state.save_failed',
+        fields: {
+          identity: 'main',
+          asset: 'files',
+          reason: 'over_bound',
+          error: new Error('channel/f999: channel is over its bound of 1000 entries'),
+        },
+      };
+      expect(failures(h)).toEqual([overBound, overBound]);
       expect((await h.state.readChannelPointer('main'))?.generation).toBe(1);
-    });
-    const space = present(h.runtime.volumes.get(VOLUME), `volume ${VOLUME}`);
-    for (let i = 0; i < 1_001; i++)
-      space.entries.set(`f${String(i)}`, { type: 'file', content: Buffer.from('x'), owner: '1000:1000', mode: 0o644 });
-    const notices: string[] = [];
-    h.main.watchAll((e) => {
-      if (e.type === 'message' && e.message.text.startsWith('⚠')) notices.push(e.message.text);
-    });
-    await ackOne(h, 'two');
-    await until(() => {
-      expect(h.logger.entries.some((e) => e.event === 'state.save_failed')).toBe(true);
-    });
-    await ackOne(h, 'three');
-    await until(() => {
-      expect(h.logger.entries.filter((e) => e.event === 'state.save_failed')).toHaveLength(2);
-    });
-    // The two failed saves, whole, and nothing else above info: the space's root and f0 to f999 are 1,001 entries, f999
-    // the one past the space's bound of 1,000.
-    const overBound = {
-      level: 'error',
-      event: 'state.save_failed',
-      fields: {
-        identity: 'main',
-        asset: 'files',
-        reason: 'over_bound',
-        error: new Error('channel/f999: channel is over its bound of 1000 entries'),
-      },
-    };
-    expect(failures(h)).toEqual([overBound, overBound]);
-    expect((await h.state.readChannelPointer('main'))?.generation).toBe(1);
-    expect(notices).toEqual([
-      "⚠ channel main's state is not being saved (over_bound); what changes on its board and in /channel from now on is lost when it stops",
-    ]);
-  });
+      expect(notices).toEqual([
+        "⚠ channel main's state is not being saved (over_bound); what changes on its board and in /channel from now on is lost when it stops",
+      ]);
+    },
+    OVER_BOUND_TIMEOUT_MS,
+  );
 
   it('onto a channel whose space holds a file this run: refused files_space_in_use and the space unchanged; onto an empty one: filled', async () => {
     const root = await persistenceRoot({ ...TEAMS, 'recipes/greeter.json': JSON.stringify(FIXTURE_RECIPE) });
@@ -586,6 +636,678 @@ describe("a persisted channel's files (R15, A12)", { timeout: 30_000 }, () => {
 // docs/plans/film-crew.md R34 (A7, A18): a channel whose team declares an allowance saves its files in increments —
 // only what changed, each file by its own copy without the space's lock, promoted in part at its bound — and is
 // restored in bounded archives with its bounds and returned files. R32a's records persist with it.
+// docs/plans/image-generation.md R39 (the owner, 2026-12-06: the website's past images all said "The server no longer has
+// this picture"): a channel saved whole keeps each returned file's id with its files, so a reply's file downloads again
+// by the same id after a restart — from the saved generation while the channel has no space (files/saved.ts), and
+// from the restored space once its team is launched again. Before, a whole save kept the bytes and not the ids.
+describe(
+  "a persisted channel's returned files across a restart, saved whole (image-generation R39)",
+  { timeout: 30_000 },
+  () => {
+    const PICTURE = Buffer.alloc(5_000, 9);
+    const picture = { type: 'file', content: PICTURE, owner: '1000:1000', mode: 0o644 } as const;
+
+    /** A download into memory: its outcome and its bytes. */
+    async function fetched(
+      download: (id: string, sink: Parameters<SavedDownloads['download']>[1]) => Promise<unknown>,
+      id: string,
+    ): Promise<readonly [unknown, Buffer, number | undefined]> {
+      const bytes: Buffer[] = [];
+      let size: number | undefined;
+      const answer = await download(id, {
+        begin: (file) => {
+          size = file.size;
+        },
+        write: (chunk) => {
+          bytes.push(chunk);
+          return Promise.resolve();
+        },
+      });
+      return [answer, Buffer.concat(bytes), size] as const;
+    }
+
+    /** A run of `kept` that returns b1.png and an attachment, saves them, and stops: their records and the root. */
+    async function returnedAndStopped() {
+      const root = await persistenceRoot(TEAMS);
+      const first = await harness({ root, clock });
+      await first.supervisor.launchTeam('kept', first.main, first.teamSink);
+      present(first.runtime.volumes.get(VOLUME), `volume ${VOLUME}`).entries.set('b1.png', picture);
+      const upload = placed(await attached(first, 'brief.txt', 'a blue mug\n'));
+      const returned = await first.files.returnFiles({
+        channel: 'main',
+        conversation: 'c1',
+        user: 'ivy',
+        handle: 'kim-1',
+        paths: ['/channel/b1.png', upload.path],
+      });
+      if (!returned.ok) throw new Error(returned.rule);
+      await ackOne(first, 'one');
+      await until(async () => {
+        expect((await first.state.readChannelPointer('main'))?.filesReturned).toBeDefined();
+      });
+      await first.supervisor.stopAll('test');
+      return { root, first, upload, files: returned.files };
+    }
+
+    it("saves files-returned.json beside files.tar, exactly each record's id, name, size, sha256, conversation and an attachment's folder", async () => {
+      const { first, upload, files } = await returnedAndStopped();
+      const pointer = present(await first.state.readChannelPointer('main'), 'the channel pointer');
+      const dir = first.state.channelDir('main');
+      const ids = files.map((f) => f.id);
+      expect(pointer.filesIncrements).toBeUndefined();
+      expect(await first.state.readFilesReturned(dir, pointer)).toEqual([
+        { id: ids[0], name: 'b1.png', size: 5_000, sha256: sha(PICTURE), conversation: 'c1' },
+        {
+          id: ids[1],
+          name: 'brief.txt',
+          size: 11,
+          sha256: sha('a blue mug\n'),
+          conversation: 'c1',
+          folder: upload.folder,
+        },
+      ]);
+      expect(failures(first)).toEqual([]);
+    });
+
+    it('with the channel down after a restart, each returned file downloads from the saved generation by its id, byte for byte; an id no channel saved is unknown', async () => {
+      const { root, first, files } = await returnedAndStopped();
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      const saved = new SavedDownloads({
+        state: second.state,
+        logger: second.logger,
+        live: (channel) => second.files.exists(channel),
+        boundMs: downloadBoundMs,
+      });
+      const download = (id: string, sink: Parameters<SavedDownloads['download']>[1]) => saved.download(id, sink);
+      const [b1, brief] = files.map((f) => f.id);
+      expect(second.files.exists('main')).toBe(false);
+      expect(await fetched(download, present(b1, 'b1.png'))).toEqual([{ ok: true }, PICTURE, 5_000]);
+      expect(await fetched(download, present(brief, 'brief.txt'))).toEqual([
+        { ok: true },
+        Buffer.from('a blue mug\n'),
+        11,
+      ]);
+      const nobody = 'f'.repeat(32);
+      expect(await fetched(download, nobody)).toEqual([
+        { ok: false, reason: 'unknown', rule: `no returned file ${nobody}` },
+        Buffer.alloc(0),
+        undefined,
+      ]);
+      // The space's own download knows none of them before the team is launched: the saved files are what answers.
+      expect(await fetched((id, sink) => second.files.download(id, sink), present(b1, 'b1.png'))).toEqual([
+        { ok: false, reason: 'unknown', rule: `no returned file ${String(b1)}` },
+        Buffer.alloc(0),
+        undefined,
+      ]);
+      expect(failures(second)).toEqual([]);
+    });
+
+    it('once the team is launched again its restored space downloads the same ids, and the saved files no longer answer for the live channel', async () => {
+      const { root, first, files } = await returnedAndStopped();
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      await second.supervisor.launchTeam('kept', second.main, second.teamSink);
+      const [b1] = files.map((f) => f.id);
+      const id = present(b1, 'b1.png');
+      expect(await fetched((i, sink) => second.files.download(i, sink), id)).toEqual([{ ok: true }, PICTURE, 5_000]);
+      const saved = new SavedDownloads({
+        state: second.state,
+        logger: second.logger,
+        live: (channel) => second.files.exists(channel),
+        boundMs: downloadBoundMs,
+      });
+      expect(await fetched((i, sink) => saved.download(i, sink), id)).toEqual([
+        { ok: false, reason: 'unknown', rule: `no returned file ${id}` },
+        Buffer.alloc(0),
+        undefined,
+      ]);
+      expect(failures(second)).toEqual([]);
+      await second.supervisor.stopAll('test');
+    });
+
+    it("a saved file whose bytes are not its record's is refused, logged files.refused, with no byte past the last but one sent", async () => {
+      const { root, first, files } = await returnedAndStopped();
+      // The saved tar rewritten with b1.png's bytes changed at the same size: the store's own hash is not checked here.
+      const pointer = present(await first.state.readChannelPointer('main'), 'the channel pointer');
+      const tarPath = first.state.assetPath(first.state.channelDir('main'), pointer, 'files');
+      const tar = await readFile(tarPath);
+      const at = tar.indexOf(PICTURE);
+      expect(at).toBeGreaterThan(0);
+      tar[at] = 1;
+      await writeFile(tarPath, tar);
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      const saved = new SavedDownloads({
+        state: second.state,
+        logger: second.logger,
+        live: () => false,
+        boundMs: downloadBoundMs,
+      });
+      const id = present(files[0], 'b1.png').id;
+      const changed = Buffer.from(PICTURE);
+      changed[0] = 1;
+      const rule = `the file changed since the reply: 5000 bytes, sha256 ${sha(changed)}`;
+      expect(await fetched((i, sink) => saved.download(i, sink), id)).toEqual([
+        { ok: false, reason: 'refused', rule },
+        changed.subarray(0, 4_999),
+        5_000,
+      ]);
+      expect(failures(second)).toEqual([
+        {
+          level: 'error',
+          event: 'files.refused',
+          fields: { channel: 'main', reason: 'download_refused', name: 'b1.png', error: new Error(rule) },
+        },
+      ]);
+    });
+  },
+);
+
+// docs/plans/image-generation.md R40: a team whose team.json says `"evict": "oldest"` puts its channel's space under
+// eviction once it is launched whole; a team that does not, never.
+describe('a team that evicts its oldest files (image-generation R40)', { timeout: 30_000 }, () => {
+  it('a whole launch of a team declaring evict asks the file spaces to evict on its channel, once; a team without it never asks', async () => {
+    const root = await persistenceRoot({
+      ...TEAMS,
+      'teams/evicts/team.json': JSON.stringify({
+        id: 'evicts',
+        description: 'Keeps its files, the newest first.',
+        persist: ['files'],
+        evict: 'oldest',
+        entry: 'kim',
+        members: [{ name: 'kim', recipe: 'kim.json' }],
+      }),
+      'teams/evicts/kim.json': JSON.stringify({ ...KEEPER, id: 'kim', persist: ['workspace'] }),
+    });
+    const asked: string[][] = [];
+    for (const team of ['kept', 'evicts']) {
+      const h = await harness({ root, clock });
+      const evict = vi.spyOn(h.files, 'evictOldest');
+      await h.supervisor.launchTeam(team, h.main, h.teamSink);
+      asked.push(evict.mock.calls.map(([channel]) => channel));
+      expect(failures(h)).toEqual([]);
+      await h.supervisor.stopAll('test');
+    }
+    expect(asked).toEqual([[], ['main']]);
+  });
+});
+
+// image-generation R39, the short review of 2026-12-06 (R1-COVERAGE-001; lows 5, 6 and 10): every way the saved files'
+// download refuses, each by its exact rule, against a real store whose generations are written here by hand — a tar
+// built entry by entry, an index naming what a test chooses — so a refusal path is reached with no daemon in between.
+describe("the saved files' download refuses what it cannot vouch for (image-generation R39)", () => {
+  const BYTES = Buffer.alloc(5_000, 7);
+  const ID = 'a'.repeat(32);
+  const OTHER = 'b'.repeat(32);
+  /** b1.png's returned record at the space's root: 5,000 bytes of 7s. */
+  const B1 = { id: ID, name: 'b1.png', size: 5_000, sha256: sha(BYTES), conversation: 'c1' } as const;
+  const END = Buffer.alloc(1_024);
+  const POINTER = { kind: 'channel', team: 'kept', lastDelivery: null, memoryTainted: false } as const;
+
+  /** A store in a home of its own, and its logger. */
+  async function store() {
+    const home = await mkdtemp(join(tmpdir(), 'asha-saved-'));
+    const logger = new RecordingLogger();
+    const state = new StateStore({
+      dir: join(home, 'state'),
+      fs: nodeStateFs,
+      logger,
+      clock,
+      insideGitTree: () => Promise.resolve(false),
+    });
+    return { home, state, logger };
+  }
+
+  /** Promotes `channel`'s generation saved whole: `tar` as its files.tar, `records` its returned files. */
+  async function savedWhole(
+    state: StateStore,
+    channel: string,
+    tar: Buffer,
+    records: readonly SavedReturnedFile[] = [B1],
+  ): Promise<ChannelPointer> {
+    const gen = await state.begin(state.channelDir(channel));
+    await gen.writeBytes('files', tar, 1);
+    await gen.writeFilesReturned(records);
+    return gen.promote<ChannelPointer>(POINTER, channel);
+  }
+
+  /** Promotes `channel`'s generation saved in increments: `bytes` as cover.png in its delta, `entries` its index. */
+  async function savedIncrements(
+    state: StateStore,
+    entries: (offset: number) => SavedIndexEntry[],
+    records: readonly SavedReturnedFile[] = [B1],
+  ): Promise<ChannelPointer> {
+    const gen = await state.begin(state.channelDir('main'));
+    const delta = await gen.openDelta();
+    const offset = await delta.begin('b1.png', BYTES.length, 1);
+    await delta.write(BYTES);
+    await delta.end();
+    await delta.finish();
+    await gen.writeFilesIndex({ bounds: DEFAULT_CHANNEL_BOUNDS, entries: entries(offset) });
+    await gen.writeFilesReturned(records);
+    return gen.promote<ChannelPointer>(POINTER, 'main');
+  }
+
+  /** b1.png's index entry in generation 1 at `offset`, its size `size`. */
+  const indexed = (offset: number, size = BYTES.length, path = 'b1.png'): SavedIndexEntry => ({
+    path,
+    kind: 'file',
+    generation: 1,
+    offset,
+    size,
+    mtimeMs: 1_000,
+    sha256: sha(BYTES),
+  });
+
+  /** A download into memory, as the route's sink sees it: the outcome, every size begun, and the bytes. */
+  async function fetchedFrom(
+    saved: SavedDownloads,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<readonly [unknown, number[], Buffer]> {
+    const begun: number[] = [];
+    const bytes: Buffer[] = [];
+    const answer = await saved.download(
+      id,
+      {
+        begin: (file) => {
+          begun.push(file.size);
+        },
+        write: (chunk) => {
+          bytes.push(chunk);
+          return Promise.resolve();
+        },
+      },
+      signal,
+    );
+    return [answer, begun, Buffer.concat(bytes)] as const;
+  }
+
+  const downloads = (s: { state: StateStore; logger: RecordingLogger }, live: (c: string) => boolean = () => false) =>
+    new SavedDownloads({ state: s.state, logger: s.logger, live, boundMs: downloadBoundMs });
+
+  /** The one files.refused a refusal logs, naming b1.png and the rule. */
+  const refusedLog = (rule: string) => ({
+    level: 'error',
+    event: 'files.refused',
+    fields: { channel: 'main', reason: 'download_refused', name: 'b1.png', error: new Error(rule) },
+  });
+  const refused = (rule: string) => ({ ok: false, reason: 'refused', rule });
+  const unknown = (id: string) => ({ ok: false, reason: 'unknown', rule: `no returned file ${id}` });
+
+  it('an id that is not 32 lowercase hex is unknown before any read, and so is every id of a home with no state', async () => {
+    const s = await store();
+    await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const saved = downloads(s);
+    for (const id of ['../files.tar', ID.toUpperCase(), `${ID}0`, ID.slice(1)])
+      expect(await fetchedFrom(saved, id)).toEqual([unknown(id), [], Buffer.alloc(0)]);
+    const empty = await store();
+    expect(await fetchedFrom(downloads(empty), ID)).toEqual([unknown(ID), [], Buffer.alloc(0)]);
+    expect([s.logger.entries.filter((e) => e.level !== 'info'), empty.logger.entries]).toEqual([[], []]);
+  });
+
+  it('a whole save: the file downloads byte for byte, begun at its size; a live channel, a channel with no saved files and an id none saved are passed over', async () => {
+    const s = await store();
+    const board = await s.state.begin(s.state.channelDir('board'));
+    await board.writeJson('board', { session: 1, entries: [] }, 0);
+    await board.promote<ChannelPointer>(POINTER, 'board');
+    await savedWhole(s.state, 'live', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]), [
+      { ...B1, id: OTHER },
+    ]);
+    await savedWhole(
+      s.state,
+      'main',
+      Buffer.concat([tarFile('channel/a.txt', Buffer.from('first\n'), 1), tarFile('channel/b1.png', BYTES, 1), END]),
+    );
+    const saved = downloads(s, (channel) => channel === 'live');
+    expect(await fetchedFrom(saved, ID)).toEqual([{ ok: true }, [5_000], BYTES]);
+    expect(await fetchedFrom(saved, OTHER)).toEqual([unknown(OTHER), [], Buffer.alloc(0)]);
+    expect(s.logger.entries.filter((e) => e.level !== 'info')).toEqual([]);
+  });
+
+  it("a channel whose saved state does not read is logged files.saved_unreadable and passed over: another channel's file is still found", async () => {
+    const s = await store();
+    await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const broken = join(s.state.channelDir('aaa'), 'current.json');
+    await mkdir(s.state.channelDir('aaa'), { recursive: true });
+    await writeFile(broken, '{"kind":');
+    expect(await fetchedFrom(downloads(s), ID)).toEqual([{ ok: true }, [5_000], BYTES]);
+    expect(s.logger.entries.filter((e) => e.level !== 'info')).toEqual([
+      {
+        level: 'error',
+        event: 'files.saved_unreadable',
+        fields: { channel: 'aaa', error: new StateStoreCorrupt(broken, 'not JSON (SyntaxError)') },
+      },
+    ]);
+  });
+
+  it('a files-returned.json changed on disk is not the sha256 its pointer records: logged files.saved_unreadable, and its ids unknown (low 5)', async () => {
+    const s = await store();
+    const pointer = await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const path = join(s.state.channelDir('main'), 'gen-1', 'files-returned.json');
+    const forged = Buffer.from(`${JSON.stringify([{ ...B1, sha256: sha(Buffer.alloc(5_000, 8)) }])}\n`);
+    await writeFile(path, forged);
+    expect(await fetchedFrom(downloads(s), ID)).toEqual([unknown(ID), [], Buffer.alloc(0)]);
+    expect(s.logger.entries.filter((e) => e.level !== 'info')).toEqual([
+      {
+        level: 'error',
+        event: 'files.saved_unreadable',
+        fields: {
+          channel: 'main',
+          error: new StateStoreCorrupt(
+            path,
+            `its sha256 ${sha(forged)} is not the ${String(pointer.filesReturned?.sha256)} its pointer records`,
+          ),
+        },
+      },
+    ]);
+  });
+
+  it('a whole save refuses, each by its rule and logged files.refused once: an entry of another size before begin, an entry that is not a regular file, an entry not in the tar, a tar cut inside the entry, a malformed tar, and a reader that ended', async () => {
+    const cases: [string, Buffer, AbortSignal | undefined, string, number[]][] = [
+      [
+        'another size',
+        Buffer.concat([tarFile('channel/b1.png', Buffer.from('four'), 1), END]),
+        undefined,
+        'the file changed since the reply: 4 bytes, not 5000',
+        [],
+      ],
+      [
+        'a link',
+        Buffer.concat([tarSymlink('channel/b1.png', '/etc/passwd', 1), END]),
+        undefined,
+        'channel/b1.png is not a regular file in its saved files',
+        [],
+      ],
+      [
+        'absent',
+        Buffer.concat([tarFile('channel/b2.png', BYTES, 1), END]),
+        undefined,
+        'b1.png is not in its saved files',
+        [],
+      ],
+      [
+        'cut',
+        tarFile('channel/b1.png', BYTES, 1).subarray(0, 512 + 4_096),
+        undefined,
+        'its saved files.tar: channel/b1.png: the archive ends inside this entry',
+        [5_000],
+      ],
+      [
+        // Cut before its end marker with the entry not met: the tar is what is wrong, not the record (it read "not in
+        // its saved files" until the short review of 2026-12-06).
+        'cut before it',
+        tarFile('channel/b2.png', BYTES, 1),
+        undefined,
+        "its saved files.tar: (the archive's end): the archive ends before its end marker",
+        [],
+      ],
+      [
+        'malformed',
+        Buffer.concat([Buffer.alloc(512, 0x41), END]),
+        undefined,
+        `its saved files.tar: ${'A'.repeat(100)}: its header checksum does not match`,
+        [],
+      ],
+      [
+        'ended',
+        Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]),
+        AbortSignal.abort(new Error('the reader hung up')),
+        'the reader ended the download',
+        [],
+      ],
+    ];
+    const outcomes = [];
+    for (const [what, tar, signal, rule, begun] of cases) {
+      const s = await store();
+      await savedWhole(s.state, 'main', tar);
+      const [answer, sizes, bytes] = await fetchedFrom(downloads(s), ID, signal);
+      outcomes.push([what, answer, sizes, bytes.length, s.logger.entries.filter((e) => e.level !== 'info')]);
+      expect(outcomes.at(-1)).toEqual([what, refused(rule), begun, what === 'cut' ? 4_095 : 0, [refusedLog(rule)]]);
+    }
+    expect(outcomes).toHaveLength(7);
+  });
+
+  it("in increments: the bytes the index names, begun at the size it gives; a zero-byte file sends none; a path not in the index, an index size not the record's, a missing delta and a reader that ended are refused by their rules", async () => {
+    const ok = await store();
+    await savedIncrements(ok.state, (offset) => [indexed(offset)]);
+    expect(await fetchedFrom(downloads(ok), ID)).toEqual([{ ok: true }, [5_000], BYTES]);
+
+    const zero = await store();
+    const empty = { ...B1, size: 0, sha256: sha('') };
+    await savedIncrements(zero.state, () => [{ ...indexed(0, 0), sha256: sha('') }], [empty]);
+    expect(await fetchedFrom(downloads(zero), ID)).toEqual([{ ok: true }, [0], Buffer.alloc(0)]);
+    expect([ok.logger.entries, zero.logger.entries].map((l) => l.filter((e) => e.level !== 'info'))).toEqual([[], []]);
+
+    const absent = await store();
+    await savedIncrements(absent.state, (offset) => [indexed(offset, BYTES.length, 'b2.png')]);
+    const sized = await store();
+    await savedIncrements(sized.state, (offset) => [indexed(offset, 7)]);
+    const gone = await store();
+    await savedIncrements(gone.state, (offset) => [indexed(offset)]);
+    const delta = gone.state.deltaPath(gone.state.channelDir('main'), 1);
+    await rm(delta);
+    const ended = await store();
+    await savedIncrements(ended.state, (offset) => [indexed(offset)]);
+    const missing = `ENOENT: no such file or directory, open '${delta}'`;
+    for (const [s, signal, rule, begun] of [
+      [absent, undefined, 'b1.png is not in its saved files', []],
+      [sized, undefined, 'the file changed since the reply: 7 bytes, not 5000', []],
+      [gone, undefined, `its saved files could not be read: ${missing}`, [5_000]],
+      [ended, AbortSignal.abort(new Error('the reader hung up')), 'the reader ended the download', [5_000]],
+    ] as const)
+      expect([await fetchedFrom(downloads(s), ID, signal), s.logger.entries.filter((e) => e.level !== 'info')]).toEqual(
+        [[refused(rule), begun, Buffer.alloc(0)], [refusedLog(rule)]],
+      );
+  });
+
+  it("a reader that stalls without closing is ended at the download's bound, the bound its size gives: refused and logged, the bound asked of the record's size (low 6)", async () => {
+    const s = await store();
+    await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const asked: number[] = [];
+    const saved = new SavedDownloads({
+      state: s.state,
+      logger: s.logger,
+      live: () => false,
+      boundMs: (bytes) => {
+        asked.push(bytes);
+        return 50;
+      },
+    });
+    const begun: number[] = [];
+    const answer = await saved.download(ID, {
+      begin: (file) => {
+        begun.push(file.size);
+      },
+      // A reader that never reads again and never closes: its write never settles.
+      write: () => new Promise<void>(() => undefined),
+    });
+    const rule = 'the download passed its bound of 50 ms';
+    expect([answer, asked, begun, s.logger.entries.filter((e) => e.level !== 'info')]).toEqual([
+      refused(rule),
+      [5_000],
+      [5_000],
+      [refusedLog(rule)],
+    ]);
+  });
+
+  describe('a returned file deleted from the saved state (docs/plans/files-delete-rename.md R17; A10)', () => {
+    const TAR = Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]);
+    const deletedFile = (s: { state: StateStore }) => join(s.state.channelDir('main'), 'files-deleted.json');
+    const ENTRY = { ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES), at: NOW };
+
+    it('writes exactly its entry, answers saved, logs files.deleted; its id is unknown from then, and a second delete too', async () => {
+      const s = await store();
+      await savedWhole(s.state, 'main', TAR);
+      const saved = downloads(s);
+      expect(await saved.delete(ID)).toEqual({
+        ok: true,
+        channel: 'main',
+        ids: [ID],
+        path: 'b1.png',
+        size: 5_000,
+        sha256: sha(BYTES),
+        bytes: 'saved',
+      });
+      expect(JSON.parse(await readFile(deletedFile(s), 'utf8'))).toEqual([ENTRY]);
+      expect(s.logger.entries.filter((e) => e.event === 'files.deleted')).toEqual([
+        {
+          level: 'info',
+          event: 'files.deleted',
+          fields: { channel: 'main', name: 'b1.png', ids: [ID], bytes: 'saved' },
+        },
+      ]);
+      expect(await fetchedFrom(saved, ID)).toEqual([unknown(ID), [], Buffer.alloc(0)]);
+      expect(await saved.delete(ID)).toEqual(unknown(ID));
+      expect(await saved.delete('../x')).toEqual(unknown('../x'));
+      // A channel with a space in this run is the space's to delete from.
+      const other = await store();
+      await savedWhole(other.state, 'main', TAR);
+      expect(await downloads(other, () => true).delete(ID)).toEqual(unknown(ID));
+    });
+
+    it("names every saved id of the same file, and only those of the deleted record's sha256", async () => {
+      const s = await store();
+      const again = { ...B1, id: OTHER };
+      const rewritten = { ...B1, id: 'c'.repeat(32), size: 4, sha256: sha('new!') };
+      await savedWhole(s.state, 'main', TAR, [B1, again, rewritten]);
+      const deleted = await downloads(s).delete(ID);
+      expect(deleted).toEqual({
+        ok: true,
+        channel: 'main',
+        ids: [ID, OTHER],
+        path: 'b1.png',
+        size: 5_000,
+        sha256: sha(BYTES),
+        bytes: 'saved',
+      });
+    });
+
+    it("savedFiles leaves the deleted ids out of the fill's returned files and names the path to remove while every saved record of it is the deleted sha256", async () => {
+      const s = await store();
+      const kept = { ...B1, id: OTHER, name: 'b2.png' };
+      const pointer = await savedWhole(s.state, 'main', TAR, [B1, kept]);
+      await downloads(s).delete(ID);
+      const fill = await savedFiles(s.state, pointer, 'main');
+      expect([fill?.returned, fill?.deleted]).toEqual([[kept], [{ path: 'b1.png', size: 5_000 }]]);
+      expect(JSON.parse(await readFile(deletedFile(s), 'utf8'))).toEqual([ENTRY]);
+    });
+
+    it("savedFiles leaves a deleted attachment's file-table record out of the fill, and keeps every other (the short review UT-M3)", async () => {
+      const s = await store();
+      const folder = `upload-${'a'.repeat(16)}`;
+      const attached = { ...B1, folder };
+      const row = (path: string) => ({ path, size: 5_000, sha256: sha(BYTES), user: 'alice', time: NOW });
+      const gen = await s.state.begin(s.state.channelDir('main'));
+      await gen.writeBytes('files', Buffer.concat([tarFile(`channel/${folder}/b1.png`, BYTES, 1), END]), 1);
+      await gen.writeFilesTable([row(`/channel/${folder}/b1.png`), row(`/channel/${folder}/b2.png`)]);
+      await gen.writeFilesReturned([attached]);
+      const pointer = await gen.promote<ChannelPointer>(POINTER, 'main');
+      await downloads(s).delete(ID);
+      const fill = await savedFiles(s.state, pointer, 'main');
+      expect([fill?.returned, fill?.deleted, fill?.table]).toEqual([
+        [],
+        [{ path: `${folder}/b1.png`, size: 5_000 }],
+        [row(`/channel/${folder}/b2.png`)],
+      ]);
+    });
+
+    it('names no path to remove when a record of the same file with another sha256 is saved: the file was written again', async () => {
+      const s = await store();
+      const rewritten = { ...B1, id: OTHER, size: 4, sha256: sha('new!') };
+      const pointer = await savedWhole(s.state, 'main', TAR, [B1]);
+      await downloads(s).delete(ID);
+      const later = await savedWhole(s.state, 'main', TAR, [B1, rewritten]);
+      expect(pointer.generation).toBe(1);
+      const fill = await savedFiles(s.state, later, 'main');
+      expect([fill?.returned, fill?.deleted]).toEqual([[rewritten], undefined]);
+    });
+
+    it('names the path for each entry when both records of a file written again are deleted: a record another entry deletes is not judged (the short review CR-M1)', async () => {
+      const s = await store();
+      const rewritten = { ...B1, id: OTHER, size: 4, sha256: sha('new!') };
+      const pointer = await savedWhole(s.state, 'main', TAR, [B1, rewritten]);
+      await downloads(s).delete(ID);
+      await downloads(s).delete(OTHER);
+      const fill = await savedFiles(s.state, pointer, 'main');
+      // Whichever of the two the saved bytes are, the fill's size check finds its entry and removes the file.
+      expect([fill?.returned, fill?.deleted]).toEqual([
+        [],
+        [
+          { path: 'b1.png', size: 5_000 },
+          { path: 'b1.png', size: 4 },
+        ],
+      ]);
+    });
+
+    it('a generation whose returned files hold none of its ids empties the entry and names nothing, a new b1.png of another id kept', async () => {
+      const s = await store();
+      await savedWhole(s.state, 'main', TAR);
+      await downloads(s).delete(ID);
+      const fresh = { ...B1, id: OTHER };
+      const later = await savedWhole(s.state, 'main', TAR, [fresh]);
+      const fill = await savedFiles(s.state, later, 'main');
+      expect([fill?.returned, fill?.deleted]).toEqual([[fresh], undefined]);
+      expect(await readdir(s.state.channelDir('main'))).not.toContain('files-deleted.json');
+      expect(await fetchedFrom(downloads(s), OTHER)).toEqual([{ ok: true }, [5_000], BYTES]);
+    });
+
+    it('a live delete is written whether or not the promoted generation holds its ids: the checkpoint in flight may (the short review CR-M2)', async () => {
+      const s = await store();
+      const live = { channel: 'main', ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES) };
+      // No generation promoted yet: the channel's first checkpoint is in flight.
+      expect(await downloads(s).recordLive(live, true)).toBe(true);
+      expect(JSON.parse(await readFile(deletedFile(s), 'utf8'))).toEqual([ENTRY]);
+    });
+
+    it('a file returned after a checkpoint took its snapshot and deleted before that checkpoint is promoted is removed at the next fill (the short review CR-M2)', async () => {
+      const s = await store();
+      // The promoted generation holds no returned file; the checkpoint in flight has b1.png, returned since.
+      await savedWhole(s.state, 'main', TAR, []);
+      const live = { channel: 'main', ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES) };
+      expect(await downloads(s).recordLive(live, true)).toBe(true);
+      // That checkpoint is promoted with the id and the bytes; the daemon is killed before the next one.
+      const promoted = await savedWhole(s.state, 'main', TAR, [B1]);
+      const fill = await savedFiles(s.state, promoted, 'main');
+      expect([fill?.returned, fill?.deleted]).toEqual([[], [{ path: 'b1.png', size: 5_000 }]]);
+      expect(await fetchedFrom(downloads(s), ID)).toEqual([unknown(ID), [], Buffer.alloc(0)]);
+    });
+    it('a live delete on a channel with a space and no persisted channel is written when its promoted generation saved files, and the next fill does not restore the file (the delta review D-M1)', async () => {
+      const s = await store();
+      const pointer = await savedWhole(s.state, 'main', TAR);
+      const live = { channel: 'main', ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES) };
+      // The space is there (a stop's tail, a failed stop, a launch failed after its fill); no persisted channel runs.
+      expect(await downloads(s, () => true).recordLive(live, false)).toBe(true);
+      expect(JSON.parse(await readFile(deletedFile(s), 'utf8'))).toEqual([ENTRY]);
+      const fill = await savedFiles(s.state, pointer, 'main');
+      expect([fill?.returned, fill?.deleted]).toEqual([[], [{ path: 'b1.png', size: 5_000 }]]);
+      expect(await fetchedFrom(downloads(s), ID)).toEqual([unknown(ID), [], Buffer.alloc(0)]);
+    });
+
+    it('a live delete on a channel that never saved files and persists none writes nothing (the delta review D-M1)', async () => {
+      const live = { channel: 'main', ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES) };
+      // No state at all; then a promoted generation that saved no files.
+      const none = await store();
+      expect(await downloads(none, () => true).recordLive(live, false)).toBe(false);
+      expect(await none.state.exists()).toBe(false);
+      const s = await store();
+      const gen = await s.state.begin(s.state.channelDir('main'));
+      await gen.writeBytes('board', Buffer.from('{}'), 0);
+      await gen.promote<ChannelPointer>(POINTER, 'main');
+      expect(await downloads(s, () => true).recordLive(live, false)).toBe(false);
+      expect(await readdir(s.state.channelDir('main'))).not.toContain('files-deleted.json');
+    });
+  });
+
+  it("StateStore.savedChannels: only a directory under channels/ whose name is a channel's, in code-unit order; none with no channels/ at all", async () => {
+    const s = await store();
+    expect(await s.state.savedChannels()).toEqual([]);
+    const channels = join(s.state.dir, 'channels');
+    for (const dir of ['main', 'b-2', 'Bad', '9lives', 'a'.repeat(33)])
+      await mkdir(join(channels, dir), { recursive: true });
+    await writeFile(join(channels, 'notdir'), 'x');
+    expect(await s.state.savedChannels()).toEqual(['b-2', 'main']);
+  });
+});
+
 describe(
   'a channel under an allowance saves its files in increments (docs/plans/film-crew.md R34)',
   { timeout: 30_000 },
@@ -698,6 +1420,22 @@ describe(
       h.logger.entries
         .filter((e) => events.includes(e.event))
         .map((e) => ({ level: e.level, event: e.event, fields: e.fields }));
+
+    it('a delete asks the running channel for a checkpoint, which saves at once with no message; a channel with none is asked nothing (files-delete-rename R18)', async () => {
+      const h = await crew();
+      space(h).set('ledger.json', fileAt('{"state":"making"}'));
+      await checkpoint(h);
+      const before = await generation(h);
+      space(h).set('notes.md', fileAt('# Notes'));
+      // A live delete is recorded in the saved state only on a channel that persists its files (CR-M2).
+      expect([h.supervisor.persistsFiles('nowhere'), h.supervisor.persistsFiles('main')]).toEqual([false, true]);
+      expect(h.supervisor.checkpointChannel('nowhere')).toBe(false);
+      expect(h.supervisor.checkpointChannel('main')).toBe(true);
+      await until(async () => {
+        expect(await generation(h)).toBe(before + 1);
+      });
+      expect(await savedBytes(h, 'notes.md')).toEqual(Buffer.from('# Notes'));
+    });
 
     it('the first checkpoint copies every file, smallest first, each by its own copy and never the whole space; a second after one new file copies only that file, and both generations stay while the index refers to them', async () => {
       const h = await crew();
@@ -1566,6 +2304,47 @@ describe(
         ],
       ]);
       await second.supervisor.stopAll('test');
+    });
+
+    it('with the channel down after a restart, a returned file downloads from the delta its index names, by its id (image-generation R39)', async () => {
+      const root = await persistenceRoot(CREW);
+      const first = await crew({ root });
+      space(first).set('cover.png', fileAt(Buffer.alloc(3_000, 5)));
+      const returned = await first.files.returnFiles({
+        channel: 'main',
+        conversation: 'c1',
+        user: 'ivy',
+        handle: 'lead-1',
+        paths: ['/channel/cover.png'],
+      });
+      if (!returned.ok) throw new Error(returned.rule);
+      await checkpoint(first);
+      await first.supervisor.stopAll('test');
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      const saved = new SavedDownloads({
+        state: second.state,
+        logger: second.logger,
+        live: () => false,
+        boundMs: downloadBoundMs,
+      });
+      const bytes: Buffer[] = [];
+      const begun: { readonly name: string; readonly size: number }[] = [];
+      const answer = await saved.download(present(returned.files[0], 'cover.png').id, {
+        begin: (file) => {
+          begun.push(file);
+        },
+        write: (chunk) => {
+          bytes.push(chunk);
+          return Promise.resolve();
+        },
+      });
+      // Begun once, at the record's name and size (the short review of 2026-12-06, low 10).
+      expect([answer, begun, Buffer.concat(bytes)]).toEqual([
+        { ok: true },
+        [{ name: 'cover.png', size: 3_000 }],
+        Buffer.alloc(3_000, 5),
+      ]);
+      expect([failures(first), failures(second)]).toEqual([[], []]);
     });
 
     it('a restore in archives of at most C bytes: with C at 10 bytes, five files restore in four archives, none over it but for one file larger than C alone, each said as it begins; a file whose saved bytes changed fails the fill, naming it', async () => {

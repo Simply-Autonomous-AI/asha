@@ -1,3 +1,8 @@
+// `FileUserLedger`: numbers per channel never reused across restarts, a channel named `constructor`, each malformed
+// file refused `UserLedgerCorrupt`, and only whole numbers from 1 to `Number.MAX_SAFE_INTEGER` recorded or issued, a
+// `RangeError` writing nothing otherwise (the s1 review's R1-DESIGN-005, R1-DESIGN-026); a string, a fraction, `null`
+// or a boolean in the file refused
+
 import { mkdtemp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

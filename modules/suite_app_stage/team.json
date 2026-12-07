@@ -1,0 +1,11 @@
+{
+  "id": "suite_app_stage",
+  "description": "TEST-ONLY, never shipped. The stage suite's stand-in for the Image Generation application's team (the web repository's plan stage-e2e.md, R12): one scripted member, stage, on the test-only image images/suite-app-stage, which makes no model call. The stage build copies this pack over modules/image_generation in its own copy of the tree, as image_generation (tools/stage-e2e/place-stub.mts), so the application launches it.",
+  "entry": "stage",
+  "members": [
+    {
+      "name": "stage",
+      "recipe": "stage.json"
+    }
+  ]
+}

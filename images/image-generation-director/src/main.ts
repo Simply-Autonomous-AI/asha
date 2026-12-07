@@ -1,4 +1,5 @@
-// The Image Generation team's scripted director (docs/plans/archive/text-to-image.md R7): the build protocol is
+// The Image Generation team's scripted director and artist (docs/plans/archive/text-to-image.md R7; image-generation R37,
+// each delivery dispatched by the agent's recipe id): the build protocol is
 // [`protocol.ts`](protocol.ts), imported here so the unit tests can drive it; this file is only the SDK wiring (the
 // client, the log, the serve). Every judgment stays a model's — the writer's caption, the image model's picture, the
 // critic's look and verdict — and the script holds only the sequence.

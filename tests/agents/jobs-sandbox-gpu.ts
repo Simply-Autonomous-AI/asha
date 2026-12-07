@@ -1,4 +1,4 @@
-// Step 6's GPU half (docs/plans/resource-scheduler.md step 6, its last rule; the owner's answer (a) to
+// Step 6's GPU half (docs/plans/archive/resource-scheduler.md step 6, its last rule; the owner's answer (a) to
 // `resource-scheduler-gpu-job-package`, 2026-11-27): what tests/agents/jobs-sandbox.studio.test.ts reads from its run,
 // pure, so tests/unit/jobs-sandbox-gpu.test.ts drives it on fixed text. The suite pack's `gpu` job
 // (modules/suite_jobs/python/jobs/job.py) prints `gpu second <i>: <n> products at <unix time>` once a second; the step's

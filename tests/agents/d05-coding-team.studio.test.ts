@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { demoReadiness, isAccepted } from '../../evals/coding-team/score.js';
 import { launchedTeam, readRunBlock, scenarioCommand, splitCommand } from '../../evals/patterns/run-block.js';
-import { CLI_MS, LAUNCH_MS, REPLY_MS, directorBoundMs } from './coding-team-eval-bounds.js';
+import { CLI_MS, EVAL_RUN_BOUND_MS, LAUNCH_MS, REPLY_MS } from './coding-team-eval-bounds.js';
 import { TEAM, hostFailures, packState, rig } from './coding-team-eval-support.js';
 import { replyOutcome } from './coding-support.js';
 import { plainGit } from '../helpers/git-repos.js';
@@ -58,10 +58,10 @@ afterAll(async () => {
 });
 
 describe('D5 · the coding team, its page run exactly (coding-team R31, A31)', () => {
-  it("the page gives one set-up line, the real team's launch and a bound of the director's plus the CLI's wait", () => {
+  it("the page gives one set-up line, the real team's launch and a bound of the eval's 8 h plus the CLI's wait", () => {
     expect(setUp).toEqual([['--set-folder', `team=${TEAM}`, 'path=/path/to/your/repository']]);
     expect(launchedTeam(block.launch)).toBe(TEAM);
-    expect(block.boundMs).toBe(directorBoundMs() + REPLY_MS);
+    expect(block.boundMs).toBe(EVAL_RUN_BOUND_MS + REPLY_MS);
     expect([...block.scenarios.keys()]).toEqual(['d05-a']);
   });
 

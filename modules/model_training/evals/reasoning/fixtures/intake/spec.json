@@ -1,0 +1,53 @@
+{
+  "base": "ministral-3-8b-instruct-2512-bf16",
+  "objectives": [
+    {
+      "measure": "behaviour.pass-pct",
+      "set": "checkout",
+      "compare": "at least",
+      "value": 95
+    }
+  ],
+  "methods": [
+    "lora-sft"
+  ],
+  "evals": {
+    "supplied": [
+      {
+        "id": "support",
+        "kind": "behaviour",
+        "folder": "intake"
+      }
+    ],
+    "update": [],
+    "write": [
+      {
+        "id": "checkout",
+        "systemPrompt": "intake",
+        "toolSet": "intake",
+        "workflow": "intake",
+        "items": 40,
+        "minItems": 30,
+        "mix": {
+          "call": 60,
+          "no-call": 20,
+          "answer": 20
+        }
+      }
+    ],
+    "public": false
+  },
+  "data": {
+    "train": "intake",
+    "licence": "owned",
+    "publicLicences": [
+      "apache-2.0"
+    ]
+  },
+  "release": {
+    "name": "checkout-assistant",
+    "licence": "apache-2.0",
+    "branding": "branding"
+  },
+  "notes": "intake"
+}

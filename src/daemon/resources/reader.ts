@@ -1,4 +1,4 @@
-// What the machine's memory reads now (docs/plans/resource-scheduler.md R1, R3): one reading from `vm_stat` and `ps`,
+// What the machine's memory reads now (docs/plans/archive/resource-scheduler.md R1, R3): one reading from `vm_stat` and `ps`,
 // each run with no shell and bounded at 5,000 ms, and the processes of the running colima VMs, found by their disk
 // files. `ps` is asked for the executable's base name (`ucomm`) and never for the process's own title or arguments,
 // which a process sets itself and which can hold anything (the probe record, section 1).
@@ -18,8 +18,11 @@ export const READ_TIMEOUT_MS = 5_000;
 const KIB_PER_GIB = 1_048_576;
 /** How much of a failed command's stderr a ReadFailed quotes. */
 export const STDERR_QUOTED = 500;
-/** Bytes in a GiB. */
-const BYTES_PER_GIB = 1_073_741_824;
+/**
+ * Bytes in a GiB, 2^30: the one gigabyte of the reported memory (docs/plans/archive/host-facts.md R19, R20), imported wherever
+ * the cloud code or the CLI states memory in gigabytes.
+ */
+export const BYTES_PER_GIB = 1_073_741_824;
 
 /** The `ps` arguments of R1: every process, no width limit, five columns, and never `comm`, `command` or `args`. */
 export const PS_ARGS = ['-axww', '-o', 'pid=,ppid=,rss=,lstart=,ucomm='] as const;

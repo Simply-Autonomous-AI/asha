@@ -448,6 +448,16 @@ describe('--install-module (R4, R36; A4, A36)', () => {
     });
     // The pack's every file — team.json, its recipes, python/ and checks/ among them — byte for byte, and nothing else.
     expect(await tree(home)).toEqual(await installedHome(source, 'pack_test'));
+    // The same files again are installed again, never "already installed": a pack's environment images are built only
+    // here, so the command a launch names for a missing one must still build it (the short code review of 2026-12-01,
+    // R1-DESIGN-001).
+    out.length = 0;
+    asked.length = 0;
+    expect(await runCli(['--install-module', `path=${source}`, '--yes'], ctx)).toBe(EXIT.ok);
+    expect({ last: out.at(-1), asked }).toEqual({
+      last: 'upgraded pack_test 0.1.0\n',
+      asked: [['asha-env-pack_test-csg', digest]],
+    });
   });
 
   it('a typed answer other than "yes" installs nothing', async () => {
@@ -2201,13 +2211,54 @@ describe('--uninstall-module refusals and failures', () => {
 });
 
 describe('--install-module outcomes beyond a first install', () => {
-  it('installing the same module again prints "upgraded"', async () => {
-    const { ctx, home, out, err, logger, runtime, fetches } = await context({ installs: true });
+  // The owner, 2026-12-01: installing what is installed already is a plain success, nothing asked, copied or built.
+  it('installing the same module again at a terminal says it is already installed, asking, copying and building nothing', async () => {
+    const asked = { reads: 0 };
+    const input = {
+      isTerminal: true,
+      lines: {
+        [Symbol.asyncIterator]: (): AsyncIterator<string> => {
+          asked.reads += 1;
+          throw new Error('the install read its input');
+        },
+      },
+    };
+    const { ctx, home, out, err, logger, runtime, fetches } = await context({ installs: true, input });
     await installInto(home, toolModuleManifest());
     const before = await tree(home);
     const source = await writeModuleDir(toolModuleManifest(), { 'index.mjs': ENTRY, 'package-lock.json': LOCK });
-    expect(await runCli(['--install-module', `path=${source}`, '--yes'], ctx)).toBe(EXIT.ok);
-    // The same files in place of the old, and nothing of the old copy left; its image built again.
+    expect(await runCli(['--install-module', `path=${source}`], ctx)).toBe(EXIT.ok);
+    expect({
+      out,
+      err,
+      reads: asked.reads,
+      logged: logger.entries,
+      requests: sent(fetches),
+      calls: runtime.calls,
+      images: builtImages(runtime),
+      home: await tree(home),
+    }).toEqual({
+      requests: [],
+      out: ['✓ module fixture_tool 1.0.0 is already installed\n'],
+      err: [],
+      reads: 0,
+      logged: [],
+      calls: [],
+      images: [],
+      home: before,
+    });
+  });
+
+  it('installing the same version with a file changed asks at the terminal, then upgrades it and builds its image again', async () => {
+    const stdin = terminalStdin('yes');
+    const { ctx, home, out, err, logger, runtime, fetches } = await context({ installs: true, input: stdin.input });
+    await installInto(home, toolModuleManifest());
+    const source = await writeModuleDir(toolModuleManifest(), {
+      'index.mjs': `${ENTRY}// changed\n`,
+      'package-lock.json': LOCK,
+    });
+    expect(await runCli(['--install-module', `path=${source}`], ctx)).toBe(EXIT.ok);
+    // The changed files in place of the old, and nothing of the old copy left; its image built again.
     expect({
       out,
       err,
@@ -2216,17 +2267,19 @@ describe('--install-module outcomes beyond a first install', () => {
       calls: runtime.calls,
       images: builtImages(runtime),
       home: await tree(home),
+      stdin: stdin.left(),
     }).toEqual({
-      requests: [],
       out: [TOOL_SUMMARY, 'upgraded fixture_tool 1.0.0\n'],
-      err: [],
+      err: ['Install this module? Type yes to install: '],
       logged: [{ ...TOOL_INSTALLED, fields: { ...TOOL_INSTALLED.fields, upgraded: true } }],
+      requests: [],
       calls: ['ensureRunning'],
       images: [
         { repository: 'asha-harness-module-base', labels: {}, buildArgs: undefined },
         { repository: 'asha-module-fixture_tool', labels: {}, buildArgs: undefined },
       ],
-      home: before,
+      home: { ...(await installedHome(source, 'fixture_tool')), staging: '<dir>' },
+      stdin: STDIN_RELEASED,
     });
   });
 
@@ -2749,6 +2802,7 @@ import { realpath } from 'node:fs/promises';
 import { packRuntime } from '../../src/daemon/modules/pack-runtime.js';
 import { InstallRefused } from '../../src/daemon/modules/install.js';
 import { PrerequisiteMissing } from '../../src/daemon/host-tools/index.js';
+import { parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
 import { treeDigest } from '../../src/daemon/model-store/index.js';
 import { renderInfoPlist } from '../../src/daemon/python/bundle.js';
 import { LockHeld as PidLockHeld } from '../../src/daemon/process/index.js';
@@ -3408,7 +3462,7 @@ describe("the pack's runtime steps, each through the adapters it is given (3d-mo
       const dirB = join(t.paths.modelsDir, `sha256-${treeDigest(b.files)}`);
       await mkdir(dirB, { recursive: true });
       await writeFile(join(dirB, 'model.safetensors'), 'BBBBBB');
-      expect(await t.pack.ensureHostModels(catalogue, 'mesh', () => true)).toEqual([
+      expect(await t.pack.ensureHostModels(catalogue, 'mesh', () => true, [])).toEqual([
         { id: 'mesh-a', dir: dirA, status: 'downloaded' },
         { id: 'mesh-b', dir: dirB, status: 'cached' },
       ]);
@@ -3448,16 +3502,51 @@ describe("the pack's runtime steps, each through the adapters it is given (3d-mo
       await writeFile(join(dirB, 'model.safetensors'), 'BBBBBB');
       const asked: string[] = [];
       expect(
-        await t.pack.ensureHostModels(catalogue, 'mesh', (id) => {
-          asked.push(id);
-          return id === 'mesh-b';
-        }),
+        await t.pack.ensureHostModels(
+          catalogue,
+          'mesh',
+          (id) => {
+            asked.push(id);
+            return id === 'mesh-b';
+          },
+          [],
+        ),
       ).toEqual([{ id: 'mesh-b', dir: dirB, status: 'cached' }]);
       // mesh-a never fetched: the fetch would have rejected.
       expect([asked, recorded(t)]).toEqual([
         ['mesh-a', 'mesh-b'],
         { ...NOTHING, logged: [{ level: 'info', event: 'model.cache_hit', fields: { model: 'mesh-b', dir: dirB } }] },
       ]);
+    });
+
+    it('verifies the declared models after its own entries, one among them once (model-training-team Answered 93)', async () => {
+      const t = await steps(
+        new FakeRunner(),
+        new FakeFetch((url) => Promise.reject(new TypeError(`unexpected ${url}`))),
+      );
+      const catalogue = join(t.home, 'pack', 'catalogue');
+      await mkdir(catalogue, { recursive: true });
+      const b = mesh('mesh-b', 'mesh', 'BBBBBB');
+      const d = mesh('mesh-d', 'other', 'DDD');
+      await writeFile(join(catalogue, 'b-mesh.json'), JSON.stringify(b));
+      const dirB = join(t.paths.modelsDir, `sha256-${treeDigest(b.files)}`);
+      const dirD = join(t.paths.modelsDir, `sha256-${treeDigest(d.files)}`);
+      await mkdir(dirB, { recursive: true });
+      await writeFile(join(dirB, 'model.safetensors'), 'BBBBBB');
+      await mkdir(dirD, { recursive: true });
+      await writeFile(join(dirD, 'model.safetensors'), 'DDD');
+      const declared = [parseCatalogueEntry(d, 'd.json'), parseCatalogueEntry(b, 'b.json')];
+      expect(await t.pack.ensureHostModels(catalogue, 'mesh', () => true, declared)).toEqual([
+        { id: 'mesh-b', dir: dirB, status: 'cached' },
+        { id: 'mesh-d', dir: dirD, status: 'cached' },
+      ]);
+      expect(recorded(t)).toEqual({
+        ...NOTHING,
+        logged: [
+          { level: 'info', event: 'model.cache_hit', fields: { model: 'mesh-b', dir: dirB } },
+          { level: 'info', event: 'model.cache_hit', fields: { model: 'mesh-d', dir: dirD } },
+        ],
+      });
     });
 
     it("the daemon's stop reaches the download: aborted, it rejects with the stop's reason and fetches nothing (host-pack-auto-install R8)", async () => {
@@ -3468,13 +3557,13 @@ describe("the pack's runtime steps, each through the adapters it is given (3d-mo
       const catalogue = join(t.home, 'pack', 'catalogue');
       await mkdir(catalogue, { recursive: true });
       await writeFile(join(catalogue, 'a-mesh.json'), JSON.stringify(mesh('mesh-a', 'mesh', 'AAAA')));
-      expect(await t.pack.ensureHostModels(catalogue, 'mesh', () => true).catch((e: unknown) => e)).toBe(reason);
+      expect(await t.pack.ensureHostModels(catalogue, 'mesh', () => true, []).catch((e: unknown) => e)).toBe(reason);
       expect(recorded(t)).toEqual(NOTHING);
     });
 
     it('finds none for a pack with no catalogue folder', async () => {
       const t = await steps();
-      expect(await t.pack.ensureHostModels(join(t.home, 'pack', 'catalogue'), 'mesh', () => true)).toEqual([]);
+      expect(await t.pack.ensureHostModels(join(t.home, 'pack', 'catalogue'), 'mesh', () => true, [])).toEqual([]);
       expect(recorded(t)).toEqual(NOTHING);
     });
 
@@ -3482,7 +3571,7 @@ describe("the pack's runtime steps, each through the adapters it is given (3d-mo
       const t = await steps();
       const notFolder = join(t.home, 'catalogue');
       await writeFile(notFolder, 'not a folder');
-      expect(await failure(t.pack.ensureHostModels(notFolder, 'mesh', () => true))).toEqual({
+      expect(await failure(t.pack.ensureHostModels(notFolder, 'mesh', () => true, []))).toEqual({
         type: Error,
         message: `ENOTDIR: not a directory, scandir '${notFolder}'`,
         cause: undefined,

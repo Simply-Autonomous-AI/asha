@@ -1,0 +1,28 @@
+{
+  "id": "suite-files-a12",
+  "description": "Test-only fixture of the web repository's plan cloud-connect-artifacts A12: one scripted agent on images/suite-files whose allowance lets it grow a video to 5,368,709,120 bytes and return it; never shipped, never listed.",
+  "entry": "scribe",
+  "allowance": {
+    "base": {
+      "posts": 64,
+      "bytes": 1000000000,
+      "entries": 64,
+      "returned": 16
+    },
+    "units": {
+      "video": {
+        "posts": 4,
+        "bytes": 5500000000,
+        "entries": 2,
+        "returned": 1,
+        "fileBytes": 5368709120
+      }
+    }
+  },
+  "members": [
+    {
+      "name": "scribe",
+      "recipe": "scribe.json"
+    }
+  ]
+}

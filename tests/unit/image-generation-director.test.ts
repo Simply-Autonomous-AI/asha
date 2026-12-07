@@ -18,6 +18,11 @@
 // and the two command names and their ladders resolved from the agent's tools and offers. Every test asserts the fake
 // context's whole record — commands, consults, posts, replies and log lines — so any interaction it does not name
 // fails.
+//
+// Since R37 (the owner, 2026-12-05) the director only directs and the artist, a second script on the same image, runs
+// the commands: a test of a build drives the director's turn through `relay`, which carries its consult to the artist
+// through the artist's own turn and the answer back, as the channel does, and moves that exchange out of the record;
+// the exchange's texts are asserted exactly by "the artist draws; the director only directs".
 
 import { describe, expect, it } from 'vitest';
 
@@ -38,6 +43,14 @@ import {
   analystAttachedOf,
   editRequest,
   handler,
+  artistAsk as directorArtistAsk,
+  artistAskOf,
+  drewOf,
+  finishAsk as directorFinishAsk,
+  finishAnswer as artistFinishAnswer,
+  finishAskOf,
+  finishedOf,
+  ladderLines,
   imagePathOf,
   laddersOf,
   listingPage,
@@ -66,6 +79,7 @@ import {
 } from '../../images/image-generation-director/src/protocol.js';
 import type { DeliveryHandler } from '../../src/agent-sdk/index.js';
 import { byCodeUnit } from '../../src/shared/order.js';
+import { CALL_MAX_ANSWER_CHARS } from '../../src/shared/protocol.js';
 import type {
   Attachment,
   Delivery,
@@ -101,7 +115,7 @@ const entriesOf = (names: readonly string[]) =>
   );
 const listing = (...names: string[]): string => JSON.stringify({ entries: entriesOf(names) });
 
-const TEAM = ['analyst-1', 'writer-1', 'critic-1'];
+const TEAM = ['analyst-1', 'writer-1', 'artist-1', 'critic-1'];
 const PACK = ['read_file', 'list_files', 'image_generation__generate', 'image_generation__edit'];
 /** One offered rung (R4), its summary its id; `host`, its time on this host and the runs it is from (R26). */
 const rung = (
@@ -164,6 +178,8 @@ interface Interactions {
   readonly consults: { delivery: string; to: string; text: string }[];
   readonly posts: { conversation: string; kind: string; text: string }[];
   readonly filePosts: { conversation: string; text: string; files: readonly string[] }[];
+  /** The artist's answers to its questions (R37), each by the question's delivery. */
+  readonly answers: { delivery: string; text: string }[];
   readonly warnings: { event: string; fields: unknown }[];
   readonly infos: { event: string; fields: unknown }[];
   readonly errors: { event: string; fields: unknown }[];
@@ -176,6 +192,7 @@ const NOTHING: Interactions = {
   consults: [],
   posts: [],
   filePosts: [],
+  answers: [],
   warnings: [],
   infos: [],
   errors: [],
@@ -189,6 +206,8 @@ function fakeContext(
     roster?: readonly string[];
     consult?: string;
     files?: string;
+    /** The artist's answer refused with this reason (its call closed). */
+    answer?: string;
     /** Answers every tool call in place of `results`: a channel the calls change. */
     run?: (call: ToolCall) => string | Promise<string>;
   } = {},
@@ -198,6 +217,7 @@ function fakeContext(
     consults: [],
     posts: [],
     filePosts: [],
+    answers: [],
     warnings: [],
     infos: [],
     errors: [],
@@ -241,8 +261,23 @@ function fakeContext(
         options.files === undefined ? { ok: true as const } : { ok: false as const, reason: options.files },
       );
     },
+    answerCall: (props: { delivery: string; text: string }) => {
+      // The channel's bound on a call's answer (src/daemon/channel answerCall): over it the real SDK throws.
+      if (props.text.length > CALL_MAX_ANSWER_CHARS)
+        return Promise.reject(new Error(`answer_too_large: the answer is ${String(props.text.length)} characters`));
+      record.answers.push(props);
+      return Promise.resolve(
+        options.answer === undefined ? { ok: true as const } : { ok: false as const, reason: options.answer },
+      );
+    },
   };
-  return { context: context as unknown as HandlerContext, record };
+  // The artist (R37): the same image and fakes under its own handle, so one record holds the whole build.
+  const artist = { ...context, handle: 'artist-1' };
+  return {
+    context: context as unknown as HandlerContext,
+    artist: artist as unknown as HandlerContext,
+    record,
+  };
 }
 
 let deliverySeq = 0;
@@ -274,6 +309,144 @@ function delivery(
 }
 
 const answered = (from: string, text: string): GatherAnswer => ({ from, outcome: 'answered', text });
+
+/** The artist's question for a consult the director made in delivery `d` (R37): its id `<d>q`, from director-1. */
+function artistQuestion(d: Delivery, text: string): Delivery {
+  return {
+    deliveryId: `${d.deliveryId}q`,
+    message: {
+      conversation: d.message.conversation,
+      from: 'director-1',
+      to: 'artist-1',
+      kind: 'internal',
+      text,
+      call: { id: `${d.deliveryId}call`, role: 'question' },
+    },
+  } as unknown as Delivery;
+}
+
+/** One exchange between the director and the artist that relay carried (R37): the consult and the answer. */
+interface Exchange {
+  readonly consult: { delivery: string; to: string; text: string };
+  readonly answer: { delivery: string; text: string };
+}
+
+/**
+ * Runs `d` through the director, then its consult to the artist through the artist (the question `<d>q`) and the
+ * artist's answer back to the director as its gather (`<d>g`), as the channel does (R37). The consult and the answer
+ * are moved out of the record into the returned exchange, so a test of what the build does — its commands, the
+ * critic's consult, the reply, the log — asserts the record whole as before; the exchange's own texts are asserted
+ * exactly by the tests of the artist's consults, and each was read back by the director's and the artist's strict
+ * parsers on the way, which throw on any text but their own.
+ */
+async function relay(d: Delivery, f: ReturnType<typeof fakeContext>): Promise<Exchange | undefined> {
+  const before = f.record.consults.length;
+  await handler(d, f.context);
+  const at = f.record.consults.findIndex((c, i) => i >= before && c.to === 'artist-1');
+  if (at === -1) return undefined;
+  const [consult] = f.record.consults.splice(at, 1);
+  if (consult === undefined) return undefined;
+  const answers = f.record.answers.length;
+  await handler(artistQuestion(d, consult.text), f.artist);
+  const [answer] = f.record.answers.splice(answers, 1);
+  if (answer === undefined) return undefined;
+  const gather = {
+    deliveryId: `${d.deliveryId}g`,
+    message: {
+      conversation: d.message.conversation,
+      from: 'artist-1',
+      to: 'director-1',
+      kind: 'internal',
+      text: '',
+      call: {
+        role: 'gather',
+        requests: [{ to: 'artist-1', text: consult.text }],
+        answers: [answered('artist-1', answer.text)],
+      },
+    },
+  } as unknown as Delivery;
+  await handler(gather, f.context);
+  return { consult, answer };
+}
+
+/** The artist's consult in delivery `d`, and its answer to it (R37), as a record lists them. */
+const artistConsult = (d: Delivery, text: string) => ({ delivery: d.deliveryId, to: 'artist-1', text });
+const artistAnswer = (d: Delivery, text: string) => ({ delivery: `${d.deliveryId}q`, text });
+/** The critic's consult the director makes from the artist's gather of delivery `d`. */
+const criticAfter = (d: Delivery, text: string) => ({ delivery: `${d.deliveryId}g`, to: 'critic-1', text });
+
+/**
+ * The artist's build consult (R37 (c)), written out: its command and tokens; a generate's shape and caption or an
+ * edit's image and instruction, each free text one JSON string; the message, one JSON string; the analyst's lines.
+ */
+const artistText = (
+  command: 'generate' | 'edit',
+  tokens: string,
+  work: { readonly shape?: string; readonly caption?: string; readonly image?: string; readonly instruction?: string },
+  message: string,
+  analysis: readonly string[],
+): string =>
+  [
+    `${command} ${tokens}`,
+    ...(command === 'generate'
+      ? [`Shape: ${work.shape ?? 'square'}`, `Caption: ${JSON.stringify(work.caption ?? CAPTION)}`]
+      : [`Image: ${work.image ?? ''}`, `Instruction: ${JSON.stringify(work.instruction ?? '')}`]),
+    `Message: ${JSON.stringify(message)}`,
+    'The analyst read the request as:',
+    ...analysis,
+  ].join('\n');
+/** A generate's consult to the artist: `quality=default` and the caption, square, for the mug. */
+const drawText = (
+  tokens = 'quality=default',
+  caption = CAPTION,
+  shape = 'square',
+  message = MUG,
+  analysis: readonly string[] = NEW,
+): string => artistText('generate', tokens, { shape, caption }, message, analysis);
+/** An edit's consult to the artist. */
+const editText = (
+  image: string,
+  instruction: string,
+  message: string,
+  analysis: readonly string[],
+  tokens = 'quality=default',
+): string => artistText('edit', tokens, { image, instruction }, message, analysis);
+
+/** The artist's `finish` consult (R37 (c)), written out. */
+const finishText = (
+  n: number,
+  rungs: string,
+  verdict: 'accept' | 'none' | 'revise',
+  props: {
+    readonly instruction?: string;
+    readonly seen?: string;
+    readonly image?: string;
+    readonly message?: string;
+    readonly analysis?: readonly string[];
+  } = {},
+): string =>
+  [
+    `finish b${String(n)} ${rungs}`,
+    `Verdict: ${verdict}`,
+    ...(props.instruction === undefined ? [] : [`Instruction: ${JSON.stringify(props.instruction)}`]),
+    ...(props.seen === undefined ? [] : [`Seen: ${JSON.stringify(props.seen)}`]),
+    ...(props.image === undefined ? [] : [`Image: ${props.image}`]),
+    `Message: ${JSON.stringify(props.message ?? MUG)}`,
+    'The analyst read the request as:',
+    ...(props.analysis ?? NEW),
+  ].join('\n');
+
+/** The fixture's generate ladder as the artist's finish answer carries it (R37 (d)), written out. */
+const GENERATE_LADDER_LINES = [
+  'ladder default=hidream-i1-fast budget=50.1',
+  'flux-2-klein-4b 4 11 32 - - 1',
+  'hidream-i1-fast 16 40.7 99 - - 1',
+  'z-image 50 16.5 159 212 3 1',
+  'hidream-i1-full 50 55 652 - - 0',
+];
+/** The artist's finish answer: its head lines, each rung its edit refused, then the user's command's ladder (R37 (d)). */
+const finishAnswer = (head: readonly string[], refused: readonly string[] = []): string =>
+  [...head, ...refused.map((r) => `refused ${r}`), ...GENERATE_LADDER_LINES].join('\n');
 const MUG = 'a ceramic coffee mug with a blue glaze on a wooden table';
 const CAPTION =
   'A ceramic coffee mug with a deep blue glaze stands on a pale oak table, softly lit, on a plain grey background.';
@@ -545,7 +718,7 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
   it('lists the channel for its records and uploads and consults the analyst once with the message, the writer not at all', async () => {
     const f = fakeContext([listing()]);
     const d = delivery(MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -566,7 +739,7 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
 
   it('answers an empty message with what to say, and consults no one', async () => {
     const f = fakeContext();
-    await handler(delivery('   '), f.context);
+    await relay(delivery('   '), f);
     expect(f.record).toEqual({ ...NOTHING, posts: [output('say what the image should show')] });
   });
 
@@ -576,19 +749,19 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
       attachment('/channel/upload-0123456789abcdef/a.png'),
       attachment('/channel/upload-0123456789abcdef/b.jpeg'),
     ]);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({ ...NOTHING, posts: [output('attach one image to edit')] });
   });
 
   it('an image attached with no text asks what to change, and no one is consulted', async () => {
     const f = fakeContext();
-    await handler(delivery('  ', undefined, 'c1', [attachment(UPLOAD)]), f.context);
+    await relay(delivery('  ', undefined, 'c1', [attachment(UPLOAD)]), f);
     expect(f.record).toEqual({ ...NOTHING, posts: [output('say what to change in the image')] });
   });
 
   it('says a missing analyst, and logs director.member_missing', async () => {
     const f = fakeContext([listing()], { roster: ['writer-1', 'critic-1'] });
-    await handler(delivery(MUG), f.context);
+    await relay(delivery(MUG), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -600,7 +773,7 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
   it('says a refused consult, with its reason, and logs director.consult_refused', async () => {
     const f = fakeContext([listing()], { consult: 'unknown_handle' });
     const d = delivery(MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -613,7 +786,7 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
   it('consults a renumbered member at its handle now', async () => {
     const f = fakeContext([listing()], { roster: ['analyst-2', 'writer-1', 'critic-1'] });
     const d = delivery(MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -645,7 +818,7 @@ describe('the director: the analyst’s consult carries the attachments, the his
       attachment('/channel/upload-0123456789abcdef/notes.txt'),
       attachment(UPLOAD),
     ]);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, listOf('upload-0123456789abcdef'), listOf('upload-fedcba9876543210')],
@@ -669,7 +842,7 @@ describe('the director: the analyst’s consult carries the attachments, the his
       listing('b.png'),
     ]);
     const d = delivery(MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -700,7 +873,7 @@ describe('the director: the channel’s builds, remembered from their records fo
       readPage(B1_RECORD),
     ]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b2.json'), readCall('b1.json')],
@@ -725,7 +898,7 @@ describe('the director: the channel’s builds, remembered from their records fo
   it('a record with no request, written before R29, gives its line without one', async () => {
     const f = fakeContext([listing('b1.json'), readPage(recordJson(B1_FIELDS))]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record.consults).toEqual([
       {
         delivery: d.deliveryId,
@@ -751,7 +924,7 @@ describe('the director: the channel’s builds, remembered from their records fo
       },
     });
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(most).toBe(2);
     expect(f.record).toEqual({
       ...NOTHING,
@@ -765,7 +938,7 @@ describe('the director: the channel’s builds, remembered from their records fo
   it('a channel with images but no record sends no history, and reads nothing', async () => {
     const f = fakeContext([listing('b1-preview.png', 'b1.png', 'notes.json', 'ab1.json', 'b1.json.txt')]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -785,7 +958,7 @@ describe('the director: the channel’s builds, remembered from their records fo
             ),
     });
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     const newest = ['b10e', 'b10', 'b9', 'b8', 'b7', 'b6', 'b5', 'b4'];
     expect(f.record).toEqual({
       ...NOTHING,
@@ -810,7 +983,7 @@ describe('the director: the channel’s builds, remembered from their records fo
       readPage(B1_RECORD.slice(cut), Buffer.byteLength(B1_RECORD)),
     ]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b1.json'), readCall('b1.json', cut)],
@@ -832,7 +1005,7 @@ describe('the director: the channel’s builds, remembered from their records fo
       ),
     ]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record.consults).toEqual([
       {
         delivery: d.deliveryId,
@@ -867,7 +1040,7 @@ describe('the director: the channel’s builds, remembered from their records fo
         call.name === 'list_files' ? JSON.stringify({ entries }) : (reads[String(call.arguments['path'])] ?? ''),
     });
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     const unreadable = (file: string, reason: string) => ({
       event: 'director.record_unreadable',
       fields: { file, reason },
@@ -913,7 +1086,7 @@ describe('the director: the channel’s builds, remembered from their records fo
           : (reads[String(call.arguments['path'])] ?? ''),
     });
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b2.json'), readCall('b1e.json'), readCall('b1.json')],
@@ -941,7 +1114,7 @@ describe('the director: the channel’s builds, remembered from their records fo
   it('leaves out a record whose read makes no progress, rather than reading it forever', async () => {
     const f = fakeContext([listing('b1.json'), readPage('', 10, 0)]);
     const d = delivery(AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b1.json')],
@@ -966,7 +1139,7 @@ describe('the director: the channel’s builds, remembered from their records fo
   it('the writer’s consult carries no history: only the analyst’s lines (R23 as amended by R27)', async () => {
     const f = fakeContext([]);
     const d = analystGather('CASE: new', AGAIN, analystText(AGAIN, { history: [B2_LINE, B1_LINE] }));
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       consults: [{ delivery: d.deliveryId, to: 'writer-1', text: captionAsk(AGAIN) }],
@@ -994,7 +1167,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     const message = 'make it brighter';
     const ask = analystText(message, { attached: [UPLOAD], uploads: [UPLOAD], history: ['b1: drawn'] });
     const f = channel();
-    await handler(analystGather('CASE: edit-build\nIMAGE: b1\nCHANGE: brighter', message, ask), f.context);
+    await relay(analystGather('CASE: edit-build\nIMAGE: b1\nCHANGE: brighter', message, ask), f);
     expect(f.record.consults.map((c) => c.text)).toEqual([
       instructAsk(UPLOAD, message, editUpload(UPLOAD, 'brighter')),
     ]);
@@ -1003,7 +1176,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     const drawn = 'forget this and draw a dragon';
     const g = channel();
     const askNew = analystText(drawn, { attached: [UPLOAD], uploads: [UPLOAD] });
-    await handler(analystGather('CASE: new', drawn, askNew), g.context);
+    await relay(analystGather('CASE: new', drawn, askNew), g);
     expect(g.record.consults.map((c) => c.text)).toEqual([captionAsk(drawn)]);
     expect(g.record.infos).toEqual([]);
   });
@@ -1056,7 +1229,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     async (_case, answer, message, calls, ask) => {
       const f = channel();
       const d = analystGather(answer, message);
-      await handler(d, f.context);
+      await relay(d, f);
       expect(f.record).toEqual({
         ...NOTHING,
         calls,
@@ -1069,7 +1242,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
   it('takes a new picture whose answer carries a CHANGE line, leaving the line unread, and builds from the message alone', async () => {
     const f = channel();
     const d = analystGather('CASE: new\nCHANGE: a lighthouse on a cliff at night, waves below', MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [],
@@ -1094,13 +1267,13 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     ])('is ignored %s: the same analysis, the writer’s consult exactly', async (_where, answer) => {
       expect(analysisOf(answer)).toEqual({ ok: true, analysis: { case: 'new' } });
       const f = channel();
-      await handler(analystGather(answer, MUG), f.context);
+      await relay(analystGather(answer, MUG), f);
       expect(f.record.consults.map((c) => [c.to, c.text])).toEqual([['writer-1', captionAsk(MUG)]]);
     });
 
     it('never reaches the writer on an edit', async () => {
       const f = channel();
-      await handler(analystGather(`${REASON}\nCASE: edit-build\nIMAGE: b1\nCHANGE: the glaze red`, RED), f.context);
+      await relay(analystGather(`${REASON}\nCASE: edit-build\nIMAGE: b1\nCHANGE: the glaze red`, RED), f);
       expect(f.record.consults.map((c) => [c.to, c.text])).toEqual([
         ['writer-1', instructAsk('/channel/b1.png', RED, editBuild('/channel/b1.png', 'the glaze red'))],
       ]);
@@ -1135,12 +1308,33 @@ describe('the director: the analyst’s answer, read strictly and checked agains
         { ok: false, why: "the analyst's answer has no CASE line" },
       ]);
     });
+
+    // A30: the reply turns the analyst's gather posts itself — its reading's Read as line, a refused reading — carry
+    // the same text with REASON as without it, and nothing of REASON.
+    it.each([
+      [
+        'a Read as line, the writer missing',
+        'CASE: redo-generate\nBASE: b1\nCHANGE: on a marble table',
+        ['analyst-1', 'critic-1'],
+      ],
+      ['a refused reading, a BASE the channel does not hold', 'CASE: redo-generate\nBASE: b9\nCHANGE: red', undefined],
+    ])('never reaches a reply turn: %s', async (_turn, answer, roster) => {
+      const run = (call: { arguments: Record<string, unknown> }) =>
+        CHANNEL[String(call.arguments['path'])] ?? refusal('not_found');
+      const without = fakeContext([], { run, ...(roster === undefined ? {} : { roster }) });
+      await relay(analystGather(answer, RED), without);
+      const withReason = fakeContext([], { run, ...(roster === undefined ? {} : { roster }) });
+      await relay(analystGather(`${REASON}\n${answer}`, RED), withReason);
+      expect(without.record.posts).toHaveLength(1);
+      expect(withReason.record).toEqual(without.record);
+      expect(JSON.stringify(withReason.record)).not.toContain('MARKER');
+    });
   });
 
   it('reads the answer’s keys in any case and in emphasis, inside a code fence, its values trimmed, and carries R28’s form on', async () => {
     const f = channel();
     const d = analystGather('```\n**Case:** Edit-Build\n`image`: b1\n\n  change:  the glaze red  \n```', RED);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -1244,7 +1438,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     ],
   ])('%s is said with its line and value, and nothing runs', async (_case, answer, calls, why) => {
     const f = channel();
-    await handler(analystGather(answer, RED), f.context);
+    await relay(analystGather(answer, RED), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls,
@@ -1255,7 +1449,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
 
   it('a BASE whose record cannot be read is said, naming why', async () => {
     const f = channel({ '/channel/b1.json': readPage(recordJson({ ...B1_FIELDS, seed: -1 })) });
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: red', RED), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: red', RED), f);
     const why =
       "the analyst's BASE line, b1, names a build whose record cannot be read: its seed is not a whole number from 0 to 2147483647";
     expect(f.record).toEqual({
@@ -1268,7 +1462,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
 
   it('a redo-edit whose source has gone is said, and nothing runs (R29; A24)', async () => {
     const f = channel({ '/channel': listing('b2.json', 'b2.png') });
-    await handler(analystGather('CASE: redo-edit\nBASE: b2\nCHANGE: green', RED), f.context);
+    await relay(analystGather('CASE: redo-edit\nBASE: b2\nCHANGE: green', RED), f);
     const why = "the analyst's BASE line, b2, names an edit of /channel/b1.png, which this channel no longer holds";
     expect(f.record).toEqual({
       ...NOTHING,
@@ -1310,7 +1504,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     async (_case, answer, base, [analyst, record], ask, readAsText) => {
       const f = channel();
       const d = analystGather(answer, 'redo it, but at sunset');
-      await handler(d, f.context);
+      await relay(d, f);
       expect(f.record).toEqual({
         ...NOTHING,
         calls: [LIST, readCall(`${base}.json`)],
@@ -1344,7 +1538,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     const f = channel(WITH_B2E);
     const message = 'redo the red glaze edit, but blue';
     const d = analystGather('CASE: redo-edit\nBASE: b2e\nCHANGE: blue', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b2e.json'), readCall('b2.json')],
@@ -1366,7 +1560,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     const f = channel(WITH_B2E);
     const message = 'redo the red glaze edit, but blue';
     const d = analystGather('CASE: redo-generate\nBASE: b2e\nCHANGE: blue', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b2e.json'), readCall('b2.json')],
@@ -1414,7 +1608,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
   ])('a redo-edit of b2e stays b2e when %s', async (_case, message, over, calls) => {
     const f = channel(over);
     const d = analystGather('CASE: redo-edit\nBASE: b2e\nCHANGE: blue', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls,
@@ -1467,7 +1661,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
   ])('%s at info, and the reply reads as it', async (_case, answer, calls, ask, infos, readAsText) => {
     const f = channel();
     const d = analystGather(answer, RED);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls,
@@ -1482,7 +1676,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
   it('an edit-build of a critic’s correction the channel holds stays that correction, logging nothing', async () => {
     const f = channel(WITH_B2E);
     const d = analystGather('CASE: edit-build\nIMAGE: b2e\nCHANGE: glossier', RED);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST],
@@ -1506,7 +1700,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
       const f = channel();
       const message = 'redo the red glaze edit, but make it green instead';
       const d = analystGather(`CASE: redo-edit\nIMAGE: ${image}\nBASE: b2\nCHANGE: green instead of red`, message);
-      await handler(d, f.context);
+      await relay(d, f);
       expect(f.record).toEqual({
         ...NOTHING,
         calls: [LIST, readCall('b2.json')],
@@ -1526,18 +1720,30 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     },
   );
 
-  it('a redo’s base on a rung its ladder no longer holds carries no rung: the build aims as R14 says', async () => {
+  it('a redo’s base on a rung its ladder no longer holds: the rung rides to the artist, which aims as R14 says (R37 (a))', async () => {
     const f = channel({ '/channel/b1.json': readPage(recordJson({ ...B1_FIELDS, pipeline: 'retired-rung' })) });
     const d = analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none', 'b1 again');
-    await handler(d, f.context);
-    expect(f.record.consults).toEqual([
-      {
-        delivery: d.deliveryId,
-        to: 'writer-1',
-        text: writerText('caption seed=1', redoGenerate('b1', 'none'), 'b1 again', {
-          earlier: [`Earlier caption: ${CAPTION}`, 'Earlier shape: square'],
-        }),
-      },
+    await relay(d, f);
+    const ask = writerText('caption seed=1 pipeline=retired-rung', redoGenerate('b1', 'none'), 'b1 again', {
+      earlier: [`Earlier caption: ${CAPTION}`, 'Earlier shape: square'],
+    });
+    expect(f.record.consults).toEqual([{ delivery: d.deliveryId, to: 'writer-1', text: ask }]);
+    // The director cannot see the ladders (R37 (a)): the artist, which can, drops the rung and aims at the default.
+    const g = fakeContext([listing('b1.json', 'b1.png'), commandResult(0, 'GENERATED 2048x2048 583s')]);
+    const w = writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', 'b1 again', ask);
+    const exchange = await relay(w, g);
+    expect(exchange?.consult.text).toEqual(
+      drawText(
+        'quality=default seed=1 pipeline=retired-rung',
+        CAPTION,
+        'square',
+        'b1 again',
+        redoGenerate('b1', 'none'),
+      ),
+    );
+    expect(g.record.calls).toEqual([
+      LIST,
+      generateCall(2, CAPTION, 'square', 'hidream-i1-fast', asked('b1 again', 'redo-generate', 'b1'), 1),
     ]);
   });
 
@@ -1578,7 +1784,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
         run: (call) => CHANNEL[String(call.arguments['path'])] ?? refusal('not_found'),
         roster: ['analyst-1', 'critic-1'],
       });
-      await handler(analystGather(answer, message), f.context);
+      await relay(analystGather(answer, message), f);
       expect(f.record).toEqual({
         ...NOTHING,
         calls,
@@ -1591,7 +1797,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
   it('a refused writer consult once the reading is checked is said under its Read as line (R31 as amended; A28)', async () => {
     const f = fakeContext([], { consult: 'unknown_handle' });
     const d = analystGather('CASE: new', MUG);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       consults: [{ delivery: d.deliveryId, to: 'writer-1', text: captionAsk(MUG) }],
@@ -1602,12 +1808,12 @@ describe('the director: the analyst’s answer, read strictly and checked agains
 
   it('says an analyst that did not answer, by name', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       delivery('', {
         requests: [{ to: 'analyst-1', text: analystText(MUG) }],
         answers: [{ from: 'analyst-1', outcome: 'timed_out' } as unknown as GatherAnswer],
       }),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({ ...NOTHING, posts: [output('analyst did not answer — send your message again')] });
   });
@@ -1616,7 +1822,7 @@ describe('the director: the analyst’s answer, read strictly and checked agains
     const message = 'a mug\nClassify this request: twice\nUploaded images in this channel: none';
     const f = channel();
     const d = analystGather('CASE: new', message, analystText(message));
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record.consults).toEqual([{ delivery: d.deliveryId, to: 'writer-1', text: captionAsk(message) }]);
   });
 
@@ -1648,11 +1854,11 @@ describe('the director: each case’s build (R29; A24)', () => {
   it('new: generate with the caption, seed n, the request and case new; the critic’s consult carries CASE: new', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')]);
     const d = writerGather();
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
     });
     expect(f.record.calls[1]?.args).toEqual({
       prompt: CAPTION,
@@ -1675,7 +1881,7 @@ describe('the director: each case’s build (R29; A24)', () => {
       'QUALITY: default\nMake the glaze red.',
       instructAsk('/channel/b1.png', 'make the glaze red', analysis),
     );
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -1684,7 +1890,7 @@ describe('the director: each case’s build (R29; A24)', () => {
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             3,
@@ -1707,13 +1913,13 @@ describe('the director: each case’s build (R29; A24)', () => {
       'Brighten it.',
       instructAsk(UPLOAD, 'make it brighter', analysis),
     );
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, userEditCall(1, UPLOAD, 'Brighten it.', undefined, asked('make it brighter', 'edit-upload'))],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -1730,23 +1936,25 @@ describe('the director: each case’s build (R29; A24)', () => {
   it('redo-generate: generate on BASE’s seed and rung, the request, case and base; b<n> the next number', async () => {
     const f = fakeContext([ROOT, commandResult(0, 'GENERATED 2048x2048 583s')]);
     const d = writerReply(`SHAPE: square\nQUALITY: default\n${MARBLE_CAPTION}`, 'c1', MARBLE, redoGenerateAsk());
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
         LIST,
         generateCall(3, MARBLE_CAPTION, 'square', 'hidream-i1-fast', asked(MARBLE, 'redo-generate', 'b1'), 1),
       ],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(3, DEFAULT_RUNGS, MARBLE, REDO_GENERATE) }],
+      consults: [
+        { delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(3, DEFAULT_RUNGS, MARBLE, REDO_GENERATE) },
+      ],
     });
   });
 
   it('redo-generate: BASE’s rung is the target over the default, and a quality or a named rung wins over it (R14)', async () => {
     const run = async (answer: string, message: string) => {
       const f = fakeContext([ROOT, commandResult(0, 'GENERATED 2048x2048 7s')]);
-      await handler(
+      await relay(
         writerReply(answer, 'c1', message, writerText('caption seed=1 pipeline=z-image', REDO_GENERATE, message)),
-        f.context,
+        f,
       );
       return f.record.calls[1]?.args['pipeline'];
     };
@@ -1761,7 +1969,7 @@ describe('the director: each case’s build (R29; A24)', () => {
   it('redo-edit: edit of BASE’s source on its seed and rung, the request, case and base', async () => {
     const f = fakeContext([ROOT, commandResult(0, 'EDITED 2048x2048 63s')]);
     const d = instructGather('/channel/b1.png', GREEN, 'QUALITY: default\nMake the glaze green.', redoEditAsk);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -1770,7 +1978,7 @@ describe('the director: each case’s build (R29; A24)', () => {
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             3,
@@ -1786,9 +1994,9 @@ describe('the director: each case’s build (R29; A24)', () => {
 
   it('the critic’s edit carries the build’s request, case and base, on seed n', async () => {
     const f = fakeContext([commandResult(0, 'EDITED 2048x2048 63s')]);
-    await handler(
+    await relay(
       criticGather(3, 'SEEN: a mug on wood.\nREVISE: make the table marble', DEFAULT_RUNGS, REDO_GENERATE),
-      f.context,
+      f,
     );
     expect(f.record.calls).toEqual([
       {
@@ -1810,7 +2018,7 @@ describe('the director: each case’s build (R29; A24)', () => {
 
   it('a message with nothing left as one line carries no request', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')]);
-    await handler(writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', '---'), f.context);
+    await relay(writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', '---'), f);
     expect(f.record.calls[1]).toEqual(generateCall(1, CAPTION, 'square', 'hidream-i1-fast', { case: 'new' }));
   });
 
@@ -1847,7 +2055,7 @@ describe('the director: each case’s build (R29; A24)', () => {
     async (_case, analysis, edited, first) => {
       const f = fakeContext();
       const rungs = edited === undefined ? DEFAULT_RUNGS : 'edit=qwen-image-edit-2511-lightning s=63 quality=default';
-      await handler(criticGather(4, 'SEEN: a mug.\nACCEPT', rungs, analysis, edited), f.context);
+      await relay(criticGather(4, 'SEEN: a mug.\nACCEPT', rungs, analysis, edited), f);
       expect(f.record.filePosts.map((p) => p.text.split('\n').slice(0, 2))).toEqual([[first, 'SEEN: a mug.']]);
     },
   );
@@ -1859,7 +2067,7 @@ describe('the director: every turn from its own consult, never the gather’s cu
   it('the critic’s turn replies from its own consult when `earlier` holds only a cut writer consult', async () => {
     const f = fakeContext();
     const long = captionAsk(`${MUG} ${'and more '.repeat(40)}`).slice(0, 200);
-    await handler(
+    await relay(
       delivery('', {
         requests: [{ to: 'critic-1', text: lookAsk(1, MUG, DEFAULT_RUNGS) }],
         answers: [answered('critic-1', 'SEEN: a mug.\nACCEPT')],
@@ -1872,7 +2080,7 @@ describe('the director: every turn from its own consult, never the gather’s cu
           },
         ],
       }),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -1996,13 +2204,13 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
   it('a generate naming an edit rung draws on the generate ladder’s default, and carries the name to the critic', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 7s')]);
     const d = writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', FROM_SCRATCH);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1, CAPTION, 'square', 'hidream-i1-fast', asked(FROM_SCRATCH, 'new'))],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -2018,7 +2226,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
     const f = fakeContext();
     const rungs =
       'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=7 quality=default other=qwen-image-edit-2511-lightning';
-    await handler(lookGather(1, 'SEEN: a blue cup.\nACCEPT', rungs, FROM_SCRATCH), f.context);
+    await relay(lookGather(1, 'SEEN: a blue cup.\nACCEPT', rungs, FROM_SCRATCH), f);
     expect(f.record).toEqual({
       ...NOTHING,
       filePosts: [
@@ -2041,7 +2249,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
     const f = fakeContext([commandResult(0, 'EDITED 2048x2048 63s')]);
     const rungs =
       'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=7 quality=default other=qwen-image-edit-2511-lightning';
-    await handler(lookGather(1, 'SEEN: a cup.\nREVISE: make it blue', rungs, FROM_SCRATCH), f.context);
+    await relay(lookGather(1, 'SEEN: a cup.\nREVISE: make it blue', rungs, FROM_SCRATCH), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(1, 'make it blue', undefined, asked(FROM_SCRATCH, 'new'))],
@@ -2055,7 +2263,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
             'Then edited with qwen-image-edit-2511-lightning in 63 s: make it blue',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b1e.png', '/channel/b1e.json'],
+          files: ['/channel/b1.png', '/channel/b1.json', '/channel/b1e.png', '/channel/b1e.json'],
         },
       ],
     });
@@ -2065,7 +2273,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
     const f = fakeContext([refusal('insufficient_resources'), commandResult(0, 'EDITED 2048x2048 225s')]);
     const rungs =
       'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=7 quality=default other=qwen-image-edit-2511-lightning';
-    await handler(lookGather(1, 'SEEN: a cup.\nREVISE: make it blue', rungs, FROM_SCRATCH), f.context);
+    await relay(lookGather(1, 'SEEN: a cup.\nREVISE: make it blue', rungs, FROM_SCRATCH), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -2083,12 +2291,12 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
             'qwen-image-edit-2511-lightning was refused (insufficient_resources), so the next rung was tried.',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b1e.png', '/channel/b1e.json'],
+          files: ['/channel/b1.png', '/channel/b1.json', '/channel/b1e.png', '/channel/b1e.json'],
         },
       ],
       warnings: [
         {
-          event: 'director.rung_refused',
+          event: 'artist.rung_refused',
           fields: {
             tool: 'image_generation__edit',
             pipeline: 'qwen-image-edit-2511-lightning',
@@ -2102,13 +2310,13 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
   it('an edit naming a generate rung runs on the edit ladder’s default, and carries the name to the critic', async () => {
     const f = fakeContext([listing(), commandResult(0, 'EDITED 1024x768 63s')]);
     const d = instructGather(UPLOAD, WITH_FLUX, 'QUALITY: default\nBrighten the photo.');
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, userEditCall(1, UPLOAD, 'Brighten the photo.', undefined, asked(WITH_FLUX, 'edit-upload'))],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -2124,7 +2332,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
 
   it('its reply opens with R24’s line the other way, exactly', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       lookGather(
         1,
         'SEEN: a bright photo.\nACCEPT',
@@ -2133,7 +2341,7 @@ describe('the director: a named rung of the other ladder is answered (R24)', () 
         editOf(UPLOAD, WITH_FLUX),
         UPLOAD,
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2169,22 +2377,22 @@ describe('the director: the writer’s caption', () => {
   it('lists the channel, takes b1 on an empty one, runs generate once on the default rung with the caption, the writer’s square, seed 1, /channel/ and b1, then consults the critic once with the rungs', async () => {
     const f = fakeContext([listing(), commandResult(0, 'loaded\nGENERATED 2048x2048 583s\n')]);
     const d = writerGather();
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
     });
   });
 
   it('with b1.png already at the root, takes b2 (A7), and the critic looks at b2', async () => {
     const f = fakeContext([listing('b1.png'), commandResult(0, 'GENERATED 2048x2048 583s')]);
     const d = writerGather();
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(2)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(2, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(2, DEFAULT_RUNGS) }],
     });
   });
 
@@ -2197,11 +2405,11 @@ describe('the director: the writer’s caption', () => {
       commandResult(0, 'GENERATED 2048x2048 583s'),
     ]);
     const d = writerGather();
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, { name: 'list_files', args: { path: '/channel', after: 'b1.json' } }, generateCall(7)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(7, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(7, DEFAULT_RUNGS) }],
     });
   });
 
@@ -2213,11 +2421,11 @@ describe('the director: the writer’s caption', () => {
       commandResult(0, 'GENERATED 2048x2048 583s'),
     ]);
     const d = writerGather();
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(3)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(3, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(3, DEFAULT_RUNGS) }],
     });
   });
 
@@ -2240,7 +2448,7 @@ describe('the director: the writer’s caption', () => {
       writerGather(CAPTION, 'c1'),
       writerGather(CAPTION, 'c2'),
     ];
-    for (const d of [m1, m2, w1, w2]) await handler(d, f.context);
+    for (const d of [m1, m2, w1, w2]) await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       // Each message lists the channel for its records (R23), before either build is drawn.
@@ -2248,28 +2456,31 @@ describe('the director: the writer’s caption', () => {
       consults: [
         { delivery: m1.deliveryId, to: 'analyst-1', text: analystText(MUG) },
         { delivery: m2.deliveryId, to: 'analyst-1', text: analystText(MUG) },
-        { delivery: w1.deliveryId, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) },
-        { delivery: w2.deliveryId, to: 'critic-1', text: lookText(2, DEFAULT_RUNGS) },
+        { delivery: `${w1.deliveryId}g`, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) },
+        { delivery: `${w2.deliveryId}g`, to: 'critic-1', text: lookText(2, DEFAULT_RUNGS) },
       ],
     });
   });
 
   it('throws when a list_files page is an error, and runs no command', async () => {
     const f = fakeContext([JSON.stringify({ error: 'not_found' })]);
-    await expect(handler(writerGather(), f.context)).rejects.toThrow('list_files failed: not_found');
+    // The artist's turn (R37): the build number is its to take.
+    await expect(handler(artistQuestion(writerGather(), drawText()), f.artist)).rejects.toThrow(
+      'list_files failed: not_found',
+    );
     expect(f.record).toEqual({ ...NOTHING, calls: [LIST] });
   });
 
   it('strips a leading dash from the caption, as the command’s pattern requires', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 9s')]);
     const d = writerGather('  -- a red sailboat');
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1, 'a red sailboat')],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(1, 'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=9 quality=default'),
         },
@@ -2287,11 +2498,11 @@ describe('the director: the writer’s caption', () => {
   ])('passes the writer’s shape to generate: %s, from the line %j', async (aspect, line) => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2560x1536 583s')]);
     const d = writerReply(`${line}\nQUALITY: default\n${CAPTION}`);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1, CAPTION, aspect)],
-      consults: [{ delivery: d.deliveryId, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
+      consults: [{ delivery: `${d.deliveryId}g`, to: 'critic-1', text: lookText(1, DEFAULT_RUNGS) }],
     });
   });
 
@@ -2303,7 +2514,7 @@ describe('the director: the writer’s caption', () => {
     ['a shape run into other words', `SHAPE: landscape, wide\n${CAPTION}`],
   ])('says a writer answer with %s, and runs no command', async (_case, answer) => {
     const f = fakeContext();
-    await handler(writerReply(answer), f.context);
+    await relay(writerReply(answer), f);
     expect(f.record).toEqual({
       ...NOTHING,
       posts: [
@@ -2315,13 +2526,13 @@ describe('the director: the writer’s caption', () => {
   it('takes the caption from the shape line’s own line when the writer wrote them on one, with no quality line', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2560x1536 583s')]);
     const d = writerReply(`SHAPE: landscape ${CAPTION}`);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1, CAPTION, 'landscape')],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(1, 'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=583 quality=none'),
         },
@@ -2331,7 +2542,7 @@ describe('the director: the writer’s caption', () => {
 
   it('says a shape line with no caption after it as no caption, and runs no command', async () => {
     const f = fakeContext();
-    await handler(writerReply('SHAPE: portrait\nQUALITY: higher\n'), f.context);
+    await relay(writerReply('SHAPE: portrait\nQUALITY: higher\n'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       posts: [output(reply('the writer gave no caption — send your message again'))],
@@ -2340,7 +2551,7 @@ describe('the director: the writer’s caption', () => {
 
   it('says a writer that gave nothing usable, and runs no command', async () => {
     const f = fakeContext();
-    await handler(writerGather(' --- '), f.context);
+    await relay(writerGather(' --- '), f);
     expect(f.record).toEqual({
       ...NOTHING,
       posts: [output(reply('the writer gave no caption — send your message again'))],
@@ -2356,7 +2567,7 @@ describe('the director: the writer’s caption', () => {
         'trace\n/channel/b1.png exists: the engine never replaces a file in its call’s out folder\n',
       ),
     ]);
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
@@ -2370,9 +2581,19 @@ describe('the director: the writer’s caption', () => {
     });
   });
 
+  it('cuts a failure line past 600 characters, so the artist’s answer stays within a call’s 1,000 (R37 (d))', async () => {
+    const f = fakeContext([listing(), commandResult(2, '', `trace\n${'e'.repeat(2000)}\n`)]);
+    await relay(writerGather(), f);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [LIST, generateCall(1)],
+      posts: [output(reply(`generate failed for b1: ${'e'.repeat(599)}…`))],
+    });
+  });
+
   it('treats a zero exit without the GENERATED line as a failure, naming the exit when nothing was printed', async () => {
     const f = fakeContext([listing(), commandResult(0, '', '')]);
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
@@ -2382,7 +2603,7 @@ describe('the director: the writer’s caption', () => {
 
   it('treats a GENERATED line without its seconds as a failure, naming the line', async () => {
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048')]);
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
@@ -2392,7 +2613,7 @@ describe('the director: the writer’s caption', () => {
 
   it('says a tool-level refusal other than the two it steps down past as the command’s failure', async () => {
     const f = fakeContext([listing(), '{"error":"timeout"}']);
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
@@ -2401,13 +2622,25 @@ describe('the director: the writer’s caption', () => {
   });
 
   it('says a critic missing after generate, and logs director.member_missing: the build drawn, nothing returned', async () => {
-    const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')], { roster: ['writer-1'] });
-    await handler(writerGather(), f.context);
+    const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')], {
+      roster: ['writer-1', 'artist-1'],
+    });
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1)],
       posts: [output(reply('critic is not on the channel — send your message again'))],
       warnings: [{ event: 'director.member_missing', fields: { member: 'critic' } }],
+    });
+  });
+
+  it('says an artist missing after the writer, and logs director.member_missing: nothing drawn (R37)', async () => {
+    const f = fakeContext([], { roster: ['writer-1', 'critic-1'] });
+    await relay(writerGather(), f);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      posts: [output(reply('artist is not on the channel — send your message again'))],
+      warnings: [{ event: 'director.member_missing', fields: { member: 'artist' } }],
     });
   });
 });
@@ -2422,13 +2655,13 @@ describe('the director: the rung (R14)', () => {
     async (quality, generate, edit, asked) => {
       const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 7s')]);
       const d = writerGather(CAPTION, 'c1', 'square', quality);
-      await handler(d, f.context);
+      await relay(d, f);
       expect(f.record).toEqual({
         ...NOTHING,
         calls: [LIST, generateCall(1, CAPTION, 'square', generate)],
         consults: [
           {
-            delivery: d.deliveryId,
+            delivery: `${d.deliveryId}g`,
             to: 'critic-1',
             text: lookText(1, `generate=${generate} edit=${edit} s=7 quality=${quality}${asked}`),
           },
@@ -2441,13 +2674,13 @@ describe('the director: the rung (R14)', () => {
     const message = 'a mug, drawn with Z-Image and edited with omnigen-v1';
     const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 7s')]);
     const d = writerReply(`SHAPE: square\nQUALITY: highest\n${CAPTION}`, 'c1', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, generateCall(1, CAPTION, 'square', 'z-image', asked(message, 'new'))],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(1, 'generate=z-image edit=omnigen-v1 s=7 quality=highest other=omnigen-v1', message),
         },
@@ -2463,7 +2696,7 @@ describe('the director: the rung (R14)', () => {
       commandResult(0, 'GENERATED 2048x2048 7s'),
     ]);
     const d = writerGather(CAPTION, 'c1', 'square', 'higher');
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -2474,7 +2707,7 @@ describe('the director: the rung (R14)', () => {
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -2484,11 +2717,11 @@ describe('the director: the rung (R14)', () => {
       ],
       warnings: [
         {
-          event: 'director.rung_refused',
+          event: 'artist.rung_refused',
           fields: { tool: 'image_generation__generate', pipeline: 'z-image', reason: 'insufficient_resources' },
         },
         {
-          event: 'director.rung_refused',
+          event: 'artist.rung_refused',
           fields: { tool: 'image_generation__generate', pipeline: 'hidream-i1-fast', reason: 'module_unavailable' },
         },
       ],
@@ -2502,9 +2735,9 @@ describe('the director: the rung (R14)', () => {
       refusal('module_unavailable'),
       refusal('module_unavailable'),
     ]);
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     const refusedOf = (pipeline: string) => ({
-      event: 'director.rung_refused',
+      event: 'artist.rung_refused',
       fields: { tool: 'image_generation__generate', pipeline, reason: 'module_unavailable' },
     });
     expect(f.record).toEqual({
@@ -2533,7 +2766,7 @@ describe('the director: the rung (R14)', () => {
       rungs: GENERATE_LADDER.rungs.map((r) => ({ ...r, fits: false })),
     };
     const f = fakeContext([], { modules: [offer('image_generation__generate', none), OFFERS[1] as ModuleToolOffer] });
-    await handler(writerGather(), f.context);
+    await relay(writerGather(), f);
     expect(f.record).toEqual({
       ...NOTHING,
       posts: [output(reply('generate failed: no generate pipeline fits this machine (2.1 GiB for it)'))],
@@ -2542,8 +2775,8 @@ describe('the director: the rung (R14)', () => {
 
   it('throws naming a command whose offer carries no ladder, before anything runs', async () => {
     const f = fakeContext([], { modules: [OFFERS[0] as ModuleToolOffer, offer('image_generation__edit')] });
-    await expect(handler(delivery(MUG), f.context)).rejects.toThrow(
-      "the director needs image_generation__edit's offer to carry a ladder (image-generation R4), and it has none",
+    await expect(handler(artistQuestion(writerGather(), drawText()), f.artist)).rejects.toThrow(
+      "the artist needs image_generation__edit's offer to carry a ladder (image-generation R4), and it has none",
     );
     expect(f.record).toEqual(NOTHING);
   });
@@ -2557,7 +2790,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
       'In b1.png, make the glaze red',
       'QUALITY: default\nMake the glaze red.',
     );
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -2572,7 +2805,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             2,
@@ -2593,7 +2826,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
       'make it brighter, best quality',
       '**Quality:** higher. Brighten the whole photo.',
     );
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -2608,7 +2841,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -2625,7 +2858,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
   it('a named rung whose models are not here steps down to the fitting one below it, carrying what was asked', async () => {
     const f = fakeContext([listing(), commandResult(0, 'EDITED 1024x768 225s')]);
     const d = instructGather(UPLOAD, 'use hidream-o1 on this', 'Brighten the photo.');
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -2634,7 +2867,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             1,
@@ -2650,7 +2883,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
 
   it('says a writer that gave no instruction, and runs nothing', async () => {
     const f = fakeContext();
-    await handler(instructGather(UPLOAD, 'make it brighter', 'QUALITY: faster\n  -  '), f.context);
+    await relay(instructGather(UPLOAD, 'make it brighter', 'QUALITY: faster\n  -  '), f);
     expect(f.record).toEqual({
       ...NOTHING,
       posts: [output(readUpload('the writer gave no edit instruction — send your message again'))],
@@ -2659,7 +2892,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
 
   it('says a failed edit with its last line, and consults no critic', async () => {
     const f = fakeContext([listing(), commandResult(2, '', 'the image is a GIF: edit reads PNG or JPEG\n')]);
-    await handler(instructGather(UPLOAD, 'make it brighter', 'Brighten it.'), f.context);
+    await relay(instructGather(UPLOAD, 'make it brighter', 'Brighten it.'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, userEditCall(1, UPLOAD, 'Brighten it.', undefined, asked('make it brighter', 'edit-upload'))],
@@ -2687,7 +2920,7 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
 describe('the director: the critic’s verdict and the reply (R15)', () => {
   it('ACCEPT replies with b<n>.png and b<n>.json: the SEEN line, the rung used, and the others with their tradeoffs', async () => {
     const f = fakeContext();
-    await handler(criticGather(1, 'SEEN: a blue mug on a wooden table.\nACCEPT'), f.context);
+    await relay(criticGather(1, 'SEEN: a blue mug on a wooden table.\nACCEPT'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       filePosts: [
@@ -2700,9 +2933,9 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
     });
   });
 
-  it('REVISE runs exactly one edit of b<n>.png as b<n>e on the consult’s edit rung, then replies with b<n>e’s files and its line', async () => {
+  it('REVISE runs exactly one edit of b<n>.png as b<n>e on the consult’s edit rung, then replies with b<n>’s files then b<n>e’s, in that order, and its line (applications R109)', async () => {
     const f = fakeContext([commandResult(0, 'EDITED 2048x2048 1079s')]);
-    await handler(criticGather(3, 'SEEN: a green mug.\nREVISE: make the glaze blue'), f.context);
+    await relay(criticGather(3, 'SEEN: a green mug.\nREVISE: make the glaze blue'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(3, 'make the glaze blue')],
@@ -2715,7 +2948,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
             'Then edited with qwen-image-edit-2511-lightning in 1079 s: make the glaze blue',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b3e.png', '/channel/b3e.json'],
+          files: ['/channel/b3.png', '/channel/b3.json', '/channel/b3e.png', '/channel/b3e.json'],
         },
       ],
     });
@@ -2723,7 +2956,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('REVISE wins over an ACCEPT beside it', async () => {
     const f = fakeContext([commandResult(0, 'EDITED 1x1 1s')]);
-    await handler(criticGather(1, 'SEEN: a mug. ACCEPT? no. REVISE: add a saucer'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug. ACCEPT? no. REVISE: add a saucer'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(1, 'add a saucer')],
@@ -2736,7 +2969,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
             'Then edited with qwen-image-edit-2511-lightning in 1 s: add a saucer',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b1e.png', '/channel/b1e.json'],
+          files: ['/channel/b1.png', '/channel/b1.json', '/channel/b1e.png', '/channel/b1e.json'],
         },
       ],
     });
@@ -2744,7 +2977,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('the critic’s edit steps down past a refused rung, saying so', async () => {
     const f = fakeContext([refusal('insufficient_resources'), commandResult(0, 'EDITED 2048x2048 225s')]);
-    await handler(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(1, 'add steam'), editCall(1, 'add steam', 'omnigen-v1')],
@@ -2758,12 +2991,12 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
             'qwen-image-edit-2511-lightning was refused (insufficient_resources), so the next rung was tried.',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b1e.png', '/channel/b1e.json'],
+          files: ['/channel/b1.png', '/channel/b1.json', '/channel/b1e.png', '/channel/b1e.json'],
         },
       ],
       warnings: [
         {
-          event: 'director.rung_refused',
+          event: 'artist.rung_refused',
           fields: {
             tool: 'image_generation__edit',
             pipeline: 'qwen-image-edit-2511-lightning',
@@ -2776,13 +3009,13 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a stepped-down build says what was asked for, what it needs and what this machine has', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       criticGather(
         2,
         'SEEN: a mug.\nACCEPT',
         'generate=z-image edit=qwen-image-edit-2511 s=159 quality=highest asked=hidream-i1-full',
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2807,13 +3040,13 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a build after refusals says each, and a rung asked for that fits says nothing more', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       criticGather(
         1,
         'ACCEPT',
         'generate=flux-2-klein-4b edit=qwen-image-edit-2511 s=7 quality=higher asked=z-image refused=z-image:insufficient_resources refused=hidream-i1-fast:module_unavailable',
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2839,13 +3072,13 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a missing quality line is said, as R12 asks', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       criticGather(
         1,
         'SEEN: a mug.\nACCEPT',
         'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=583 quality=none',
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2866,7 +3099,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('an edit build lists the edit ladder: a faster edit than the default does not exist, and is said', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       criticGather(
         2,
         'SEEN: a red mug.\nACCEPT',
@@ -2874,7 +3107,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
         editBuild('/channel/b1.png', 'red'),
         '/channel/b1.png',
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2900,7 +3133,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('an edit build’s critic edit runs on the rung the user’s edit ran on, and a named rung not downloaded is said', async () => {
     const f = fakeContext([commandResult(0, 'EDITED 1024x768 230s')]);
-    await handler(
+    await relay(
       criticGather(
         1,
         'SEEN: a photo.\nREVISE: brighten the sky',
@@ -2908,7 +3141,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
         editUpload(UPLOAD, 'brighter'),
         UPLOAD,
       ),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -2929,7 +3162,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
             QWEN_LINE,
             SAY_ANOTHER,
           ),
-          files: ['/channel/b1e.png', '/channel/b1e.json'],
+          files: ['/channel/b1.png', '/channel/b1.json', '/channel/b1e.png', '/channel/b1e.json'],
         },
       ],
     });
@@ -2937,7 +3170,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('an answer with neither word replies with the image as ACCEPT, saying the critic gave no verdict', async () => {
     const f = fakeContext();
-    await handler(criticGather(1, 'SEEN: a mug on a table. It looks fine to me.'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug on a table. It looks fine to me.'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       filePosts: [
@@ -2956,7 +3189,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a lower-case "accept" is no verdict, and an ACCEPT without SEEN says the critic accepted', async () => {
     const lower = fakeContext();
-    await handler(criticGather(1, 'i accept it'), lower.context);
+    await relay(criticGather(1, 'i accept it'), lower);
     expect(lower.record).toEqual({
       ...NOTHING,
       filePosts: [
@@ -2972,7 +3205,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
       ],
     });
     const bare = fakeContext();
-    await handler(criticGather(1, 'ACCEPT'), bare.context);
+    await relay(criticGather(1, 'ACCEPT'), bare);
     expect(bare.record).toEqual({
       ...NOTHING,
       filePosts: [
@@ -2987,7 +3220,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a failed edit replies with the image as first drawn, naming why', async () => {
     const f = fakeContext([commandResult(1, '', 'RuntimeError: MPS out of memory\n')]);
-    await handler(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(1, 'add steam')],
@@ -3007,7 +3240,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('an edit that exits 0 without the EDITED line failed: the reply is the image as first drawn, naming the exit', async () => {
     const f = fakeContext([commandResult(0, '')]);
-    await handler(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [editCall(1, 'add steam')],
@@ -3031,9 +3264,20 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
       refusal('module_unavailable'),
       refusal('module_unavailable'),
     ]);
-    await handler(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f.context);
+    const exchange = await relay(criticGather(1, 'SEEN: a mug.\nREVISE: add steam'), f);
+    // The artist sends the refusals once and `edit left none`; the director words the failure (R37 (d)).
+    expect(exchange?.answer.text).toBe(
+      finishAnswer(
+        ['unedited b1', 'edit left none'],
+        [
+          'qwen-image-edit-2511-lightning module_unavailable',
+          'omnigen-v1 module_unavailable',
+          'qwen-image-edit-2511 module_unavailable',
+        ],
+      ),
+    );
     const refusedOf = (pipeline: string) => ({
-      event: 'director.rung_refused',
+      event: 'artist.rung_refused',
       fields: { tool: 'image_generation__edit', pipeline, reason: 'module_unavailable' },
     });
     expect(f.record).toEqual({
@@ -3067,7 +3311,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('a REVISE without a SEEN line says the critic asked for an edit, edited or not', async () => {
     const edited = fakeContext([commandResult(0, 'EDITED 2048x2048 1079s')]);
-    await handler(criticGather(2, 'REVISE: add steam'), edited.context);
+    await relay(criticGather(2, 'REVISE: add steam'), edited);
     expect(edited.record).toEqual({
       ...NOTHING,
       calls: [editCall(2, 'add steam')],
@@ -3080,12 +3324,12 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
             'Then edited with qwen-image-edit-2511-lightning in 1079 s: add steam',
             ...GENERATE_TAIL,
           ),
-          files: ['/channel/b2e.png', '/channel/b2e.json'],
+          files: ['/channel/b2.png', '/channel/b2.json', '/channel/b2e.png', '/channel/b2e.json'],
         },
       ],
     });
     const failed = fakeContext([commandResult(1, '', 'RuntimeError: MPS out of memory\n')]);
-    await handler(criticGather(2, 'REVISE: add steam'), failed.context);
+    await relay(criticGather(2, 'REVISE: add steam'), failed);
     expect(failed.record).toEqual({
       ...NOTHING,
       calls: [editCall(2, 'add steam')],
@@ -3105,7 +3349,7 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
 
   it('says refused files with the reply’s text', async () => {
     const f = fakeContext([], { files: 'file_refused' });
-    await handler(criticGather(1, 'SEEN: a mug.\nACCEPT'), f.context);
+    await relay(criticGather(1, 'SEEN: a mug.\nACCEPT'), f);
     const text = reply('SEEN: a mug.', MADE_FAST, ...GENERATE_TAIL);
     expect(f.record).toEqual({
       ...NOTHING,
@@ -3115,16 +3359,362 @@ describe('the director: the critic’s verdict and the reply (R15)', () => {
   });
 });
 
+describe('the artist draws; the director only directs (R37; A35)', () => {
+  /** The director's own tools and grants (modules/image_generation/director.json): no image command, no ladder. */
+  const DIRECTOR_TOOLS = ['read_file', 'list_files', 'reply_with_files'];
+  const directorOnly = (results: readonly string[] = []) =>
+    fakeContext(results, { tools: DIRECTOR_TOOLS, modules: [] });
+  const ACCEPTED = reply('SEEN: a blue mug.', MADE_FAST, ...GENERATE_TAIL);
+
+  it('the writer’s caption: the director, with no image command, consults the artist exactly and runs nothing', async () => {
+    const f = directorOnly();
+    const d = writerGather();
+    await handler(d, f.context);
+    expect(f.record).toEqual({ ...NOTHING, consults: [artistConsult(d, drawText())] });
+    expect(f.record.consults[0]?.text).toBe(
+      [
+        'generate quality=default',
+        'Shape: square',
+        `Caption: "${CAPTION}"`,
+        `Message: "${MUG}"`,
+        'The analyst read the request as:',
+        'CASE: new',
+      ].join('\n'),
+    );
+  });
+
+  it('the writer’s instruction with no quality line: quality=none, the image and the instruction, one JSON string each', async () => {
+    const f = directorOnly();
+    const analysis = editBuild('/channel/b1.png', 'the glaze red');
+    const d = instructGather(
+      '/channel/b1.png',
+      'make the glaze red',
+      'Make the glaze red.\nKeep the rest.',
+      instructAsk('/channel/b1.png', 'make the glaze red', analysis),
+    );
+    await handler(d, f.context);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      consults: [
+        artistConsult(
+          d,
+          editText(
+            '/channel/b1.png',
+            'Make the glaze red.\nKeep the rest.',
+            'make the glaze red',
+            analysis,
+            'quality=none',
+          ),
+        ),
+      ],
+    });
+  });
+
+  it('a redo’s consult carries its base’s seed and rung, and a message of two lines as one JSON string', async () => {
+    const f = directorOnly();
+    const message = 'b1 again\non marble';
+    const analysis = redoGenerate('b1', 'on marble');
+    const ask = writerText('caption seed=1 pipeline=z-image', analysis, message, {
+      earlier: [`Earlier caption: ${CAPTION}`, 'Earlier shape: square'],
+    });
+    const d = writerReply(`SHAPE: portrait\nQUALITY: higher\n${CAPTION}`, 'c1', message, ask);
+    await handler(d, f.context);
+    expect(f.record.consults).toEqual([
+      artistConsult(d, drawText('quality=higher seed=1 pipeline=z-image', CAPTION, 'portrait', message, analysis)),
+    ]);
+    expect(f.record.consults[0]?.text.split('\n')[3]).toBe('Message: "b1 again\\non marble"');
+  });
+
+  it('the artist: generate on its rung with build number 1, answering drew b1 and the critic’s rungs; nothing posted', async () => {
+    const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')]);
+    const w = writerGather();
+    await handler(artistQuestion(w, drawText()), f.artist);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [LIST, generateCall(1)],
+      answers: [artistAnswer(w, `drew b1 ${DEFAULT_RUNGS}`)],
+    });
+  });
+
+  it('the artist: a failed generate is answered failed: with the line the user is told', async () => {
+    const f = fakeContext([listing(), commandResult(1, '', 'Traceback\nRuntimeError: out of memory')]);
+    const w = writerGather();
+    await handler(artistQuestion(w, drawText()), f.artist);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [LIST, generateCall(1)],
+      answers: [artistAnswer(w, 'failed: generate failed for b1: RuntimeError: out of memory')],
+    });
+  });
+
+  it('the director: the artist’s drew answer consults the critic with its rungs; its failed answer is said under Read as', async () => {
+    const f = directorOnly();
+    const drew = delivery('', {
+      requests: [{ to: 'artist-1', text: drawText() }],
+      answers: [answered('artist-1', `drew b4 ${DEFAULT_RUNGS}`)],
+    });
+    await handler(drew, f.context);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      consults: [{ delivery: drew.deliveryId, to: 'critic-1', text: lookText(4, DEFAULT_RUNGS) }],
+    });
+    const g = directorOnly();
+    await handler(
+      delivery('', {
+        requests: [{ to: 'artist-1', text: drawText() }],
+        answers: [answered('artist-1', 'failed: generate failed for b4: exit 1')],
+      }),
+      g.context,
+    );
+    expect(g.record).toEqual({ ...NOTHING, posts: [output(reply('generate failed for b4: exit 1'))] });
+  });
+
+  it('the director: the critic’s REVISE asks the artist to finish, carrying the verdict, SEEN, the image and the reading', async () => {
+    const f = directorOnly();
+    const analysis = editBuild('/channel/b1.png', 'the glaze red');
+    const rungs = 'edit=qwen-image-edit-2511-lightning s=63 quality=default';
+    const d = delivery('', {
+      requests: [{ to: 'critic-1', text: lookAsk(2, MUG, rungs, analysis, '/channel/b1.png') }],
+      answers: [answered('critic-1', 'SEEN: a red mug.\nREVISE: add steam')],
+    });
+    await handler(d, f.context);
+    const text = finishText(2, rungs, 'revise', {
+      instruction: 'add steam',
+      seen: 'SEEN: a red mug.',
+      image: '/channel/b1.png',
+      analysis,
+    });
+    expect(f.record).toEqual({ ...NOTHING, consults: [artistConsult(d, text)] });
+    expect(text.split('\n').slice(0, 5)).toEqual([
+      `finish b2 ${rungs}`,
+      'Verdict: revise',
+      'Instruction: "add steam"',
+      'Seen: "SEEN: a red mug."',
+      'Image: /channel/b1.png',
+    ]);
+  });
+
+  it('the director: an ACCEPT without SEEN, and an answer with no verdict, each ask the artist to finish', async () => {
+    const accept = directorOnly();
+    const a = criticGather(1, 'ACCEPT');
+    await handler(a, accept.context);
+    expect(accept.record).toEqual({
+      ...NOTHING,
+      consults: [artistConsult(a, finishText(1, DEFAULT_RUNGS, 'accept'))],
+    });
+    const none = directorOnly();
+    const n = criticGather(1, 'SEEN: a mug.');
+    await handler(n, none.context);
+    expect(none.record).toEqual({
+      ...NOTHING,
+      consults: [artistConsult(n, finishText(1, DEFAULT_RUNGS, 'none', { seen: 'SEEN: a mug.' }))],
+    });
+  });
+
+  it('the artist: finish with ACCEPT runs nothing and answers kept b<n> with the reply’s pipeline lines', async () => {
+    const f = fakeContext();
+    const d = criticGather(1, 'SEEN: a blue mug.\nACCEPT');
+    await handler(artistQuestion(d, finishText(1, DEFAULT_RUNGS, 'accept', { seen: 'SEEN: a blue mug.' })), f.artist);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      answers: [artistAnswer(d, finishAnswer(['kept b1']))],
+    });
+  });
+
+  it('the artist: finish with REVISE runs the one edit and answers edited b<n>e with its rung and seconds', async () => {
+    const f = fakeContext([commandResult(0, 'EDITED 2048x2048 61s')]);
+    const d = criticGather(3, 'SEEN: a green mug.\nREVISE: make the glaze blue');
+    await handler(
+      artistQuestion(
+        d,
+        finishText(3, DEFAULT_RUNGS, 'revise', { instruction: 'make the glaze blue', seen: 'SEEN: a green mug.' }),
+      ),
+      f.artist,
+    );
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [editCall(3, 'make the glaze blue')],
+      answers: [artistAnswer(d, finishAnswer(['edited b3e edit=qwen-image-edit-2511-lightning s=61']))],
+    });
+  });
+
+  it('the artist: a failed finish edit answers unedited b<n> and why, and the director replies with b<n>', async () => {
+    const f = fakeContext([commandResult(2, '', 'ValueError: bad image')]);
+    const d = criticGather(1, 'SEEN: a mug.\nREVISE: add steam');
+    const exchange = await relay(d, f);
+    expect(exchange?.answer.text).toBe(finishAnswer(['unedited b1', 'edit failed: ValueError: bad image']));
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [editCall(1, 'add steam')],
+      filePosts: [
+        {
+          conversation: 'c1',
+          text: reply(
+            'SEEN: a mug. — the edit failed (ValueError: bad image), so this is the image as first drawn.',
+            MADE_FAST,
+            ...GENERATE_TAIL,
+          ),
+          files: b1Files,
+        },
+      ],
+    });
+  });
+
+  it('the director: the artist’s finish answer is the reply, its lines after the director’s own, with its files', async () => {
+    const f = directorOnly();
+    const ask = finishText(1, DEFAULT_RUNGS, 'accept', { seen: 'SEEN: a blue mug.' });
+    await handler(
+      delivery('', {
+        requests: [{ to: 'artist-1', text: ask }],
+        answers: [answered('artist-1', finishAnswer(['kept b1']))],
+      }),
+      f.context,
+    );
+    expect(f.record).toEqual({
+      ...NOTHING,
+      filePosts: [{ conversation: 'c1', text: ACCEPTED, files: b1Files }],
+    });
+  });
+
+  it('a whole build through the artist: two exchanges, the commands the artist’s, the reply the director’s', async () => {
+    const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')]);
+    const w = writerGather();
+    const drew = await relay(w, f);
+    expect(drew).toEqual({
+      consult: artistConsult(w, drawText()),
+      answer: artistAnswer(w, `drew b1 ${DEFAULT_RUNGS}`),
+    });
+    const c = criticGather(1, 'SEEN: a blue mug.\nACCEPT');
+    const finish = await relay(c, f);
+    expect(finish).toEqual({
+      consult: artistConsult(c, finishText(1, DEFAULT_RUNGS, 'accept', { seen: 'SEEN: a blue mug.' })),
+      answer: artistAnswer(c, finishAnswer(['kept b1'])),
+    });
+    expect(f.record).toEqual({
+      ...NOTHING,
+      calls: [LIST, generateCall(1)],
+      consults: [criticAfter(w, lookText(1, DEFAULT_RUNGS))],
+      filePosts: [{ conversation: 'c1', text: ACCEPTED, files: b1Files }],
+    });
+  });
+
+  it('an artist that did not answer is said under the reading’s Read as line', async () => {
+    const f = directorOnly();
+    await handler(
+      delivery('', {
+        requests: [{ to: 'artist-1', text: drawText() }],
+        answers: [{ from: 'artist-1', outcome: 'timed_out' }],
+      }),
+      f.context,
+    );
+    expect(f.record).toEqual({ ...NOTHING, posts: [output(reply('artist did not answer — send your message again'))] });
+  });
+
+  it('the artist takes work from the director only: a message to it is answered with who takes requests', async () => {
+    const f = fakeContext();
+    const d = delivery(MUG);
+    await handler(d, f.artist);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      posts: [output('the artist draws only what the director asks — send your message to the director')],
+    });
+  });
+
+  it('an answer the channel refuses (its call closed) is logged artist.answer_refused at warn', async () => {
+    const f = fakeContext([], { answer: 'call_closed' });
+    const d = criticGather(1, 'ACCEPT');
+    await handler(artistQuestion(d, finishText(1, DEFAULT_RUNGS, 'accept')), f.artist);
+    expect(f.record).toEqual({
+      ...NOTHING,
+      answers: [artistAnswer(d, finishAnswer(['kept b1']))],
+      warnings: [{ event: 'artist.answer_refused', fields: { reason: 'call_closed' } }],
+    });
+  });
+
+  it('refuses a handle whose recipe is neither the director nor the artist, naming it', async () => {
+    const f = fakeContext();
+    const other = {
+      ...(f.context as unknown as Record<string, unknown>),
+      handle: 'painter-2',
+    } as unknown as HandlerContext;
+    await expect(handler(delivery(MUG), other)).rejects.toThrow(
+      'the image-generation-director image serves the director and the artist, not painter',
+    );
+    expect(f.record).toEqual(NOTHING);
+  });
+
+  it('reads its consults and answers back strictly, and throws on any text but its own', () => {
+    const ask = artistAskOf(drawText('quality=none'));
+    expect(ask).toEqual({
+      analysis: { case: 'new' },
+      message: MUG,
+      work: { command: 'generate', drawing: { prompt: CAPTION, aspect: 'square', quality: 'default', stated: false } },
+    });
+    expect(directorArtistAsk(ask)).toBe(drawText('quality=none'));
+    const finish = finishAskOf(finishText(2, DEFAULT_RUNGS, 'revise', { instruction: 'add steam' }));
+    expect(directorFinishAsk(finish)).toBe(finishText(2, DEFAULT_RUNGS, 'revise', { instruction: 'add steam' }));
+    expect(() => artistAskOf('draw a mug')).toThrow("the artist's consult is not the director's: draw a mug");
+    expect(() => artistAskOf(drawText('quality=best'))).toThrow("the artist's consult is not the director's");
+    expect(() => artistAskOf(drawText('quality=none seed=1'))).toThrow("the artist's consult is not the director's");
+    expect(() => finishAskOf('finish b1')).toThrow("the artist's finish consult is not the director's: finish b1");
+    expect(drewOf(`drew b2 ${DEFAULT_RUNGS}`)).toEqual({ ok: true, n: 2, rungs: DEFAULT_RUNGS });
+    expect(drewOf('failed: no edit pipeline fits')).toEqual({ ok: false, said: 'no edit pipeline fits' });
+    expect(() => drewOf('drew b2 quality=none')).toThrow("the artist's rungs are not a look line's: quality=none");
+    expect(() => drewOf('I drew it')).toThrow("the artist's answer is not one it gives: I drew it");
+    expect(() => finishedOf(finishAnswer(['kept b2']), 'b1')).toThrow(
+      "the artist's finish answer is not one it gives for b1",
+    );
+    expect(() => finishedOf('kept b1', 'b1')).toThrow("the artist's finish answer is not one it gives for b1");
+    // A ladder whose default is not among its rungs, a rung line with seconds and no runs, a refusal with no reason.
+    for (const bad of [
+      ['kept b1', 'ladder default=nope budget=50.1', 'z-image 50 16.5 159 - - 1'],
+      ['kept b1', 'ladder default=z-image budget=50.1', 'z-image 50 16.5 159 212 - 1'],
+      ['kept b1', 'refused z-image', ...GENERATE_LADDER_LINES],
+    ])
+      expect(() => finishedOf(bad.join('\n'), 'b1')).toThrow("the artist's finish answer is not one it gives for b1");
+    expect(ladderLines(GENERATE_LADDER)).toEqual(GENERATE_LADDER_LINES);
+    // The artist's own writer gives this file's form of its answer: the head, a refused line each, the ladder.
+    expect(
+      artistFinishAnswer(
+        ['unedited b1', 'edit left none'],
+        [{ value: 'z-image', reason: 'insufficient_resources' }],
+        GENERATE_LADDER,
+      ),
+    ).toBe(finishAnswer(['unedited b1', 'edit left none'], ['z-image insufficient_resources']));
+    // No edit rung fits: no refusal to list, the edit ladder's budget said; "left none" needs its refusals.
+    expect(finishedOf(finishAnswer(['unedited b1', 'edit fits none budget=2.1']), 'b1')).toEqual({
+      name: 'b1',
+      failed: 'no edit pipeline fits this machine (2.1 GiB for it)',
+      refused: [],
+      ladder: GENERATE_LADDER,
+    });
+    expect(() => finishedOf(finishAnswer(['unedited b1', 'edit left none']), 'b1')).toThrow(
+      "the artist's finish answer is not one it gives for b1",
+    );
+    expect(
+      finishedOf(
+        finishAnswer(['unedited b1', 'edit failed: x'], ['qwen-image-edit-2511 insufficient_resources']),
+        'b1',
+      ),
+    ).toEqual({
+      name: 'b1',
+      failed: 'x',
+      refused: [{ value: 'qwen-image-edit-2511', reason: 'insufficient_resources' }],
+      ladder: GENERATE_LADDER,
+    });
+  });
+});
+
 describe('the director: gathers it cannot continue', () => {
   it('says a member that did not answer, by name', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       delivery('', {
         requests: [{ to: 'critic-1', text: lookAsk(1, MUG, DEFAULT_RUNGS) }],
         answers: [{ from: 'critic-1', outcome: 'timed_out' } as unknown as GatherAnswer],
         earlier: [{ requests: [{ to: 'writer-1', text: captionAsk(MUG) }] }],
       }),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({ ...NOTHING, posts: [output(reply('critic did not answer — send your message again'))] });
   });
@@ -3182,7 +3772,7 @@ describe('the director: gathers it cannot continue', () => {
     '%s: a writer that %s is said under the reading’s Read as line, and nothing runs (R31 as amended 2026-11-05; A28)',
     async (_case, outcome, writer, readAs) => {
       const f = fakeContext();
-      await handler(noAnswer('writer-1', writer, outcome), f.context);
+      await relay(noAnswer('writer-1', writer, outcome), f);
       expect(f.record).toEqual({
         ...NOTHING,
         posts: [output(`${readAs}\nwriter did not answer — send your message again`)],
@@ -3198,7 +3788,7 @@ describe('the director: gathers it cannot continue', () => {
     '%s: a critic that %s is said under the reading’s Read as line, and nothing runs (R31 as amended 2026-11-05; A28)',
     async (_case, outcome, critic, readAs) => {
       const f = fakeContext();
-      await handler(noAnswer('critic-1', critic, outcome), f.context);
+      await relay(noAnswer('critic-1', critic, outcome), f);
       expect(f.record).toEqual({
         ...NOTHING,
         posts: [output(`${readAs}\ncritic did not answer — send your message again`)],
@@ -3208,12 +3798,12 @@ describe('the director: gathers it cannot continue', () => {
 
   it('says an answer from a member that is not in the build', async () => {
     const f = fakeContext();
-    await handler(
+    await relay(
       delivery('', {
         requests: [{ to: 'writer-1', text: captionAsk(MUG) }],
         answers: [answered('stranger-1', 'hi')],
       }),
-      f.context,
+      f,
     );
     expect(f.record).toEqual({
       ...NOTHING,
@@ -3279,13 +3869,15 @@ describe('the director: its two commands and their ladders', () => {
 
   it('refuses a start that lacks one, or holds two', async () => {
     expect(() => commandNames(['image_generation__generate'])).toThrow(
-      'the director needs exactly one tool ending __edit, and its tools hold none',
+      'the artist needs exactly one tool ending __edit, and its tools hold none',
     );
     expect(() => commandNames(['a__generate', 'b__generate', 'a__edit'])).toThrow(
-      'the director needs exactly one tool ending __generate, and its tools hold a__generate, b__generate',
+      'the artist needs exactly one tool ending __generate, and its tools hold a__generate, b__generate',
     );
     const f = fakeContext([], { tools: ['list_files', 'image_generation__generate'] });
-    await expect(handler(delivery(MUG), f.context)).rejects.toThrow('exactly one tool ending __edit');
+    await expect(handler(artistQuestion(writerGather(), drawText()), f.artist)).rejects.toThrow(
+      'exactly one tool ending __edit',
+    );
     expect(f.record).toEqual(NOTHING);
   });
 
@@ -3293,7 +3885,7 @@ describe('the director: its two commands and their ladders', () => {
     const names = commandNames(PACK);
     expect(laddersOf(OFFERS, names)).toEqual({ generate: GENERATE_LADDER, edit: EDIT_LADDER });
     expect(() => laddersOf([OFFERS[1] as ModuleToolOffer], names)).toThrow(
-      "the director needs image_generation__generate's offer to carry a ladder (image-generation R4), and it has none",
+      "the artist needs image_generation__generate's offer to carry a ladder (image-generation R4), and it has none",
     );
   });
 });
@@ -3401,10 +3993,10 @@ describe('the consult texts the agent and studio suites expect are the director�
     const f = fakeContext([commandResult(0, 'EDITED 2048x2048 1079s')]);
     const askedOver =
       'generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=583 quality=none asked=hidream-i1-full';
-    await handler(criticGather(3, 'SEEN: a green mug.\nREVISE: make the glaze blue', askedOver), f.context);
+    await relay(criticGather(3, 'SEEN: a green mug.\nREVISE: make the glaze blue', askedOver), f);
     const g = fakeContext();
     const edit = editBuild('/channel/b1.png', 'red');
-    await handler(
+    await relay(
       criticGather(
         4,
         'SEEN: a red mug.\nACCEPT',
@@ -3412,7 +4004,7 @@ describe('the consult texts the agent and studio suites expect are the director�
         edit,
         '/channel/b1.png',
       ),
-      g.context,
+      g,
     );
     expect([...f.record.filePosts, ...g.record.filePosts].map((p) => p.text.split('\n'))).toEqual([
       expectedReply({
@@ -3876,7 +4468,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       'REASON: MARKER step 2 fits.\nCASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other',
       AGAIN,
     );
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record.consults.map((c) => [c.to, c.text])).toEqual([
       [
         'critic-1',
@@ -3894,7 +4486,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
   it('a redo-generate with no change: no writer, generate at once on the nearest other rung with b1’s caption, shape and seed, then the critic with instead=', async () => {
     const f = channel(GENERATED);
     const d = analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -3905,7 +4497,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             3,
@@ -3922,7 +4514,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
     const f = channel(EDITED);
     const message = 'redo that edit with a different model';
     const d = analystGather('CASE: redo-edit\nBASE: b2\nCHANGE: none\nMODEL: other', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [
@@ -3940,7 +4532,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       ],
       consults: [
         {
-          delivery: d.deliveryId,
+          delivery: `${d.deliveryId}g`,
           to: 'critic-1',
           text: lookText(
             3,
@@ -3961,7 +4553,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       earlier: [`Earlier caption: ${CAPTION}`, 'Earlier shape: square'],
     });
     const f = channel();
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', message), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', message), f);
     expect(f.record.consults.map((c) => [c.to, c.text])).toEqual([['writer-1', ask]]);
     expect(f.record.infos).toEqual([
       {
@@ -3970,7 +4562,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       },
     ]);
     const g = channel(GENERATED);
-    await handler(writerReply(`SHAPE: square\nQUALITY: higher\n${CAPTION}`, 'c1', message, ask), g.context);
+    await relay(writerReply(`SHAPE: square\nQUALITY: higher\n${CAPTION}`, 'c1', message, ask), g);
     expect(g.record.calls[1]?.args['pipeline']).toBe('z-image');
   });
 
@@ -3982,7 +4574,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
     });
     const f = channel();
     const d = analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: at sunset\nMODEL: other', message);
-    await handler(d, f.context);
+    await relay(d, f);
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b1.json')],
@@ -3991,7 +4583,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
     const SUNSET = 'A ceramic coffee mug with a deep blue glaze on a pale oak table at sunset.';
     const built = async (quality: string) => {
       const g = channel(GENERATED);
-      await handler(writerReply(`SHAPE: square\nQUALITY: ${quality}\n${SUNSET}`, 'c1', message, ask), g.context);
+      await relay(writerReply(`SHAPE: square\nQUALITY: ${quality}\n${SUNSET}`, 'c1', message, ask), g);
       return [g.record.calls[1]?.args['pipeline'], g.record.consults[0]?.text.split('\n')[0]];
     };
     expect([await built('default'), await built('higher')]).toEqual([
@@ -4007,14 +4599,14 @@ describe('the director: a redo on another model (R32; A29)', () => {
   it('a rung the message names wins, even the base’s own, and the build says no switch', async () => {
     const message = `${AGAIN}: hidream-i1-fast`;
     const f = channel(GENERATED);
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', message), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', message), f);
     expect([f.record.calls[3]?.args['pipeline'], f.record.consults[0]?.text.split('\n')[0]]).toEqual([
       'hidream-i1-fast',
       'look b3 generate=hidream-i1-fast edit=qwen-image-edit-2511-lightning s=32 quality=default',
     ]);
   });
 
-  it('when no rung but the base’s fits, says so under its Read as line, logs director.no_other_rung at info, and runs nothing', async () => {
+  it('when no rung but the base’s fits, says so under its Read as line, logs artist.no_other_rung at info, and runs nothing', async () => {
     const only = (ladder: OfferedLadder, keep: string): OfferedLadder => ({
       ...ladder,
       rungs: ladder.rungs.map((r) => ({ ...r, fits: r.value === keep })),
@@ -4026,14 +4618,41 @@ describe('the director: a redo on another model (R32; A29)', () => {
       ],
       run: (call) => CHANNEL[String(call.arguments['path'])] ?? refusal('not_found'),
     });
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f);
     const why =
       'no generate pipeline but hidream-i1-fast, which b1 ran on, fits this machine (50.1 GiB for it), so nothing was run';
     expect(f.record).toEqual({
       ...NOTHING,
       calls: [LIST, readCall('b1.json')],
       posts: [output(`${READ_B1}\n${why}`)],
-      infos: [{ event: 'director.no_other_rung', fields: { base: 'b1', why } }],
+      infos: [{ event: 'artist.no_other_rung', fields: { base: 'b1', why } }],
+    });
+  });
+
+  it('with a change, when no rung but the base’s fits, the writer is consulted and then the artist says the same line (R37 (f))', async () => {
+    const only = (ladder: OfferedLadder, keep: string): OfferedLadder => ({
+      ...ladder,
+      rungs: ladder.rungs.map((r) => ({ ...r, fits: r.value === keep })),
+    });
+    const f = fakeContext([], {
+      modules: [
+        offer('image_generation__generate', only(GENERATE_LADDER, 'hidream-i1-fast')),
+        offer('image_generation__edit', EDIT_LADDER),
+      ],
+      run: (call) => CHANNEL[String(call.arguments['path'])] ?? refusal('not_found'),
+    });
+    const analysis = [...redoGenerate('b1', 'on marble'), 'MODEL: other'];
+    const ask = writerText('caption seed=1 pipeline=hidream-i1-fast from=hidream-i1-fast', analysis, AGAIN, {
+      earlier: [`Earlier caption: ${CAPTION}`, 'Earlier shape: square'],
+    });
+    const w = writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', AGAIN, ask);
+    await relay(w, f);
+    const why =
+      'no generate pipeline but hidream-i1-fast, which b1 ran on, fits this machine (50.1 GiB for it), so nothing was run';
+    expect(f.record).toEqual({
+      ...NOTHING,
+      posts: [output(`Read as: b1 drawn again on another model with a change: on marble.\n${why}`)],
+      infos: [{ event: 'artist.no_other_rung', fields: { base: 'b1', why } }],
     });
   });
 
@@ -4046,11 +4665,11 @@ describe('the director: a redo on another model (R32; A29)', () => {
         return tries === 1 ? refusal('insufficient_resources') : commandResult(0, 'GENERATED 1024x1024 212s');
       },
     });
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f);
     expect(f.record.calls.slice(3).map((c) => c.args['pipeline'])).toEqual(['flux-2-klein-4b', 'z-image']);
     expect(f.record.warnings).toEqual([
       {
-        event: 'director.rung_refused',
+        event: 'artist.rung_refused',
         fields: { tool: 'image_generation__generate', pipeline: 'flux-2-klein-4b', reason: 'insufficient_resources' },
       },
     ]);
@@ -4064,7 +4683,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
       '/channel': listing('b1.json', 'b1.png', 'b1e.json', 'b1e.png'),
       '/channel/b1e.json': readPage(recordJson({ ...B2_FIELDS, source: '/channel/b1.png' })),
     });
-    await handler(analystGather('CASE: redo-edit\nBASE: b1e\nCHANGE: none\nMODEL: other', AGAIN), f.context);
+    await relay(analystGather('CASE: redo-edit\nBASE: b1e\nCHANGE: none\nMODEL: other', AGAIN), f);
     expect(f.record.calls.slice(0, 3)).toEqual([LIST, readCall('b1e.json'), readCall('b1.json')]);
     expect(f.record.infos).toEqual([
       {
@@ -4091,7 +4710,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
 
   it('refuses a base whose record’s pipeline is not one word, which no consult line could carry', async () => {
     const f = channel({}, { '/channel/b1.json': readPage(recordJson({ ...B1_FIELDS, pipeline: 'two words' })) });
-    await handler(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f.context);
+    await relay(analystGather('CASE: redo-generate\nBASE: b1\nCHANGE: none\nMODEL: other', AGAIN), f);
     const why =
       "the analyst's BASE line, b1, names a build whose record cannot be read: its pipeline two words is not one word";
     expect(f.record).toEqual({
@@ -4105,7 +4724,7 @@ describe('the director: a redo on another model (R32; A29)', () => {
   it('the reply says the switch on its second line, exactly, for a redo-generate, a redo-edit and one with a change', async () => {
     const reply = async (rungs: string, analysis: readonly string[], edited?: string) => {
       const f = fakeContext();
-      await handler(criticGather(3, 'SEEN: a mug.\nACCEPT', rungs, analysis, edited), f.context);
+      await relay(criticGather(3, 'SEEN: a mug.\nACCEPT', rungs, analysis, edited), f);
       return f.record.filePosts.map((p) => p.text.split('\n').slice(0, 4));
     };
     expect([
@@ -4207,14 +4826,14 @@ describe('the director: a redo on another model (R32; A29)', () => {
       }),
     ]);
     const f = fakeContext();
-    await handler(
+    await relay(
       criticGather(
         3,
         'SEEN: a mug.\nACCEPT',
         'generate=flux-2-klein-4b edit=qwen-image-edit-2511-lightning s=32 quality=default instead=hidream-i1-fast',
         REDO_B1,
       ),
-      f.context,
+      f,
     );
     expect(f.record.filePosts.map((p) => p.text.split('\n'))).toEqual([
       expectedReply({

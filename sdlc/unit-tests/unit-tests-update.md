@@ -1,6 +1,6 @@
 ---
 name: unit-tests-update
-description: Loop until the unit tests of a package pass all six gates - hand the code to a fresh, isolated unit-tests-review agent, fix every finding in its report, prove the suite green, commit, publish an update report, and hand off to a new reviewer, round after round, until a fresh review passes every gate or the round cap (3 by default) is reached. Any language, any test framework.
+description: Loop until the unit tests of a package pass all six gates - hand the code to a fresh, isolated unit-tests-review agent, fix every finding in its report, prove the suite green, commit, publish an update report, and hand off to a new reviewer, round after round, until a fresh review passes every gate or the round cap (at most 3) is reached. Any language, any test framework.
 ---
 
 # Unit-tests update
@@ -20,7 +20,7 @@ in rounds:
 ```
 
 **Keep the loop running until a fresh review passes every gate** — every package
-check and every (file, gate) cell PASS — **or round `maxRounds` (3 by default)
+check and every (file, gate) cell PASS — **or round `maxRounds` (at most 3)
 has been fixed and committed** (Step 3). Do not stop between rounds to report,
 summarise or ask whether to continue: each update report is published and the
 next reviewer is started in the same breath. The only pause is for an owner
@@ -35,7 +35,7 @@ independent check of the code as it now stands.
 
 **The round cap and the delta review** are the owner's, 2026-11-03, as
 [`../code-review/code-review-update.md`](../code-review/code-review-update.md)
-quotes and explains them: at most `maxRounds` rounds, 3 by default, the last
+quotes and explains them: at most `maxRounds` rounds, never more than 3, the last
 fixing its highs and hard-floor findings and deferring its other mediums with
 its lows (Step 3), no fresh review after it, so the debt entry lists its fixes
 as not re-reviewed; and from round 2 a delta review of what changed since the
@@ -49,7 +49,7 @@ to another round — unless it is at the hard floor (ground rules).
 |---|---|---|
 | `target` | *required* | The project folder or package. |
 | `scope` | whole target | Limit the reviews to these test files or directories (relative to the target). For slicing a large package. |
-| `maxRounds` | `3` | The last round: its review is answered (Step 3, *the round cap*) and the loop stops, with no fresh review after it. Raise it only when the owner asks for a longer run. |
+| `maxRounds` | `3` | The last round: its review is answered (Step 3, *the round cap*) and the loop stops, with no fresh review after it. It may be lowered, never raised above 3 (the owner, 2026-12-05: *"All such reviews should be capped at 3 iterations."*). |
 | `commit` | yes | Commit each green round. With no, run on a dirty tree and commit nothing. |
 | `gateCommand` | none | An extra command that must pass before a round is committed (e.g. `npm run gate`). |
 | `thresholds`, `reliabilityRuns`, `slowTestMs` | as in the review | Passed to every reviewer. |
@@ -287,8 +287,8 @@ and extended by each later one: the next free id; a row per deferred finding
 (its id, file and title), under the path of the round's `findings.json`; why it
 was accepted (the owner's rule above); its cost while it stays; its payoff; and
 the date. At the round cap, the entry also lists that round's fixes as fixed at
-the cap and not re-reviewed. Update every count the register states — here its
-summary line, and the plans index's open-debt line and count, which the docs check reads. Each
+the cap and not re-reviewed. Run `npm run docs`: it writes the
+register's and the index's counts and open-debt lists (rules/docs.md); never edit them by hand. Each
 deferred low's outcome is `deferred`, with the entry's id.
 
 **Run helpers in parallel only when both of these hold:**

@@ -17,12 +17,10 @@ import {
   readImageManifest,
   REPLY_WITH_FILES_TIMEOUT_MS,
   serveAgent,
-  type DeliveryHandler,
 } from '../../../src/agent-sdk/index.js';
-import { AGENT_CHAT_TIMEOUT_MS, AGENT_DRAIN_MS } from '../../../src/shared/protocol.js';
+import { AGENT_CHAT_TIMEOUT_MS } from '../../../src/shared/protocol.js';
 import { parseRunFacts, RUN_FACTS_PATH } from './facts.js';
-import { Turns } from './turns.js';
-import { arrivalOf, Director, runModelRoutes, turnPorts } from './wiring.js';
+import { Director, DIRECTOR_DRAIN_MS, directorHandler, runModelRoutes } from './wiring.js';
 
 /**
  * R33's POST answers once the run model's server is ready: the daemon's own ready bound is 120,000 ms unless the base's
@@ -53,20 +51,14 @@ const runModels = runModelRoutes({
   postTimeoutMs: RUN_MODEL_POST_TIMEOUT_MS,
   deleteTimeoutMs: RUN_MODEL_DELETE_TIMEOUT_MS,
 });
-const director = new Director();
-
-const handler: DeliveryHandler = async (delivery, context) => {
-  const facts = parseRunFacts(await readFile(RUN_FACTS_PATH, 'utf8'), context.chatTimeoutMs);
-  const ports = turnPorts({
-    delivery,
-    context,
-    paths: { channel: '/channel', spaces: '/spaces' },
-    runModels,
-    datasets: client.datasets,
-    clock: () => Date.now(),
-  });
-  await director.deliver(arrivalOf(delivery, context.handle), new Turns(ports, facts), ports);
-};
+const handler = directorHandler({
+  director: new Director(),
+  facts: async (chatTimeoutMs) => parseRunFacts(await readFile(RUN_FACTS_PATH, 'utf8'), chatTimeoutMs),
+  paths: { channel: '/channel', spaces: '/spaces' },
+  runModels,
+  datasets: client.datasets,
+  clock: () => Date.now(),
+});
 
 await exitOnFailure(
   async () => {
@@ -81,7 +73,8 @@ await exitOnFailure(
       // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
       channelSpace: '/channel',
       log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(`${line}\n`), clock: () => new Date() }),
-      drainMs: AGENT_DRAIN_MS,
+      // The director's own drain, not AGENT_DRAIN_MS: a daemon's stop ends its delivery, never its run (R4; wiring.ts).
+      drainMs: DIRECTOR_DRAIN_MS,
     });
   },
   nodeAgentProcess(process),

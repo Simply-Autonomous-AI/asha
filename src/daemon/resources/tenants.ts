@@ -1,4 +1,4 @@
-// Declared tenants (docs/plans/resource-scheduler.md R4): a server a machine's owner names that is not asha's, and the
+// Declared tenants (docs/plans/archive/resource-scheduler.md R4): a server a machine's owner names that is not asha's, and the
 // memory it holds while it runs. `ASHA_HOME/tenants.json`, mode 0600, written by the CLI alone — read, changed and
 // renamed over while it holds `tenants.lock` — and read and validated by the daemon at every decision. A process is a
 // declared tenant only when its base name is the path's and its executable is that path, read by `lsof` once for that

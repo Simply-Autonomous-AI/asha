@@ -1,4 +1,4 @@
-// The resource scheduler's ledger (docs/plans/resource-scheduler.md A5, A22): while the plan's own unit tests run, a
+// The resource scheduler's ledger (docs/plans/archive/resource-scheduler.md A5, A22): while the plan's own unit tests run, a
 // line for every event a RecordingLogger is given (its level, its name and its fields' keys), every process a launcher
 // returned to the job runner or a FakeLauncher made, every signal sent to one, every signal the start's sweep sent
 // (with whether the record it read and the identity `ps` gave name that pid, its start time and `--job <id>`), and

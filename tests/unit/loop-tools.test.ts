@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R7, R15 (A7) and R4's image half (A4): an image's own agent loop declares the tools it
+// docs/plans/archive/coding-agent.md R7, R15 (A7) and R4's image half (A4): an image's own agent loop declares the tools it
 // offers its model, `loopTools`; the gateway admits those names from that image's agents alone, they count toward
 // MAX_SELECTED_AND_GRANTED, no recipe selects one and the SDK runs none. A `container-command` loop tool is admitted
 // only in a `"folder": true` image, and as an image tool it is a class no recipe may select. A recipe whose image
@@ -57,7 +57,7 @@ describe('loopTools in image.json (coding-agent R7, R15, A7)', () => {
 
   it('refuses a container-command loop tool in an image that is not "folder": true, naming the class', () => {
     expect(manifestRefusal({ tools: [], loopTools: [{ name: 'bash', class: 'container-command' }] })).toBe(
-      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/coding-agent.md R15, docs/plans/coding-team.md R12)`,
+      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/coding-team.md R12)`,
     );
   });
 
@@ -226,7 +226,7 @@ describe("a loop image's recipe names no chatTimeoutMs (coding-agent R4 as amend
     });
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       DefinitionError,
-      'recipes/coding.json: names chatTimeoutMs 120000, but its image "coding" declares loopTools, whose own loop\'s model calls are bounded by silence and the output figure, never by a clock on the whole call (docs/plans/coding-agent.md R4)',
+      'recipes/coding.json: names chatTimeoutMs 120000, but its image "coding" declares loopTools, whose own loop\'s model calls are bounded by silence and the output figure, never by a clock on the whole call (docs/plans/archive/coding-agent.md R4)',
     ]);
   });
 

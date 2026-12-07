@@ -40,6 +40,8 @@ import { loadPackRoots } from '../definitions/packs.js';
 import type { Logger } from '../log.js';
 import type { InstalledModule } from '../modules/images.js';
 import { writePrivateFile } from '../private-file/index.js';
+import { THUMBNAILER_PACK, noticeOwner } from '../../shared/lines.js';
+import { THUMBNAILER_NOTICE } from './thumbnailer.js';
 
 /** A file's or a text's sha256, lowercase hex. */
 function sha256(text: string): string {
@@ -194,11 +196,18 @@ export async function knownItems(root: string, installed: ReadonlyMap<string, In
       return [manifest.id, { manifest, hosted: hostedByEnv(reads), unloaded }];
     }),
   );
-  const notices = new Map<string, AgreementNotice>(
-    manifests.flatMap((m) =>
+  const clash = manifests.find((m) => m.id === THUMBNAILER_PACK);
+  if (clash !== undefined)
+    throw new Error(
+      `the pack ${clash.id} cannot be named as the harness names the thumbnail container's notice: rename the pack`,
+    );
+  const notices = new Map<string, AgreementNotice>([
+    ...manifests.flatMap((m) =>
       m.notice === undefined ? [] : [[m.id, { pack: m.id, text: m.notice, fingerprint: sha256(m.notice) }] as const],
     ),
-  );
+    // The harness's own notice (R11): known in every home, asked of the one act that makes thumbnails run.
+    [THUMBNAILER_PACK, THUMBNAILER_NOTICE],
+  ]);
   return { models, notices, packs, broken };
 }
 
@@ -390,6 +399,19 @@ export async function readLicenceAgreement(file: string): Promise<LicenceAgreeme
 }
 
 /**
+ * Whether the home's agreement holds the thumbnailer's notice at its fingerprint (R11): the one question Cloud Connect 4's
+ * thumbnail wiring asks before it stages, inspects or starts anything. False when there is no agreement; an agreement
+ * file that does not parse throws LicenceAgreementInvalid, so a broken file is loud and never taken for a yes.
+ */
+export async function thumbnailerAgreed(file: string): Promise<boolean> {
+  const agreement = await readLicenceAgreement(file);
+  return (
+    agreement !== undefined &&
+    agreedIn(agreement).notices.has(modelKey(THUMBNAILER_NOTICE.pack, THUMBNAILER_NOTICE.fingerprint))
+  );
+}
+
+/**
  * The one writer of the agreement (R1): `entry` appended after every earlier entry, which are kept byte for byte, the
  * file written whole with writePrivateFile (0600). A file that does not parse is refused (LicenceAgreementInvalid) and
  * left as it is. Returns the file as it now stands. Callers serialize their writes (the daemon's LicenceAgreements).
@@ -408,10 +430,16 @@ export async function writeLicenceAgreement(file: string, entry: AgreementEntry)
   return { agreements: [...(existing?.agreement.agreements ?? []), entry] };
 }
 
-/** What a launch would use (R3): every recipe it would start, and the team it launches, if any. */
+/**
+ * What a launch would use (R3): every recipe it would start, and the team it launches, if any; and, for switching Cloud
+ * Connect 4's file storage on (R11), the thumbnail container, whose notice that act uses and no launch does.
+ */
 export interface LaunchUse {
   readonly recipes: readonly Recipe[];
   readonly team: string | null;
+  readonly thumbnailer?: boolean;
+  /** Catalogue models used by no recipe: a remote caller's chat model (the web plan cloud-connect-inference, R40). */
+  readonly models?: readonly string[];
 }
 
 /** The known models and packs a launch would use (R3): its recipes' models, its granted packs' host models, its team's pack. */
@@ -421,8 +449,9 @@ function usedBy(
 ): { readonly models: ReadonlySet<string>; readonly packs: ReadonlySet<string> } {
   // A recipe naming decisions uses the decision model, and the base it is loaded onto (decider-tool R10).
   const decider = [DECIDER_ID, known.models.get(DECIDER_ID)?.base].filter((id): id is string => id !== undefined);
+  // A recipe that names no model (a scripted member's, stage-e2e G3) uses none.
   const recipeModels = use.recipes.flatMap((r) => [
-    r.model,
+    ...(r.model === null ? [] : [r.model]),
     ...(r.embeddingModel === null ? [] : [r.embeddingModel]),
     ...(r.decisions === undefined ? [] : decider),
   ]);
@@ -431,17 +460,24 @@ function usedBy(
     .map((grant) => grant.split('/'))
     .map(([module, command]) => ({ pack: known.packs.get(module ?? ''), command }))
     .filter((g): g is { pack: KnownPack; command: string | undefined } => g.pack !== undefined);
-  // A grant of a command whose environment is `host` uses the models that environment serves, and every entry of the
-  // pack's that does not load, since which environment serves it cannot be read (R2-SEM-004).
+  // A grant of a command whose environment is `host` uses the models that environment serves, the catalogue models it
+  // declares for its jobs (model-training-team Answered 93), and every entry of the pack's that does not load, since
+  // which environment serves it cannot be read (R2-SEM-004).
   const hostModels = granted.flatMap(({ pack, command }) => {
     const env = pack.manifest.commands.find((c) => c.name === command)?.env;
     const declared = pack.manifest.python.find((e) => e.id === env);
-    return declared?.mode === 'host' ? [...(pack.hosted.get(declared.id) ?? []), ...pack.unloaded] : [];
+    return declared?.mode === 'host'
+      ? [...(pack.hosted.get(declared.id) ?? []), ...(declared.models ?? []), ...pack.unloaded]
+      : [];
   });
   const team = use.team !== null && known.packs.has(use.team) ? [use.team] : [];
   return {
-    models: new Set([...recipeModels, ...hostModels]),
-    packs: new Set([...team, ...granted.map((g) => g.pack.manifest.id)]),
+    models: new Set([...recipeModels, ...hostModels, ...(use.models ?? [])]),
+    packs: new Set([
+      ...team,
+      ...granted.map((g) => g.pack.manifest.id),
+      ...(use.thumbnailer === true ? [THUMBNAILER_PACK] : []),
+    ]),
   };
 }
 
@@ -449,7 +485,7 @@ function usedBy(
 function itemsInWords(lists: AgreementLists): string {
   return [
     ...lists.licences.map((l) => `${l.id} (${l.models.map((m) => m.id).join(', ')})`),
-    ...lists.notices.map((n) => `the ${n.pack} pack's notice`),
+    ...lists.notices.map((n) => noticeOwner(n.pack)),
   ].join('; ');
 }
 

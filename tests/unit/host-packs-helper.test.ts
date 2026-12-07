@@ -5,12 +5,14 @@
 // venv (image_generation's), are in the internal host-packs-helper-tree.test.ts (docs/plans/oss-release.md R12).
 
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
+import { treeDigest } from '../../src/daemon/model-store/index.js';
 import { aboutInternalPack } from '../helpers/cold-cache-lines.js';
 import { bundlesNow, coldHostCache, runHostCache } from '../helpers/host-packs.js';
 import { internalOnly } from '../helpers/oss-tree.js';
@@ -24,12 +26,31 @@ const VENV_HEX = 12;
 let scratch: string;
 let modelsDir: string;
 let jobsVenv: string;
+/** The stage stub's job environment, whose lock pins nothing (the web plan stage-e2e.md, R12). */
+let stageVenv: string;
 let gpuVenv: string;
 
 /** The venv folder a lock's environment gets in the scratch cache. */
 async function venvOf(lockFile: string): Promise<string> {
   const lock = await readFile(lockFile, 'utf8');
   return join(modelsDir, `python-${createHash('sha256').update(lock).digest('hex').slice(0, VENV_HEX)}`);
+}
+
+/**
+ * The tree catalogue's entry `id` whole in the scratch cache, as `isModelCached` reads it: each pinned file at its
+ * pinned size, sparse, so no byte is written (the 5,027,783,488-byte GGUF takes no disk).
+ */
+async function wholeModel(id: string): Promise<void> {
+  const entry = parseCatalogueEntry(
+    JSON.parse(await readFile(join(REPO, 'catalogue', `${id}.json`), 'utf8')),
+    `catalogue/${id}.json`,
+  );
+  const dir = join(modelsDir, `sha256-${treeDigest(entry.files)}`);
+  await mkdir(dir, { recursive: true });
+  for (const file of entry.files) {
+    await writeFile(join(dir, file.path), '');
+    await truncate(join(dir, file.path), file.size);
+  }
 }
 
 beforeEach(async () => {
@@ -39,6 +60,7 @@ beforeEach(async () => {
   jobsVenv = await venvOf(join(JOBS_PACK, 'python', 'jobs', 'requirements.lock'));
   // Step 6's GPU job's environment, its MLX lock its own (resource-scheduler step 6).
   gpuVenv = await venvOf(join(JOBS_PACK, 'python', 'gpu', 'requirements.lock'));
+  stageVenv = await venvOf(join(REPO, 'modules', 'suite_app_stage', 'python', 'jobs', 'requirements.lock'));
 });
 
 afterEach(async () => {
@@ -84,6 +106,8 @@ describe('coldHostCache (R11)', () => {
       `${JOBS_PACK} suite_jobs`,
     ]);
     expect(shippedLines(cold)).toEqual([
+      // The stage stub's job-only environment (the web plan stage-e2e.md, R12).
+      `pack suite_app_stage's environment jobs has no venv at ${stageVenv}`,
       `pack suite_jobs's environment jobs has no venv at ${jobsVenv}`,
       `pack suite_jobs's environment gpu has no venv at ${gpuVenv}`,
       // The sandbox environment's lock is the jobs environment's, byte for byte, so the one venv (step 6).
@@ -92,6 +116,9 @@ describe('coldHostCache (R11)', () => {
       `pack suite_jobs's environment ladder has no venv at ${gpuVenv}`,
       // The model training twin's job-only environment shares suite_jobs' lock, so the one venv (Answered 61).
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
+      // The model the twin's environment declares, which its served case's quantise copies (Answered 93).
+      `pack suite_model_training's model qwen3-8b-q4_k_m is not whole in ${modelsDir}`,
+      `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_app_stage --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_model_training --yes`,
     ]);
@@ -99,6 +126,7 @@ describe('coldHostCache (R11)', () => {
 
   it('names the venv and each model a cold cache lacks, then the command that fills it; nothing once warm', async () => {
     expect(shippedLines(await coldHostCache(REPO, modelsDir, ALL))).toEqual([
+      `pack suite_app_stage's environment jobs has no venv at ${stageVenv}`,
       `pack suite_jobs's environment jobs has no venv at ${jobsVenv}`,
       `pack suite_jobs's environment gpu has no venv at ${gpuVenv}`,
       // The sandbox environment's lock is the jobs environment's, byte for byte, so the one venv (step 6).
@@ -107,11 +135,16 @@ describe('coldHostCache (R11)', () => {
       `pack suite_jobs's environment ladder has no venv at ${gpuVenv}`,
       // The model training twin's job-only environment shares suite_jobs' lock, so the one venv (Answered 61).
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
+      // The model the twin's environment declares, which its served case's quantise copies (Answered 93).
+      `pack suite_model_training's model qwen3-8b-q4_k_m is not whole in ${modelsDir}`,
+      `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_app_stage --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_model_training --yes`,
     ]);
     await mkdir(jobsVenv);
     await mkdir(gpuVenv);
+    await mkdir(stageVenv);
+    await wholeModel('qwen3-8b-q4_k_m');
     expect(shippedLines(await coldHostCache(REPO, modelsDir, ALL))).toEqual([]);
   });
 });

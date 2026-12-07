@@ -1,4 +1,4 @@
-// The coding recipe's figures (docs/plans/coding-agent.md R22, The figures): each worked out from M1's measures by
+// The coding recipe's figures (docs/plans/archive/coding-agent.md R22, The figures): each worked out from M1's measures by
 // the rule its row names, and R4's check that M1's silences, tripled and scaled, sit within every entered rung's
 // bounds. A22's test feeds these the probe folder's records at step 8; tests/unit/coding-figures.test.ts proves them.
 import { FOLDER_TASK_FIXED_MS } from '../../src/daemon/definitions/index.js';
@@ -58,13 +58,15 @@ function scaledUpTo(ms: number, ratio: number, step: number): number {
 /** The figures by The figures' rules; throws naming the reason when M1 holds no session or memory passes 8 GiB. */
 export function codingFigures(m1: M1Measures): CodingFigures {
   if (m1.sessions.length === 0)
-    throw new Error("M1's record holds no session: no figure can be worked out (docs/plans/coding-agent.md R22)");
+    throw new Error(
+      "M1's record holds no session: no figure can be worked out (docs/plans/archive/coding-agent.md R22)",
+    );
   const mostCalls = Math.max(...m1.sessions.map((s) => s.calls));
   const longest = Math.max(...m1.sessions.map((s) => s.ms));
   const memoryGiB = Math.max(MEMORY_GIB_MIN, Math.ceil(PEAK_FACTOR * m1.peakMemoryGiB));
   if (memoryGiB > MEMORY_GIB_MAX)
     throw new Error(
-      `folderTask.memoryGiB would be ${String(memoryGiB)} (twice the peak ${String(m1.peakMemoryGiB)} GiB, rounded up), above R14 range of ${String(MEMORY_GIB_MIN)} to ${String(MEMORY_GIB_MAX)}: step 8 stops (docs/plans/coding-agent.md R22)`,
+      `folderTask.memoryGiB would be ${String(memoryGiB)} (twice the peak ${String(m1.peakMemoryGiB)} GiB, rounded up), above R14 range of ${String(MEMORY_GIB_MIN)} to ${String(MEMORY_GIB_MAX)}: step 8 stops (docs/plans/archive/coding-agent.md R22)`,
     );
   const opencodeBoundMs = Math.max(
     scaledUpTo(longest, m1.slowestOverExercise, BOUND_STEP_MS),

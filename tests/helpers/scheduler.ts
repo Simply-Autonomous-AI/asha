@@ -1,4 +1,4 @@
-// A real resource scheduler over a scripted machine (docs/plans/resource-scheduler.md R2, R6, R7; A6): the servers'
+// A real resource scheduler over a scripted machine (docs/plans/archive/resource-scheduler.md R2, R6, R7; A6): the servers'
 // and the job runner's tests send their requests through the one Scheduler the daemon composes, so two requests sent
 // together are decided one at a time against the same free memory.
 

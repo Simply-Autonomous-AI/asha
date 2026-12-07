@@ -23,6 +23,8 @@ describe('a portal file’s content type (R2)', () => {
       ['index.html', 'text/html; charset=utf-8'],
       ['portal.css', 'text/css; charset=utf-8'],
       ['favicon.svg', 'image/svg+xml'],
+      ['app-shell.css', 'text/css; charset=utf-8'],
+      ['logo.svg', 'image/svg+xml'],
       [PORTAL_MODULES[0], 'text/javascript; charset=utf-8'],
     ]);
     expect(() => portalContentType('/p/shot.png')).toThrow("the portal's file /p/shot.png has no content type");

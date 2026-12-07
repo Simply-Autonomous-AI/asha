@@ -1,4 +1,4 @@
-// A18 (docs/plans/resource-scheduler.md R26, R28), its three cases on the real composed daemon. (1) A daemon started
+// A18 (docs/plans/archive/resource-scheduler.md R26, R28), its three cases on the real composed daemon. (1) A daemon started
 // over a home whose job record an earlier daemon left `running` sets it `interrupted`, and stops the process that has
 // the record's pid, its start time and arguments naming `--job <id>`, read by the real `ps`, signalled for real; a
 // stand-in with the same arguments and another pid is left alone (the stand-ins are real processes of this Node, idle
@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { AgentTelemetry, HarnessClient, serveAgent } from '../../src/agent-sdk/index.js';
 import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js';
+import { removeStagedTree } from '../../src/daemon/images/index.js';
 import { parseJobRecord, type JobRecord } from '../../src/daemon/jobs/record.js';
 import type { LifetimeOptions } from '../../src/daemon/lifetime.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
@@ -49,6 +50,7 @@ import {
   asContainer,
   assertNoAgentFailed,
   fixtureRoot,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { writeModuleDir } from '../helpers/modules.js';
@@ -90,7 +92,8 @@ afterEach(async () => {
   // Every daemon stopped first (a stop is idempotent), so no job outlives the test, then its folders removed.
   for (const daemon of made.daemons.splice(0)) await daemon.stop();
   for (const child of made.processes.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill();
-  for (const dir of made.dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  // A home's staged contexts are immutable (debt D322): removed as the daemon removes one.
+  for (const dir of made.dirs.splice(0)) await removeStagedTree(dir);
   // The sandbox container of each bundle id, this run's alone (its id is its home's): its Data removed, as
   // python-sandbox.test.ts removes its own.
   for (const id of made.containers.splice(0))
@@ -153,6 +156,7 @@ describe("a daemon's start over a job an earlier daemon left running (R26; A18)"
       logger,
       dependencies: {
         ...REAL_PROCESSES,
+        datasetHost: NO_DATASET_HOST,
         runtime: new FakeRuntime('127.0.0.1'),
         modelServer: new FakeModelServer('http://127.0.0.1:9'),
         store: new FakeStore(),
@@ -412,6 +416,7 @@ async function jobDaemon(
     logger,
     dependencies: {
       ...REAL_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer: new FakeModelServer('http://127.0.0.1:9'),
       store: new FakeStore(),
@@ -553,12 +558,12 @@ describe('jobs the composed daemon launched (R26, R28; A18)', () => {
     assertNoAgentFailed(d.failures);
   }, 120_000);
 
-  it('with a job running and no agent, the lifetime check reports busy, and once the job has ended the daemon stops idle', async () => {
+  it('with a job running and no agent, and once the job has ended, the daemon never stops for idleness (R28; idle-shutdown R3 as amended 2026-12-05)', async () => {
     const at = await jobHome();
     let clock = Date.parse('2026-11-27T10:00:00.000Z');
     const schedule = new ManualSchedule();
     const d = await jobDaemon(at, {
-      options: { modelIdleMs: 900_000, idleExitMs: 1_800_000 },
+      options: { modelIdleMs: 900_000 },
       now: () => clock,
       schedule,
     });
@@ -576,24 +581,28 @@ describe('jobs the composed daemon launched (R26, R28; A18)', () => {
       })}`,
     ]);
     expect([(await recordOf(at.home, id)).state, alive(pid)]).toEqual(['running', true]);
-    expect(schedule.pending()).toEqual([60_000, 60_000]);
+    expect(schedule.pending()).toEqual([60_000]);
 
-    // The whole idle bound passes with the job running: the check finds the daemon busy (R28) and goes on.
-    clock += 1_800_000;
+    // A day passes with the job running: the model check finds it at work (R28, activity) and goes on.
+    clock += 86_400_000;
     schedule.fire();
     expect(d.logger.entries.filter((e) => e.event === 'daemon.stop_requested')).toEqual([]);
-    expect(schedule.pending()).toEqual([60_000, 60_000]);
+    expect(schedule.pending()).toEqual([60_000]);
 
-    // Its job cancelled (R25) and ended, the next bound passes with nothing to do: the daemon stops itself idle.
+    // Its job cancelled (R25) and ended, a month passes with nothing to do: the daemon goes on; only a caller stops it.
     const cancel = await d.control(`${Routes.jobs}/${id}/cancel`, {});
     expect(cancel.status).toBe(200);
     await until(`job ${id} cancelled`, 15_000, async () => (await recordOf(at.home, id)).state === 'cancelled');
     expect(alive(pid)).toBe(false);
-    clock += 1_800_000;
+    clock += 30 * 86_400_000;
     schedule.fire();
-    await d.daemon.stopped;
+    expect([d.logger.entries.filter((e) => e.event === 'daemon.stop_requested'), schedule.pending()]).toEqual([
+      [],
+      [60_000],
+    ]);
+    await d.daemon.stop();
     expect(d.logger.entries.filter((e) => e.event === 'daemon.stop_requested').map((e) => [e.level, e.fields])).toEqual(
-      [['info', { source: 'idle', idleMs: 1_800_000 }]],
+      [['info', { source: 'call' }]],
     );
     assertNoAgentFailed(d.failures);
   }, 120_000);

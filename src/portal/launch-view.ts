@@ -191,8 +191,8 @@ export class LaunchView {
   private details(entry: CatalogRecipe | CatalogTeam): string {
     if (!('members' in entry)) {
       // A recipe names a model or a model ladder (docs/plans/model-ladder.md R12): the launch chooses the ladder's rung.
-      const model = entry.model === null ? `Model ladder ${String(entry.modelLadder)}.` : `Model ${entry.model}.`;
-      return `${model} ${entry.description}`;
+      // One naming neither is a scripted member's that names no model (stage-e2e G3).
+      return `${recipeModelLine(entry)} ${entry.description}`;
     }
     const members = entry.members.map((m) => `${m.name} (${m.recipe})`).join(', ');
     return `${entry.description} Members: ${members}.`;
@@ -253,4 +253,11 @@ export class LaunchView {
     // Cancel: the block ends failed, its line saying nothing was launched (licence-agreement R5).
     block.setAttribute('data-state', launched === 'declined' ? 'failed' : launched);
   }
+}
+
+/** A recipe's model as the launch view says it: its model, its ladder, or none (stage-e2e G3). */
+function recipeModelLine(entry: CatalogRecipe): string {
+  if (entry.model !== null) return `Model ${entry.model}.`;
+  if (entry.modelLadder !== null) return `Model ladder ${entry.modelLadder}.`;
+  return 'No model.';
 }

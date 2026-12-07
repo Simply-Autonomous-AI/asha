@@ -64,6 +64,11 @@ export interface ArtifactRecord {
   /** When its copy was stored, which its 7 days run from. */
   readonly storedAt: string | null;
   readonly outcome: RecordOutcome;
+  /**
+   * The server's owner deleted the file (docs/plans/files-delete-rename.md R11): the record stays, so the file is never
+   * recorded again from a channel's history, and is never listed, found, read, copied or renamed.
+   */
+  readonly deleted?: true;
 }
 
 /** The most entries kept; the oldest go first past it (the builder's call, 2026-11-28). */
@@ -79,7 +84,8 @@ function recordOk(value: unknown): value is ArtifactRecord {
     strings.every((key) => typeof each[key] === 'string') &&
     nullable.every((key) => each[key] === null || typeof each[key] === 'string') &&
     typeof each['size'] === 'number' &&
-    OUTCOMES.some((outcome) => outcome === each['outcome'])
+    OUTCOMES.some((outcome) => outcome === each['outcome']) &&
+    (each['deleted'] === undefined || each['deleted'] === true)
   );
 }
 

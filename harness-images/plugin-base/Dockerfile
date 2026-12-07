@@ -5,6 +5,7 @@
 # command runs as (R28's last instruction, `USER 1000:1000`), and Node, with which unzip.mjs unpacks a release zip
 # (this slim image has no unzip, and a build reaches no network to install one).
 #
-# Base pinned by digest: node:22-bookworm-slim, read from the colima VM's image store 2026-10-01.
-FROM node:22-bookworm-slim@sha256:d415caac2f1f77b98caaf9415c5f807e14bc8d7bdea62561ea2fef4fbd08a73c
+# Base pinned by digest: node:24-bookworm-slim, read from colima-asha's image store on the studio 2026-11-30 (Node v24.23.0,
+# Debian 12.15; docs/plans/node-24-upgrade.md step 6).
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 COPY unzip.mjs /usr/local/lib/asha/unzip.mjs

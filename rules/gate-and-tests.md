@@ -4,13 +4,47 @@ The detail behind [AGENTS.md](../AGENTS.md) §2 (§1, §3) and §3.
 
 ## The gate
 
+The gate runs only on `.nvmrc`'s Node major, 24, and refuses any other before its first step (node-24-upgrade's
+completion review, F3, 2026-12-01). On the studio that is asha's own verified Node, put first on `PATH` as
+`.local/nodejs/node-v24.22.3-darwin-arm64/bin` in the home folder (the shared `/opt/homebrew/bin/node` is another project's 22.13.1);
+on the dev Mac, nvm's default since 2026-12-01.
+
 The gate is `npm run check`, thirteen steps (lint → unused code → format check → typecheck → secret scan →
 unit → integration → build → demo selection → agents → the film crew team → eval → routing). **It runs whole
 only before a release or publish, and may be run selectively once after several plans are completed together; a
 change is otherwise done when the tests it affects are green** (the owner, 2026-11-28: *"You should run full gate only
 before a release or publish, and you may selectively do it after completing multiple plans together."*, record
 `gate-affected-tests-default`). The affected tests are the unit tests related to the changed files
-(`vitest related <files>`), the static checks on those files, and any integration, agent or eval suite whose own
+(`vitest related <files>`), the static checks on those files, and the secret scan of those files (no model or browser):
+`npm run test:affected` runs the unit tests, ESLint, knip, Prettier, the typecheck and the scan (knip whole-project
+when code, `package.json`, knip's config or a tsconfig changed; the typecheck whole-project when a TypeScript file, a
+tsconfig, `package.json` or `package-lock.json` changed, since types come from the dependencies too; and, whenever
+anything changed, the guards: each unit test whose recorded reads of the tree hold a changed path, present or deleted
+(`tests/unit/tree-reads.json`, `tools/affected/tree-reads.mts`). The unit config's setup file watches each test file's
+reads (a file read, stat'd or listed, git run in the checkout, a program given a path in it, `util.promisify`'s forms
+included; tests/unit/tree-reads-watch.test.ts proves the watch itself) and fails the file when it
+read a path its line does not hold, so the record is never behind a test that ran (`npm run tree-reads -- <files>`
+rewrites their lines, committed with the change; a run narrowed by `-t` or a test's line never narrows a line, and a
+case a file skips itself, as off macOS, only adds to it: tests/unit/tree-reads-reporter.test.ts); a read the setup file cannot see carries the line
+`// whole-tree guard:` and runs for any change. The record replaced a reading of the tests' text that missed more than
+40 tests (the short code review of 2026-12-06, R1-DESIGN-001 and R1-DESIGN-002); the gate at `0501a43` failed on ten
+guards no affected run had chosen, among them network-sites, log-privacy-guard, decision-queue, node-version,
+plan-citations, tap-commands, no-display-wake and shipped-files; eight commits from 2026-11-20 to 12-06 repaired a
+format, docs or knip check an earlier one left red at head, `.qa/process-review-2026-12-06/report.md`,
+opportunity 4), so the scan cannot be forgotten (and the
+relay's integration test, `tests/integration/cloud-relay-paths.test.ts`, for a change under `src/daemon/cloud/`,
+`src/daemon/apps/`, `src/daemon/jobs/`, `src/shared/` or to `src/daemon/compose.ts`: the web plan stage-e2e.md, R20;
+the public export leaves it out, so in the published tree `test:affected` prints a note naming it and runs the rest,
+and an integration guard absent that the manifest ships fails the run: debt D355, `tools/affected/select.mts`;
+and the daemon's, `tests/integration/daemon.test.ts`, about 50 s, whose lists of the control routes and of a watched
+channel's stream must follow every route and event added, for a change to `src/daemon/server.ts`,
+`src/daemon/compose.ts`, `src/daemon/repo/routes.ts`, `src/shared/protocol.ts`, `src/shared/sse.ts`,
+`src/shared/lines.ts` or under `src/daemon/channel/`, `src/daemon/agents/`, `src/daemon/model-gateway/`,
+`src/daemon/run-models/` or `src/cli/`), and runs it
+as `npm run scan:secrets` given the changed paths (`tools/oss/scan-secrets.mts`), a copy of exactly those files, so it needs no git (the coding team's
+containers have none) and sees a file not yet added, which the scan of the tracked files, the gate's step, does not
+(about 20 s; a test fixture is never a key-shaped literal, it is computed, as `docs/project/workflows.md#testing` says:
+2026-11-30, `6a7f76998`, and the scan joined `test:affected` the same day), and any integration, agent or eval suite whose own
 code, recipe or image changed, on the studio when it loads a model. A plan's whole-gate step is met by the one
 shared gate run after the plans finished with it. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
 fixture suites (`film-crew-fixture`, `video-generation-fixture`) under a 310 min bound, three times their 103 min in
@@ -25,9 +59,15 @@ bounds guard a hang, so they add to 34 minutes, not 20: lint's is 20 minutes, 2.
 alone took on the dev Mac at a load of 25 to 107 (209 s at 11 to 14, 260 s at 14 to 25, 2026-11-27; the studio's
 is 132 s; it was 5 minutes until then), the unit suite's 8 and the integration suite's 6 (`tools/gate/steps.mts`). The secret scan, `npm run scan:secrets`, needs
 gitleaks 8.30.1 to below 9 (`brew install gitleaks`; tools/oss/secrets.mts). The unit suite, `npm test`,
-needs Homebrew's Python 3.14 at `/opt/homebrew/bin/python3.14` (`brew install python@3.14`): the decision
+needs Python 3.14 (Homebrew's at `/opt/homebrew/bin/python3.14` on the Mac, `brew install python@3.14`; on Linux, the
+Coding Team's Alpine image, the `python3.14` of the PATH, `apk add python3`, through `hostPython314()` of
+`tests/helpers/host-platform.ts`): the decision
 model's interpreter, which `tests/unit/dependencies.test.ts` compiles `decider/launch.py` under, and which the
-product itself installs only with the decision model. The modeler_3d checker's tests — its checker, rasterizer and
+product itself installs only with the decision model. It also needs, once per machine and again whenever that lock changes, `npm run wheels:fetch -- modules/model_training/python/train --python 3.13`, the one setup step that reaches the network: it caches the model training pack's `train` wheels, from which `tests/helpers/train-python.ts` builds that environment offline, and `model-training-delta` fails naming the command without it (model-training-team mt6m, the lead's call of 2026-11-29; docs/testing/index.md#unit). **The suite also runs on Linux** (D277): a test of behaviour only
+macOS has leaves itself out through `skipOffMacOS('<key>')` of that file, its key one of `MACOS_ONLY` and named in D277,
+and `tests/unit/host-platform.test.ts` fails on any other skip and on a program the machine lacks (`zsh`, `curl`, `zip`,
+`jq`, `openssl`, `perl`, `lsof`, `gitleaks`, and on Linux procps-ng's `ps`, GNU `tar` and `timeout`, and `/bin/dash`),
+naming each with its install. The modeler_3d checker's tests — its checker, rasterizer and
 preparer, kept after the retired team (`tests/unit/modeler-3d-checks.test.ts`) — run its Python under `python3.14 -I`, which also needs numpy and
 Pillow in Homebrew's own site-packages (`brew install numpy pillow`; `-I` ignores the user site, so a
 `pip install --user` does not count) — a test of that file names the formulae when either is missing. The demo selection, `npm run demos:select`, records
@@ -41,6 +81,23 @@ failed 37 and 48 of 12,186 on GitHub's runner (3 CPUs, 7 GiB, a fresh home folde
 its missing tools, run only here: in the gate before every publish, and in `oss:check`'s clone. A test that
 reads the machine's memory, home folder, load or installed tools is made hermetic (an injected figure or path), never
 tuned to a runner.
+
+**A shipped test reads nothing the public export leaves out** (oss-release R12; PRINCIPLES §21, after the clone of
+`36f1385c1`'s export failed 13 unit files and that of `53a39eba3` the integration test cloud-relay-paths, each found
+only by `npm run oss:check`). `tests/unit/oss-test-reads.test.ts`, in `npm test` and `test:affected`, checks against
+`tools/oss/manifest.json` each shipped unit test's recorded reads (`tests/unit/tree-reads.json`); the text of each that
+lists the tree (`.` or a folder holding an excluded path in its line), for a path built from the repository's root
+(`join(ROOT, 'evals', 'probes', …)`); and the text of every shipped integration and agent file, which have no record
+(recording them would run a daemon, browsers and models), for any path made of strings, comma-separated runs of them
+or a name bound to one (`join(REPO, 'modules', PACK)`), a statement read whole across Prettier's line breaks, a
+template after a name it does not bind, `new URL('../…', import.meta.url)`, and a root taken by `resolve`,
+`fileURLToPath` or a name joined from another root (`const MODS = join(REPO, 'modules')`). A case that needs an excluded path moves to an internal
+`*-tree` twin the manifest excludes; an exception is listed in the test with its reason. A test that lists the tree and
+asserts an exact table holding an excluded entry, or a path built from a helper's parameter, an imported root or
+`process.cwd()`, is still found only by the clone (debt D356). `shipped-files.test.ts`
+also refuses an AWS account id in a shipped file where its context shows one (an ARN, an ECR host, an S3 bucket's
+host, after "account"),
+which the marker scan finds only with the private markers file.
 
 The linter and the formatter, `npm run lint` and `npm run format:check`
 (docs/quality/index.html#lint), are the gate's first links (since
@@ -94,7 +151,7 @@ fits a 48 GiB machine — is measured once on the dev Mac when it is entered and
 again whenever it changes (plan `model-ladder`, R22). That run loads the one
 model and nothing else, and is a measurement, never gate evidence. That is: the gate whole (`npm run check`, whose
 `test:agents`, `test:film-crew-team`, `eval` and `eval:routing:gate` steps load one), `npm run
-test:agents`, `npm run test:film-crew-team`, `npm run eval`, `npm run eval:routing`, `npm run eval:studio`,
+test:agents`, `npm run test:film-crew-team`, `npm run eval`, `npm run eval:routing`, `npm run eval:studio`, `npm run test:train`,
 `npm run demos:record`, a probe that serves a model,
 `./asha` with a daemon that serves one, and a review loop's warm-up of a
 locally served model (`sdlc/`). The steps that load none — lint, unused code,
@@ -203,6 +260,37 @@ records `vm_stat` and `ps -o pid,rss,command` for every llama-server not the
 harness's before and after the run. A P1 run with it up is void for its
 times; its footprints, being the process's own, stand.
 
+**The Coding Team on asha's own code** *(plan `coding-team-on-harness`, R4;
+the owner, 2026-11-28, for the two folders)*. The studio keeps two clones of
+this repository. The install folder (`asha/harness` in the home folder) is where asha is
+built and runs from, and changes only by a pull and a build. The coding folder (`asha-coding/harness` in the home folder)
+is the team's. `tools/studio/coding-team.sh` moves accepted work between
+them, on asha's own Node 24, and never forces a push or rewrites history:
+`start` launches the team under the GPU lock above; `cycle [--yes]` is the
+procedure; `status` shows each folder's commit and the lock; `stop` stops the
+team's channel and releases the lock. `cycle`, after a run is accepted:
+
+1. refuses while a task is still in progress, and refuses a coding folder
+   that is not clean or not on a branch;
+2. prints the commits the git server lacks and the files they change. It
+   refuses a forbidden path (the rules files, `decisions/`, `catalogue/`
+   and the film crew's files), so a change to these goes in by hand, never
+   through the team. It lists apart, without refusing, the code that runs on
+   the studio or supervises the team;
+3. runs the checks each changed file has: `vitest related` for code, the
+   docs guard for `docs/`, a parse for a script. They run in the coding
+   folder, after `npm ci` there when its lockfile changed since the last
+   one. A red check stops it before the push;
+4. pushes after one confirmation (`--yes` skips the question, not the
+   summary). When the git server has moved, it runs `git pull --no-rebase`,
+   then the checks and the confirmation again on the merged tree;
+5. stops the team's channel, and the daemon when no other channel has
+   agents;
+6. pulls the install folder, runs `npm ci` when the lockfile changed, and
+   builds all or nothing: a failed build returns the install to the last
+   commit that built, and stops there;
+7. relaunches the team and reopens the portal.
+
 ## One full gate at a time
 
 Only one full gate runs at a time on one machine: two agent suites on one GPU slow
@@ -220,6 +308,14 @@ refused, wait; never delete a live holder's lock or registration. Not
 enforced (debt D29, narrowed): any other load — `npm run build`,
 `npm run docs`, a probe — which registers nothing, so do not run those
 beside an agent suite.
+
+**A whole-suite unit run refuses a loaded machine** *(debt D298, paid 2026-11-30)*. The unit config's
+`globalSetup` `tests/helpers/refuse-unit-load.global.ts` refuses to start `npm test`, `npx vitest run` and the
+gate's unit step while the machine's one-minute load is over 1.5 times its cores (21 on the 14-core dev Mac, 48 on
+the 32-core studio), saying `unit suite refused: load <x> is over <bound> (1.5 × <n> cores); start it when the
+machine is quieter. Nothing ran.` It only refuses: never wait inside it or re-run into a pass, start the suite
+when the load has fallen, and a load that rises after the start is not held. A run of named files
+(`vitest run tests/unit/a.test.ts`) is never refused. Detail: docs/testing/index.md#unit-load.
 
 ## A gate run from a worktree
 

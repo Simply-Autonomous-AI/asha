@@ -1,5 +1,5 @@
-// The daemon's lifetime watch (docs/plans/archive/idle-shutdown.md R1, R3, R6; A1, A3, A6) on a manual schedule and a clock the
-// test moves: the model check, the idle stop — one fixture per clause of R3 — and the watched process.
+// The daemon's lifetime watch (docs/plans/archive/idle-shutdown.md R1, R3, R4, R6; A1, A3, A6) on a manual schedule and a
+// clock the test moves: the model check, no idle stop (R3 and R4 as amended 2026-12-05) and the watched process.
 
 import { describe, expect, it } from 'vitest';
 
@@ -100,89 +100,54 @@ describe('the model check (idle-shutdown R1)', () => {
   });
 });
 
-describe('the idle stop (idle-shutdown R3, R4)', () => {
-  const IDLE = 120_000;
-
-  it('without an idle bound arms no idle check: a daemon the user started never stops for idleness (R4)', () => {
+describe('no idle stop (idle-shutdown R3, R4 as amended 2026-12-05: "The server should never stop itself because it is idle")', () => {
+  it('a year with nothing to do, checked every LIFETIME_CHECK_MS, never stops the daemon: only the model check stays armed', () => {
     const w = watch();
     w.lifetime.start();
-    for (let i = 0; i < 100; i += 1) w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
-    expect(w.schedule.pending()).toEqual([LIFETIME_CHECK_MS]);
+    const checks = (365 * 86_400_000) / LIFETIME_CHECK_MS;
+    for (let i = 0; i < checks; i += 1) w.tick(LIFETIME_CHECK_MS);
+    expect([w.stops, w.schedule.pending(), w.clock.now]).toEqual([[], [LIFETIME_CHECK_MS], 1_000_000 + 31_536_000_000]);
+    // Nothing was ever busy or open: the last activity is still the start.
+    expect(w.lifetime.lastActivity()).toBe(1_000_000);
   });
 
-  it('with nothing to do, stops at the first check at or past the bound, naming the idle time, and checks no more', () => {
-    const w = watch({ idleExitMs: IDLE });
+  it('a single jump of thirty days past one check stops nothing either', () => {
+    const w = watch({ modelIdleMs: 5_000 });
     w.lifetime.start();
-    expect(w.schedule.pending()).toEqual([LIFETIME_CHECK_MS, LIFETIME_CHECK_MS]);
+    w.tick(30 * 86_400_000);
+    expect([w.stops, w.schedule.pending()]).toEqual([[], [5_000]]);
+  });
+
+  it('the model check notes open requests and busy agents as activity, which an ended request also sets', () => {
+    const w = watch();
+    w.lifetime.start();
     w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
-    w.tick(LIFETIME_CHECK_MS - 1);
-    expect(w.stops).toEqual([]);
-    w.tick(1);
-    expect(w.stops).toEqual([{ source: 'idle', idleMs: IDLE + 1 - 1 }]);
-    // Every check cleared: the stop is under way.
-    expect(w.schedule.pending()).toEqual([]);
-  });
-
-  it('never stops while a request or stream is open, however long; the bound counts from when it ends', () => {
-    const w = watch({ idleExitMs: IDLE });
-    w.lifetime.start();
+    expect(w.lifetime.lastActivity()).toBe(1_000_000);
     const end = w.lifetime.begin();
-    for (let i = 0; i < 10; i += 1) w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
+    w.tick(LIFETIME_CHECK_MS);
+    expect(w.lifetime.lastActivity()).toBe(1_120_000);
+    w.clock.now += 7;
     end();
     end(); // a second end changes nothing
+    expect(w.lifetime.lastActivity()).toBe(1_120_007);
     w.tick(LIFETIME_CHECK_MS);
-    w.tick(LIFETIME_CHECK_MS - 1);
-    expect(w.stops).toEqual([]);
-    w.tick(1);
-    expect(w.stops).toEqual([{ source: 'idle', idleMs: IDLE }]);
-  });
-
-  it('a request that begins and ends between two checks restarts the clock (a portal polling every second keeps it alive)', () => {
-    const w = watch({ idleExitMs: IDLE });
-    w.lifetime.start();
-    w.tick(LIFETIME_CHECK_MS);
-    w.clock.now += LIFETIME_CHECK_MS - 1;
-    w.lifetime.begin()();
-    w.tick(1);
-    expect(w.stops).toEqual([]);
-    w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
-    w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([{ source: 'idle', idleMs: 2 * LIFETIME_CHECK_MS + 1 }]);
-  });
-
-  it('never stops while the agents have work, and the bound counts from the last check that found them busy', () => {
-    const w = watch({ idleExitMs: IDLE });
-    w.lifetime.start();
+    expect(w.lifetime.lastActivity()).toBe(1_120_007);
     w.state.busy = true;
-    for (let i = 0; i < 10; i += 1) w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
+    w.tick(LIFETIME_CHECK_MS);
+    expect(w.lifetime.lastActivity()).toBe(1_240_007);
     w.state.busy = false;
     w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([]);
-    w.tick(LIFETIME_CHECK_MS);
-    expect(w.stops).toEqual([{ source: 'idle', idleMs: IDLE }]);
-  });
-
-  it('checks a bound shorter than LIFETIME_CHECK_MS as often as it is long', () => {
-    const w = watch({ idleExitMs: 3_000 });
-    w.lifetime.start();
-    expect(w.schedule.pending()).toEqual([LIFETIME_CHECK_MS, 3_000]);
-    w.tick(3_000);
-    expect(w.stops).toEqual([{ source: 'idle', idleMs: 3_000 }]);
+    expect([w.lifetime.lastActivity(), w.stops]).toEqual([1_240_007, []]);
   });
 
   it('end() clears every check, whoever began the stop; start() twice throws', () => {
-    const w = watch({ idleExitMs: IDLE, exitWithPid: 4242 });
+    const w = watch({ exitWithPid: 4242 });
     w.lifetime.start();
-    expect(w.schedule.pending()).toHaveLength(3);
+    expect(w.schedule.pending()).toEqual([LIFETIME_CHECK_MS, PARENT_WATCH_MS]);
     w.lifetime.end();
     expect(w.schedule.pending()).toEqual([]);
     w.state.running = false;
-    w.tick(10 * IDLE);
+    w.tick(10 * LIFETIME_CHECK_MS);
     expect([w.stops, w.unloads]).toEqual([[], []]);
     expect(() => {
       w.lifetime.start();

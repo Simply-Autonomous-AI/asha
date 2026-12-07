@@ -43,7 +43,7 @@ import {
 import { byCodeUnit } from '../../src/shared/order.js';
 import type { OfferedLadder } from '../../src/shared/protocol.js';
 import { REPO, agentLog, containerOf, parseTranscript, type AgentSuite } from './support.js';
-import { daemonLog, internalText, pluginCalls, returnedFiles } from './team-support.js';
+import { daemonLog, internalText, pluginCalls, returnedInOrder } from './team-support.js';
 import { ashaDockerHost } from '../helpers/asha-vm.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
 
@@ -632,15 +632,15 @@ function expectCalls(
   const userEdits = generate ? 0 : 1;
   expect(
     pluginCalls(log, 'generate').map((c) => [c.agent, c.exitCode]),
-    `${id}: ${generate ? 'one generate, by the director' : 'no generate for an edit'}`,
-  ).toEqual(generate ? [['director-1', 0]] : []);
+    `${id}: ${generate ? 'one generate, by the artist (R37)' : 'no generate for an edit'}`,
+  ).toEqual(generate ? [['artist-1', 0]] : []);
   expect(edits.length, `${id}: the user's edit and at most one critic's edit`).toBeGreaterThanOrEqual(userEdits);
   expect(edits.length, `${id}: at most one critic's edit`).toBeLessThanOrEqual(userEdits + 1);
   expect(
     edits.map((e) => [e.agent, e.exitCode]),
-    `${id}: every edit is the director's`,
-  ).toEqual(edits.map(() => ['director-1', 0]));
-  // The director chooses by `fits` (R14): no call of the build names a rung the launch cannot hold (R5).
+    `${id}: every edit is the artist's (R37)`,
+  ).toEqual(edits.map(() => ['artist-1', 0]));
+  // The artist chooses by `fits` (R14): no call of the build names a rung the launch cannot hold (R5).
   expect(
     log.filter((r) => r['event'] === 'module.insufficient_resources'),
     `${id}: no call refused insufficient_resources`,
@@ -1059,6 +1059,20 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
   // A redo on another model with no change keeps its base's caption or instruction: no writer is consulted (R32).
   const kept = read.model === 'other' && (read.change ?? '').toLowerCase() === 'none';
   expectWriter(id, internalText(transcript, 'director-1', 'writer-1'), kept ? undefined : writerConsult(writerAsk));
+  // The director only directs (R37): its first ask of the artist opens with the build's command; the critic's verdict
+  // goes back to the artist as `finish <b>`, and the artist's answers open `drew <b>` and `kept|edited|unedited <b>`.
+  const texts = (from: string, to: string): string[] =>
+    transcript.flatMap((e) => (e.type === 'internal' && e.from === from && e.to === to ? [e.text] : []));
+  expect(
+    [
+      texts('director-1', 'artist-1').map((t) => t.split(' ')[0]),
+      texts('artist-1', 'director-1').map((t) => t.split(/[ \n]/)[0]),
+    ],
+    `${id}: the director asks the artist to draw, then to finish`,
+  ).toEqual([
+    [generates(read.case) ? 'generate' : 'edit', 'finish'],
+    ['drew', criticEdited ? 'edited' : 'kept'],
+  ]);
   if (image !== undefined) expect(edits[0]?.pathsIn, `${id}: the user's edit reads ${image}`).toEqual([image]);
   if (criticEdited)
     expect(edits.at(-1)?.pathsIn, `${id}: the critic's edit reads ${b}.png`).toEqual([`/channel/${b}.png`]);
@@ -1072,7 +1086,10 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
   const keptShape = kept ? String(base?.record['aspect']) : undefined;
   const shape = image === undefined ? (keptShape ?? shapedCaption(writerAnswer)?.aspect) : undefined;
   const name = criticEdited ? `${b}e` : b;
-  expect(returnedFiles(sent.stdout, channel), `${id}: the reply's two files`).toEqual([`${name}.json`, `${name}.png`]);
+  // Every picture the build drew, in order, each with its record; the draft before the critic's edit (applications R109).
+  expect(returnedInOrder(sent.stdout, channel), `${id}: the reply's files, the draft before an edit`).toEqual(
+    criticEdited ? [`${b}.png`, `${b}.json`, `${name}.png`, `${name}.json`] : [`${name}.png`, `${name}.json`],
+  );
   const dir = join(props.work, 'asha-files', channel);
   const png = await readFile(join(dir, `${name}.png`));
   const record = JSON.parse(await readFile(join(dir, `${name}.json`), 'utf8')) as Record<string, unknown>;

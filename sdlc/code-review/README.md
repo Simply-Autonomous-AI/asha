@@ -66,9 +66,9 @@ All temporary files live under `scratch/` and are deleted after each step.
 | **converged** | A fresh review passed every gate, and the updater's check of that PASS held: written by the reviewer started for the round (its nonce), at HEAD, over the run's whole scope, with no tracked change beyond the run's own (`dirtyPaths`) — and it left no open finding. |
 | **converged with N lows deferred (debt <id>)** | The same, but the PASS left open lows, each registered in that debt entry in the run's last commit — and, when it also left findings outside a delta review's changed lines, "converged with N lows and K out-of-delta findings deferred (debt <id>)". Reported in those words, never as a plain PASS. |
 | **awaiting owner** | Review passed but owner questions remain (e.g. product decisions). |
-| **capped at round N with M mediums and L lows deferred (debt <id>)** | Round `maxRounds` (3 by default) was reached without a PASS that holds: its highs and hard-floor findings were fixed, its other mediums and its lows registered in that debt entry, and no fresh review followed (the owner, 2026-11-03). Never reported as converged; it completes the change. |
+| **capped at round N with M mediums and L lows deferred (debt <id>)** | Round `maxRounds` (at most 3) was reached without a PASS that holds: its highs and hard-floor findings were fixed, its other mediums and its lows registered in that debt entry, and no fresh review followed (the owner, 2026-11-03). Never reported as converged; it completes the change. |
 | **not converged** | The cap was reached with a cell left unchecked; or a PASS failed its check only because tracked files outside the run changed. The report names the cells or the paths. |
 
 ---
 
-The two workflows together implement an **adversarial code-review loop**: a fresh reviewer finds problems, the updater fixes them, and the cycle repeats until the code meets all quality gates or the round cap (3 by default) is reached. From round 2 each review is a delta review of the previous round's changes.
+The two workflows together implement an **adversarial code-review loop**: a fresh reviewer finds problems, the updater fixes them, and the cycle repeats until the code meets all quality gates or the round cap (at most 3) is reached. From round 2 each review is a delta review of the previous round's changes.

@@ -1,3 +1,8 @@
+// `JsonLinesLogger`: its folder, one JSON line per call, escapes, and every error in a record written whole — an Error
+// in any field, an AggregateError's inner errors, a cycle or a shared error once and by name where it recurs, a chain
+// bounded at 16 — a field JSON cannot write as its type, and the stderr line, with `unwritten`, of a record its file
+// cannot take
+
 import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';

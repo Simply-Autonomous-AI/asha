@@ -8,17 +8,36 @@
 // pattern-pages-plan.test.ts, which stays with the plans in the internal
 // repository (docs/plans/oss-release.md R2, R12).
 
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { isControl, launchedTeam, messageOf, parseRunBlock, type RunBlock } from '../../evals/patterns/run-block.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { ROOT } from '../helpers/pattern-spec.js';
 
 const SECTIONS = ['use', 'flow', 'run', 'transcript', 'team', 'limits', 'report'];
+
+/** What the checks read of the repo: a file by its path from the root, and whether one exists. */
+interface PageFiles {
+  exists(file: string): boolean;
+  read(file: string): string;
+}
+
+/** The files with a fault applied: a file's text replaced, or the file removed. */
+interface FaultedFiles extends PageFiles {
+  write(file: string, text: string): void;
+  remove(file: string): void;
+}
+
+/** The repo's own files under `root`. */
+function repoFiles(root: string): PageFiles {
+  return {
+    exists: (file) => existsSync(join(root, file)),
+    read: (file) => readFileSync(join(root, file), 'utf8'),
+  };
+}
 
 /** Every problem with one pattern page, each naming the page. */
 export /** Messages shorter than this are matched as string literals only (p15's answers, "yes" and "no"). */
@@ -32,9 +51,9 @@ function namedTeams(block: RunBlock): string[] {
 }
 
 /** Every named team exists. */
-function checkTeamsExist(root: string, teams: readonly string[], say: (what: string) => void): void {
+function checkTeamsExist(files: PageFiles, teams: readonly string[], say: (what: string) => void): void {
   for (const team of teams)
-    if (!existsSync(join(root, 'teams', team, 'team.json')))
+    if (!files.exists(`teams/${team}/team.json`))
       say(`its run-command block names team=${team}, and teams/${team}/team.json does not exist`);
 }
 
@@ -47,18 +66,18 @@ function suiteCopiesMessage(suite: string, message: string): boolean {
 
 /** The suite reads its commands from this page, and holds no copy of them. */
 function checkSuite(
-  root: string,
+  files: PageFiles,
   page: string,
   suiteFile: string,
   block: RunBlock,
   teams: readonly string[],
   say: (what: string) => void,
 ): void {
-  if (!existsSync(join(root, suiteFile))) {
+  if (!files.exists(suiteFile)) {
     say(`its agent-suite file ${suiteFile} does not exist`);
     return;
   }
-  const suite = readFileSync(join(root, suiteFile), 'utf8');
+  const suite = files.read(suiteFile);
   if (!suite.includes(`readRunBlock('${page}'`))
     say(`${suiteFile} does not read its commands from the page (readRunBlock('${page}', …))`);
   for (const [id, commands] of block.scenarios)
@@ -78,7 +97,7 @@ function checkUser(id: string, commands: readonly (readonly string[])[], say: (w
 
 /** Its sections, diagram and links. */
 function checkSectionsDiagramLinks(
-  root: string,
+  files: PageFiles,
   markdown: string,
   block: RunBlock,
   suiteFile: string,
@@ -89,7 +108,7 @@ function checkSectionsDiagramLinks(
   const flow = /\{#flow\}\n([\s\S]*?)\n## /.exec(markdown)?.[1] ?? '';
   const svg = /!\[[^\]]*\]\(([^)]+\.svg)\)/.exec(flow)?.[1];
   if (svg === undefined) say('no SVG diagram in {#flow}');
-  else if (!existsSync(join(root, 'docs/patterns', svg))) say(`its diagram ${svg} does not exist`);
+  else if (!files.exists(`docs/patterns/${svg}`)) say(`its diagram ${svg} does not exist`);
   for (const link of [
     `../../teams/${block.team}/team.json`,
     `../../${suiteFile}`,
@@ -100,19 +119,19 @@ function checkSectionsDiagramLinks(
 }
 
 /** A built pattern shows a real transcript. */
-function checkTranscriptBuilt(root: string, prefix: string, markdown: string, say: (what: string) => void): void {
-  const catalogue = readFileSync(join(root, 'docs/patterns/index.md'), 'utf8');
+function checkTranscriptBuilt(files: PageFiles, prefix: string, markdown: string, say: (what: string) => void): void {
+  const catalogue = files.read('docs/patterns/index.md');
   const row = catalogue.split('\n').find((l) => l.startsWith(`| P${String(Number(prefix.slice(1)))} |`)) ?? '';
   const transcript = /\{#transcript\}\n([\s\S]*?)\n## /.exec(markdown)?.[1] ?? '';
   if (/\bbuilt\b/.test(row.split('|').at(-2) ?? '') && transcript.includes('TODO:'))
     say('the catalogue marks it built, and its transcript is still a TODO');
 }
 
-function pageProblems(root: string, slug: string): string[] {
+function pageProblems(files: PageFiles, slug: string): string[] {
   const page = `docs/patterns/${slug}.md`;
   const problems: string[] = [];
   const say = (what: string) => problems.push(`${page}: ${what}`);
-  const markdown = readFileSync(join(root, page), 'utf8');
+  const markdown = files.read(page);
   let block: RunBlock;
   try {
     block = parseRunBlock(page, markdown);
@@ -120,13 +139,13 @@ function pageProblems(root: string, slug: string): string[] {
     return [(error as Error).message];
   }
   const teams = namedTeams(block);
-  checkTeamsExist(root, teams, say);
+  checkTeamsExist(files, teams, say);
   const suiteFile = `tests/agents/${slug}.test.ts`;
-  checkSuite(root, page, suiteFile, block, teams, say);
+  checkSuite(files, page, suiteFile, block, teams, say);
   const prefix = slug.slice(0, 3);
   for (const [id, commands] of block.scenarios) checkUser(id, commands, say);
-  checkSectionsDiagramLinks(root, markdown, block, suiteFile, prefix, say);
-  checkTranscriptBuilt(root, prefix, markdown, say);
+  checkSectionsDiagramLinks(files, markdown, block, suiteFile, prefix, say);
+  checkTranscriptBuilt(files, prefix, markdown, say);
   return problems;
 }
 
@@ -169,60 +188,78 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
   it.each(pages)(
     'docs/patterns/%s.md: one run-command block, its team, its suite reading it, its users, its sections and links',
     (slug) => {
-      expect(pageProblems(ROOT, slug)).toEqual([]);
+      expect(pageProblems(repoFiles(ROOT), slug)).toEqual([]);
     },
   );
 
   describe('each check fails naming the page', () => {
-    const copies: string[] = [];
-    afterEach(() => {
-      for (const root of copies.splice(0)) rmSync(root, { recursive: true, force: true });
-    });
     /**
-     * A copy of the repo's files the checks read, with one page or suite edited; removed after its test. Not the
-     * demo videos (docs/patterns/videos/, about 53 MB, which no check reads), nor the suites' results: each test's
-     * copy was 58 MB, and it timed out under load (debt D83's F1).
+     * The repo's files with one fault applied in memory: an edited file reads as its new text, a removed one is gone,
+     * and nothing is written (the cases once copied docs/patterns, teams and tests/agents, 791 files, to a
+     * temporary folder to edit one of the five files a check reads: 0.2 s alone, 1 to 3.5 s a case under the whole
+     * suite's load, once 7 s, past vitest's 5 s bound; debt D83's F1, R2-LAT-025).
      */
-    function copy(): string {
-      const root = mkdtempSync(join(tmpdir(), 'asha-pages-'));
-      copies.push(root);
-      const videos = join(ROOT, 'docs/patterns/videos');
-      for (const dir of ['docs/patterns', 'teams', 'tests/agents'])
-        cpSync(join(ROOT, dir), join(root, dir), {
-          recursive: true,
-          filter: (src) => !src.includes('/results') && src !== videos,
-        });
-      return root;
+    function faulted(): FaultedFiles {
+      const base = repoFiles(ROOT);
+      const changes = new Map<string, string | null>();
+      return {
+        exists: (file) => {
+          const change = changes.get(file);
+          return change === undefined ? base.exists(file) : change !== null;
+        },
+        read: (file) => {
+          const change = changes.get(file);
+          if (change === undefined) return base.read(file);
+          if (change === null) throw new Error(`${file}: removed by the case`);
+          return change;
+        },
+        write: (file, text) => {
+          changes.set(file, text);
+        },
+        remove: (file) => {
+          changes.set(file, null);
+        },
+      };
     }
 
-    it("copies every pattern file the checks read, and not the demo videos, which none reads (debt D83's F1)", () => {
-      const root = copy();
-      const listed = (dir: string): string[] => readdirSync(dir).toSorted(byCodeUnit);
-      expect(listed(join(root, 'docs/patterns'))).toEqual(
-        listed(join(ROOT, 'docs/patterns')).filter((name) => name !== 'videos'),
-      );
-      expect(existsSync(join(ROOT, 'docs/patterns/videos'))).toBe(true);
-      expect(listed(join(root, 'teams'))).toEqual(listed(join(ROOT, 'teams')));
-      expect(pages.map((slug) => pageProblems(root, slug))).toEqual(pages.map(() => []));
-    });
-    const edit = (root: string, file: string, from: string | RegExp, to: string) => {
-      const text = readFileSync(join(root, file), 'utf8');
+    const edit = (files: FaultedFiles, file: string, from: string | RegExp, to: string) => {
+      const text = files.read(file);
       const next = text.replace(from, to);
       expect(next, `${file}: nothing to edit`).not.toBe(text);
-      writeFileSync(join(root, file), next);
+      files.write(file, next);
     };
     const PAGE = 'docs/patterns/p01-delegation.md';
     const P01_SUITE = 'tests/agents/p01-delegation.test.ts';
     /** What a problem of p01-delegation's page says, as pageProblems names it. */
     const p01 = (what: string): string => `${PAGE}: ${what}`;
-    /** One edit of `file` in the copy, as a fault row's change. */
+    /** One edit of `file` in the faulted files, as a fault row's change. */
     const editing =
       (file: string, from: string | RegExp, to: string) =>
-      (root: string): void => {
-        edit(root, file, from, to);
+      (files: FaultedFiles): void => {
+        edit(files, file, from, to);
       };
 
-    // Each row: the fault, the page checked, the change to the copy, and every problem pageProblems then finds, in its
+    it("reads every file from the repo, and keeps an edit or a removal to its own view: the repo is never written (debt D83's F1)", () => {
+      const files = faulted();
+      const page = readFileSync(join(ROOT, PAGE), 'utf8');
+      const catalogue = readFileSync(join(ROOT, 'docs/patterns/index.md'), 'utf8');
+      expect(files.read(PAGE)).toBe(page);
+      expect(files.read('docs/patterns/index.md')).toBe(catalogue);
+      expect(files.exists(P01_SUITE)).toBe(true);
+      edit(files, PAGE, '{#limits}', '{#caveats}');
+      files.remove(P01_SUITE);
+      expect(files.read(PAGE)).toBe(page.replace('{#limits}', '{#caveats}'));
+      expect(files.exists(P01_SUITE)).toBe(false);
+      expect(() => files.read(P01_SUITE)).toThrow(`${P01_SUITE}: removed by the case`);
+      expect(readFileSync(join(ROOT, PAGE), 'utf8')).toBe(page);
+      expect(existsSync(join(ROOT, P01_SUITE))).toBe(true);
+    });
+
+    it('finds every page clean with no fault applied, as it does on the repo itself', () => {
+      expect(pages.map((slug) => pageProblems(faulted(), slug))).toEqual(pages.map(() => []));
+    });
+
+    // Each row: the fault, the page checked, the change to the faulted files, and every problem pageProblems then finds, in its
     // order (the cleanup review's R2-ASR-059, R2-SEM-120).
     it.each([
       [
@@ -269,8 +306,8 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
       [
         'the suite file removed',
         'p01-delegation',
-        (root: string): void => {
-          rmSync(join(root, P01_SUITE));
+        (files: FaultedFiles): void => {
+          files.remove(P01_SUITE);
         },
         [p01(`its agent-suite file ${P01_SUITE} does not exist`)],
       ],
@@ -328,45 +365,45 @@ describe('the pattern pages (orchestration-patterns A1, A13; patterns-phase-1 A5
         [p01('no link to ../testing/agent-tests.html#pattern-p01')],
       ],
     ])('%s', (_, slug, change, problems) => {
-      const root = copy();
-      change(root);
-      expect(pageProblems(root, slug)).toEqual(problems);
+      const files = faulted();
+      change(files);
+      expect(pageProblems(files, slug)).toEqual(problems);
     });
 
     it("a scenario's --stop and --launch team=<team> are held to no message rule: no user=alice, no copy (patterns-phase-5 R8)", () => {
-      const root = copy();
-      edit(root, PAGE, /(\n# p01-a\n.*\n)```/, '$1./asha --stop\n./asha --launch team=delegation\n```');
-      expect(pageProblems(root, 'p01-delegation')).toEqual([]);
+      const files = faulted();
+      edit(files, PAGE, /(\n# p01-a\n.*\n)```/, '$1./asha --stop\n./asha --launch team=delegation\n```');
+      expect(pageProblems(files, 'p01-delegation')).toEqual([]);
     });
 
     it('a pattern the catalogue marks built, whose transcript is still a TODO', () => {
-      const root = copy();
+      const files = faulted();
       edit(
-        root,
+        files,
         'docs/patterns/p01-delegation.md',
         /(\{#transcript\}\n)[\s\S]*?(\n## )/,
         '$1\nTODO: the transcript.\n$2',
       );
-      expect(pageProblems(root, 'p01-delegation')).toEqual([
+      expect(pageProblems(files, 'p01-delegation')).toEqual([
         'docs/patterns/p01-delegation.md: the catalogue marks it built, and its transcript is still a TODO',
       ]);
     });
 
     it('a pattern the catalogue does not mark built may keep a TODO transcript until its first recorded run (patterns-phase-1 R6)', () => {
-      const root = copy();
+      const files = faulted();
       edit(
-        root,
+        files,
         'docs/patterns/p01-delegation.md',
         /(\{#transcript\}\n)[\s\S]*?(\n## )/,
         '$1\nTODO: the transcript.\n$2',
       );
       edit(
-        root,
+        files,
         'docs/patterns/index.md',
         /^(\| P1 \|.*\| )<span class="badge built">built<\/span> at `f64eadf` \|$/m,
         '$1planned |',
       );
-      expect(pageProblems(root, 'p01-delegation')).toEqual([]);
+      expect(pageProblems(files, 'p01-delegation')).toEqual([]);
     });
   });
 });

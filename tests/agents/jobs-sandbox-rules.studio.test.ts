@@ -1,4 +1,4 @@
-// Step 6's sandbox rules (docs/plans/resource-scheduler.md step 6, its rules for R17 and R36; Answered 26, the
+// Step 6's sandbox rules (docs/plans/archive/resource-scheduler.md step 6, its rules for R17 and R36; Answered 26, the
 // builder rs7's call: a file of their own beside the GPU half's tests/agents/jobs-sandbox.studio.test.ts, outside
 // tests/studio/ by the owner's answer (b) to `resource-scheduler-sandbox-test-location`, run on the studio by
 // vitest.studio.config.mts and never by the gate's agent step). The suite pack's `sandbox` environment

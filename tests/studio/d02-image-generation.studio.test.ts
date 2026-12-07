@@ -44,7 +44,8 @@ import {
 } from '../agents/image-generation-support.js';
 
 const block = readRunBlock('docs/patterns/d02-image-generation.md', REPO);
-/** One build's most: the director's own message bound (modules/image_generation/director.json), and a minute's reads. */
+/** One build's most (image-generation R37 (g): the director's own message bound until the artist took the commands),
+ * and a minute's reads. */
 const DIRECTOR_MS = 8_945_000;
 const READS_MS = 60_000;
 const CASE_MS = DIRECTOR_MS + READS_MS;
@@ -64,7 +65,7 @@ const UPLOAD_MESSAGE = 'add steam rising from it';
  * "/channel/upload-0123456789abcdef/mug.png"; rejects "/channel/b1.png". Tester:
  * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2Fupload-%5B0-9a-f%5D%7B16%7D%5C%2Fmug%5C.png%24&testString=%2Fchannel%2Fupload-0123456789abcdef%2Fmug.png%0A%2Fchannel%2Fb1.png */
 const UPLOADED = /^\/channel\/upload-[0-9a-f]{16}\/mug\.png$/;
-const AGENTS = ['director-1', 'analyst-1', 'writer-1', 'critic-1'];
+const AGENTS = ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'];
 /** The team's one chat model's weights (catalogue/qwen3-vl-8b-instruct-q4_k_m.json; R33). */
 const TEAM_WEIGHTS = 'Qwen3VL-8B-Instruct-Q4_K_M.gguf';
 /** How often this home's llama-servers are sampled through the run. */

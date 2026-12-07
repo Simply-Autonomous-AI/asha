@@ -17,9 +17,16 @@
 import type { Schedule } from '../refusal-log/index.js';
 import type { FrameKind } from './relay-frames.js';
 
-/** The clock the client runs on: the wall clock and `timerSchedule` in the daemon, a fake in tests. */
+/**
+ * The clock the client runs on: in the daemon the wall clock, a monotonic clock and `timerSchedule`; a fake in tests.
+ * `now` is for a time compared with a signed `iat` or `exp`, or written down; `elapsed` is for every interval the plans
+ * state as a duration, which a step of the wall clock must not stretch or shrink (CC5's R45; the security review's M2).
+ */
 export interface RelayClock {
+  /** The wall clock, ms since the epoch. */
   now(): number;
+  /** A monotonic clock, ms from an arbitrary origin: `performance.now()` in the daemon. */
+  elapsed(): number;
   readonly schedule: Schedule;
 }
 
@@ -414,14 +421,14 @@ export class PublishScheduler {
 
   /** The requests sent in the last second, as of now. */
   private recent(): number {
-    const now = this.deps.clock.now();
+    const now = this.deps.clock.elapsed();
     this.sentAt = this.sentAt.filter((at) => at > now - MS_PER_SECOND);
     return this.sentAt.length;
   }
 
   /** The wait until the budget next has room, ms. */
   private untilRoom(): number {
-    const now = this.deps.clock.now();
+    const now = this.deps.clock.elapsed();
     return Math.max(1, (this.sentAt[0] ?? now) + MS_PER_SECOND - now);
   }
 
@@ -430,7 +437,7 @@ export class PublishScheduler {
     if (this.recent() < REQUESTS_PER_SECOND) {
       const next = this.nextLane();
       if (next === undefined) return;
-      this.sentAt.push(this.deps.clock.now());
+      this.sentAt.push(this.deps.clock.elapsed());
       void this.send(next, next.queue.splice(0, FRAMES_PER_REQUEST), 1);
       this.pump();
       return;
@@ -499,7 +506,7 @@ export class PublishScheduler {
   /** Runs `send` as one of the second's 20 requests (R41): now if one is free, else as soon as one is. */
   private inBudget(send: () => void): void {
     if (this.recent() < REQUESTS_PER_SECOND) {
-      this.sentAt.push(this.deps.clock.now());
+      this.sentAt.push(this.deps.clock.elapsed());
       send();
       return;
     }

@@ -142,7 +142,7 @@ export function resolveTools(props: ResolveToolsProps): ToolSelection {
   for (const tool of props.image.manifest.tools) declare(tool.name, imageSource);
   const answerSource = `image "${props.image.name}"'s answer tools (images/${props.image.name}/image.json)`;
   for (const name of props.image.manifest.answerTools) declare(name, answerSource);
-  // The tools the image's own loop offers its model (docs/plans/coding-agent.md R7): never selected, never run by the
+  // The tools the image's own loop offers its model (docs/plans/archive/coding-agent.md R7): never selected, never run by the
   // SDK, but no other source may take their names.
   const loopTools = props.image.manifest.loopTools ?? [];
   const loopSource = `image "${props.image.name}"'s loop tools (images/${props.image.name}/image.json)`;

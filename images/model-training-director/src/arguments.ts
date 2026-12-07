@@ -125,9 +125,10 @@ export const BLOCK_ARGUMENTS: Readonly<Record<Block, Declared>> = {
     required: ['base', 'set', 'transcripts'],
   },
   defects: { arguments: { score: job('score'), base: job('score') }, required: ['score', 'base'] },
+  // The base, whose folder the adapter is loaded on (Status mt6x, the lead's call: row_influence.py loads the base).
   influence: {
-    arguments: { adapter: job('train'), set: job('import-rows'), positions: job('validate-evals') },
-    required: ['adapter', 'set', 'positions'],
+    arguments: { base: profile, adapter: job('train'), set: job('import-rows'), positions: job('validate-evals') },
+    required: ['base', 'adapter', 'set', 'positions'],
   },
   delta: { arguments: { adapter: job('train') }, required: ['adapter'] },
   card: {
@@ -140,8 +141,13 @@ export const BLOCK_ARGUMENTS: Readonly<Record<Block, Declared>> = {
       branding: read,
       // The intake's branding of several files, as import-rows' place (Answered 77).
       place: read,
+      // The base, whose folder holds the licence file the release's LICENSE quotes; the specification, for the
+      // release's name and the data's licence; the write path the director's collect copies (Answered 87).
+      base: profile,
+      spec: read,
+      out: write,
     },
-    required: ['ledger', 'prose', 'notice', 'fused', 'quantised'],
+    required: ['ledger', 'prose', 'notice', 'fused', 'quantised', 'base', 'spec', 'out'],
   },
 };
 

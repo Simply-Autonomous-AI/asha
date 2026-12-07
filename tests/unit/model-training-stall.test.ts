@@ -455,8 +455,11 @@ describe('model training: growing objectives (A35)', () => {
     expect(thresholdOf([40, 40, 42], 50, null)).toBe(2);
     const ledger = a35();
     const before = used(ledger, false, TRAINED);
+    const stallBefore = [standings(ledger, false, TRAINED), runEnd(ledger, NOW, TRAINED)];
     expect(keyBound(objectivesInForce(ledger))).toBe(260);
     ledger.push(objective(GAP, 'above', 40, 2));
+    // The stall count and the run's end read the same after the join: a join neither resets nor charges them.
+    expect([standings(ledger, false, TRAINED), runEnd(ledger, NOW, TRAINED)]).toEqual(stallBefore);
     expect(objectivesInForce(ledger)).toEqual([
       objective(SCORE, 'above', 80.82, 0.376),
       objective(GAP, 'above', 40, 2),

@@ -1,7 +1,8 @@
 // The gate runner (docs/plans/gate-modes.md): the step list, the runner with fake processes, clock, timers and files, the
 // digest, the page, the history and the reporter's state changes (A1–A6).
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { configDefaults } from 'vitest/config';
@@ -45,6 +46,8 @@ import { buildingExcluded, readBuilding } from '../agents/patterns/building.js';
 import { HOOK_MS, TEST_MS } from '../agents/suite-bounds.js';
 import agentsConfig from '../../vitest.agents.config.mjs';
 import filmCrewTeamConfig from '../../vitest.film-crew-team.config.mjs';
+import { present } from '../../src/shared/assert-present.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import studioConfig from '../../vitest.studio.config.mjs';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -162,6 +165,48 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
     ]);
   });
 
+  it('runs no file of tests/studio/ in any of its vitest steps: only vitest.studio.config.mts does, on the studio', async () => {
+    // The lead's call of 2026-11-29 (model-training-team A40), for the owner to overrule: a studio test lives in
+    // tests/studio/, which the gate never runs. Each vitest step's config, by the `--config` its command or its npm
+    // script names; every file of tests/studio/ matched against each config's include and exclude, as vitest reads them.
+    const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const configOf = (command: string): string => {
+      const script = /^npm (?:run )?(\S+) --/u.exec(command)?.[1];
+      const line = script === undefined ? command : (scripts[script] ?? '');
+      return present(/--config (\S+)/u.exec(line)?.[1], `the config of ${command}`);
+    };
+    const configs = [...new Set(STEPS.filter((step) => step.vitest).map((step) => configOf(step.command)))].sort(
+      byCodeUnit,
+    );
+    expect(configs).toEqual([
+      'vitest.agents.config.mts',
+      'vitest.config.mts',
+      'vitest.eval.config.mts',
+      'vitest.film-crew-team.config.mts',
+      'vitest.integration.config.mts',
+    ]);
+    const studio = readdirSync(new URL('../../tests/studio', import.meta.url))
+      .filter((f) => f.endsWith('.test.ts'))
+      .map((f) => `tests/studio/${f}`);
+    expect(studio.length).toBeGreaterThan(0);
+    const run = await Promise.all(
+      configs.map(async (name) => {
+        const loaded = (await import(`../../${name.replace(/\.mts$/u, '.mjs')}`)) as {
+          readonly default: { readonly test?: { readonly include?: string[]; readonly exclude?: string[] } };
+        };
+        const test = loaded.default.test;
+        const matches = (file: string, globs: readonly string[] | undefined): boolean =>
+          (globs ?? []).some((glob) => matchesGlob(file, glob));
+        return [name, studio.filter((f) => matches(f, test?.include) && !matches(f, test?.exclude))];
+      }),
+    );
+    expect(run).toEqual(configs.map((name) => [name, []]));
+    expect(studio.filter((f) => matchesGlob(f, 'tests/studio/**/*.test.ts'))).toEqual(studio);
+    expect(studioConfig.test?.include).toContain('tests/studio/**/*.test.ts');
+  });
+
   it('runs the film crew team’s two suites in their own step and leaves them out of `test:agents` (gate-modes R7)', () => {
     expect(FILM_CREW_TEAM_SUITES).toEqual([
       'tests/agents/film-crew-fixture.test.ts',
@@ -240,6 +285,8 @@ interface WorldOptions {
   readonly files?: Readonly<Record<string, string>>;
   readonly runs?: readonly string[];
   readonly gitFails?: boolean;
+  readonly nodeVersion?: string;
+  readonly nvmrc?: string | null;
 }
 
 // Microtasks the runner awaits between a process's end and the next step's start.
@@ -274,6 +321,8 @@ function world(options: WorldOptions = {}) {
   const deps: GateDeps = {
     argv: options.argv ?? ['--quiet'],
     platform: options.platform ?? 'darwin',
+    nodeVersion: options.nodeVersion ?? 'v24.22.3',
+    nvmrc: options.nvmrc === undefined ? '24\n' : options.nvmrc,
     pid: 4242,
     root: '/repo',
     steps: options.steps ?? FAKE_STEPS,
@@ -949,6 +998,23 @@ describe('the runner (gate-modes R1–R4, R6, R7, R10, R12; A2)', () => {
     expect(w.stderr[0]).toMatch(/^gate: \.tmp\/gate\/history\.jsonl line 2 is not valid JSON: /);
     expect(w.procs).toEqual([]);
     expect(w.stdout).toEqual([]);
+  });
+
+  it("refuses, before git or any step, a Node whose major is not .nvmrc's, and a missing .nvmrc (node-24-upgrade F3)", async () => {
+    const old = world({ nodeVersion: 'v22.13.1' });
+    expect(await runGate(old.deps)).toBe(1);
+    expect(old.stderr).toEqual(["gate: Node v22.13.1 is running, not .nvmrc's 24: put Node 24 first on PATH\n"]);
+    expect(old.gitCalls).toEqual([]);
+    expect(old.procs).toEqual([]);
+
+    const newer = world({ nodeVersion: 'v26.5.0' });
+    expect(await runGate(newer.deps)).toBe(1);
+    expect(newer.stderr).toEqual(["gate: Node v26.5.0 is running, not .nvmrc's 24: put Node 24 first on PATH\n"]);
+
+    const missing = world({ nvmrc: null });
+    expect(await runGate(missing.deps)).toBe(1);
+    expect(missing.stderr).toEqual(['gate: .nvmrc is missing: it names the one Node major the gate runs on\n']);
+    expect(missing.gitCalls).toEqual([]);
   });
 
   it('refuses an unknown argument naming it, and --open off macOS naming the reason', async () => {

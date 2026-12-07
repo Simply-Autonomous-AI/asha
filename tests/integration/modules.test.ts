@@ -45,6 +45,7 @@ import {
   fixtureRoot,
   type FakeAttached,
   REAL_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import { llamaChunks, scriptOf, sseText } from '../helpers/llama-stream.js';
@@ -322,6 +323,7 @@ async function start(
     logger: daemonLogger,
     dependencies: {
       ...REAL_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
       store: new FakeStore(),

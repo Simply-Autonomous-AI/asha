@@ -1,4 +1,4 @@
-// The two repository routes' work (docs/plans/coding-agent.md R12, R20, R24; known gap 15, the lead's call): the
+// The two repository routes' work (docs/plans/archive/coding-agent.md R12, R20, R24; known gap 15, the lead's call): the
 // delivery a request is for is the token's agent's one delivery in flight in the request's trace, its own traceparent
 // telling two of one conversation apart; a request with no folder, no delivery held or none named is refused in the
 // builder's words. A copy-in and a copy-out run for real on the host's git under the shape, the container faked: the

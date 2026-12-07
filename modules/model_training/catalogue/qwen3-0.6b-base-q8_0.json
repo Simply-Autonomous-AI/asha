@@ -1,0 +1,33 @@
+{
+  "kind": "chat",
+  "id": "qwen3-0.6b-base-q8_0",
+  "repo": "ggml-org/Qwen3-0.6B-Base-GGUF",
+  "revision": "8bae649e58f7379f305dbe6c02ae50c14f3b9897",
+  "weights": "Qwen3-0.6B-Base-Q8_0.gguf",
+  "files": [
+    {
+      "path": "Qwen3-0.6B-Base-Q8_0.gguf",
+      "size": 639446720,
+      "sha256": "ebb25a17e79b1f43834410fb711ac3dc985364eb875b45914181f55b9993f2d0"
+    },
+    {
+      "path": "README.md",
+      "size": 426,
+      "sha256": "85a60c8219cdc847bb59e1c690e2f21814cb95fab541b4436477804e59ac2744"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/ggml-org/Qwen3-0.6B-Base-GGUF/blob/8bae649e58f7379f305dbe6c02ae50c14f3b9897/README.md",
+    "verified": "2026-12-01"
+  },
+  "serve": {
+    "contextSize": 32768,
+    "trainedContext": 32768,
+    "residentPeakGiB": 14.8
+  },
+  "chat": {
+    "temperature": 0
+  },
+  "toolCallStart": "<tool_call>\n"
+}

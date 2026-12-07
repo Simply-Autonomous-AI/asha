@@ -10,8 +10,12 @@ import { byCodeUnit } from '../../shared/order.js';
 import type { Logger } from '../log.js';
 import type { Schedule } from '../refusal-log/index.js';
 
-/** The page's static files, under `portal/`: served at `/portal/static/<name>`, and index.html at `/` too. */
-export const PORTAL_STATIC_FILES = ['index.html', 'portal.css', 'favicon.svg'] as const;
+/**
+ * The page's static files, under `portal/`: served at `/portal/static/<name>`, and index.html at `/` too. The last two
+ * are the frame of an application's own page (`shellHtml` in `../apps/index.ts`; docs/plans/applications.md, Version
+ * 1.5): its stylesheet, and the logo of its top bar.
+ */
+export const PORTAL_STATIC_FILES = ['index.html', 'portal.css', 'favicon.svg', 'app-shell.css', 'logo.svg'] as const;
 
 /**
  * The page's compiled modules, by path under the portal build's `src/` folder (R15): served at `/portal/js/<path>`, so

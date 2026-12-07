@@ -28,6 +28,12 @@ export interface ChatBounds {
   readonly model: string;
   readonly maxTokens: number;
   readonly thinking: boolean;
+  /**
+   * A remote caller's (the web plan cloud-connect-inference, harness debt D332): a `max_tokens` over the bound is served
+   * at the bound, as OpenAI's upper bound allows, logged and said in the answer's usage when it carries usage; an
+   * agent's bound refuses one instead (R2).
+   */
+  readonly lowersMaxTokens?: true;
 }
 
 /** A translated request: the asha chat body, unvalidated (parseChatRequest validates it, R2), and how to answer. */
@@ -37,6 +43,8 @@ export interface OpenAiChat {
   readonly includeUsage: boolean;
   /** How many assistant turns' `reasoning_content` were taken and dropped (R7), for the call's log line. */
   readonly reasoningDropped: number;
+  /** The `max_tokens` asked, when a remote caller's bounds served it lower, at the bound (D332). */
+  readonly maxTokensAsked?: number;
 }
 
 /** The request keys this route takes (R4); any other is unsupported_parameter. */
@@ -95,10 +103,14 @@ export function parseOpenAiChat(raw: unknown, bounds: ChatBounds): OpenAiChat {
   const messages = raw['messages'];
   if (!Array.isArray(messages)) throw invalid('messages must be a non-empty array');
   const { turns, images, reasoningDropped } = translateMessages(messages, bounds.thinking);
+  const asked = maxTokensOf(raw, bounds);
+  const lowered =
+    bounds.lowersMaxTokens === true && typeof asked === 'number' && Number.isInteger(asked) && asked > bounds.maxTokens;
   return {
+    ...(lowered ? { maxTokensAsked: asked } : {}),
     body: {
       messages: turns,
-      maxTokens: maxTokensOf(raw, bounds),
+      maxTokens: lowered ? bounds.maxTokens : asked,
       ...(raw['tools'] === undefined ? {} : { tools: translateTools(raw['tools']) }),
       ...toolChoice(raw['tool_choice']),
       ...(images.length === 0 ? {} : { images }),

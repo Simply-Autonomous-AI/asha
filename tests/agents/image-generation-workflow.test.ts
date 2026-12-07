@@ -50,7 +50,7 @@ describe('the fixture Image Generation workflow (workflows R3, R5)', () => {
       suite.begin(context, {
         id: 't2i-wf-a',
         title: 't2i-wf-a: ./asha --run-workflow name=image-generation-fx',
-        agents: ['director-1', 'analyst-1', 'writer-1', 'critic-1'],
+        agents: ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'],
         expectation:
           'The run launches the suite team on image-generation-fx-<8 hex>, sends the workflow’s prompt to director-1 as alice, saves the image and its record under asha-files/<channel>/, and stops the team.',
       });

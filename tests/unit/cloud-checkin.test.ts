@@ -1,4 +1,4 @@
-// The bound daemon's check-in loop (docs/plans/cloud-connect-binding.md; the web plan's R20–R22, R24, R52; A9, A10):
+// The bound daemon's check-in loop (docs/plans/archive/cloud-connect-binding.md; the web plan's R20–R22, R24, R52; A9, A10):
 // on a manual schedule and a clock the test moves, against a fake cloud, with the real binding store and secret store
 // in a temporary ASHA_HOME. At start and at the interval returned; the exact body; usedInLast24h from the saved
 // last-use time across a restart; renewal kept; clock_skew retried once and the schedule kept; unbound and expired
@@ -13,11 +13,18 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { bindingStore, startCloud } from '../../src/daemon/cloud/index.js';
 import type { BindingStore } from '../../src/daemon/cloud/binding.js';
+import {
+  CheckinHardware,
+  HostFactsFile,
+  HostFactsReader,
+  type HostHardware,
+} from '../../src/daemon/cloud/host-facts.js';
 import { CheckinScheduler, DAY_MS, NO_LONGER_BOUND } from '../../src/daemon/cloud/scheduler.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { FakeCloud, hangsUntilAborted } from '../helpers/fake-cloud.js';
-import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
+import { FakeRunner, ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
 
 const START = Date.parse('2026-11-26T12:00:00.000Z');
 const CLOUD = 'https://api-beta.simplyautonomous.ai';
@@ -35,6 +42,10 @@ async function world(
     bound?: boolean;
     lastActivity?: number;
     override?: (store: SchedulerStore) => Partial<SchedulerStore>;
+    /** CC5's R27: the relay's sharing switch, where the daemon runs one. */
+    sharing?: () => boolean;
+    /** host-facts R5: what a check-in of this binding may carry. */
+    hardware?: (hostId: string) => Promise<HostHardware | undefined>;
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'asha-cloud-checkin-'));
@@ -85,6 +96,8 @@ async function world(
       report: { version: '0.2.7', build: 'build-01', platform: 'darwin arm64' },
       startedAt: clock.now,
       lastActivity: () => clock.lastActivity,
+      ...(options.sharing === undefined ? {} : { sharing: options.sharing }),
+      ...(options.hardware === undefined ? {} : { hardware: options.hardware }),
     });
   const scheduler = make();
   /** Moves the clock to the next timer and runs it, then waits for that tick. */
@@ -100,6 +113,183 @@ async function world(
 
 const STATUS = (home: string) =>
   readFile(join(home, 'cloud', 'status.json'), 'utf8').then((t) => JSON.parse(t) as unknown);
+
+describe("the check-in's sharing field (Cloud Connect 5's R27)", () => {
+  it('carries sharing as the relay reads it at each check-in, and no such field without a relay', async () => {
+    let sharing = true;
+    const w = await world({ sharing: () => sharing });
+    w.cloud.checkins.push({ kind: 'ok', value: { interval: 14400 } }, { kind: 'ok', value: { interval: 14400 } });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    sharing = false;
+    await w.fire();
+    expect(w.cloud.calls.map((each) => (each.body as { sharing?: boolean }).sharing)).toEqual([true, false]);
+    const bare = await world();
+    bare.cloud.checkins.push({ kind: 'ok', value: { interval: 14400 } });
+    bare.scheduler.start();
+    await bare.scheduler.idle();
+    expect(Object.keys(bare.cloud.calls[0]?.body as object)).not.toContain('sharing');
+  });
+});
+
+// docs/plans/archive/host-facts.md R5, R6 (A4, A5): the machine's description rides a check-in only for a binding whose
+// `--login` printed the hardware notice, and a cloud that refuses it gets the plain body at once.
+describe("the check-in's hardware (host-facts R5, R6)", () => {
+  const HARDWARE: HostHardware = {
+    model: 'Mac Studio',
+    chip: 'Apple M3 Ultra',
+    cpuCores: 32,
+    gpuCores: 80,
+    memoryBytes: 274_877_906_944,
+    diskBytes: 3_996_329_328_640,
+    os: 'macOS 26.5.2',
+  };
+  const SIX = ['build', 'platform', 'state', 'uptime', 'usedInLast24h', 'version'];
+  const WITH_HARDWARE = ['build', 'hardware', 'platform', 'state', 'uptime', 'usedInLast24h', 'version'];
+  const keys = (call: { body: unknown } | undefined): string[] => Object.keys(call?.body as object).sort(byCodeUnit);
+
+  /** A world whose check-in reads `host-facts.json` in its own home, the reader answering HARDWARE and counted. */
+  async function gated() {
+    const reads = { count: 0 };
+    const box: { hardware?: CheckinHardware } = {};
+    const w = await world({ hardware: (hostId) => box.hardware?.of(hostId) ?? Promise.resolve(undefined) });
+    const files = new HostFactsFile(w.paths.cloudDir);
+    const reader = {
+      read: () => {
+        reads.count += 1;
+        return Promise.resolve(HARDWARE);
+      },
+    };
+    box.hardware = new CheckinHardware(files, reader, w.logger, { elapsed: () => w.clock.now });
+    return { ...w, files, reads };
+  }
+
+  it('carries hardware, whole, for a binding whose login printed the notice (A4)', async () => {
+    const w = await gated();
+    await w.files.write({ hostId: HOST_ID, notice: 1, usageText: null });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(keys(w.cloud.calls[0])).toEqual(WITH_HARDWARE);
+    expect((w.cloud.calls[0]?.body as { hardware: unknown }).hardware).toEqual(HARDWARE);
+  });
+
+  it.each([
+    ['no host-facts.json', undefined],
+    ['a notice stored for another host id', '{"hostId":"BBBBBBBBBBBBBBBBBBBBBB","notice":1,"usageText":null}'],
+    ['a notice that was not shown', `{"hostId":"${HOST_ID}","notice":null,"usageText":3}`],
+    ['a corrupt host-facts.json', `{"hostId":"${HOST_ID}","notice":1}`],
+  ])('sends exactly the six of today with %s, and reads no hardware (A4)', async (name, text) => {
+    const w = await gated();
+    if (text !== undefined) {
+      await mkdir(w.paths.cloudDir, { recursive: true });
+      await writeFile(join(w.paths.cloudDir, 'host-facts.json'), text);
+    }
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(keys(w.cloud.calls[0])).toEqual(SIX);
+    expect(w.reads.count).toBe(0);
+    expect(w.logger.events('error')).toEqual(name.startsWith('a corrupt') ? ['cloud.host_facts_corrupt'] : []);
+  });
+
+  // A13 (R21): over a fake hour, a daemon with no binding, and a bound one with no host-facts.json, run no command.
+  it.each([
+    ['unbound', false],
+    ['bound with no host-facts.json', true],
+  ])('a daemon %s runs none of system_profiler, sw_vers or ioreg over an hour', async (_name, bound) => {
+    const runner = new FakeRunner();
+    const box: { hardware?: CheckinHardware } = {};
+    const w = await world({ bound, hardware: (hostId) => box.hardware?.of(hostId) ?? Promise.resolve(undefined) });
+    const reader = new HostFactsReader({
+      runner,
+      platform: 'darwin',
+      cpus: () => 32,
+      totalmem: () => 274_877_906_944,
+      diskBytes: () => Promise.resolve(3_996_329_328_640),
+      logger: w.logger,
+    });
+    box.hardware = new CheckinHardware(new HostFactsFile(w.paths.cloudDir), reader, w.logger, {
+      elapsed: () => w.clock.now,
+    });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    // An unbound daemon arms nothing, so its hour holds no check-in; a bound one checks in again an hour on.
+    expect(w.schedule.pending()).toEqual(bound ? [3_600_000] : []);
+    if (bound) await w.fire();
+    expect(w.clock.now - START).toBe(bound ? 3_600_000 : 0);
+    expect(w.cloud.calls.map(keys)).toEqual(bound ? [SIX, SIX] : []);
+    expect(runner.calls).toEqual([]);
+    expect(w.logger.events('error')).toEqual([]);
+  });
+
+  it('sends none where the reader read no fact', async () => {
+    const w = await world({ hardware: () => Promise.resolve(undefined) });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(keys(w.cloud.calls[0])).toEqual(SIX);
+  });
+
+  it('a cloud that answers 400 invalid gets the six at once, logged once, and no hardware again from this daemon (A5)', async () => {
+    const asked = { count: 0 };
+    const w = await world({
+      hardware: () => {
+        asked.count += 1;
+        return Promise.resolve(HARDWARE);
+      },
+    });
+    w.cloud.checkins.push(
+      { kind: 'refused', status: 400, code: 'invalid' },
+      { kind: 'ok', value: { interval: 3600 } },
+      { kind: 'ok', value: { interval: 3600 } },
+    );
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(w.cloud.calls.map(keys)).toEqual([WITH_HARDWARE, SIX]);
+    expect(w.logger.entries.map((entry) => `${entry.level} ${entry.event}`)).toEqual([
+      'error cloud.hardware_refused',
+      'info cloud.checkin',
+    ]);
+    expect(await STATUS(w.home)).toMatchObject({ result: 'ok' });
+    // The next scheduled check-in: six keys, and the hardware is not even read.
+    await w.fire();
+    expect(keys(w.cloud.calls[2])).toEqual(SIX);
+    expect(asked.count).toBe(1);
+    expect(w.logger.events('error')).toEqual(['cloud.hardware_refused']);
+  });
+
+  it('a clock_skew answering the resend is retried without hardware too: one tick, three calls, one refusal logged', async () => {
+    const w = await world({ hardware: () => Promise.resolve(HARDWARE) });
+    w.cloud.checkins.push(
+      { kind: 'refused', status: 400, code: 'invalid' },
+      { kind: 'clock_skew', serverTime: START + 600_000 },
+      { kind: 'ok', value: { interval: 3600 } },
+    );
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(w.cloud.calls.map(keys)).toEqual([WITH_HARDWARE, SIX, SIX]);
+    expect(w.logger.events('error')).toEqual(['cloud.hardware_refused']);
+    expect(await STATUS(w.home)).toMatchObject({ result: 'ok' });
+  });
+
+  it('a 400 invalid of a check-in that carried no hardware is a failed check-in as before, sent once', async () => {
+    const w = await world();
+    w.cloud.checkins.push({ kind: 'refused', status: 400, code: 'invalid' });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(w.cloud.routes()).toEqual(['checkin']);
+    expect(w.logger.events('error')).toEqual(['cloud.checkin_failed']);
+  });
+
+  it('another refusal of a check-in that carried hardware is not taken for the hardware: failed, not resent', async () => {
+    const w = await world({ hardware: () => Promise.resolve(HARDWARE) });
+    w.cloud.checkins.push({ kind: 'refused', status: 403, code: 'invalid' }, { kind: 'ok', value: { interval: 3600 } });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(w.cloud.routes()).toEqual(['checkin']);
+    expect(w.logger.events('error')).toEqual(['cloud.checkin_failed']);
+    await w.fire();
+    expect(keys(w.cloud.calls[1])).toEqual(WITH_HARDWARE);
+  });
+});
 
 describe('a bound daemon checks in (R20, R22)', () => {
   it('at once at start, signed, with exactly the six fields; then at the interval returned', async () => {
@@ -185,6 +375,30 @@ describe('usedInLast24h follows the saved last-use time, across a restart (R22, 
     expect((w.cloud.calls[2]?.body as { usedInLast24h: boolean }).usedInLast24h).toBe(true);
     await again.stop();
     expect(await w.store.readLastUse()).toBe(w.clock.now);
+  });
+});
+
+describe('a corrupt last-use file never stops the check-ins (D326 F4)', () => {
+  it('is read as no saved time, logged once as cloud.last_use_unreadable, the check-in sent and the file rewritten', async () => {
+    const w = await world({ lastActivity: START - 5_000 });
+    await writeFile(join(w.home, 'cloud', 'last-use'), 'soon\n');
+    w.cloud.checkins.push({ kind: 'ok', value: { interval: 3600 } }, { kind: 'ok', value: { interval: 3600 } });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    await w.fire();
+    expect([
+      w.cloud.calls.map((each) => (each.body as { usedInLast24h: boolean }).usedInLast24h),
+      await readFile(join(w.home, 'cloud', 'last-use'), 'utf8'),
+      w.logger.events(),
+      w.logger.entries.find((e) => e.event === 'cloud.last_use_unreadable')?.fields,
+      w.schedule.pending(),
+    ]).toEqual([
+      [true, true],
+      `${new Date(START - 5_000).toISOString()}\n`,
+      ['cloud.last_use_unreadable', 'cloud.checkin', 'cloud.checkin'],
+      { file: join(w.home, 'cloud', 'last-use'), detail: 'it does not hold a time; read as no saved time' },
+      [3_600_000],
+    ]);
   });
 });
 

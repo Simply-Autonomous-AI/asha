@@ -185,6 +185,15 @@ describe('the catalogue (portal-scene-chat R14)', () => {
     expect([p.name.value, p.detail.textContent]).toEqual(['coder', 'Model ladder coding. Codes.']);
   });
 
+  it('a recipe that names no model is detailed No model. (stage-e2e G3)', async () => {
+    const p = page();
+    p.client.answers.set('/v1/definitions', {
+      body: { recipes: [{ id: 'stage', description: 'Stubs.', model: null, modelLadder: null }], teams: [] },
+    });
+    await p.view.refresh();
+    expect([p.name.value, p.detail.textContent]).toEqual(['stage', 'No model. Stubs.']);
+  });
+
   it('a catalogue that cannot be read is shown in the list and reported', async () => {
     const p = page();
     p.client.answers.set('/v1/definitions', { error: new Error('boom') });

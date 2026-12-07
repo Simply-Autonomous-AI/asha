@@ -107,6 +107,25 @@ function placed(
   ];
 }
 
+/** A written set's version: every set the team writes is version 1 (Answered 54). */
+const WRITTEN_VERSION = 1;
+
+/**
+ * R10: the first written set of the specification, in its order, that gives `maxBasePassPct` and on whose version 1
+ * the base's median `behaviour.pass-pct` (of `numbers`, the baseline's medians) is above it, strictly; null when none
+ * is. The run then ends `stopped: preparation (<set> is too easy for the base)`.
+ */
+export function tooEasy(spec: Spec, numbers: Readonly<Record<string, number>>): string | null {
+  const easy = spec.evals.write.find((w) => {
+    if (w.maxBasePassPct === null) return false;
+    const key = `behaviour.pass-pct@${w.id}.${String(WRITTEN_VERSION)}`;
+    const median = numbers[key];
+    if (median === undefined) throw new Error(`the base has no median ${key}, which parity reads on every written set`);
+    return median > w.maxBasePassPct;
+  });
+  return easy?.id ?? null;
+}
+
 /**
  * The events that end `parity` (R10, R28), in order: the base's medians as a `reading` of iteration 0, with the hours
  * its readings took (`gpuHours` those of the `measure` jobs, which load the base); each objective placed; and the

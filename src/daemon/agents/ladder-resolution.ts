@@ -3,6 +3,7 @@
  * said, logged and compared with this machine's llama.cpp, before the licence check and before anything is
  * downloaded, served or started. Every recipe of the launch comes back as a {@link Recipe} with its model fixed.
  */
+import { present } from '../../shared/assert-present.js';
 import type { OnlinePhase } from '../../shared/protocol.js';
 import {
   fixedRecipe,
@@ -42,6 +43,8 @@ export interface LadderResolutionProps {
   readonly llamaServerVersion: (rung: {
     readonly model: string;
     readonly engine?: string;
+    /** The version line the rung's record passed with: an engine not built here yet is judged by its commit. */
+    readonly passedWith?: string;
   }) => Promise<LlamaServerVersion>;
   readonly logger: Logger;
   readonly phase: (phase: OnlinePhase, detail: string) => void;
@@ -118,7 +121,10 @@ async function compared(props: LadderResolutionProps, ladder: ModelLadder, chose
   if (chosen.llamaServer === null) return chosen.detail;
   const rung = ladder.rungs.find((r) => r.model === chosen.model);
   if (rung === undefined) throw new Error(`compared: ${chosen.model} is no rung of ladder ${ladder.id}`);
-  const served = rung.engine === undefined ? { model: rung.model } : { model: rung.model, engine: rung.engine };
+  const served =
+    rung.engine === undefined
+      ? { model: rung.model }
+      : { model: rung.model, engine: rung.engine, passedWith: chosen.llamaServer };
   const result = engineComparison(ladder, chosen, await props.llamaServerVersion(served));
   if (result === undefined) return chosen.detail;
   const fields = { ladder: ladder.id, model: chosen.model, evaluated: result.evaluated, machine: result.machine };
@@ -128,6 +134,19 @@ async function compared(props: LadderResolutionProps, ladder: ModelLadder, chose
   }
   props.logger.warn(`ladder.engine_${result.outcome}`, fields);
   throw new ModuleRefused(`${ladder.file}: ${result.refusal}`);
+}
+
+/**
+ * A rung changed since qualified (model-ladder R3, R14a; the owner's answer (a) to
+ * `coding-team-requalify-after-change`): its team differs from the one its pass was earned with and no check at the
+ * current team has passed. The launch goes on, logged `ladder.changed_since_qualified` at warn and said in the
+ * `model_ladder` detail, which the CLI prints with or without --verbose; `detail` unchanged for any other rung.
+ */
+function changedNote(logger: Logger, ladder: ModelLadder, model: string, detail: string): string {
+  const why = ladder.rungs.find((r) => r.model === model)?.changedSinceQualified;
+  if (why === undefined) return detail;
+  logger.warn('ladder.changed_since_qualified', { ladder: ladder.id, model, detail: why });
+  return `${detail}; changed since qualified: ${why}`;
 }
 
 /**
@@ -179,7 +198,7 @@ export async function resolveLadders(
     const forcedRung = Object.hasOwn(forced, id) ? forced[id] : undefined;
     const choice = chooseRung(ladder, machine, others, forcedRung, savedRung(ladder, recipes));
     if (!choice.ok) refuse(props.logger, id, choice);
-    const detail = await compared(props, ladder, choice);
+    const detail = changedNote(props.logger, ladder, choice.model, await compared(props, ladder, choice));
     props.phase('model_ladder', detail);
     const fields = {
       ladder: id,
@@ -223,5 +242,6 @@ export function launchedRecipe(recipe: ParsedRecipe, granter: Recipe): Recipe {
   if (recipe.modelLadder === null) return fixedRecipe(recipe);
   if (granter.ladder === null)
     throw new Error(`launchedRecipe: ${recipe.id} names model ladder ${recipe.modelLadder} and its granter names none`);
-  return rungRecipe(recipe, granter.model, granter.ladder);
+  // A recipe given a rung names that rung's model (rungRecipe): its model is never null.
+  return rungRecipe(recipe, present(granter.model, `the model of ${granter.id}'s rung`), granter.ladder);
 }

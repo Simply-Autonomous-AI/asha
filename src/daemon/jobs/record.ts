@@ -1,4 +1,4 @@
-// A job's record (docs/plans/resource-scheduler.md R18, R19; the build notes' "A job's record" and "States"): its
+// A job's record (docs/plans/archive/resource-scheduler.md R18, R19; the build notes' "A job's record" and "States"): its
 // closed schema, its parser, the allowed transitions, and the job id the daemon makes.
 
 import { randomBytes } from 'node:crypto';

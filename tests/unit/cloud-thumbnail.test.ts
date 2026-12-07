@@ -200,6 +200,13 @@ describe('R30: what comes back, and every way it yields no thumbnail', () => {
     expect(third.calls).toHaveLength(2);
   });
 
+  it('a container the runner ended for printing past the bound is over_size, not its exit code, and is made once more', async () => {
+    const killed = exited(Buffer.alloc(102_401, 1), 137, true);
+    const both = world([killed, killed]);
+    expect(await makeThumbnail(both.deps, file('image/png', PNG))).toEqual({ kind: 'none', code: 'over_size' });
+    expect(both.calls.map((c) => c.args.at(-1))).toEqual(['80', '50']);
+  });
+
   it('reads the width and height from the frame header (baseline and progressive) without decoding', () => {
     expect(jpegSize(jpeg(320, 213))).toEqual({ width: 320, height: 213 });
     expect(jpegSize(jpeg(17, 320, 64, 0xc2))).toEqual({ width: 17, height: 320 });

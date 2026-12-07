@@ -121,7 +121,11 @@ describe('the check-in with a relay (R22)', () => {
     await w.scheduler.idle();
     await w.scheduler.stop();
     w.scheduler.checkNow();
+    // A check-in records its call only after reading the binding, so the count is read once the loop has settled.
+    await w.scheduler.idle();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(w.cloud.calls).toHaveLength(1);
+    expect(w.schedule.pending()).toEqual([]);
   });
 });
 

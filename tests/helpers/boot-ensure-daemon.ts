@@ -20,6 +20,7 @@ import {
   TEST_LIFETIME,
   fixtureRoot,
   FAKE_PROCESSES,
+  NO_DATASET_HOST,
 } from './daemon-fakes.js';
 import { ManualSchedule, RecordingLogger } from './fakes.js';
 import { toolModuleManifest, writeModuleDir } from './modules.js';
@@ -72,6 +73,7 @@ export async function startedDaemon(
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer,
       store,

@@ -125,6 +125,20 @@ export function profileEntriesProblem(
   return null;
 }
 
+/** R9's refusal of a base no profile names, listing the profiles there are by id, sorted. */
+function noProfileMessage(base: string, ids: readonly string[]): string {
+  const sorted = ids.toSorted((a, b) => a.localeCompare(b, 'en'));
+  return `base ${base} has no profile; the profiles are ${sorted.join(', ')}`;
+}
+
+/**
+ * R9's refusal of a base no profile names, or null when one names it. The director checks a specification's base by
+ * it against the run's facts' `profiles`, the ids of the pack's `bases/`.
+ */
+export function noProfileRefusal(base: string, ids: readonly string[]): string | null {
+  return ids.includes(base) ? null : noProfileMessage(base, ids);
+}
+
 /** The base's profile, or the refusal naming the profiles there are (R9). */
 export function profileOf(
   base: string,
@@ -132,6 +146,11 @@ export function profileOf(
 ): { readonly ok: true; readonly profile: Profile } | { readonly ok: false; readonly message: string } {
   const found = profiles.find((p) => p.id === base);
   if (found !== undefined) return { ok: true, profile: found };
-  const ids = profiles.map((p) => p.id).toSorted((a, b) => a.localeCompare(b, 'en'));
-  return { ok: false, message: `base ${base} has no profile; the profiles are ${ids.join(', ')}` };
+  return {
+    ok: false,
+    message: noProfileMessage(
+      base,
+      profiles.map((p) => p.id),
+    ),
+  };
 }

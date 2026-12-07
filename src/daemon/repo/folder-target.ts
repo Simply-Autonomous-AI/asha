@@ -1,4 +1,4 @@
-// What R10 asks of a recipe or team, and where its checks look (docs/plans/coding-agent.md R10), read from the
+// What R10 asks of a recipe or team, and where its checks look (docs/plans/archive/coding-agent.md R10), read from the
 // tree's definitions: shared by `asha --set-folder` (src/cli/folders.ts) and a folder member's launch
 // (services.ts's folder gate), so the set and each launch run the same checks on the same facts.
 
@@ -20,7 +20,9 @@ async function localChat(definitions: Definitions, model: string): Promise<boole
 /** Whether a recipe's model, or every rung of its ladder, is a catalogue chat model served locally (R10). */
 async function localChatModels(definitions: Definitions, recipe: ParsedRecipe, file: string): Promise<boolean> {
   if (recipe.model !== null) return localChat(definitions, recipe.model);
-  const ladder = await definitions.ladder(recipe.modelLadder ?? '', file);
+  // stage-e2e G3: a recipe that names no model serves none.
+  if (recipe.modelLadder === null) return false;
+  const ladder = await definitions.ladder(recipe.modelLadder, file);
   const local = await Promise.all(ladder.rungs.map((rung) => localChat(definitions, rung.model)));
   return local.every(Boolean);
 }

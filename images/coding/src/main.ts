@@ -1,4 +1,4 @@
-// Container entry point of the coding image (docs/plans/coding-agent.md R6, R9, R14, R21). Wiring only: the loop shim
+// Container entry point of the coding image (docs/plans/archive/coding-agent.md R6, R9, R14, R21). Wiring only: the loop shim
 // on 127.0.0.1:SHIM_PORT for the image's own agent loop, the check that /channel and /workspace are not writable by
 // others, and serveAgent, whose handler runs each delivery's task (runFolderTask, the build notes' nine steps) through
 // the repository routes and the model list, and whose whileBusy answers a delivery that comes during a task busy.

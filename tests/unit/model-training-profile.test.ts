@@ -3,9 +3,13 @@
 // The half that parses each file of `bases/` waits for step 6, which sets each profile's template sha256 and its
 // `servedAs` entry.
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
+  noProfileRefusal,
   parseProfile,
   profileEntriesProblem,
   profileOf,
@@ -14,6 +18,7 @@ import {
 } from '../../images/model-training-director/src/profile.js';
 
 const SHA = 'a'.repeat(64);
+const PACK = join(import.meta.dirname, '..', '..', 'modules', 'model_training');
 
 function notesProfile(): Record<string, unknown> {
   return {
@@ -173,13 +178,72 @@ describe('model training: a base profile (A12)', () => {
     });
   });
 
+  /** One catalogue file of the pack as the profile's check reads an entry. */
+  const factsOf = (id: string): EntryFacts => {
+    const entry = JSON.parse(readFileSync(join(PACK, 'catalogue', `${id}.json`), 'utf8')) as {
+      kind: string;
+      serve?: { env?: string; residentPeakGiB?: number };
+    };
+    return {
+      kind: entry.kind,
+      serveEnv: entry.serve?.env ?? null,
+      residentPeakGiB: entry.serve?.residentPeakGiB ?? null,
+    };
+  };
+  const BASES = ['ministral-3-8b-instruct-2512-bf16', 'qwen3-0.6b-base'];
+
+  it("each profile under bases/ parses, is named for its id, and names the pack's hosted train entry and a measured chat entry (R9)", () => {
+    expect(readdirSync(join(PACK, 'bases'))).toStrictEqual(BASES.map((id) => `${id}.json`));
+    const entries = new Map(
+      readdirSync(join(PACK, 'catalogue')).map((file) => [basename(file, '.json'), factsOf(basename(file, '.json'))]),
+    );
+    const profiles = BASES.map((id) => parsed(JSON.parse(readFileSync(join(PACK, 'bases', `${id}.json`), 'utf8'))));
+    expect(profiles.map((profile) => [profile.id, profile.servedAs, profile.quantisations])).toStrictEqual([
+      ['ministral-3-8b-instruct-2512-bf16', 'ministral-3-8b-instruct-2512-q8_0', ['Q8_0']],
+      ['qwen3-0.6b-base', 'qwen3-0.6b-base-q8_0', ['Q8_0']],
+    ]);
+    expect(profiles.map((profile) => profileEntriesProblem(profile, entries, entries))).toStrictEqual([null, null]);
+    expect(BASES.map((id) => [entries.get(id)?.kind, entries.get(id)?.serveEnv])).toStrictEqual([
+      ['hosted', 'train'],
+      ['hosted', 'train'],
+    ]);
+    // The guard itself: the pack's own files, with the hosted entry made a served one, or the chat entry's peak gone.
+    const [ministral] = profiles;
+    if (ministral === undefined) throw new Error('no profile');
+    const served = new Map(entries).set(ministral.id, { kind: 'hosted', serveEnv: 'serve', residentPeakGiB: null });
+    expect(profileEntriesProblem(ministral, served, entries)).toEqual({
+      field: 'id',
+      message: 'ministral-3-8b-instruct-2512-bf16 is no hosted entry of the pack with serve.env train',
+    });
+    const unmeasured = new Map(entries).set(ministral.servedAs, {
+      kind: 'chat',
+      serveEnv: null,
+      residentPeakGiB: null,
+    });
+    expect(profileEntriesProblem(ministral, entries, unmeasured)).toEqual({
+      field: 'servedAs',
+      message: 'ministral-3-8b-instruct-2512-q8_0 is no chat entry with a recorded peak',
+    });
+  });
+
+  it('refuses a base no profile under bases/ names, listing the two bases/ holds; a profiled base is not refused (R9)', () => {
+    const ids = readdirSync(join(PACK, 'bases')).map((file) => basename(file, '.json'));
+    expect(noProfileRefusal('llama-4', ids)).toBe(
+      'base llama-4 has no profile; the profiles are ministral-3-8b-instruct-2512-bf16, qwen3-0.6b-base',
+    );
+    expect(noProfileRefusal('qwen3.5-2b-base', ids)).toBe(
+      'base qwen3.5-2b-base has no profile; the profiles are ministral-3-8b-instruct-2512-bf16, qwen3-0.6b-base',
+    );
+    expect(BASES.map((id) => noProfileRefusal(id, ids))).toStrictEqual([null, null]);
+  });
+
   it('refuses a base with no profile, listing the two there are', () => {
     const one = parsed(notesProfile());
-    const two = parsed({ ...notesProfile(), id: 'qwen3.5-2b-base' });
-    expect(profileOf('qwen3.5-2b-base', [one, two])).toEqual({ ok: true, profile: two });
+    const two = parsed({ ...notesProfile(), id: 'qwen3-0.6b-base' });
+    expect(profileOf('qwen3-0.6b-base', [one, two])).toEqual({ ok: true, profile: two });
     expect(profileOf('llama-4', [one, two])).toEqual({
       ok: false,
-      message: 'base llama-4 has no profile; the profiles are ministral-3-8b-instruct-2512-bf16, qwen3.5-2b-base',
+      message: 'base llama-4 has no profile; the profiles are ministral-3-8b-instruct-2512-bf16, qwen3-0.6b-base',
     });
   });
 });

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "files": {
     "analyst.json": "f6e17f518618ebf7bd7b493d7772182ae5f7a408f34a01d86bff02eb721cf487",
+    "artist.json": "08dbf7581d45112eb0a5d336f47fe9cea11d5f7cf31da5f1e0e98b7153547161",
     "checks/fixture-crop.jpg": "30f9cb43d383dea6a6ac799920c59e9d1610d1ac75566ad19669c741144be41b",
     "checks/fixture-landscape-preview.png": "ed30c5f3d848b0e04314f88dd5d6a7ddbb28b7d2278f47444ec18ba4bca46429",
     "checks/fixture-landscape.png": "89ca4b0da4050eb56d3f9385cbae8a6c3a8e84fd9899fb9664163fcd4a908059",
@@ -14,10 +15,10 @@
     "checks/fixture.png": "9027abf8b6c5c16a89b00236db7eda157b1ec60a7bfa102990ec16602cf39ff3",
     "checks/fixture.py": "4edb9ba5358b5f82f172c1dc09509f4348fbec9ab92eea3512b5a1a5f817b7e5",
     "critic.json": "68c0611f855fd7cf7433bf4c28dbfd41c2e1845ceb6ea270184df50c0d576495",
-    "director.json": "d180cabc072002d7ff69935b11bcbb75f1a746241a12981abc50d52e37934be5",
+    "director.json": "fe528dab1856d0e36dce11bef35622f7c63c6263609c22de624083186719e97d",
     "python/imagesfx/licences.json": "e995be5663407117cd0f2a1ecd4360dac6a8a5839e08b54891e2bac2f50e2940",
     "python/imagesfx/requirements.lock": "e9a62adcdbdab86c6d0531f510aa476c55d9ab8814a169888395104b2c607458",
-    "team.json": "0f6a3404f4783ad37b30c7492211c473d77a7d6b74dbbc9db1c7d018ee2d7147",
+    "team.json": "9188a749bffa63bc64243bf917eff6bc05eb15de93f1d4baa82374d3e30d6753",
     "writer.json": "d09d5f49ab8f27cb266e30d6b23d5245dbdb74e9ec447d1a9644e9beb5666357"
   },
   "licence": {

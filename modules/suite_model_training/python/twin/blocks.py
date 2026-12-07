@@ -8,11 +8,14 @@
 # {"cases": {<case>: [row, ...]}}, the case the one named by <work>/case.json, which the twin suite writes before it
 # launches that case, <work> being the environment's work folder, the job's one read-write path (R36). A job is
 # answered by the first row of its case whose `command` is its own and whose `nth` (its place among the distinct jobs
-# of its command in that case, counted in <work>/marks/<case>.json), `attempt` and `when` (a text its args.json
+# of its command in that case, counted in <work>/marks/<case>.json; a whole number, or {"from": a, "to": b} for every
+# place from a to b, so that a long case writes one row for a run of jobs), `attempt` and `when` (a text its args.json
 # holds), each when given, match; so the twin keeps no state but those marks, and a resumed attempt keeps its place.
 # A row then, in this order: holds for `holdMs` (a case that stops the daemon mid-job); fails with `fail` on stderr,
 # exit 1; or writes its `files` into out/, its `into` ({<argument>: {<path>: <text>}}) under the folder that write path
-# argument names in args.json, always inside out/ (the specification's `copy`, which a collect copies; Answered 83), copies its `copy` ({"model": <id>, "file": <name>, "as": <name>}) from that
+# argument names in args.json, always inside out/ and always a file inside that folder, never the write path itself, as
+# a collect copies a write path only as a folder (the specification's `copy`, a written set's frozen copy as
+# `set.jsonl`; resource-scheduler R29, Answered 83), copies its `copy` ({"model": <id>, "file": <name>, "as": <name>}) from that
 # hosted entry's folder into out/ (the `served` case's GGUF, Answered 62), then out/twin.json ({"job": <its id>}),
 # then out/result.json last: the block's common fields — `block` the command with `-` for `_`, `version` "1",
 # `given` read from each job argument's copy of out/twin.json, the row's `peakGiB` (0.5 when it gives none) — and the
@@ -108,6 +111,23 @@ def nth_of(work, case, command, job):
         return jobs.index(job) + 1
 
 
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def nth_matches(given, nth):
+    """A row's `nth`: a place from 1, or {"from": a, "to": b}, every place from a to b, both included (A28)."""
+    if whole(given):
+        return given == nth
+    if isinstance(given, dict) and set(given) == {"from", "to"} and whole(given["from"]) and whole(given["to"]):
+        if given["from"] <= given["to"]:
+            return given["from"] <= nth <= given["to"]
+    shown = json.dumps(given, sort_keys=True)
+    raise Refused(
+        f'twin: a row nth must be a whole number from 1 or {{"from": a, "to": b}}, whole numbers, 1 <= a <= b, not {shown}'
+    )
+
+
 def row_for(rows, command, nth, attempt, args_text):
     for row in rows:
         unknown = set(row) - ROW_FIELDS
@@ -115,7 +135,7 @@ def row_for(rows, command, nth, attempt, args_text):
             raise Refused(f"twin: a row of fields it does not know: {sorted(unknown)}")
         if row["command"] != command:
             continue
-        if "nth" in row and row["nth"] != nth:
+        if "nth" in row and not nth_matches(row["nth"], nth):
             continue
         if "attempt" in row and row["attempt"] != attempt:
             continue
@@ -184,6 +204,7 @@ def answer(given, models):
         if not base.startswith(out + os.sep):
             raise Refused(f"twin: {argument} is not a write path inside out/")
         for name, text in sorted(files.items()):
+            # A file inside the write path, never the path itself ("." is refused): a collect copies a folder (R29).
             path = inside(base, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:

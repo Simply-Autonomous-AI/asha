@@ -6,10 +6,15 @@
 //
 // - header exactly `alg` `RS256`, `typ` and `kid`;
 // - a notice: `typ` `sa-relay-notice+jwt`, claims `aud` `sa-relay-notice`, `knd`, `stg`, `acct`, `hst`, `iat`, `exp`
-//   (30 seconds after `iat`) and `jti`; a `ring` adds `sid`, `cal`, `srol` and `tpk`; an `end` adds `scp`, and `cal` or
+//   (30 seconds after `iat`) and `jti`; a `ring` adds `sid`, `cal`, `srol` and `tpk`, and `spur` `inference` when the mint
+//   rang for a connector (Cloud Connect 6, the web plan cloud-connect-inference.md, R34); an `end` adds `scp`, and `cal` or
 //   `sid` for those scopes;
 // - a relay token: `typ` `sa-relay+jwt`, claims `aud` `sa-relay`, `rol`, `acct`, `hst`, `stg`, `iat`, `exp`, and `sid`
-//   and `cal` for a `tab`.
+//   and `cal` for a `tab`;
+// - a session proof (the security review's M1, 2026-11-30, infra `relay-token.ts`'s `signSessionProof`): `typ`
+//   `sa-relay-proof+jwt`, claims exactly `aud` `sa-relay-proof`, `acct`, `hst`, `sid`, `cal`, `stg`, `iat` and `exp`,
+//   those of the tab's token. The tab shows the host the proof and keeps the token, AppSync's credential, to itself:
+//   AppSync refuses a proof, so a host cannot publish on `in` with what a tab showed it.
 //
 // The host acts on a notice only when every check holds and `acct` and `hst` are its own (R38); repeats of a `jti` or a
 // `sid` are the session manager's to refuse, which keeps them. Every refusal is data (a reason, counted by the caller),
@@ -24,6 +29,9 @@ const NOTICE_TYPE = 'sa-relay-notice+jwt';
 const NOTICE_AUDIENCE = 'sa-relay-notice';
 const TOKEN_TYPE = 'sa-relay+jwt';
 const TOKEN_AUDIENCE = 'sa-relay';
+/** The session proof (the security review's M1, 2026-11-30): what a tab shows a host in place of its relay token. */
+const PROOF_TYPE = 'sa-relay-proof+jwt';
+const PROOF_AUDIENCE = 'sa-relay-proof';
 const ALGORITHM = 'RS256';
 /** A notice lives 30 seconds after `iat`. */
 const NOTICE_LIFETIME_SECONDS = 30;
@@ -168,6 +176,11 @@ export interface Ring {
   /** The tab's 65-byte ECDH public point. */
   readonly tpk: Buffer;
   readonly exp: number;
+  /**
+   * Cloud Connect 6 (the web plan cloud-connect-inference.md, R34, R36): `inference` when the mint rang for a
+   * connector, whose session then carries only the inference kinds; absent for every other ring.
+   */
+  readonly spur?: 'inference';
 }
 
 type EndScope =
@@ -178,8 +191,15 @@ export type End = { readonly knd: 'end'; readonly jti: string; readonly exp: num
 
 export type Notice = Ring | End;
 
+/** A checked notice's `iat`, in whole seconds: its `exp` less the 30 seconds every notice lives (CC5's R44). */
+export function noticeIat(notice: { readonly exp: number }): number {
+  return notice.exp - NOTICE_LIFETIME_SECONDS;
+}
+
 function ringOf(claims: Claims, jti: string, exp: number): Ring | Refused {
-  if (!exactly(claims, [...NOTICE_COMMON, 'sid', 'cal', 'srol', 'tpk'])) return refused('bad-claims');
+  const spur = claims['spur'];
+  const keys = [...NOTICE_COMMON, 'sid', 'cal', 'srol', 'tpk', ...(spur === undefined ? [] : ['spur'])];
+  if (!exactly(claims, keys) || (spur !== undefined && spur !== 'inference')) return refused('bad-claims');
   const sid = hex(claims, 'sid', HEX32);
   const cal = hex(claims, 'cal', HEX40);
   const srol = claims['srol'];
@@ -188,7 +208,7 @@ function ringOf(claims: Claims, jti: string, exp: number): Ring | Refused {
   if (sid === undefined || cal === undefined || typeof srol !== 'string' || !ROLE.test(srol))
     return refused('bad-claims');
   if (point === undefined || point.toString('base64url') !== tpk || !isPoint(point)) return refused('bad-claims');
-  return { knd: 'ring', jti, sid, cal, srol, tpk: point, exp };
+  return { knd: 'ring', jti, sid, cal, srol, tpk: point, exp, ...(spur === undefined ? {} : { spur }) };
 }
 
 function endOf(claims: Claims, jti: string, exp: number): End | Refused {
@@ -241,11 +261,11 @@ export interface TabSession extends Own {
 const TAB_CLAIMS = ['aud', 'rol', 'acct', 'hst', 'stg', 'iat', 'exp', 'sid', 'cal'] as const;
 
 /**
- * A tab's relay token from `open` or a heartbeat, checked as R19 says: it verifies under the relay public keys, has
+ * A tab's relay token from `open` or a heartbeat, as tabs sent it before M1, checked as R19 says: it verifies under the relay public keys, has
  * `rol` `tab`, the session's `acct`, `hst`, `sid` and `cal`, and has not expired. Its expiry in whole seconds, or why it
  * was refused.
  */
-export function checkTabToken(
+export function checkRelayTabToken(
   token: string,
   keys: RelayKeys,
   session: TabSession,
@@ -265,4 +285,49 @@ export function checkTabToken(
     claims['sid'] === session.sid &&
     claims['cal'] === session.cal;
   return mine ? when : refused('not-mine');
+}
+
+const PROOF_CLAIMS = ['aud', 'acct', 'hst', 'sid', 'cal', 'stg', 'iat', 'exp'] as const;
+
+/**
+ * A tab's session proof from `open` or a heartbeat (M1), checked as R19 checks a tab token: it verifies under the relay
+ * public keys, carries exactly its claims, the session's `acct`, `hst`, `sid` and `cal`, and has not expired. Its
+ * expiry in whole seconds, or why it was refused.
+ */
+export function checkSessionProof(
+  proof: string,
+  keys: RelayKeys,
+  session: TabSession,
+  nowMs: number,
+): { readonly exp: number } | Refused {
+  const opened = open(proof, PROOF_TYPE, keys);
+  if ('problem' in opened) return opened;
+  const { claims } = opened;
+  if (claims['aud'] !== PROOF_AUDIENCE) return refused('wrong-audience');
+  if (!exactly(claims, PROOF_CLAIMS)) return refused('bad-claims');
+  if (claims['stg'] !== session.stage) return refused('wrong-stage');
+  const when = times(claims, nowMs, (life) => life > 0 && life <= TOKEN_LIFETIME_SECONDS);
+  if ('problem' in when) return when;
+  const mine =
+    claims['acct'] === session.acct &&
+    claims['hst'] === session.hst &&
+    claims['sid'] === session.sid &&
+    claims['cal'] === session.cal;
+  return mine ? when : refused('not-mine');
+}
+
+/**
+ * What a tab shows in `open` or a heartbeat (R19), as the session manager checks it: a session proof (M1), or, until
+ * every tab and connector sends one, the tab's relay token as before (harness debt D316). Taking the token harms
+ * nothing here; the defect was the tab's handing it over, which the website and the connector stop.
+ */
+export function checkTabToken(
+  shown: string,
+  keys: RelayKeys,
+  session: TabSession,
+  nowMs: number,
+): { readonly exp: number } | Refused {
+  const proof = checkSessionProof(shown, keys, session, nowMs);
+  if (!('problem' in proof) || proof.problem !== 'wrong-type') return proof;
+  return checkRelayTabToken(shown, keys, session, nowMs);
 }

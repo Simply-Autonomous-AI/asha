@@ -83,7 +83,7 @@ import {
   type SizeResponse,
   type SpaceResponse,
 } from '../../shared/allowance.js';
-import { traceIdFor } from '../../shared/trace-id.js';
+import { traceIdFor, traceIdFromDigest } from '../../shared/trace-id.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
 import { MAX_TOOLS, SELECTABLE_CHANNEL_TOOL_NAMES, TOOL_NAME_PATTERN, argumentsProblem } from '../../shared/tools.js';
@@ -129,6 +129,7 @@ import {
   ladderBudgetGiB,
   notDownloadedDetail,
   offeredLadder,
+  rungName,
   SYSTEM_MEMORY_GIB,
   type MachineMemory,
   type MemoryContributor,
@@ -190,6 +191,7 @@ import {
   type RootSpec,
   type Team,
   type ToolSelection,
+  NO_MODEL,
   resolveTools,
 } from '../definitions/index.js';
 import type { TeamSpace } from '../definitions/teams.js';
@@ -208,7 +210,14 @@ import {
 import { PrerequisiteMissing, ToolInstallFailed } from '../host-tools/index.js';
 import { LicenceAgreements, type LaunchUse, type LicencesNotAgreed } from '../licences/index.js';
 import { LICENCE_AGREEMENT_FILE } from '../../shared/paths.js';
-import { ERASE_USER_LABEL, ImageSourceMissing, STATE_SCHEMA_LABEL, stageAgentImage } from '../images/index.js';
+import {
+  ERASE_USER_LABEL,
+  ImageSourceMissing,
+  STATE_SCHEMA_LABEL,
+  StagedContexts,
+  stageAgentImage,
+} from '../images/index.js';
+import { watchPauses } from '../runtime-pauses.js';
 import type { VendorStaging } from '../images/vendor.js';
 import type { Logger } from '../log.js';
 import {
@@ -222,12 +231,19 @@ import {
   storeIdlePrompts,
   thinkingOn,
   type ChatCompletion,
+  type ChatCompletionProps,
   type CallOutput,
   type ChatStats,
   type ModelDelta,
 } from '../model-gateway/index.js';
 import { EngineFailed, type EngineStore } from '../engine-store/index.js';
-import { ModelServerFailed, ModelServerRefused, type ModelLease, type ModelServer } from '../model-server/index.js';
+import {
+  ModelServerFailed,
+  ModelServerRefused,
+  type LeaseOptions,
+  type ModelLease,
+  type ModelServer,
+} from '../model-server/index.js';
 import {
   ModelCacheCorrupt,
   ModelDigestMismatch,
@@ -236,6 +252,7 @@ import {
   type ModelStore,
 } from '../model-store/index.js';
 import type { OpenSpan, Tracer } from '../traces/index.js';
+import type { ChatBounds } from '../model-gateway/serve.js';
 import type { TelemetryAgent } from '../telemetry/index.js';
 import { thinkingOf, type TranscriptSink } from '../transcripts/index.js';
 import { tail } from '../process/index.js';
@@ -290,7 +307,7 @@ export interface AgentSupervisorProps {
   /** Repo root, for staging images. */
   readonly root: string;
   readonly stagingDir: string;
-  /** The download cache and downloader for an image's vendored files (docs/plans/coding-agent.md R5). */
+  /** The download cache and downloader for an image's vendored files (docs/plans/archive/coding-agent.md R5). */
   readonly vendor?: VendorStaging;
   /** Each agent's container output goes to <agentLogsDir>/<agent id>.log. */
   readonly agentLogsDir: string;
@@ -347,6 +364,7 @@ export interface AgentSupervisorProps {
   readonly llamaServerVersion: (rung: {
     readonly model: string;
     readonly engine?: string;
+    readonly passedWith?: string;
   }) => Promise<LlamaServerVersion>;
   /**
    * The channels' transcripts (docs/plans/archive/inspectable-logs.md R2, R3): each model exchange and module call, in full.
@@ -354,7 +372,7 @@ export interface AgentSupervisorProps {
    */
   readonly transcript?: TranscriptSink;
   /**
-   * A folder member's launch (docs/plans/coding-agent.md R10, R11): its folder set, R11 on it and the launch lock.
+   * A folder member's launch (docs/plans/archive/coding-agent.md R10, R11): its folder set, R11 on it and the launch lock.
    * Absent: a launch of an image that says `"folder": true` is refused (a test's supervisor that gives none).
    */
   readonly folders?: Pick<FolderGate, 'check' | 'hold'>;
@@ -364,7 +382,7 @@ export interface AgentSupervisorProps {
    */
   readonly dataFolders?: Pick<DataFolderGate, 'hold'>;
   /**
-   * The one scheduler (docs/plans/resource-scheduler.md R9): a launch asks it, after the memory rule and before
+   * The one scheduler (docs/plans/archive/resource-scheduler.md R9): a launch asks it, after the memory rule and before
    * anything starts, whether what it would newly hold fits now — `holding` says what it already holds, by the name a
    * holder is admitted under (a catalogue id, `<pack>/<env>`).
    */
@@ -606,7 +624,7 @@ class FilesSpaceInUse extends Error {
 }
 
 /**
- * The scheduler refused a launch's question (docs/plans/resource-scheduler.md R9): nothing was started. Its message is
+ * The scheduler refused a launch's question (docs/plans/archive/resource-scheduler.md R9): nothing was started. Its message is
  * R7's detail, whole, for the launch's `insufficient_resources`.
  */
 export class InsufficientResources extends Error {
@@ -699,14 +717,14 @@ export interface OnlineAgent {
   readonly noPass?: true;
   /** Its recipe's `maxTokens`, as its welcome carries it (docs/plans/nonneural-3d-modeler.md R26(e)); absent otherwise. */
   readonly maxTokens?: number;
-  /** Its recipe's `chatTimeoutMs`, as its welcome carries it (docs/plans/coding-agent.md R4); absent otherwise. */
+  /** Its recipe's `chatTimeoutMs`, as its welcome carries it (docs/plans/archive/coding-agent.md R4); absent otherwise. */
   readonly chatTimeoutMs?: number;
   /** Its chat model's `serve.contextSize`, as its welcome carries it (coding-agent R4); absent for a provider's model. */
   readonly contextSize?: number;
   /** Its chat model's two silence bounds, as its welcome carries them (coding-agent R4); for a loop image's agent alone. */
   readonly firstChunkBoundMs?: number;
   readonly idleBoundMs?: number;
-  /** Its recipe's `folderTask`, as its welcome carries it (docs/plans/coding-agent.md R14); absent otherwise. */
+  /** Its recipe's `folderTask`, as its welcome carries it (docs/plans/archive/coding-agent.md R14); absent otherwise. */
   readonly folderTask?: FolderTask;
   /** Its recipe's `memberTask`, as its welcome carries it (docs/plans/coding-team.md R34); absent otherwise. */
   readonly memberTask?: FolderTask;
@@ -830,7 +848,9 @@ interface AgentRecord {
    */
   readonly chatModel:
     | { readonly kind: 'local'; readonly entry: ChatModelEntry; readonly cached: CachedModel }
-    | { readonly kind: 'provider'; readonly ref: ProviderModelRef };
+    | { readonly kind: 'provider'; readonly ref: ProviderModelRef }
+    // stage-e2e G3: a recipe that names no model, on a scripted image; its chat calls are refused (requireChatModel).
+    | { readonly kind: 'none' };
   /** The recipe's embedding model, local (leased per call, as the chat model) or a provider's; null when it names none. */
   readonly embedding:
     | { readonly kind: 'local'; readonly entry: EmbeddingModelEntry; readonly cached: CachedModel }
@@ -1059,6 +1079,8 @@ const MEASUREMENT_FIELDS: ReadonlySet<string> = new Set(['messages', 'maxTokens'
 
 /** Brings agents online, keeps track of them, and carries their channel, model and module calls, restarts and stops. */
 export class AgentSupervisor {
+  /** The staged contexts a launch holds, so a prune never removes one in use (debt D322). */
+  private readonly stagedContexts = new StagedContexts();
   /** By token: the agent API identifies callers only by their token. */
   private readonly records = new Map<string, AgentRecord>();
   /** Every token issued in this run, an exited agent's too: none is ever written to a transcript (inspectable-logs R4). */
@@ -1112,6 +1134,8 @@ export class AgentSupervisor {
   private readonly stores: Promise<void>[] = [];
   /** Aborted when stopAll begins: a store request still going ends at once (no later call could use the store). */
   private readonly storesAbandoned = new AbortController();
+  /** Aborted when stopAll begins: a remote caller's chat still going ends at once, as an exited agent's does (R40). */
+  private readonly remoteAbandoned = new AbortController();
   /**
    * Aborted as stopAll begins: an engine build in flight is killed, its process groups with it (docs/plans/archive/model-builds.md
    * R24), since the stop does not wait for a launch and nothing would bound a build the daemon left behind.
@@ -1228,6 +1252,7 @@ export class AgentSupervisor {
         ].sort(byCodeUnit)[0],
       holdChannel: (channel) =>
         present(this.setupLock(channel).tryAcquire(RESET_HOLDER), `channel ${channel}'s free lock`),
+      stagedContexts: this.stagedContexts,
     });
   }
 
@@ -1257,7 +1282,7 @@ export class AgentSupervisor {
         team: r.team,
         teamEntry: r.launch.teamEntry,
         entry: r.launch.isEntry,
-        model: r.recipe.model,
+        model: modelName(r),
       }));
   }
 
@@ -1281,13 +1306,14 @@ export class AgentSupervisor {
   }
 
   /**
-   * Cloud Connect 3 (the web plan cloud-connect-live-channels, R29): whether a call of `tool` by the agent `handle` may
-   * be consequential, as the call route decides it (R15) without the call's arguments: a tool granted `consequential`,
-   * or a command granted `egress` in a recipe with an untrusted-input tool. An agent or tool this run does not know
-   * counts as one, so its arguments never leave the machine.
+   * Cloud Connect 3 (the web plan cloud-connect-live-channels, R29): whether a call of `tool` by the agent `handle` on
+   * `channel` may be consequential, as the call route decides it (R15) without the call's arguments: a tool granted
+   * `consequential`, or a command granted `egress` in a recipe with an untrusted-input tool. The agent is found by its
+   * channel and handle together, since handles are numbered per channel (the security review of 2026-11-30, L2). An
+   * agent or tool this run does not know counts as one, so its arguments never leave the machine.
    */
-  toolMayBeConsequential(handle: string, tool: string): boolean {
-    const record = [...this.records.values()].find((each) => each.handle === handle);
+  toolMayBeConsequential(channel: string, handle: string, tool: string): boolean {
+    const record = [...this.records.values()].find((each) => each.channel.name === channel && each.handle === handle);
     const granted = record?.modules.tools.get(tool);
     if (record === undefined || granted === undefined) return true;
     return (
@@ -1362,6 +1388,7 @@ export class AgentSupervisor {
         root: this.props.root,
         image: prepared.image,
         stagingParent: this.props.stagingDir,
+        contexts: this.stagedContexts,
         ...(this.props.vendor === undefined ? {} : { vendor: this.props.vendor }),
       });
       let ensured: EnsuredImage;
@@ -2250,6 +2277,7 @@ export class AgentSupervisor {
       handles: started.map((a) => a.handle),
     });
     sink.teamLaunched(started);
+    this.evictIfDeclared(team, channel);
     // Whole, its files restored: its production resumed, before any other message the daemon gives it (R29a) — in
     // this turn, from the record the set-up read.
     this.resumeProduction(channel, team, decided.resume, launches, started);
@@ -2261,6 +2289,11 @@ export class AgentSupervisor {
       channel.release(present(record.handle, "the agent's handle"));
     }
     return started;
+  }
+
+  /** Whole: a team that evicts its oldest files makes room so from now until its space goes (image-generation R40). */
+  private evictIfDeclared(team: Team, channel: Channel): void {
+    if (team.evict === 'oldest') this.props.files.evictOldest(channel.name);
   }
 
   /**
@@ -2710,6 +2743,8 @@ export class AgentSupervisor {
       singleConsult: record.recipe.singleConsult === true,
       // Its message to itself is its next unit (docs/plans/film-crew.md R3a), only when its recipe says so.
       selfDelivery: record.recipe.selfDelivery === true,
+      // Its statuses restart its bound (docs/plans/coding-team.md R27), only when its recipe says so.
+      progressBound: record.recipe.progressBound === true,
       noPass: record.recipe.noPass === true,
       ...(record.persisted === undefined ? {} : { journal: record.persisted.journal() }),
     };
@@ -2933,7 +2968,7 @@ export class AgentSupervisor {
    * tokens. The agent must be online, as for a chat.
    */
   /**
-   * The token's agent as the repository routes see it (docs/plans/coding-agent.md R12, R20, known gap 15): its
+   * The token's agent as the repository routes see it (docs/plans/archive/coding-agent.md R12, R20, known gap 15): its
    * container, its exit, the deliveries it holds, its launch's folder and a workspace team's run (coding-team R3);
    * undefined when no live agent holds the token.
    */
@@ -2970,7 +3005,7 @@ export class AgentSupervisor {
 
   chatBounds(token: string): { readonly model: string; readonly maxTokens: number; readonly thinking: boolean } {
     const record = this.requireOnline(token);
-    const model = record.chatModel;
+    const model = requireChatModel(record);
     return {
       model: modelName(record),
       maxTokens: record.recipe.maxTokens ?? DEFAULT_MAX_TOKENS,
@@ -3001,6 +3036,7 @@ export class AgentSupervisor {
     // A run model's name makes it a measurement call (model-training-team R33, R37): its own path, below.
     if (typeof body === 'object' && body !== null && 'model' in body)
       return this.measurementCall(record, body, parent, requestClosed);
+    requireChatModel(record);
     // The call's bound is the recipe's own (docs/plans/nonneural-3d-modeler.md R26(e)): a thinking modeler's
     // thinking comes before its answer, so 4,096 cut it mid-thought.
     const request = parseChatRequest(body, record.recipe.maxTokens ?? DEFAULT_MAX_TOKENS);
@@ -3033,6 +3069,16 @@ export class AgentSupervisor {
         // Every check has passed and the model call begins: the OpenAI-compatible route writes its head now
         // (openai-compatible-endpoint R20).
         onOutput?.({ part: 'begin' }, span.spanId);
+        // applications R125: the call begun, to the channel's watchers, before any piece; its model_done is the finally's.
+        // image-generation R45: each names the model the call runs on, so a page draws the call to it, never a guess.
+        const runsOn = modelName(record);
+        record.channel.publishModelStart({
+          type: 'model_start',
+          handle,
+          conversation,
+          call: span.spanId,
+          model: runsOn,
+        });
         try {
           const onDelta = (delta: ModelDelta): void => {
             if (delta.part === 'tool_args') {
@@ -3051,54 +3097,35 @@ export class AgentSupervisor {
             });
             onOutput?.(delta, span.spanId);
           };
-          const model = record.chatModel;
+          const model = requireChatModel(record);
           const done =
             model.kind === 'local'
-              ? await this.onLeased(
+              ? await this.localChat(
                   model,
-                  { abandon: record.exited.signal, requestClosed },
-                  ({ endpoint, server }, waitedMs) => {
-                    used = server;
-                    return chatCompletion({
-                      fetch: this.props.fetch,
-                      endpoint,
-                      // The recipe's settings win over the model's catalogue defaults.
-                      chatDefaults: { ...model.entry.chat, ...record.recipe.chat },
-                      toolCallStart: model.entry.toolCallStart,
-                      ...(model.entry.toolParameters === undefined
-                        ? {}
-                        : { toolParameters: model.entry.toolParameters }),
-                      // R10: images need a model whose entry pins an mmproj; each is read from the channel space.
-                      hasMmproj: model.entry.mmproj !== undefined,
-                      // film-crew R35: sounds need a model whose entry names serve.audio, read the same way.
-                      hasAudio: model.entry.serve.audio === true,
-                      readChannelFile: (rel, onChunk, signal) =>
-                        this.props.files.readForPlugin(record.channel.name, rel, onChunk, signal),
-                      request,
-                      abandon: record.exited.signal,
-                      requestClosed,
-                      onDelta,
-                      // The model reads the prompt: to the route alone, never the channel (openai-compatible R20).
-                      onProgress: () => {
-                        onOutput?.({ part: 'progress' }, span.spanId);
-                      },
-                      onFinishReason: (reason) => {
-                        finishReason = reason;
-                      },
-                      onStreamFinishReason: (reason) => {
-                        streamFinish = reason;
-                      },
-                      waitedMs,
-                      // The entry's own two bounds, when it names them (model-builds R25).
-                      ...(model.entry.serve.firstChunkBoundMs === undefined
-                        ? {}
-                        : { firstChunkBoundMs: model.entry.serve.firstChunkBoundMs }),
-                      ...(model.entry.serve.idleBoundMs === undefined
-                        ? {}
-                        : { idleBoundMs: model.entry.serve.idleBoundMs }),
-                    });
+                  // The recipe's settings win over the model's catalogue defaults.
+                  { ...model.entry.chat, ...record.recipe.chat },
+                  {
+                    // R10: images are read from the channel space; film-crew R35: sounds the same way.
+                    readChannelFile: (rel, onChunk, signal) =>
+                      this.props.files.readForPlugin(record.channel.name, rel, onChunk, signal),
+                    request,
+                    abandon: record.exited.signal,
+                    requestClosed,
+                    onDelta,
+                    // The model reads the prompt: to the route alone, never the channel (openai-compatible R20).
+                    onProgress: () => {
+                      onOutput?.({ part: 'progress' }, span.spanId);
+                    },
+                    onFinishReason: (reason) => {
+                      finishReason = reason;
+                    },
+                    onStreamFinishReason: (reason) => {
+                      streamFinish = reason;
+                    },
                   },
-                  (reason, detail): ChatCompletion => ({ response: { ok: false, reason, detail }, stats: NO_STATS }),
+                  (server) => {
+                    used = server;
+                  },
                 )
               : // A provider's model (extension-modules R19): through its container, never llama.cpp's means.
                 // R10: no provider model pins an mmproj, so a request with images is refused before the vendor; nor
@@ -3117,7 +3144,14 @@ export class AgentSupervisor {
           outcome = done.response.ok ? 'ok' : done.response.reason;
           return done;
         } finally {
-          record.channel.publishModel({ type: 'model_done', handle, conversation, call: span.spanId, outcome });
+          record.channel.publishModel({
+            type: 'model_done',
+            handle,
+            conversation,
+            call: span.spanId,
+            outcome,
+            model: runsOn,
+          });
         }
       },
       (c) => c.response,
@@ -3172,6 +3206,172 @@ export class AgentSupervisor {
         ...fields,
         reason: response.reason,
         error: new Error(`${response.reason}: ${response.detail}`),
+      });
+    }
+    return { response, call, stats, finishReason };
+  }
+
+  /**
+   * One chat with a local model, as an agent's and a remote caller's call both make it: its server leased for the
+   * call's whole duration (onLeased), as `lease` says, and the gateway's chatCompletion sent the entry's own form and
+   * bounds. `onServer` is told the server the lease reached, before the call (the prompt store's, idle-shutdown R2).
+   */
+  private localChat(
+    model: { readonly entry: ChatModelEntry; readonly cached: CachedModel },
+    chatDefaults: Readonly<Record<string, unknown>>,
+    call: Pick<
+      ChatCompletionProps,
+      'readChannelFile' | 'request' | 'onDelta' | 'onProgress' | 'onFinishReason' | 'onStreamFinishReason'
+    > & { readonly abandon: AbortSignal; readonly requestClosed: AbortSignal },
+    onServer: (server: number) => void,
+    lease?: LeaseOptions,
+  ): Promise<ChatCompletion> {
+    const { entry } = model;
+    return this.onLeased(
+      model,
+      { abandon: call.abandon, requestClosed: call.requestClosed },
+      ({ endpoint, server }, waitedMs) => {
+        onServer(server);
+        return chatCompletion({
+          fetch: this.props.fetch,
+          endpoint,
+          chatDefaults,
+          toolCallStart: entry.toolCallStart,
+          ...(entry.toolParameters === undefined ? {} : { toolParameters: entry.toolParameters }),
+          // R10: images need a model whose entry pins an mmproj; film-crew R35: sounds one that names serve.audio.
+          hasMmproj: entry.mmproj !== undefined,
+          hasAudio: entry.serve.audio === true,
+          ...call,
+          waitedMs,
+          // The entry's own two bounds, when it names them (model-builds R25).
+          ...(entry.serve.firstChunkBoundMs === undefined ? {} : { firstChunkBoundMs: entry.serve.firstChunkBoundMs }),
+          ...(entry.serve.idleBoundMs === undefined ? {} : { idleBoundMs: entry.serve.idleBoundMs }),
+        });
+      },
+      (reason, detail): ChatCompletion => ({ response: { ok: false, reason, detail }, stats: NO_STATS }),
+      lease,
+    );
+  }
+
+  /**
+   * A remote caller's bounds (the web plan cloud-connect-inference, R40), as `chatBounds` gives an agent's, from the
+   * catalogue entry alone: its id, its own bound (remoteMaxTokens), and whether its chat settings think. A remote
+   * caller's `max_tokens` over the bound is served at the bound (`lowersMaxTokens`, D332): a stock tool such as opencode
+   * asks its own figure for a model it does not know, and OpenAI's `max_tokens` is an upper bound.
+   * An id the catalogue does not hold as a chat model throws its DefinitionError: the allowed list names only those.
+   */
+  async remoteChatBounds(modelId: string): Promise<ChatBounds> {
+    const entry = await this.props.definitions.chatModel(modelId);
+    return {
+      model: entry.id,
+      maxTokens: remoteMaxTokens(entry),
+      thinking: thinkingOn({ ...entry.chat }),
+      lowersMaxTokens: true,
+    };
+  }
+
+  /**
+   * A remote caller's chat (the web plan cloud-connect-inference, R40, R41): the gateway call `chatCall` makes for an
+   * agent, through the same `localChat`, with no agent: no conversation, no channel, no transcript, no budget, no
+   * prompt store. Its span is an asha.chat at the root of a fresh trace, caller `remote`, holding no text. Its model
+   * must be installed and verified and its licence agreed on this machine, else it is answered as the gateway answers
+   * a model it cannot serve, `unavailable` with why; its lease is `evict: false`, so a model not serving is started
+   * only if it fits beside every holder, else `insufficient_resources`. A request with images or sounds is refused
+   * AgentRequestInvalid: nothing relayed may name a file. `onOutput` and `reasoningDropped` are as `chatCall`'s.
+   * No log line holds its text: failures name their reason alone, never a detail a model server may have echoed.
+   */
+  async remoteChatCall(
+    modelId: string,
+    body: unknown,
+    closed: AbortSignal,
+    onOutput?: (output: CallOutput, call: string) => void,
+    reasoningDropped = 0,
+  ): Promise<ChatCall> {
+    const entry = await this.props.definitions.chatModel(modelId);
+    const request = parseChatRequest(body, remoteMaxTokens(entry));
+    if (request.images !== undefined || request.audio !== undefined)
+      throw new AgentRequestInvalid('a remote call carries no images or sounds: it may name no file');
+    const started = Date.now();
+    const fields = (stats: ChatStats) => ({
+      caller: 'remote',
+      model: entry.id,
+      ms: Date.now() - started,
+      ...stats,
+      ...(reasoningDropped === 0 ? {} : { reasoningDropped }),
+    });
+    const refusedWith = (detail: string): ChatCall => {
+      this.props.logger.error('model.chat_failed', {
+        ...fields(NO_STATS),
+        reason: 'unavailable',
+        error: new Error(`unavailable: ${detail}`),
+      });
+      return { response: { ok: false, reason: 'unavailable', detail }, call: '', stats: NO_STATS, finishReason: null };
+    };
+    const unagreed = await this.licences.check(`remote ${entry.id}`, { recipes: [], team: null, models: [entry.id] });
+    if (unagreed !== undefined) return refusedWith(unagreed.message);
+    let cached: CachedModel | undefined;
+    try {
+      cached = await this.props.store.installed(entry);
+    } catch (error) {
+      if (error instanceof ModelCacheCorrupt) return refusedWith(error.message);
+      throw error;
+    }
+    if (cached === undefined)
+      return refusedWith(`model ${entry.id} is not installed on this machine: a remote caller never downloads one`);
+    const model = { entry, cached };
+    let call = '';
+    let finishReason: string | null = null;
+    const span = this.props.tracer.start({
+      name: 'asha.chat',
+      traceId: traceIdFromDigest(randomBytes(32).toString('hex')),
+      parentSpanId: null,
+      channel: '',
+      handle: 'remote',
+      caller: 'remote',
+    });
+    this.inFlight.add(span);
+    let completion: ChatCompletion;
+    try {
+      call = span.spanId;
+      onOutput?.({ part: 'begin' }, call);
+      completion = await this.localChat(
+        model,
+        { ...entry.chat },
+        {
+          request,
+          abandon: this.remoteAbandoned.signal,
+          requestClosed: closed,
+          onDelta: (delta) => {
+            onOutput?.(delta, call);
+          },
+          onProgress: () => {
+            onOutput?.({ part: 'progress' }, call);
+          },
+          onFinishReason: (reason) => {
+            finishReason = reason;
+          },
+        },
+        () => undefined,
+        { evict: false },
+      );
+      const { response } = completion;
+      span.end(response.ok ? { status: 'ok' } : { status: 'error', reason: traceReasonOf(response.reason) });
+    } catch (error) {
+      // As modelCall's: the gateway answers every expected failure as data, so a throw is a harness defect.
+      span.end({ status: 'error', reason: 'bad_response' });
+      throw error;
+    } finally {
+      this.inFlight.delete(span);
+      if (this.inFlight.size === 0) for (const wake of this.idleWaiters.splice(0)) wake();
+    }
+    const { response, stats } = completion;
+    if (response.ok) {
+      this.props.logger.info('model.chat', { ...fields(stats), toolCallCount: response.toolCalls.length });
+    } else {
+      this.props.logger.error('model.chat_failed', {
+        ...fields(stats),
+        reason: response.reason,
+        error: new Error(response.reason),
       });
     }
     return { response, call, stats, finishReason };
@@ -3248,6 +3448,9 @@ export class AgentSupervisor {
         call = span.spanId;
         let seq = 0;
         let outcome: ModelDoneEvent['outcome'] = 'bad_response';
+        // applications R125: the call begun, to the channel's watchers, before any piece; its model_done is the finally's.
+        // image-generation R45: the run model it reaches, by its name.
+        record.channel.publishModelStart({ type: 'model_start', handle, conversation, call: span.spanId, model: name });
         try {
           const done = await chatCompletion({
             fetch: this.props.fetch,
@@ -3288,7 +3491,14 @@ export class AgentSupervisor {
           outcome = done.response.ok ? 'ok' : done.response.reason;
           return done;
         } finally {
-          record.channel.publishModel({ type: 'model_done', handle, conversation, call: span.spanId, outcome });
+          record.channel.publishModel({
+            type: 'model_done',
+            handle,
+            conversation,
+            call: span.spanId,
+            outcome,
+            model: name,
+          });
         }
       },
       (c) => c.response,
@@ -3862,6 +4072,8 @@ export class AgentSupervisor {
       at: new Date(started).toISOString(),
       ...(estimate === undefined ? {} : { estimateSeconds: estimate }),
       ...(rung !== undefined && estimate === undefined ? { firstRunHere: true as const } : {}),
+      // image-generation R39: the model the call runs on, whole; the summary cuts a long call's arguments short.
+      ...(rung === undefined || opts.consequential ? {} : { rung: rung.value }),
     });
     const progress = new CallProgress(
       started,
@@ -4045,17 +4257,22 @@ export class AgentSupervisor {
    * holdings record it only when that server answered the call: one the plugin runner refused before posting it — a
    * refused path, a read set too large — or that started no server, records nothing (the short review's
    * R1-DESIGN-001: it replaced the rung a server held with one it never loaded). A command with no ladder, and a
-   * container environment's, changes nothing.
+   * container environment's, changes nothing; nor does a model-free rung (its `models` empty, as image_generation's
+   * and video_generation's `cpu`), which loads nothing and leaves the pipeline its server holds resident (engine.py's
+   * `crops`): recorded, it would put a 2 GiB rung in the place of the 82.6 GiB one still loaded, and the website's
+   * server card would lose the model it shows (web plan cloud-connect-wake-telemetry R28 as amended 2026-12-06).
    */
   private recordHeldRung(record: AgentRecord, granted: GrantedTool, args: Record<string, unknown>): void {
     const host = record.launch.ladders.get(granted.wire)?.host;
     const rung = this.ladderRung(record, granted, args);
-    if (host === undefined || rung === undefined) return;
+    if (host === undefined || rung === undefined || rung.models.length === 0) return;
     this.props.modules.hostHoldings.completed({
       env: host.env,
       rung: rung.value,
       peakGiB: rung.peakGiB,
       floorGiB: host.floorGiB,
+      command: granted.tool,
+      name: rungName(rung.summary),
     });
   }
 
@@ -4387,9 +4604,14 @@ export class AgentSupervisor {
     stops: { readonly abandon: AbortSignal; readonly requestClosed?: AbortSignal },
     call: (lease: ModelLease, waitedMs: number) => Promise<T>,
     ended: (reason: ModelFailureReason, detail: string) => T,
+    /** How the lease may start its model: a remote caller's never evicts (cloud-connect-inference R40). */
+    options?: LeaseOptions,
   ): Promise<T> {
     const started = Date.now();
-    const leasing = this.props.modelServer.lease(model.entry, model.cached);
+    const leasing =
+      options === undefined
+        ? this.props.modelServer.lease(model.entry, model.cached)
+        : this.props.modelServer.lease(model.entry, model.cached, options);
     let lease: ModelLease;
     try {
       // A chat entry's own first-chunk bound, in place of the gateway's (docs/plans/archive/model-builds.md R25).
@@ -4697,6 +4919,7 @@ export class AgentSupervisor {
     // spaces' locks at once (agent-files R3a), and the reclaim removes the volumes.
     this.props.files.stop();
     this.storesAbandoned.abort();
+    this.remoteAbandoned.abort();
     this.engineBuildsAbandoned.abort(new Error('the daemon is stopping'));
     this.stopDeadlines = deadlines;
     const records = [...this.records.values()];
@@ -4756,7 +4979,29 @@ export class AgentSupervisor {
   }
 
   /**
-   * Whether the agents have work, for the daemon's idle stop (docs/plans/archive/idle-shutdown.md R3): an agent in any phase —
+   * Whether `channel` has a running persisted channel that saves its file space (agent-files R15): a live delete on it is
+   * recorded in the saved state (docs/plans/files-delete-rename.md R17; the short review of 2026-12-06, CR-M2), as one
+   * on a channel whose promoted generation saved files is with none running (`SavedDownloads.recordLive`, D-M1).
+   */
+  persistsFiles(channel: string): boolean {
+    const persisted = [...this.persistedChannels].find(([each]) => each.name === channel)?.[1];
+    return persisted?.assets.includes('files') === true;
+  }
+
+  /**
+   * A checkpoint asked of the channel's running persisted channel, after a returned file was deleted from its space
+   * (docs/plans/files-delete-rename.md R18), so the next whole save holds none of its bytes: false when the channel has
+   * none running, and nothing is asked.
+   */
+  checkpointChannel(channel: string): boolean {
+    const persisted = [...this.persistedChannels].find(([each]) => each.name === channel)?.[1];
+    persisted?.request();
+    return persisted !== undefined;
+  }
+
+  /**
+   * Whether the agents have work, for the daemon's last-activity time (docs/plans/archive/idle-shutdown.md R3 as amended
+   * 2026-12-05: never a stop): an agent in any phase —
    * launching, online, stopping — a launch or restart in progress, a channel's stop, an approved module call being
    * made, or a persisted identity in use or being erased.
    */
@@ -5235,7 +5480,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * docs/plans/resource-scheduler.md R9: the scheduler's one question for a launch, the sum of its residents it does not
+   * docs/plans/archive/resource-scheduler.md R9: the scheduler's one question for a launch, the sum of its residents it does not
    * hold already — evicting if that makes it fit, holding nothing; refused, the launch fails with R7's detail and
    * starts nothing. A launch that would newly hold nothing has nothing to ask.
    */
@@ -5415,7 +5660,13 @@ export class AgentSupervisor {
       checkFolderTaskFits({ recipe, recipeFile: target.recipeFile, vm: await this.props.vmResources() });
     // coding-agent R10, R11: a folder member's folder set, R11 in full on it, and no other launch holding it.
     if (image.manifest.folder === true) await this.checkLaunchFolder(target);
-    const entry = modules.chat === undefined ? await definitions.chatModel(recipe.model) : undefined;
+    // stage-e2e G3: a recipe that names no model runs only on a scripted image, whose script makes no chat call.
+    if (recipe.model === null && image.manifest.scripted !== true)
+      throw new ModuleRefused(
+        `${target.recipeFile}: it names no model, and its image ${image.name} is not scripted: only a scripted image's agent, which makes no chat call, may run with none`,
+      );
+    const entry =
+      recipe.model === null || modules.chat !== undefined ? undefined : await definitions.chatModel(recipe.model);
     const embeddingEntry =
       recipe.embeddingModel === null || modules.embedding !== undefined
         ? null
@@ -5461,7 +5712,7 @@ export class AgentSupervisor {
     if (!recipe.tools.includes('look_at')) return;
     const hasMmproj = entry !== undefined && entry.mmproj !== undefined;
     if (hasMmproj) return;
-    const model = entry === undefined ? recipe.model : entry.id;
+    const model = entry === undefined ? (recipe.model ?? NO_MODEL) : entry.id;
     throw new ModuleRefused(
       `${target.recipeFile}: it selects look_at, and its model ${model} pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
     );
@@ -5471,7 +5722,7 @@ export class AgentSupervisor {
   private refuseListenToWithoutAudio(target: LaunchTarget, recipe: Recipe, entry: ChatModelEntry | undefined): void {
     if (!recipe.tools.includes('listen_to')) return;
     if (entry?.serve.audio === true) return;
-    const model = entry === undefined ? recipe.model : entry.id;
+    const model = entry === undefined ? (recipe.model ?? NO_MODEL) : entry.id;
     throw new ModuleRefused(
       `${target.recipeFile}: it selects listen_to, and its model ${model} has no serve.audio (docs/plans/film-crew.md R35)`,
     );
@@ -5566,7 +5817,8 @@ export class AgentSupervisor {
     readonly engineTools: AgentRecord['engineTools'];
   }> {
     const { entry, embeddingEntry, modules } = launch;
-    // A provider's model has no model or model_server phase: nothing is downloaded or served (extension-modules R19).
+    // A provider's model has no model or model_server phase: nothing is downloaded or served (extension-modules R19);
+    // nor has a recipe that names no model (stage-e2e G3).
     let chatModel: AgentRecord['chatModel'];
     let engineTools: AgentRecord['engineTools'];
     if (entry !== undefined) {
@@ -5592,7 +5844,8 @@ export class AgentSupervisor {
       phase('model_server', `${entry.id} serving`);
       chatModel = { kind: 'local', entry, cached };
     } else {
-      chatModel = { kind: 'provider', ref: present(modules.chat, "the provider recipe's chat model reference") };
+      // stage-e2e G3: a recipe that names no model has neither an entry nor a provider's model; nothing is fetched or served.
+      chatModel = modules.chat === undefined ? { kind: 'none' } : { kind: 'provider', ref: modules.chat };
       try {
         engineTools = await this.ensureToolEngines(launch, undefined, phase);
       } catch (error) {
@@ -5894,15 +6147,28 @@ export class AgentSupervisor {
     const { runtime, logger } = this.props;
     const { image, modules } = launch;
     const stagingStarted = Date.now();
+    const stopWatching = watchPauses();
     const staged = await stageAgentImage({
       root: this.props.root,
       image,
       stagingParent: this.props.stagingDir,
+      contexts: this.stagedContexts,
       ...(this.props.vendor === undefined ? {} : { vendor: this.props.vendor }),
     });
-    // Staging is paid at every launch, warm or cold: its time is on record (otel-traces R13, A10), with the
-    // host's 1, 5 and 15 minute load averages, so a slow one can be told from a busy machine.
-    logger.info('image.staged', { image: image.name, ms: Date.now() - stagingStarted, loadavg: loadavg() });
+    const pauses = stopWatching();
+    // Staging is paid at every launch, warm or cold: its time is on record (otel-traces R13, A10), each phase's
+    // (copies, agent packages, vendored files, digest), the daemon's own event-loop delay and garbage collection over
+    // it, and the host's 1, 5 and 15 minute load averages, so a slow one names its phase and can be told from a
+    // paused daemon or a busy machine (debt D322).
+    logger.info('image.staged', {
+      image: image.name,
+      ms: Date.now() - stagingStarted,
+      phasesMs: staged.phasesMs,
+      agentPackages: staged.agentPackages,
+      eventLoopDelayMs: pauses.eventLoopDelayMs,
+      gc: pauses.gc,
+      loadavg: loadavg(),
+    });
     let ensured: EnsuredImage;
     try {
       ensured = await runtime.ensureImage(staged.spec);
@@ -6345,7 +6611,10 @@ export class AgentSupervisor {
         pending,
         pointer,
         recipe: launch.recipe.id,
-        ladder: launch.recipe.ladder === null ? null : { id: launch.recipe.ladder.id, model: launch.recipe.model },
+        ladder:
+          launch.recipe.ladder === null
+            ? null
+            : { id: launch.recipe.ladder.id, model: present(launch.recipe.model, "a laddered recipe's rung model") },
         image: { name: launch.image.name, source, schema },
         container,
         channel,
@@ -6386,6 +6655,8 @@ export class StateOperations {
       /** The first channel, by name, that is online as channelBusy reads one: what a reset of all is refused for. */
       readonly anyChannelBusy: () => string | undefined;
       readonly holdChannel: (channel: string) => () => void;
+      /** The supervisor's staged contexts, which an erase's staging holds like a launch's (debt D322). */
+      readonly stagedContexts: StagedContexts;
     },
   ) {}
 
@@ -6638,6 +6909,7 @@ export class StateOperations {
       root: this.props.root,
       image,
       stagingParent: this.props.stagingDir,
+      contexts: this.usage.stagedContexts,
       ...(this.props.vendor === undefined ? {} : { vendor: this.props.vendor }),
     });
     let ensured: EnsuredImage;
@@ -6843,6 +7115,14 @@ export function egressRefusal(
 }
 
 /** A chat call's statistics when no request reached a model: its server could not be started again (idle-shutdown R2). */
+/**
+ * A remote caller's bound on generated tokens (the web plan cloud-connect-inference, R40): the entry's own, its output
+ * figure `serve.output.tokens` (model-ladder R28), or DEFAULT_MAX_TOKENS when it records none. No recipe narrows it.
+ */
+function remoteMaxTokens(entry: ChatModelEntry): number {
+  return entry.serve.output?.tokens ?? DEFAULT_MAX_TOKENS;
+}
+
 const NO_STATS: ChatStats = { ttfcMs: null, chunks: 0, promptTokens: null, completionTokens: null, cachedTokens: null };
 
 /** Why a call stopped waiting for its model's server to start: the reason and detail it ends with (idle-shutdown R2). */
@@ -6900,11 +7180,26 @@ function moduleCallEnd(ended: ModuleCallResponse | { readonly thrown: string }):
   return { outcome: ended.reason, detail: ended.detail };
 }
 
-/** The model a record's chat calls go to, as a log line names it: a catalogue id, or `<module>/<name>`. */
+/**
+ * The model a record's chat calls go to, as a log line and the telemetry name it: a catalogue id, `<module>/<name>`,
+ * or {@link NO_MODEL} for a recipe that names none (stage-e2e G3).
+ */
 function modelName(record: AgentRecord): string {
-  return record.chatModel.kind === 'local'
-    ? record.chatModel.entry.id
-    : `${record.chatModel.ref.module}/${record.chatModel.ref.model.name}`;
+  const model = record.chatModel;
+  if (model.kind === 'local') return model.entry.id;
+  if (model.kind === 'provider') return `${model.ref.module}/${model.ref.model.name}`;
+  return NO_MODEL;
+}
+
+/**
+ * A record's chat model, local or a provider's; an agent whose recipe names no model (stage-e2e G3) is refused, naming
+ * its recipe: its scripted image makes no chat call, and none is served for it.
+ */
+function requireChatModel(record: AgentRecord): Exclude<AgentRecord['chatModel'], { readonly kind: 'none' }> {
+  const model = record.chatModel;
+  if (model.kind === 'none')
+    throw new AgentRequestInvalid(`recipe ${record.recipe.id} names no model: its agent makes no chat call`);
+  return model;
 }
 
 function describe(record: AgentRecord): OnlineAgent {
@@ -6936,7 +7231,7 @@ function describe(record: AgentRecord): OnlineAgent {
 }
 
 /**
- * docs/plans/coding-agent.md R4: the welcome's `chatTimeoutMs`, when the recipe names it, and its `contextSize`, the
+ * docs/plans/archive/coding-agent.md R4: the welcome's `chatTimeoutMs`, when the recipe names it, and its `contextSize`, the
  * `serve.contextSize` of the agent's chat model (the chosen rung's, for a ladder, whose recipe names that rung's
  * model), for every agent whose chat model is a catalogue entry; for an agent whose image declares `loopTools` on a
  * catalogue model, `firstChunkBoundMs` and `idleBoundMs`, the two silence bounds the gateway uses for that model (its
@@ -6952,7 +7247,8 @@ export function welcomeChatFields(
           readonly serve: Pick<ChatModelEntry['serve'], 'contextSize' | 'firstChunkBoundMs' | 'idleBoundMs'>;
         };
       }
-    | { readonly kind: 'provider' },
+    | { readonly kind: 'provider' }
+    | { readonly kind: 'none' },
   image: { readonly loop: boolean },
 ): {
   readonly chatTimeoutMs?: number;

@@ -14,6 +14,7 @@ import { DECIDER_PYTHON } from '../decider/layout.js';
 import { PrerequisiteMissing } from '../host-tools/index.js';
 import { streamFile } from '../images/index.js';
 import type { ContainerRuntime, EnsuredImage, ImageSpec } from '../container-runtime/index.js';
+import type { CatalogueEntry } from '../definitions/index.js';
 import type { Logger } from '../log.js';
 import { HuggingFaceModelStore, volumeFreeBytes, type CachedModel } from '../model-store/index.js';
 import { acquirePidLock, tail, type CommandRunner } from '../process/index.js';
@@ -206,7 +207,7 @@ export function packRuntime(
     // image-generation R6: the memory a laddered environment's rungs could have beside the pack's own team.
     installBudgetGiB: async (packDir: string, manifest: TeamPackManifest) =>
       ladderBudgetGiB(await machine(), await packTeamResidents(packDir, manifest, caller.root, await machine())),
-    ensureHostModels: async (catalogueDir, envId, wanted) => {
+    ensureHostModels: async (catalogueDir, envId, wanted, declared) => {
       const store = new HuggingFaceModelStore({
         modelsDir: paths.modelsDir,
         baseUrl: 'https://huggingface.co',
@@ -220,7 +221,9 @@ export function packRuntime(
         rateFile: join(paths.home, 'model-fetch-rate.json'),
       });
       const models: { id: string; dir: string; status: CachedModel['status'] }[] = [];
-      for (const parsed of (await hostCatalogueEntries(catalogueDir, envId)).filter((e) => wanted(e.id))) {
+      const own: CatalogueEntry[] = (await hostCatalogueEntries(catalogueDir, envId)).filter((e) => wanted(e.id));
+      // Then the environment's declared models (model-training-team Answered 93), each once.
+      for (const parsed of [...own, ...declared.filter((d) => !own.some((e) => e.id === d.id))]) {
         const cached = await store.ensure(parsed, {
           ...(caller.signal === undefined ? {} : { signal: caller.signal }),
           progress: ({ model, path, received, total }) => {

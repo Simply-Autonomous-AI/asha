@@ -7,7 +7,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, constants, openSync, readSync, readdirSync } from 'node:fs';
+import { closeSync, constants, mkdirSync, openSync, readSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -465,7 +465,9 @@ describe('/channel (A13)', () => {
 
   it("refuses a write past the channel space's 1,000 entries as space_full, changing nothing", async () => {
     const t = await setup({ channel: true });
-    for (let i = 0; i < 1_000; i++) await writeFile(join(present(t.channel, 'the channel space'), `f${String(i)}`), '');
+    // Made synchronously: a thousand awaited writes, each a turn of a thread pool the whole suite's load starves, are
+    // setup, not the code under test.
+    for (let i = 0; i < 1_000; i++) writeFileSync(join(present(t.channel, 'the channel space'), `f${String(i)}`), '');
     expect(await t.call('write_file', { path: '/channel/one-more', content: 'x' })).toEqual({ error: 'space_full' });
     expect(await t.call('append_file', { path: '/channel/one-more', content: 'x' })).toEqual({ error: 'space_full' });
     expect(await readdir(present(t.channel, 'the channel space'))).toHaveLength(1_000);
@@ -775,21 +777,25 @@ describe('a folder on the path swapped for a link never makes a file outside the
 });
 
 describe('/channel counts every entry toward its 1,000 (agent-files R11, A7)', () => {
-  /** Fills /channel with `dirs` folders, `links` links and `files` empty files: dirs + links + files entries. */
+  /**
+   * Fills /channel with `dirs` folders, `links` links and `files` empty files: dirs + links + files entries. Made
+   * synchronously: about a thousand awaited calls, each a turn of the thread pool, took over 5 s under the whole unit
+   * suite's load (108 ms alone) and are setup, not the code under test; the tool's own count is still awaited.
+   */
   async function filled(dirs: number, links: number, files: number) {
     const t = await setup({ channel: true });
-    for (let i = 0; i < dirs; i++) await mkdir(join(present(t.channel, 'the channel space'), `d${String(i)}`));
-    for (let i = 0; i < links; i++)
-      await symlink('/etc', join(present(t.channel, 'the channel space'), `l${String(i)}`));
-    for (let i = 0; i < files; i++) await writeFile(join(present(t.channel, 'the channel space'), `f${String(i)}`), '');
+    const space = present(t.channel, 'the channel space');
+    for (let i = 0; i < dirs; i++) mkdirSync(join(space, `d${String(i)}`));
+    for (let i = 0; i < links; i++) symlinkSync('/etc', join(space, `l${String(i)}`));
+    for (let i = 0; i < files; i++) writeFileSync(join(space, `f${String(i)}`), '');
     return t;
   }
-  const count = async (dir: string): Promise<number> => {
-    let n = 0;
-    for (const e of await readdir(dir, { withFileTypes: true }))
-      n += 1 + (e.isDirectory() ? await count(join(dir, e.name)) : 0);
-    return n;
-  };
+  /** Every entry under `dir`, at any depth, links not followed (a recursive readdirSync follows them). */
+  const count = (dir: string): number =>
+    readdirSync(dir, { withFileTypes: true }).reduce(
+      (n, e) => n + 1 + (e.isDirectory() ? count(join(dir, e.name)) : 0),
+      0,
+    );
 
   it('directories and links count: 996 entries, then a write making 3 new folders and a file (4 entries) fits exactly', async () => {
     const t = await filled(500, 100, 396);
@@ -797,7 +803,7 @@ describe('/channel counts every entry toward its 1,000 (agent-files R11, A7)', (
       path: '/channel/x/y/z/new.txt',
       size: 2,
     });
-    expect(await count(present(t.channel, 'the channel space'))).toBe(1_000);
+    expect(count(present(t.channel, 'the channel space'))).toBe(1_000);
   });
 
   it('at 997 entries the same write (4 entries) is space_full, changing nothing; so is an append that would make its file', async () => {
@@ -808,7 +814,7 @@ describe('/channel counts every entry toward its 1,000 (agent-files R11, A7)', (
     expect(await t.call('append_file', { path: '/channel/x/y/z/new.txt', content: 'hi' })).toEqual({
       error: 'space_full',
     });
-    expect(await count(present(t.channel, 'the channel space'))).toBe(997);
+    expect(count(present(t.channel, 'the channel space'))).toBe(997);
   });
 
   it('at 1,000 entries an overwrite of an existing file adds none, and is allowed', async () => {
@@ -821,8 +827,8 @@ describe('/channel counts every entry toward its 1,000 (agent-files R11, A7)', (
 
   it('/workspace still counts regular files only: 255 files and 200 folders, one more file fits', async () => {
     const t = await setup();
-    for (let i = 0; i < 200; i++) await mkdir(join(t.workspace, `d${String(i)}`));
-    for (let i = 0; i < 255; i++) await writeFile(join(t.workspace, `f${String(i)}`), '');
+    for (let i = 0; i < 200; i++) mkdirSync(join(t.workspace, `d${String(i)}`));
+    for (let i = 0; i < 255; i++) writeFileSync(join(t.workspace, `f${String(i)}`), '');
     expect(await t.call('write_file', { path: 'last.txt', content: 'x' })).toEqual({
       path: '/workspace/last.txt',
       size: 1,

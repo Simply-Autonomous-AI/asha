@@ -1,3 +1,10 @@
+// The memory agent graph, node by node and end to end; what a reply, a hand-off, a consult, a reply with files and a
+// question are remembered as; a message with no user refused at identify; a turn whose reply cannot be posted never
+// remembered; a remember in flight at SIGTERM written to disk before the agent exits; a recipe's `singleConsult`
+// honoured — the one-request consult, no `send_message`, a consult of two corrected
+// (`docs/plans/nonneural-3d-modeler.md` R15a); the smaller of its own bound and its recipe's asked for, on the turn and
+// on each extraction
+
 import type { AnswerSchema } from '../../../src/shared/protocol.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';

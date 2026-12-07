@@ -349,15 +349,30 @@ export interface EvalRecordProps {
 export async function writeEvalRecord(
   props: EvalRecordProps,
 ): Promise<{ readonly file: string; readonly record: EvalRecord }> {
+  const file = join(props.root, props.evalPath, RESULTS_DIR, `${props.entry.id}.json`);
+  return writeRecordAt(props, file, (description) => description.repeats);
+}
+
+/**
+ * The writer of {@link writeEvalRecord} and of a re-qualification check's record (src/shared/eval-check-record.ts):
+ * the record of `props` at `file`, its repeats `repeatsOf(eval.json)`, each run checked as the parser checks it,
+ * refused writing nothing as {@link writeEvalRecord} says, and renamed into place from a run-unique path.
+ */
+export async function writeRecordAt(
+  props: EvalRecordProps,
+  file: string,
+  repeatsOf: (description: EvalDescription) => number,
+): Promise<{ readonly file: string; readonly record: EvalRecord }> {
   if (props.tree.dirty && !props.allowDirty)
     throw new EvalRecordRefused(
-      `the tree is dirty: ${props.evalPath}/${RESULTS_DIR}/${props.entry.id}.json is written only from a clean tree, or with --allow-dirty`,
+      `the tree is dirty: ${relative(props.root, file).split(sep).join('/')} is written only from a clean tree, or with --allow-dirty`,
     );
   const descriptionFile = join(props.root, props.evalPath, 'eval.json');
   const description = parseEvalDescription(JSON.parse(await readFile(descriptionFile, 'utf8')), descriptionFile);
+  const repeats = repeatsOf(description);
   // Each run as the parser reads it, so the writer never writes a record `parseEvalRecord` refuses.
   for (const [i, run] of props.runs.entries()) evalRun(run, i, (p) => new EvalRecordRefused(p));
-  const problem = runsProblem(props.runs, description.cases, description.repeats);
+  const problem = runsProblem(props.runs, description.cases, repeats);
   if (problem !== undefined) throw new EvalRecordRefused(problem);
   const listings = await evalListings(props.root, props.evalPath, description, (p) => new EvalRecordRefused(p));
   const record: EvalRecord = {
@@ -366,14 +381,13 @@ export async function writeEvalRecord(
     machine: props.machine,
     ...listings,
     cases: description.cases,
-    repeats: description.repeats,
+    repeats,
     commit: props.tree.commit,
     dirty: props.tree.dirty,
     ranAt: props.ranAt.toISOString(),
-    passed: passedOf(props.runs, description.cases, description.repeats),
+    passed: passedOf(props.runs, description.cases, repeats),
     runs: props.runs,
   };
-  const file = join(props.root, props.evalPath, RESULTS_DIR, `${props.entry.id}.json`);
   await mkdir(dirname(file), { recursive: true });
   // Written to a run-unique path beside it and renamed into place (PRINCIPLES §13): an interrupted write leaves no
   // half record at `file`; the results folder is outside every listing, so the passing file changes none.

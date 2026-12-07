@@ -1,4 +1,4 @@
-// The host's request signature (docs/plans/cloud-connect-binding.md; the web plan's R10, R40, A19).
+// The host's request signature (docs/plans/archive/cloud-connect-binding.md; the web plan's R10, R40, A19).
 //
 // `tests/fixtures/cloud/host-signature.json` is the infra repository's `tests/fixtures/host-signature.json` minus one
 // field, `testOnlyKeyPair.privateKeyJwkD`: the harness keeps no private key, so the public release's secret scan

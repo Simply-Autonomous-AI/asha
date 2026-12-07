@@ -62,6 +62,12 @@ export interface EnsureOptions {
 
 export interface ModelStore {
   ensure(entry: CatalogueEntry, options?: EnsureOptions): Promise<CachedModel>;
+  /**
+   * The entry's folder when it is in the cache whole, as `ensure` would answer it `cached`; undefined when it is not.
+   * Never downloads, never takes a lock: a remote caller's check that its model is installed and verified
+   * (the web plan cloud-connect-inference, R40). A folder of the wrong size throws ModelCacheCorrupt, as `ensure` does.
+   */
+  installed(entry: CatalogueEntry): Promise<CachedModel | undefined>;
 }
 
 const GIB = 1024 ** 3;
@@ -228,6 +234,13 @@ export class HuggingFaceModelStore implements ModelStore {
       this.inFlight.set(dir, filling);
     }
     return { dir, weightsPath: join(dir, entry.weights), status: await filling };
+  }
+
+  async installed(entry: CatalogueEntry): Promise<CachedModel | undefined> {
+    const dir = join(this.props.modelsDir, `sha256-${treeDigest(entry.files)}`);
+    // A folder still being filled is not installed yet: its rename into the cache is the download's last step.
+    if (!(await this.cached(entry, dir))) return undefined;
+    return { dir, weightsPath: join(dir, entry.weights), status: 'cached' };
   }
 
   /**

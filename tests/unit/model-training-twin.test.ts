@@ -18,12 +18,13 @@ import { createHash } from 'node:crypto';
 import { BLOCK_ARGUMENTS } from '../../images/model-training-director/src/arguments.js';
 import { BLOCKS, commandOf } from '../../images/model-training-director/src/blocks.js';
 import { RUN_FACTS_PATH, parseRunFacts } from '../../images/model-training-director/src/facts.js';
+import { loadDocuments } from '../../src/daemon/definitions/documents.js';
 import { Definitions } from '../../src/daemon/definitions/index.js';
-import { HOST_PYTHONS } from '../../src/daemon/python/venv.js';
 import { loadRunModels } from '../../src/daemon/run-models/index.js';
 import { parseModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { present } from '../../src/shared/assert-present.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 
 const exec = promisify(execFile);
 const PACK_DIR = join(import.meta.dirname, '..', '..', 'modules', 'suite_model_training');
@@ -95,13 +96,9 @@ async function runJob(
     'print(json.dumps({"code": code, "sleeps": sleeps}))',
   ].join('\n');
   const argv = ['--job', job, '--command', command, '--dir', dir, '--attempt', String(options.attempt ?? 1)];
-  const { stdout, stderr } = await exec(
-    HOST_PYTHONS['3.14'],
-    ['-I', '-B', '-c', code, ...argv, ...(options.extra ?? [])],
-    {
-      timeout: 30_000,
-    },
-  );
+  const { stdout, stderr } = await exec(hostPython314(), ['-I', '-B', '-c', code, ...argv, ...(options.extra ?? [])], {
+    timeout: 30_000,
+  });
   const ran = JSON.parse(stdout) as { code: number; sleeps: number[] };
   return { ...ran, dir, out: join(dir, 'out'), stderr: stderr.trimEnd().split('\n') };
 }
@@ -193,7 +190,7 @@ describe('the twin blocks: a job answered from its case’s rows (Answered 61)',
     });
   });
 
-  it('writes a row’s into under the folder its write path argument names, inside out/, and refuses one outside or not given (Answered 83)', async () => {
+  it('writes a row’s into under the folder its write path argument names, inside out/, and refuses one outside, not given or the write path itself (Answered 83)', async () => {
     const t = await twin({
       cases: {
         'three-iterations': [
@@ -205,6 +202,7 @@ describe('the twin blocks: a job answered from its case’s rows (Answered 61)',
           },
           { command: 'inspect', nth: 2, into: { copy: { 'spec.json': '{}\n' } }, result: { count: 1 } },
           { command: 'inspect', nth: 3, into: { copy: { 'spec.json': '{}\n' } }, result: { count: 1 } },
+          { command: 'inspect', nth: 4, into: { copy: { '.': '{}\n' } }, result: { count: 1 } },
         ],
       },
     });
@@ -226,6 +224,11 @@ describe('the twin blocks: a job answered from its case’s rows (Answered 61)',
     ]);
     const outside = await runJob(t, TRAIN, 'inspect', (dir) => ({ copy: join(dir, 'in', 'elsewhere') }));
     expect([outside.code, outside.stderr.at(-1)]).toEqual([1, 'twin: copy is not a write path inside out/']);
+    // A write path is a folder (the daemon's collect, resource-scheduler R29): "." would write the path itself as a file.
+    const itself = await runJob(t, '5555555555555555', 'inspect', (dir) => ({
+      copy: join(dir, 'out', 'spaces', 'measure', 'select.0'),
+    }));
+    expect([itself.code, itself.stderr.at(-1)]).toEqual([1, 'twin: . is not a path inside out/']);
   });
 
   it('holds for holdMs, then fails with the row’s fail on stderr and exit 1, writing nothing', async () => {
@@ -277,6 +280,46 @@ describe('the twin blocks: a job answered from its case’s rows (Answered 61)',
       quantisation: 'Q4_K_M',
       engine: { id: 'twin', commit: '0000000' },
     });
+  });
+
+  it('matches a row whose nth is a range {from, to} for every place from its from to its to, both included (A28)', async () => {
+    const t = await twin({
+      cases: {
+        'three-iterations': [
+          { command: 'measure', nth: { from: 2, to: 3 }, result: { numbers: { ranged: 1 } } },
+          { command: 'measure', result: { numbers: { other: 1 } } },
+        ],
+      },
+    });
+    const ids = ['4444444444444441', '4444444444444442', '4444444444444443', '4444444444444444'];
+    const seen = [];
+    for (const id of ids) {
+      const job = await runJob(t, id, 'measure', () => ({}));
+      seen.push(((await json(join(job.out, 'result.json'))) as { numbers: unknown }).numbers);
+    }
+    expect(seen).toEqual([{ other: 1 }, { ranged: 1 }, { ranged: 1 }, { other: 1 }]);
+  });
+
+  it('refuses a row whose nth is neither a whole number from 1 nor a range {from, to} of them, from at most to', async () => {
+    const refusal = async (nth: unknown): Promise<string | undefined> => {
+      const t = await twin({ cases: { 'three-iterations': [{ command: 'measure', nth }] } });
+      const job = await runJob(t, A, 'measure', () => ({}));
+      expect(job.code).toBe(1);
+      return job.stderr.at(-1);
+    };
+    const rule = 'twin: a row nth must be a whole number from 1 or {"from": a, "to": b}, whole numbers, 1 <= a <= b';
+    expect(
+      await Promise.all(
+        [{ from: 2 }, { from: 3, to: 2 }, { from: 0, to: 2 }, { from: 1, to: 2, by: 1 }, 0, '1'].map(refusal),
+      ),
+    ).toEqual([
+      `${rule}, not {"from": 2}`,
+      `${rule}, not {"from": 3, "to": 2}`,
+      `${rule}, not {"from": 0, "to": 2}`,
+      `${rule}, not {"by": 1, "from": 1, "to": 2}`,
+      `${rule}, not 0`,
+      `${rule}, not "1"`,
+    ]);
   });
 
   it('fails a job it cannot answer, naming what is missing, and writes no result', async () => {
@@ -362,6 +405,8 @@ describe('modules/suite_model_training: the pack (Answered 32, 33, 61, 62)', () 
         lock: 'python/twin/requirements.lock',
         licences: 'python/twin/licences.json',
         job: { entry: 'python/twin/blocks.py' },
+        // Answered 93: the tree's entry, which the served case's quantise copies (its GGUF given as --model).
+        models: ['qwen3-8b-q4_k_m'],
       },
     ]);
     expect(manifest.runModels).toEqual({ member: 'director', commands: ['quantise'], bases: ['qwen3-8b-q4_k_m'] });
@@ -389,7 +434,14 @@ describe('modules/suite_model_training: the pack (Answered 32, 33, 61, 62)', () 
         expected,
         own.required,
       ]);
-      expect(command.job).toEqual({ gpu: false, resumable: block === 'train', diskGiB: 0, floorGiB: 1, peakGiB: 0.5 });
+      // quantise's disk is the 5,027,783,488-byte GGUF the served case copies (Answered 93), 4.7 GiB, made whole.
+      expect(command.job).toEqual({
+        gpu: false,
+        resumable: block === 'train',
+        diskGiB: block === 'quantise' ? 5 : 0,
+        floorGiB: 1,
+        peakGiB: 0.5,
+      });
     }
     expect(await readFile(join(PACK_DIR, 'python', 'twin', 'requirements.lock'), 'utf8')).toBe(
       await readFile(join(REPO, 'modules', 'suite_jobs', 'python', 'jobs', 'requirements.lock'), 'utf8'),
@@ -422,9 +474,14 @@ describe('modules/suite_model_training: the pack (Answered 32, 33, 61, 62)', () 
       ['director', 'model-training-director', 'qwen3-8b-q4_k_m'],
       ...MEMBERS.map((m) => [m, 'suite-model-training-members', 'qwen3-8b-q4_k_m']),
     ]);
-    expect(team.members.slice(1).map((m) => m.recipe.documents.map((d) => d.path))).toEqual(
-      MEMBERS.map(() => ['answers.md']),
+    // answers.md is read from /workspace by the scripted image, never from a prompt: not full text, so its size is
+    // bound by the workspace's limit and not the system prompt's (the twin suite's first studio run, 2026-11-30, failed
+    // every launch on `recipe intake: its full-text documents total 17505 bytes`).
+    expect(team.members.slice(1).map((m) => m.recipe.documents)).toEqual(
+      MEMBERS.map(() => [{ path: 'answers.md', fullText: false }]),
     );
+    for (const member of team.members)
+      await loadDocuments({ recipe: member.recipe, file: `${member.name}.json`, folder: PACK_DIR });
     expect([team.entry, team.dataFolder, team.resume, team.spaces]).toEqual([
       'director',
       true,
@@ -463,6 +520,8 @@ describe('modules/suite_model_training: the pack (Answered 32, 33, 61, 62)', () 
     const team = await definitions.team('suite_model_training');
     const director = present(team.members[0], 'the director').recipe;
     expect(director.documents).toEqual([{ path: 'run-facts.md', fullText: false }]);
+    // Its release posts the card with files (wiring.ts `post`), which the daemon refuses a recipe that does not select it.
+    expect(director.tools).toContain('reply_with_files');
     expect(RUN_FACTS_PATH).toBe('/workspace/run-facts.md');
     // The image reads the document with the recipe's chatTimeoutMs, as its welcome carries it (facts.ts).
     const facts = parseRunFacts(await readFile(join(PACK_DIR, 'run-facts.md'), 'utf8'), director.chatTimeoutMs);

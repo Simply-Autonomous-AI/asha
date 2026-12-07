@@ -8,15 +8,23 @@
 // - keeps a record of the file, 0600 beside the binding (artifacts-record.ts), and always asks the cloud, whatever the
 //   record says: `exists` points the message at the cloud's id and sends nothing (R4, R36);
 // - makes a thumbnail first, through the injected maker (thumbnail.ts), which never delays or fails the file (R30);
-// - sends the bytes only to the stage bucket's own name over HTTPS (R5), each `PUT` bounded at 10 minutes and a minute
-//   for each 10 MiB, and at 60 s without progress; a first try and three more after 5, 30 and 120 s, each with a new
-//   address under the same id; a `412`, or an answer lost after the last byte, is followed by `done`; a `429` waits its
-//   `retry-after` (5 s without one) and is no try, and the fifth in a row gives the file up as `busy` (R6, R35);
+// - sends the bytes only to the one bucket host the relay's mint named for the stage, compared exactly, over HTTPS (R5,
+//   debt D280), each `PUT` bounded at 10 minutes and a minute for each 10 MiB, and at 60 s without progress; a first
+//   try and three more after 5, 30 and 120 s, each with a new address under the same id; a `412`, or an answer lost
+//   after the last byte, is followed by `done`; a `429` waits its `retry-after` (5 s without one) and is no try, and
+//   the fifth in a row gives the file up as `busy` (R6, R35);
 // - runs at most two uploads at once, files newly returned before copies asked for again (R6, R31), and aborts all of
 //   them within 5 s of a condition ending (R3);
-// - logs an upload by id, size and outcome, never a name or an address (R8).
+// - logs an upload by id, size and outcome, never a name or an address (R8); an address refused for its host names the
+//   host it gave and the one pinned, never its path or signature.
 //
 // It answers a session's `list` and `reupload` from the record, for that session's own files only (R7, R31).
+//
+// The owner's Delete and Rename (docs/plans/files-delete-rename.md R11 to R13), one at a time in arrival order, at
+// most 20 waiting: a delete aborts the record's uploads, asks the daemon to delete its file, and marks deleted every
+// record of a file id the daemon names, so none is listed, found, copied, renamed or recorded again; a rename changes
+// the record's name alone, never the file, after R12's checks. Each is logged `cloud.file_managed` by its operation,
+// size and outcome, never a name.
 
 import { createHash } from 'node:crypto';
 
@@ -33,6 +41,7 @@ import {
   type UploadAnswer,
   type UploadRequest,
 } from './artifacts-cloud.js';
+import { fileNameProblem } from '../../shared/files.js';
 import { LIST_ENTRIES, FILE_INFO_BYTES, type FileRequest } from './artifacts-frames.js';
 import type { ArtifactRecord, RecordOutcome, RecordStore } from './artifacts-record.js';
 import { storageState, type StorageInputs } from './artifacts-settings.js';
@@ -73,6 +82,24 @@ const CHANNEL_BYTES = 128;
 const ID_BYTES = 16;
 /** The largest request id, whose digits a page's size is measured with. */
 const LARGEST_ID = 2_147_483_647;
+/** files-delete-rename R13: one delete or rename running and 20 waiting; one more is `busy`. */
+const MANAGE_MAX = 21;
+
+/** What the daemon answers a delete (R14): the file ids that went, an id it does not know, its lock held, or why not. */
+export type RemoveAnswer =
+  | { readonly kind: 'deleted'; readonly ids: readonly string[] }
+  | { readonly kind: 'gone' }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'failed'; readonly why: string };
+
+/** A delete or a rename (R9). */
+type Managed = Extract<FileRequest, { readonly form: 'delete' | 'rename' }>;
+
+/** The text after a name's last `.`, none when it has no `.` past its first character (R12). */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
 
 /**
  * The declared type of a returned file, from its name's extension (the builder's call, 2026-11-28: a returned file
@@ -131,9 +158,48 @@ function cleaned(text: string, bytes: number, slashes: boolean): string {
   return cut.out;
 }
 
-/** A name as the cloud takes it (What is uploaded): at most 255 bytes, no control character, `/` or `\`. */
+/**
+ * A character a name may not hold beyond the controls (the CC4 security review's L3, 2026-11-30): a bidi embedding or
+ * override (U+202A–U+202E), a bidi isolate (U+2066–U+2069), or a surrogate not in a pair. The cloud refuses exactly
+ * these (infra `hosts-artifacts/upload.ts`, `isFileName`); `Array.from` yields a pair as one code point above U+FFFF.
+ */
+function disguises(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  const BIDI_OVERRIDES = [0x202a, 0x202e] as const;
+  const BIDI_ISOLATES = [0x2066, 0x2069] as const;
+  const SURROGATES = [0xd800, 0xdfff] as const;
+  return [BIDI_OVERRIDES, BIDI_ISOLATES, SURROGATES].some(([first, last]) => code >= first && code <= last);
+}
+
+/**
+ * A mark that changes only how a name shows (files-delete-rename R12; the website's review CR-L8, web `1dae336`): the
+ * zero-width space, non-joiner and joiner with the left-to-right and right-to-left marks (U+200B–U+200F), the Arabic
+ * letter mark (U+061C), the word joiner (U+2060) and the zero-width no-break space (U+FEFF). A rename to a name holding
+ * one is `invalid`, as the page refuses it; `cleanName` keeps them, since the cloud takes them in an upload's name.
+ */
+function hiddenMark(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  const ZERO_WIDTH = [0x200b, 0x200f] as const;
+  const ARABIC_MARK = [0x061c, 0x061c] as const;
+  const WORD_JOINER = [0x2060, 0x2060] as const;
+  const NO_BREAK_SPACE_MARK = [0xfeff, 0xfeff] as const;
+  return [ZERO_WIDTH, ARABIC_MARK, WORD_JOINER, NO_BREAK_SPACE_MARK].some(
+    ([first, last]) => code >= first && code <= last,
+  );
+}
+
+/**
+ * A name as the cloud takes it (What is uploaded): at most 255 bytes, no control character, bidi override or isolate,
+ * lone surrogate, `/` or `\`.
+ */
 export function cleanName(name: string): string {
-  const made = cleaned(name, NAME_BYTES, true);
+  const made = cleaned(
+    Array.from(name)
+      .filter((char) => !disguises(char))
+      .join(''),
+    NAME_BYTES,
+    true,
+  );
   return made === '' ? 'file' : made;
 }
 
@@ -173,8 +239,11 @@ export interface UploaderDeps {
   readonly random: (size: number) => Buffer;
   readonly cloud: ArtifactCloud;
   readonly put: ObjectPut;
-  /** The stage bucket's host-name pattern, from the relay token's stage, or undefined while none is held (R5). */
-  readonly bucket: () => RegExp | undefined;
+  /**
+   * The stage bucket's host name, exactly as the last relay token's mint answer named it, or undefined while none is
+   * held or the mint named none (R5, debt D280): the only host a `PUT` goes to.
+   */
+  readonly bucket: () => string | undefined;
   /** What R3's five conditions are read from. */
   readonly inputs: () => Promise<StorageInputs>;
   /** The last relay token's `grants`, which `uploadWho` reads (R37). */
@@ -187,7 +256,15 @@ export interface UploaderDeps {
   readonly hostId: () => Promise<string | undefined>;
   /** A `file_info` announcement, to the sessions that may see `user`'s conversations (R7). */
   readonly announce: (user: string, body: Readonly<Record<string, unknown>>) => void;
+  /**
+   * The daemon's delete of a returned file by its id (files-delete-rename R11, R14), bounded at 90 s (R13) by its
+   * wiring: a rejection is a failure.
+   */
+  readonly remove: (fileId: string) => Promise<RemoveAnswer>;
 }
+
+/** The reads' notes of these deleted file ids forgotten, and their kept thumbnails of these sha256s, which no listed record has any more (R11). */
+type Forget = (ids: readonly string[], sha256s: readonly string[]) => void;
 
 type Attributed = ReturnType<typeof uploadWho>;
 
@@ -213,9 +290,22 @@ interface Thumb {
   readonly sha256: string;
 }
 
+/** Why no `PUT` is sent while `deps.bucket` gives none (R5, debt D280), as the log says it. */
+const NO_BUCKET = 'no relay token has named the stage bucket yet, or the mint named none';
+
+/**
+ * What `cloud.artifact_try_failed` adds to a failed try, named one by one so the log-privacy guard reads each: a fixed
+ * sentence of why, or the upload URL's host and the bucket the mint named; never a file's name, user or text.
+ */
+interface RetryFields {
+  readonly why?: string;
+  readonly host?: string;
+  readonly bucket?: string;
+}
+
 /** Why a try ended without a stored file: try again, wait for a `429`, or end the file. */
 type TryEnd =
-  | { readonly kind: 'retry'; readonly code: string }
+  | { readonly kind: 'retry'; readonly code: string; readonly fields?: RetryFields }
   | { readonly kind: 'slow'; readonly seconds: number | undefined }
   | { readonly kind: 'end'; readonly end: JobEnd };
 
@@ -233,6 +323,9 @@ export class Uploader {
   private readonly asked = new Map<string, number[]>();
   private cancelPoll: (() => void) | undefined;
   private stopped = false;
+  /** R13: the deletes and renames, one after another, and how many are running or waiting. */
+  private manageTail: Promise<void> = Promise.resolve();
+  private managing = 0;
 
   constructor(private readonly deps: UploaderDeps) {}
 
@@ -337,18 +430,109 @@ export class Uploader {
 
   // ------------------------------------------------------------------ returned files (R4, R37)
 
-  /** A reply the relay relays, with the files its agent returned: each recorded and asked for while storage is on. */
+  /**
+   * A reply the relay relays, with the files its agent returned: each recorded, and asked for while storage is on. With
+   * storage off each is recorded all the same, `off` and never uploaded, so the host's list names it and the website
+   * reads it over the session (applications Version 1.6, R121: the owner, 2026-12-05, "I don't see any of the generated
+   * images ... I should see them").
+   */
   async returned(channel: string, reply: RelayedMessage, files: unknown): Promise<void> {
     const list = returnedFiles(files);
-    if (!this.on || list.length === 0) return;
+    if (list.length === 0) return;
     if ((await this.ensureLoaded()) === undefined) return;
+    if (!this.on) {
+      const at = new Date(this.deps.clock.now()).toISOString();
+      list.forEach((file) => {
+        this.recordOnly(channel, reply.conversation, reply.user, file, at);
+      });
+      return;
+    }
     const attributed = uploadWho(reply.user, this.deps.grants());
     list.forEach((file) => {
       this.admit(channel, reply, file, attributed);
     });
   }
 
+  /**
+   * A channel's history (R121): every file its messages returned that no record names yet, recorded `off` and never
+   * uploaded, at the message's own time, so the files returned before this daemon recorded them are listed too.
+   */
+  async recall(channel: string, records: readonly unknown[]): Promise<void> {
+    if ((await this.ensureLoaded()) === undefined) return;
+    records.forEach((record) => {
+      if (typeof record !== 'object' || record === null) return;
+      const { type, files, conversation, user, at } = record as Readonly<Record<string, unknown>>;
+      if (type !== 'message') return;
+      const when = typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString() : null;
+      if (when === null) return;
+      returnedFiles(files).forEach((file) => {
+        this.recordOnly(
+          channel,
+          typeof conversation === 'string' ? conversation : null,
+          typeof user === 'string' ? user : null,
+          file,
+          when,
+        );
+      });
+    });
+  }
+
+  /** A returned file recorded `off`, never uploaded: once, by the daemon's id of the file. */
+  private recordOnly(
+    channel: string,
+    conversation: string | null,
+    user: string | null,
+    file: Returned,
+    at: string,
+  ): void {
+    if (this.records.some((each) => each.fileId === file.id)) return;
+    this.keep({
+      rid: this.newId(),
+      fileId: file.id,
+      stored: null,
+      name: cleanName(file.name),
+      type: declaredType(file.name),
+      size: file.size,
+      sha256: file.sha256,
+      channel,
+      conversation,
+      user,
+      at,
+      storedAt: null,
+      outcome: 'off',
+    });
+  }
+
+  /**
+   * The record of `rid` a session may see (R121): what a read of it over the session needs, or undefined for one it may
+   * not see or that does not exist.
+   */
+  async find(
+    viewer: Viewer,
+    rid: string,
+  ): Promise<
+    | {
+        readonly fileId: string;
+        readonly size: number;
+        readonly sha256: string;
+        readonly user: string | null;
+        readonly type: string;
+      }
+    | undefined
+  > {
+    if ((await this.ensureLoaded()) === undefined) return undefined;
+    const grants = this.deps.grants();
+    const record = this.records.find(
+      (each) => each.rid === rid && each.deleted !== true && each.user !== null && maySee(viewer, each.user, grants),
+    );
+    return record === undefined
+      ? undefined
+      : { fileId: record.fileId, size: record.size, sha256: record.sha256, user: record.user, type: record.type };
+  }
+
   private admit(channel: string, reply: RelayedMessage, file: Returned, attributed: Attributed): void {
+    // A file the owner deleted is never recorded again (files-delete-rename R11).
+    if (this.records.some((each) => each.deleted === true && each.fileId === file.id)) return;
     const name = cleanName(file.name);
     const type = declaredType(file.name);
     const record: ArtifactRecord = {
@@ -504,7 +688,14 @@ export class Uploader {
       return this.tries(job, thumb, tried, slows + 1, wasGranted);
     }
     this.count(result.end.code);
-    this.deps.logger.warn('cloud.artifact_try_failed', { id: job.ask.id, size: job.ask.size, code: result.end.code });
+    this.deps.logger.warn('cloud.artifact_try_failed', {
+      id: job.ask.id,
+      size: job.ask.size,
+      code: result.end.code,
+      why: result.end.fields?.why,
+      host: result.end.fields?.host,
+      bucket: result.end.fields?.bucket,
+    });
     const delay = RETRY_DELAYS_MS[tried];
     if (delay === undefined) return this.giveUp(job, wasGranted, 'failed');
     await this.wait(job, delay);
@@ -551,9 +742,10 @@ export class Uploader {
     thumb: { readonly target: Presigned | null; readonly bytes: Buffer } | null,
   ): Promise<TryEnd> {
     const bucket = this.deps.bucket();
-    if (bucket === undefined) return { kind: 'retry', code: 'file_no_bucket' };
+    if (bucket === undefined) return { kind: 'retry', code: 'file_no_bucket', fields: { why: NO_BUCKET } };
     const problem = addressProblem(file.url, bucket);
-    if (problem !== undefined) return { kind: 'retry', code: `file_${problem}` };
+    if (problem !== undefined)
+      return { kind: 'retry', code: `file_${problem.code}`, fields: { host: problem.host, bucket } };
     const outcome = await this.putBounded(job, file, () => this.deps.read(job.fileId, job.abort.signal), job.ask.size);
     this.aborted(job);
     if (outcome.kind === 'failed') return { kind: 'retry', code: 'put_failed' };
@@ -562,11 +754,17 @@ export class Uploader {
   }
 
   /** The thumbnail's `PUT`: refused or failed, it is logged, and the file goes on without it (R30). */
-  private async sendThumb(job: Job, target: Presigned, bytes: Buffer, bucket: RegExp): Promise<void> {
+  private async sendThumb(job: Job, target: Presigned, bytes: Buffer, bucket: string): Promise<void> {
     const problem = addressProblem(target.url, bucket);
     if (problem !== undefined) {
-      this.count(`thumb_${problem}`);
-      this.deps.logger.warn('cloud.artifact_thumb_refused', { id: job.ask.id, size: bytes.length, code: problem });
+      this.count(`thumb_${problem.code}`);
+      this.deps.logger.warn('cloud.artifact_thumb_refused', {
+        id: job.ask.id,
+        size: bytes.length,
+        code: problem.code,
+        host: problem.host,
+        bucket,
+      });
       return;
     }
     const outcome = await this.putBounded(job, target, () => oneChunk(bytes), bytes.length);
@@ -657,16 +855,20 @@ export class Uploader {
     request: FileRequest,
     listRoom: boolean,
     answer: (body: Readonly<Record<string, unknown>>) => void,
+    forget: Forget,
   ): Promise<void> {
     if ((await this.ensureLoaded()) === undefined) {
       answer({ why: 'off' });
       return;
     }
-    const grants = this.deps.grants();
-    const own = this.records.filter((each) => each.user !== null && maySee(viewer, each.user, grants));
+    const own = this.visible(viewer);
     if (request.form === 'list') {
       if (!listRoom) answer({ why: 'busy' });
       else answer({ form: 'list', ...this.page(own, request.page) });
+      return;
+    }
+    if (request.form === 'delete' || request.form === 'rename') {
+      await this.manage(viewer, request, answer, forget);
       return;
     }
     const record = own.find((each) => each.rid === request.rid);
@@ -675,6 +877,129 @@ export class Uploader {
       return;
     }
     await this.reupload(viewer.sid, record, answer);
+  }
+
+  /** The records a session may see (R7), none of them deleted (files-delete-rename R10, R11). */
+  private visible(viewer: Viewer): ArtifactRecord[] {
+    const grants = this.deps.grants();
+    return this.records.filter(
+      (each) => each.deleted !== true && each.user !== null && maySee(viewer, each.user, grants),
+    );
+  }
+
+  // ------------------------------------------------------------------ the owner's delete and rename (R11 to R13)
+
+  /** R13: run after every delete and rename before it, or `busy` with one running and 20 waiting. */
+  private async manage(
+    viewer: Viewer,
+    request: Managed,
+    answer: (body: Readonly<Record<string, unknown>>) => void,
+    forget: Forget,
+  ) {
+    if (this.managing >= MANAGE_MAX) {
+      answer({ why: 'busy' });
+      return;
+    }
+    this.managing += 1;
+    const turn = this.manageTail.then(() => this.manageOne(viewer, request, answer, forget));
+    this.manageTail = turn;
+    try {
+      await turn;
+    } finally {
+      this.managing -= 1;
+    }
+  }
+
+  /** One delete or rename, of a record the session may see when its turn comes; never rejects. */
+  private async manageOne(
+    viewer: Viewer,
+    request: Managed,
+    answer: (body: Readonly<Record<string, unknown>>) => void,
+    forget: Forget,
+  ): Promise<void> {
+    const record = this.visible(viewer).find((each) => each.rid === request.rid);
+    if (record === undefined) {
+      answer({ why: 'unknown' });
+      return;
+    }
+    if (request.form === 'rename') this.rename(record, request.name, answer);
+    else await this.remove(record, answer, forget);
+  }
+
+  private managed(operation: 'delete' | 'rename', size: number, outcome: string): void {
+    this.deps.logger.info('cloud.file_managed', { operation, size, outcome });
+  }
+
+  /**
+   * R11: the record's uploads ended, the daemon asked to delete its file, and every record of a file id it names — or,
+   * when it knows none, of the record's own — marked deleted; answered with the record's online copy's id.
+   */
+  private async remove(
+    record: ArtifactRecord,
+    answer: (body: Readonly<Record<string, unknown>>) => void,
+    forget: Forget,
+  ) {
+    this.endUploads(record.rid);
+    let removed: RemoveAnswer;
+    try {
+      removed = await this.deps.remove(record.fileId);
+    } catch (error) {
+      removed = { kind: 'failed', why: '' };
+      this.deps.logger.error('cloud.file_manage_failed', { operation: 'delete', error });
+    }
+    if (removed.kind === 'busy' || removed.kind === 'failed') {
+      if (removed.kind === 'failed' && removed.why !== '')
+        this.deps.logger.error('cloud.file_manage_failed', { operation: 'delete', error: new Error(removed.why) });
+      this.managed('delete', record.size, removed.kind);
+      answer({ why: removed.kind });
+      return;
+    }
+    const named = new Set([record.fileId, ...(removed.kind === 'deleted' ? removed.ids : [])]);
+    const marked = this.records.filter((each) => each.deleted !== true && named.has(each.fileId));
+    marked.forEach((each) => {
+      this.keep({ ...each, deleted: true });
+    });
+    const held = new Set(this.records.filter((each) => each.deleted !== true).map((each) => each.sha256));
+    const unheld = [...new Set(marked.map((each) => each.sha256))].filter((sha256) => !held.has(sha256));
+    forget([...named], unheld);
+    this.managed('delete', record.size, 'deleted');
+    answer({ form: 'delete', stored: this.records.find((each) => each.rid === record.rid)?.stored ?? null });
+  }
+
+  /** Every queued upload of the record ended `off`, and every running one aborted (R11). */
+  private endUploads(rid: string): void {
+    for (const queue of [this.fresh, this.copies]) {
+      const ended = queue.filter((job) => job.rid === rid);
+      queue.splice(0, queue.length, ...queue.filter((job) => job.rid !== rid));
+      ended.forEach((job) => {
+        void this.finish(job, { kind: 'refused', outcome: 'off', code: 'off' });
+      });
+    }
+    this.running.forEach((job) => {
+      if (job.rid === rid) job.abort.abort(new Error('the file was deleted'));
+    });
+  }
+
+  /**
+   * R12: a name the cloud takes as it is, a returned file's name, without spaces at either end, and of the record's
+   * extension in any case, holding no hidden mark (`hiddenMark`), replaces the record's name alone; any other is
+   * `invalid`.
+   */
+  private rename(record: ArtifactRecord, name: string, answer: (body: Readonly<Record<string, unknown>>) => void) {
+    const ok =
+      cleanName(name) === name &&
+      fileNameProblem(name, { returned: true }) === undefined &&
+      name === name.trim() &&
+      !Array.from(name).some(hiddenMark) &&
+      extensionOf(name) === extensionOf(record.name);
+    if (!ok) {
+      this.managed('rename', record.size, 'invalid');
+      answer({ why: 'invalid' });
+      return;
+    }
+    this.keep({ ...record, name });
+    this.managed('rename', record.size, 'renamed');
+    answer({ form: 'rename', name });
   }
 
   private state(record: ArtifactRecord): 'stored' | 'server' | 'gone' {

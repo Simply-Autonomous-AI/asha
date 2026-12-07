@@ -523,6 +523,7 @@ describe('GET /v1/channel?name=: everything on one channel, streamed (docs/archi
       conversation: asked.conversation,
       call: 'c1',
       outcome: 'ok',
+      model: 'chat-model',
     });
     lab.leave('keep-1', 'stopped');
     const input = {
@@ -541,7 +542,7 @@ describe('GET /v1/channel?name=: everything on one channel, streamed (docs/archi
       { type: 'agent_joined', agent: 'keep-1' },
       { type: 'message', message: input },
       { type: 'model_delta', handle: 'keep-1', conversation: 'id1', call: 'c1', seq: 0, text: 'Hel', part: 'text' },
-      { type: 'model_done', handle: 'keep-1', conversation: 'id1', call: 'c1', outcome: 'ok' },
+      { type: 'model_done', handle: 'keep-1', conversation: 'id1', call: 'c1', outcome: 'ok', model: 'chat-model' },
       { type: 'agent_left', agent: 'keep-1', detail: 'stopped' },
       {
         type: 'message',

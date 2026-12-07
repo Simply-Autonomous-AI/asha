@@ -152,11 +152,8 @@ export function scanFolder(dir: string, options: GitleaksBin = {}): SecretFindin
   return gitleaks(['dir', '.'], dir, options);
 }
 
-/** R5's scan of a repository's tracked files: a temporary copy of exactly those `git ls-files` lists, scanned. */
-export function scanTracked(repo: string, options: GitleaksBin = {}): SecretFinding[] {
-  const list = spawnSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', timeout: 60_000 });
-  if (list.status !== 0) throw new SecretScanRefused(`git ls-files failed in ${repo}: ${list.stderr.trim()}`);
-  const files = list.stdout.split('\0').filter((f) => f !== '');
+/** The scan of exactly `files` (relative to `repo`): a temporary copy of those, scanned, refused when one could change gitleaks' rules. */
+export function scanFiles(repo: string, files: readonly string[], options: GitleaksBin = {}): SecretFinding[] {
   const blocked = files.filter((f) => (GITLEAKS_CONFIG_FILES as readonly string[]).includes(f.split('/').at(-1) ?? ''));
   if (blocked.length > 0)
     throw new SecretScanRefused(`${blocked.join(', ')}: no tracked file may be a gitleaks configuration (R5)`);
@@ -167,6 +164,17 @@ export function scanTracked(repo: string, options: GitleaksBin = {}): SecretFind
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }
+}
+
+/** R5's scan of a repository's tracked files: exactly those `git ls-files` lists. */
+export function scanTracked(repo: string, options: GitleaksBin = {}): SecretFinding[] {
+  const list = spawnSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', timeout: 60_000 });
+  if (list.status !== 0) throw new SecretScanRefused(`git ls-files failed in ${repo}: ${list.stderr.trim()}`);
+  return scanFiles(
+    repo,
+    list.stdout.split('\0').filter((f) => f !== ''),
+    options,
+  );
 }
 
 /** R8's scan of a repository's every commit. */

@@ -7,7 +7,12 @@
 export type ConsultTry =
   | { readonly kind: 'answer'; readonly text: string }
   | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'timeout' };
+  | { readonly kind: 'timeout' }
+  /**
+   * An answer after which the channel's shared space held files the director did not put there, which it removed
+   * (R14 (2)): the consult is malformed, whatever the answer says.
+   */
+  | { readonly kind: 'left'; readonly files: readonly string[] };
 
 /** A member's answer read by its forms: the value the director uses, or the fault that makes it malformed. */
 export type FormRead<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly fault: string };
@@ -18,10 +23,20 @@ export type ConsultStep<T> =
   | { readonly next: 'ask-again'; readonly why: string }
   | { readonly next: 'end'; readonly result: string; readonly detail: string };
 
+/** "a", "a and b", "a, b and c". */
+function listed(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+}
+
+/** Why an answer that left `files` in the channel's shared space is refused (R14 (2)). */
+const leftFault = (files: readonly string[]): string =>
+  `it left ${listed(files)} in the channel's shared space, which the director removed`;
+
 /**
  * The step after try `attempt` (1 or 2) of a consult of `member` (R3): a refusal for memory ends the run `stopped:
  * insufficient resources` at once (R6); an answer that does not read by its forms, or a try past its bound, is asked
- * once more, and a second ends the run `stopped: consult <member> (malformed)` or `(timeout)`. Any other refusal is
+ * once more, and a second ends the run `stopped: consult <member> (malformed)` or `(timeout)`; an answer that left files
+ * in the channel's shared space is malformed (R14 (2)). Any other refusal is
  * not a run's result but a harness defect, and throws naming it (PRINCIPLES §9).
  */
 export function consultStep<T>(
@@ -39,7 +54,7 @@ export function consultStep<T>(
     return attempt === 1
       ? { next: 'ask-again', why: 'the consult passed its bound' }
       : { next: 'end', result: `stopped: consult ${member} (timeout)`, detail: 'the consult passed its bound twice' };
-  const answer = read(tried.text);
+  const answer = tried.kind === 'left' ? { ok: false as const, fault: leftFault(tried.files) } : read(tried.text);
   if (answer.ok) return { next: 'use', value: answer.value };
   return attempt === 1
     ? { next: 'ask-again', why: answer.fault }

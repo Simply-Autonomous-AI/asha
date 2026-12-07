@@ -1,4 +1,4 @@
-// The model API an image's own agent loop calls (docs/plans/coding-agent.md R6): the coding image's SDK process serves
+// The model API an image's own agent loop calls (docs/plans/archive/coding-agent.md R6): the coding image's SDK process serves
 // POST /v1/chat/completions on 127.0.0.1:<SHIM_PORT> inside the container and forwards each request, its body
 // unchanged, to the harness's /agent/v1/chat/completions with only `content-type`, the run's token and the current
 // delivery's `traceparent`, bounded by silence alone (R6 as amended 2026-11-26 for the owner's record
@@ -16,7 +16,7 @@
 // Each forwarded call that is answered is logged `shim.call_ended`: the status answered, its ms, the ms to its first
 // chunk and its longest gap between chunks, and the names of the tools the request offered — R22's M1 reads a call's
 // first-chunk wait, its gap and the tools opencode sent from the shim's log (the lead's call under the owner's
-// 2026-11-26 instruction, docs/plans/coding-agent.md Answered 18). A chunk is a `data:` line of a stream, or a piece
+// 2026-11-26 instruction, docs/plans/archive/coding-agent.md Answered 18). A chunk is a `data:` line of a stream, or a piece
 // of a JSON answer's body; an SSE comment (`: keep-alive`) and `data: [DONE]` are not. A call that fails other than by
 // its bound is logged `shim.failed` alone.
 
@@ -120,7 +120,7 @@ function answerError(res: ServerResponse, status: number, code: string, message:
 }
 
 const NO_USAGE =
-  "the model's answer carried no usage, so the agent's loop would run on a guessed context (docs/plans/coding-agent.md R6)";
+  "the model's answer carried no usage, so the agent's loop would run on a guessed context (docs/plans/archive/coding-agent.md R6)";
 
 /** The body, or undefined once it passes SHIM_BODY_MAX_BYTES (nothing more is read). */
 async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
@@ -263,7 +263,7 @@ export class LoopShim {
     const timedOut = (): string => {
       const { bound, ms } = present(silence.passed, 'the bound that passed');
       this.props.log.warn('shim.call_timed_out', { bound, ms });
-      return `no byte from the harness within the call's ${bound} of ${String(ms)} ms (docs/plans/coding-agent.md R6)`;
+      return `no byte from the harness within the call's ${bound} of ${String(ms)} ms (docs/plans/archive/coding-agent.md R6)`;
     };
     try {
       let response: Response;

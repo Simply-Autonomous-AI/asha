@@ -28,6 +28,7 @@ import {
   FakeStore,
   TEST_LIFETIME,
   fixtureRoot,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { FakeFetch, FakeRunner, ManualSchedule, RecordingLogger, ok } from '../helpers/fakes.js';
 import { writeModuleDir } from '../helpers/modules.js';
@@ -229,6 +230,7 @@ async function started(held: Held) {
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       commandRunner: runner,
       runtime,
       modelServer,

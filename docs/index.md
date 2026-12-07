@@ -71,6 +71,7 @@ The server listens on `127.0.0.1` only. Every command is in the [command line in
    4. [Agent memory](architecture/memory.md) — the four memory tiers of the `memory` recipe
    5. [Transcripts](architecture/transcripts.md) — each channel's full text, model exchanges and module calls, redacted, capped, kept 14 days
    6. [Extending asha](architecture/extending.md) — adding a recipe, team, image, model or adapter
+   7. [The cloud relay](architecture/cloud-relay.md) — the host's doorbell, states, live sessions, renewals, caps and revocation bounds (Cloud Connect 2)
 5. [Pattern demos](patterns/index.md) — the 26 multi-agent patterns, 25 built as a team to run, a test and a page; each one's status
 6. The film crew (`docs/film-crew/index.md`, not in the public release) — the video team's seventeen demo rungs, the test lanes and ceilings, the one-rung review loop, and the status page
    1. The demo ladder (`docs/film-crew/ladder.md`) — every rung's length, source, choices, bar and ceiling, and the debt it starts with

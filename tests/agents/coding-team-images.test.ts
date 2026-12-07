@@ -3,12 +3,14 @@
 // cache, compose.ts's downloader) and built in asha's own VM by ColimaRuntime.ensureImage, to the tag a launch would
 // run. Then, in a container of each with no network: the six tools of Q8 answer with their pinned versions, each
 // image's folders are the build notes' list by `stat -c '%u:%g %a'`, and a new volume mounted at the director's /repo
-// takes uid 1001's owner (Q11). No daemon and no model: the runtime is composed here as images.test.ts composes it, for
-// a home id no daemon has, and reclaimed at the end; the images are left, being exactly what a launch builds.
+// takes uid 1001's owner (Q11). Both images also answer each program the harness's unit suite needs (debt D277), by
+// the version its pin names, one of them as uid 1001. No daemon and no model: the runtime is composed here as
+// images.test.ts composes it, for a home id no daemon has, and reclaimed at the end; the images are left, being exactly
+// what a launch builds.
 
 import { randomBytes } from 'node:crypto';
 import { execFile, type ExecFileException } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { cpus, tmpdir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ColimaRuntime } from '../../src/daemon/container-runtime/index.js';
 import { ASHA_VM_PROFILE, VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
-import { stageAgentImage } from '../../src/daemon/images/index.js';
+import { removeStagedTree, StagedContexts, stageAgentImage } from '../../src/daemon/images/index.js';
 import { VENDOR_FILE_MAX_BYTES, fetchDownloader } from '../../src/daemon/images/vendor.js';
 import { JsonLinesLogger } from '../../src/daemon/log.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
@@ -60,8 +62,13 @@ function docker(args: readonly string[]): Promise<{ code: number; out: string; e
   );
 }
 
-/** `script` run by /bin/sh in a fresh container of `image`, with no network, as root; `mounts` as `-v` values. */
-async function inImage(image: TeamImage, script: string, mounts: readonly string[] = []): Promise<string> {
+/** `script` run by /bin/sh in a fresh container of `image`, with no network, as `user` (root); `mounts` as `-v` values. */
+async function inImage(
+  image: TeamImage,
+  script: string,
+  mounts: readonly string[] = [],
+  user = '0:0',
+): Promise<string> {
   const tag = tags.get(image);
   if (tag === undefined) throw new Error(`${image} was not built`);
   const ran = await docker([
@@ -70,7 +77,7 @@ async function inImage(image: TeamImage, script: string, mounts: readonly string
     '--network',
     'none',
     '--user',
-    '0:0',
+    user,
     ...mounts.flatMap((m) => ['-v', m]),
     '--entrypoint',
     '/bin/sh',
@@ -103,6 +110,7 @@ beforeAll(async () => {
     architecture: process.arch,
     download: fetchDownloader({ fetch: globalThis.fetch, stallTimeoutMs: 60_000, maxBytes: VENDOR_FILE_MAX_BYTES }),
   };
+  const contexts = new StagedContexts();
   for (const name of IMAGES) {
     const imageDir = join(ROOT, 'images', name);
     const manifestFile = join(imageDir, 'image.json');
@@ -111,6 +119,7 @@ beforeAll(async () => {
       root: ROOT,
       image: { name, dir: imageDir, repository: `asha-image-${name}`, manifest },
       stagingParent: dir,
+      contexts,
       vendor,
     });
     try {
@@ -124,9 +133,34 @@ beforeAll(async () => {
 afterAll(async () => {
   const removed = await docker(['volume', 'rm', '--force', volume]);
   await runtime.reclaim();
-  await rm(dir, { recursive: true, force: true });
+  // The staged contexts are immutable (debt D322): removed as the daemon removes one.
+  await removeStagedTree(dir);
   expect([removed.code, removed.err]).toEqual([0, '']);
 });
+
+/**
+ * What the harness's unit suite runs in the member image (debt D277; `missingPrograms()` of tests/helpers/host-platform.ts
+ * names each program a machine lacks): a program, the command that makes it answer, and its answer whole.
+ */
+const UNIT_SUITE_PROGRAMS: readonly (readonly [string, string, RegExp])[] = [
+  [
+    'python3 with numpy and Pillow',
+    "python3 -c 'import numpy, PIL; print(numpy.__version__, PIL.__version__)'",
+    /^2\.4\.6 12\.2\.0\n$/,
+  ],
+  ['gitleaks', 'gitleaks version', /^8\.30\.1\n$/],
+  ['dash, and the /bin/dash the process watch runs', 'dash -c true && /bin/dash -c "echo dash"', /^dash\n$/],
+  ['zsh', 'zsh --version', /^zsh 5\.9 /],
+  ['curl', 'curl --version | head -n 1', /^curl 8\.23\.0 /],
+  ['jq', 'jq --version', /^jq-1\.8\.2\n$/],
+  ['openssl', 'openssl version', /^OpenSSL 3\.5\.9 /],
+  ['perl', `perl -e 'print "perl $^V\\n"'`, /^perl v5\.42\.3\n$/],
+  ["lsof, not busybox's", 'lsof -v 2>&1 | grep revision', /revision: +4\.99\.6/],
+  ["procps-ng's ps", 'ps --version', /^ps from procps-ng 4\.0\.6\n$/],
+  ['GNU tar', 'tar --version | head -n 1', /^tar \(GNU tar\) 1\.35\n$/],
+  ['zip', 'zip -v | grep -m 1 "This is Zip"', /^This is Zip 3\.0 /],
+  ['GNU coreutils', 'timeout --version | head -n 1', /^timeout \(GNU coreutils\) 9\.11\n$/],
+];
 
 describe("the coding team's images, built (coding-team R11, A11)", () => {
   it.each(IMAGES)('%s answers the six tools with their pinned versions, with no network', async (image) => {
@@ -139,9 +173,63 @@ describe("the coding team's images, built (coding-team R11, A11)", () => {
     expect(lines[0]).toBe('git version 2.54.1');
     expect(lines[1]).toMatch(/^GNU bash, version 5\.3\.9\(/);
     expect(lines[2]).toMatch(/^ripgrep 15\.1\.0\b/);
-    expect(lines[3]).toMatch(/^v22\./);
+    expect(lines[3]).toBe('v24.22.3');
     expect(lines[4]).toBe('Python 3.14.10');
     expect(lines[5]).toBe('venv');
+  });
+
+  it.each(UNIT_SUITE_PROGRAMS)('gives the member %s, answering with no network', async (_, command, answer) => {
+    expect(await inImage('coding-team-member', command)).toMatch(answer);
+  });
+
+  it('gives uid 1001 in the member image a passwd entry, so os.userInfo() answers instead of throwing', async () => {
+    expect(
+      await inImage(
+        'coding-team-member',
+        `node -e 'const u = require("os").userInfo(); console.log(u.uid, u.gid, u.username, u.homedir, u.shell)'`,
+        [],
+        '1001:1001',
+      ),
+    ).toBe('1001 1001 opencode /home/opencode /bin/bash\n');
+  });
+
+  it("extracts gitleaks as root's own file, runnable by uid 1001, and leaves opencode as it was", async () => {
+    expect(
+      await inImage(
+        'coding-team-member',
+        "stat -c '%n %u:%g %a' /usr/local/bin/gitleaks /opt/opencode/bin/opencode && /usr/local/bin/gitleaks version",
+        [],
+        '1001:1001',
+      ),
+    ).toBe('/usr/local/bin/gitleaks 0:0 755\n/opt/opencode/bin/opencode 0:0 755\n8.30.1\n');
+  });
+
+  // D277's director half (2026-11-29): the director runs the commands of record (R13), the harness's unit suite among
+  // them, as uid 1001, so its image answers each program the member's does, and gives uid 1001 a passwd entry.
+  it.each(UNIT_SUITE_PROGRAMS)('gives the director %s, answering with no network', async (_, command, answer) => {
+    expect(await inImage('coding-team-director', command)).toMatch(answer);
+  });
+
+  it("gives uid 1001 in the director image a passwd entry named for R13's HOME and the image's sh", async () => {
+    expect(
+      await inImage(
+        'coding-team-director',
+        `node -e 'const u = require("os").userInfo(); console.log(u.uid, u.gid, u.username, u.homedir, u.shell)'`,
+        [],
+        '1001:1001',
+      ),
+    ).toBe('1001 1001 runner /tmp /bin/sh\n');
+  });
+
+  it("extracts gitleaks in the director image as root's own file, runnable by uid 1001", async () => {
+    expect(
+      await inImage(
+        'coding-team-director',
+        "stat -c '%n %u:%g %a' /usr/local/bin/gitleaks && /usr/local/bin/gitleaks version",
+        [],
+        '1001:1001',
+      ),
+    ).toBe('/usr/local/bin/gitleaks 0:0 755\n8.30.1\n');
   });
 
   it("gives the director's folders the build notes' owners and modes", async () => {

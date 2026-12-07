@@ -34,6 +34,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import {
   daemonVmAllocations,
   listenOnLoopback,
+  MAX_AGENT_POSTS_PER_CONVERSATION,
   productionDependencies,
   settleSharedVm,
   startDaemon,
@@ -59,6 +60,7 @@ import {
 } from '../../src/daemon/container-runtime/index.js';
 import { DefinitionError, Definitions } from '../../src/daemon/definitions/index.js';
 import type { ChannelFileSpaces, DiskReading } from '../../src/daemon/files/index.js';
+import { SEARCH_TIMEOUT_MS, STAGE_TIMEOUT_MS, type DatasetStager } from '../../src/daemon/datasets/index.js';
 import type { LifetimeOptions } from '../../src/daemon/lifetime.js';
 import type { LogFields } from '../../src/daemon/log.js';
 import { LlamaCppServer, type EngineServing } from '../../src/daemon/model-server/index.js';
@@ -97,6 +99,7 @@ import {
   fixtureRoot,
   FAKE_PROCESSES,
   fakeVmAllocations,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import {
   FakeInteractive,
@@ -120,6 +123,10 @@ import {
 import { persistenceRoot } from '../helpers/persistence.js';
 import { portalStub } from '../helpers/portal-folders.js';
 import { colimaBreaks, dockerBreaks } from '../helpers/r4-calls.js';
+import { homebrewPythonKeg, skipOffMacOS } from '../helpers/host-platform.js';
+
+/** The Homebrew-shaped Python keg the venvs below were made from (a Linux machine has no /opt/homebrew). */
+const brewKeg = homebrewPythonKeg();
 
 /**
  * What compose.ts hands the adapters and services it builds, recorded by the mocks below: each is the real class or
@@ -144,6 +151,8 @@ const built = vi.hoisted(() => ({
   entitlements: [] as { readonly paths: BundlePaths; readonly rendered: Promise<string> }[],
   /** The props of each ChannelFileSpaces compose.ts made (film-crew decision 63: its disk reading). */
   fileSpaces: [] as ConstructorParameters<typeof ChannelFileSpaces>[0][],
+  /** The props of each DatasetStager compose.ts made (model-training-team R20: its dataset host). */
+  datasetStagers: [] as ConstructorParameters<typeof DatasetStager>[0][],
 }));
 
 vi.mock('../../src/daemon/container-runtime/index.js', async (original) => {
@@ -260,6 +269,17 @@ vi.mock('../../src/daemon/files/index.js', async (original) => {
     }
   }
   return { ...actual, ChannelFileSpaces: RecordedChannelFileSpaces };
+});
+
+vi.mock('../../src/daemon/datasets/index.js', async (original) => {
+  const actual = await original<typeof import('../../src/daemon/datasets/index.js')>();
+  class RecordedDatasetStager extends actual.DatasetStager {
+    constructor(props: ConstructorParameters<typeof actual.DatasetStager>[0]) {
+      super(props);
+      built.datasetStagers.push(props);
+    }
+  }
+  return { ...actual, DatasetStager: RecordedDatasetStager };
 });
 
 /** One command a runner was asked to run: its program, its arguments and its options. */
@@ -383,6 +403,7 @@ async function setUp(options: StartOptions = {}) {
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer,
       store,
@@ -1680,7 +1701,7 @@ describe('the module sources and the host executor, as the composition root wire
     try {
       const ashaHome = await realpath(home);
       const venv = await realpath(await mkdtemp(join(tmpdir(), 'asha-venv-')));
-      await writeFile(join(venv, 'pyvenv.cfg'), 'home = /opt/homebrew/opt/python@3.14/bin\nversion = 3.14.0\n');
+      await writeFile(join(venv, 'pyvenv.cfg'), `home = ${brewKeg.pyvenvHome}\nversion = 3.14.0\n`);
       const work = (env: string) => join(ashaHome, 'python-work', 'pack_x', env);
       for (const env of ['mesh', 'lab']) {
         await mkdir(join(ashaHome, 'modules', 'pack_x', 'python', env), { recursive: true });
@@ -1768,6 +1789,35 @@ describe('the module sources and the host executor, as the composition root wire
     }
   });
 
+  // model-training-team Answered 93: a host job environment's declared models reach its jobs as --model arguments.
+  it("a host job environment's identity gives its own entries' models, then each it declares — the tree's here — ensured in the cache", async () => {
+    const { daemon, store, runtime, logger, home, modelServer } = await start();
+    try {
+      const written = await writtenPack('pack_x', await mkdtemp(join(tmpdir(), 'asha-pack-')));
+      await mkdir(join(written.dir, 'catalogue'));
+      await writeFile(join(written.dir, 'catalogue', 'a-mesh.json'), meshEntry('mesh-a', 'mesh'));
+      const manifest = written.manifest as Extract<InstalledModule['manifest'], { kind: 'TeamPack' }>;
+      const pack: InstalledModule = {
+        ...written,
+        manifest: {
+          ...manifest,
+          python: manifest.python.map((e) =>
+            e.id === 'mesh' ? { ...e, job: { entry: 'python/mesh/serve.py' }, models: ['tiny-embed'] } : e,
+          ),
+        },
+      };
+      expect((await services().pythonHostEnv(pack, 'mesh')).models).toEqual([
+        { id: 'mesh-a', folder: '/models/mesh-a' },
+        { id: 'tiny-embed', folder: '/models/tiny-embed' },
+      ]);
+      expect(store.ensured).toEqual(['mesh-a', 'tiny-embed']);
+      expect([runtime.calls, logger.entries]).toEqual([['reclaim', 'pruneImages'], [startedRecord(home, daemon.port)]]);
+      expect(doubles(runtime, modelServer, store)).toEqual({ ...STARTED, ensured: ['mesh-a', 'tiny-embed'] });
+    } finally {
+      await daemon.stop();
+    }
+  });
+
   // docs/plans/archive/model-builds.md R26, the owner's answer (d) to `model-builds-engine-sandbox-path`: every start computes the
   // engine tools' paths from the pack's engine files, as the install signed them, and renders them though no engine is
   // built — so the signed list and every start's are the same.
@@ -1832,7 +1882,7 @@ describe('the module sources and the host executor, as the composition root wire
       expect(env.engineTools).toEqual(tools);
       // The folders the renderer is given exist; the tools' do not, and are rendered all the same, twice alike.
       const venv = await realpath(await mkdtemp(join(tmpdir(), 'asha-venv-')));
-      await writeFile(join(venv, 'pyvenv.cfg'), 'home = /opt/homebrew/opt/python@3.14/bin\nversion = 3.14.0\n');
+      await writeFile(join(venv, 'pyvenv.cfg'), `home = ${brewKeg.pyvenvHome}\nversion = 3.14.0\n`);
       await mkdir(join(await realpath(home), 'modules', 'pack_t', 'python', 'mesh'), { recursive: true });
       await mkdir(join(await realpath(home), 'python-work', 'pack_t', 'mesh'), { recursive: true });
       const render = present(built.python[0], "PythonServer's props").renderEntitlements;
@@ -2160,31 +2210,29 @@ describe("compose's callbacks into the supervisor", () => {
   });
 });
 
-describe("the daemon's lifetime (idle-shutdown R1, R3)", () => {
-  it('idle past its bound it stops itself through the one trigger, the model check having asked the model servers to unload with its bound', async () => {
+describe("the daemon's lifetime (idle-shutdown R1, R3 as amended 2026-12-05)", () => {
+  it('thirty idle days never stop it, the model check having asked the model servers to unload with its bound; only a caller stops it', async () => {
     // The lifetime's own clock, driven here: the boot's ensure is work until it settles (host-pack-auto-install R4),
-    // so the check fires only once it has (start() awaits it), and only the clock decides whether the daemon has been idle its bound.
+    // so the check fires only once it has (start() awaits it).
     let clock = Date.parse('2026-10-23T12:00:00.000Z');
     const { daemon, logger, modelServer, schedule, home, runtime, store } = await start({
-      lifetime: { modelIdleMs: 900_000, idleExitMs: 1_800_000 },
+      lifetime: { modelIdleMs: 900_000 },
       now: () => clock,
     });
-    expect(schedule.pending()).toEqual([60_000, 60_000]);
-    clock = Date.parse('2026-10-23T12:30:00.000Z');
+    expect(schedule.pending()).toEqual([60_000]);
+    clock = Date.parse('2026-11-22T12:00:00.000Z');
     schedule.fire();
-    await daemon.stopped;
-    // Every double's record: the model check's one unload with its bound, the stop's reclaim and its one stop of the
-    // model servers, nothing else asked of them.
+    await new Promise((resolve) => setImmediate(resolve));
+    // Still running, nothing logged but its start: the model check re-armed, its one unload asked with its bound.
+    expect([logger.entries, schedule.pending()]).toEqual([[startedRecord(home, daemon.port)], [60_000]]);
+    await daemon.stop();
     expect(doubles(runtime, modelServer, store)).toEqual({
       ...STARTED,
       calls: ['reclaim', 'pruneImages', 'reclaim'],
       unloadCalls: [900_000],
       stopped: 1,
     });
-    expect(logger.entries).toEqual([
-      startedRecord(home, daemon.port),
-      ...stopRecords({ source: 'idle', idleMs: 1_800_000 }),
-    ]);
+    expect(logger.entries).toEqual([startedRecord(home, daemon.port), ...stopRecords({ source: 'call' })]);
     expect(schedule.pending()).toEqual([]);
   });
 });
@@ -2504,6 +2552,63 @@ describe('the disk reading (docs/plans/film-crew.md decision 63): composed only 
       expect(['diskReading' in deps, deps.diskReading]).toEqual([false, undefined]);
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the dataset host (model-training-team R20, D307): the one the dependencies name, and Hugging Face in production', () => {
+  it('startDaemon builds its one DatasetStager on the dependencies’ datasetHost, with the stage’s and the search’s bounds', async () => {
+    const s = await setUp();
+    try {
+      await mkdir(s.home, { recursive: true, mode: 0o700 });
+      await agreeToLicences(s.home, s.root);
+      const dependencies = { ...s.props.dependencies, datasetHost: 'http://127.0.0.1:4321' };
+      const daemon = await startDaemon({ ...s.props, dependencies });
+      try {
+        await daemon.bootEnsured;
+      } finally {
+        await daemon.stop();
+      }
+      expect(built.datasetStagers).toHaveLength(1);
+      const props = present(built.datasetStagers[0], "the dataset stager's props");
+      expect([props.baseUrl, props.fetch === dependencies.fetch, props.timeoutMs, props.searchTimeoutMs]).toEqual([
+        'http://127.0.0.1:4321',
+        true,
+        STAGE_TIMEOUT_MS,
+        SEARCH_TIMEOUT_MS,
+      ]);
+    } finally {
+      await rm(s.home, { recursive: true, force: true });
+    }
+  });
+
+  it('productionDependencies names https://huggingface.co', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asha-start-'));
+    try {
+      const deps = productionDependencies(harnessPaths({ ASHA_HOME: home }), new RecordingLogger());
+      expect(deps.datasetHost).toBe('https://huggingface.co');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a conversation's post budget (film-crew R16): the daemon's default, exported for the twin's allowance", () => {
+  it('is 32 agent posts, and startDaemon hands it to its channels', async () => {
+    expect(MAX_AGENT_POSTS_PER_CONVERSATION).toBe(32);
+    const s = await setUp();
+    try {
+      await mkdir(s.home, { recursive: true, mode: 0o700 });
+      await agreeToLicences(s.home, s.root);
+      const daemon = await startDaemon(s.props);
+      try {
+        await daemon.bootEnsured;
+      } finally {
+        await daemon.stop();
+      }
+      expect(built.channels.map((props) => props.maxAgentPostsPerConversation)).toEqual([32]);
+    } finally {
+      await rm(s.home, { recursive: true, force: true });
     }
   });
 });
@@ -3313,22 +3418,25 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
     }
   });
 
-  it("shared VM: a new home whose log files' times read years old — a clock stepped back — is still new (the delta review's R2-LOW-003)", async () => {
-    const runner = runningDefault();
-    const { s, parent } = await unmadeHome();
-    try {
-      expect(await serverSpawner(fakeSpawn, process.execPath, 'main.js')(s.paths, { ASHA_HOME: s.home })).toBe(4242);
-      const stepped = new Date('2020-01-01T00:00:00.000Z');
-      await utimes(s.paths.serverLog, stepped, stepped);
-      expect((await stat(s.paths.serverLog)).birthtimeMs).toBe(stepped.getTime());
-      await agreeToLicences(s.home, s.root);
-      await startAndStop(s, runner);
-      expect(runner.calls).toEqual([]);
-      expect((await markerOf(s.home)).moved['profile']).toBeNull();
-    } finally {
-      await rm(parent, { recursive: true, force: true });
-    }
-  });
+  it.skipIf(skipOffMacOS('apfsBirthtime'))(
+    "shared VM: a new home whose log files' times read years old — a clock stepped back — is still new (the delta review's R2-LOW-003)",
+    async () => {
+      const runner = runningDefault();
+      const { s, parent } = await unmadeHome();
+      try {
+        expect(await serverSpawner(fakeSpawn, process.execPath, 'main.js')(s.paths, { ASHA_HOME: s.home })).toBe(4242);
+        const stepped = new Date('2020-01-01T00:00:00.000Z');
+        await utimes(s.paths.serverLog, stepped, stepped);
+        expect((await stat(s.paths.serverLog)).birthtimeMs).toBe(stepped.getTime());
+        await agreeToLicences(s.home, s.root);
+        await startAndStop(s, runner);
+        expect(runner.calls).toEqual([]);
+        expect((await markerOf(s.home)).moved['profile']).toBeNull();
+      } finally {
+        await rm(parent, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each([
     ['no logs — the user removed them (the delta review R2-LOW-004)', []],

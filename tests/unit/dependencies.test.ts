@@ -15,6 +15,7 @@ import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { shipsPublicly } from '../helpers/oss-tree.js';
 import { committedDockerfiles } from '../helpers/tree-tables.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 
@@ -369,22 +370,22 @@ function dependencyProblems(inputs: Inputs): string[] {
 }
 
 describe('the decider launcher parses (R1-STATIC-001)', () => {
-  // The decider's own pinned interpreter (layout's DECIDER_PYTHON), so the check proves the file compiles on the
-  // python that runs it, not just any; compiling is syntax only — no linter lives here without a new
+  // The decider's own interpreter (layout's DECIDER_PYTHON, Homebrew's python3.14 on the Mac; the python3.14 of the PATH
+  // in a Linux container, where `hostPython314` throws naming the install), so the check proves the file compiles on
+  // the python that runs it, not just any; compiling is syntax only — no linter lives here without a new
   // dependency, which needs the owner's approval first (PRINCIPLES §7; the s2 review's R1-STATIC-001). That
   // interpreter is a prerequisite of the unit suite on every machine, beside gitleaks (rules/gate-and-tests.md): the
   // product installs it only with the decision model, so the failure names the install, never a skip.
-  const DECIDER_PYTHON = '/opt/homebrew/bin/python3.14';
-
   it('decider/launch.py compiles under the interpreter that runs it', () => {
+    const python = hostPython314();
     expect(
-      existsSync(DECIDER_PYTHON),
-      `${DECIDER_PYTHON} is missing: the unit suite needs Homebrew's python@3.14 (brew install python@3.14; rules/gate-and-tests.md)`,
+      existsSync(python),
+      `${python} is missing: the unit suite needs Python 3.14 (brew install python@3.14 on the Mac, apk add python3 in the Coding Team's image; rules/gate-and-tests.md)`,
     ).toBe(true);
     // Compiled in memory: py_compile would write decider/__pycache__/ into the repository on every run.
     const compile = "import sys; compile(open(sys.argv[1], 'rb').read(), sys.argv[1], 'exec')";
     expect(() =>
-      execFileSync(DECIDER_PYTHON, ['-I', '-c', compile, join(REPO, 'decider', 'launch.py')], {
+      execFileSync(python, ['-I', '-c', compile, join(REPO, 'decider', 'launch.py')], {
         timeout: 30_000,
       }),
     ).not.toThrow();
@@ -471,6 +472,7 @@ describe('the dependency guard (R8)', () => {
       'images/image-generation-director/Dockerfile',
       'images/memory/Dockerfile',
       'images/model-training-director/Dockerfile',
+      'images/suite-app-stage/Dockerfile',
       'images/suite-coding-team-member/Dockerfile',
       'images/suite-coding/Dockerfile',
       'images/suite-erase-fails/Dockerfile',

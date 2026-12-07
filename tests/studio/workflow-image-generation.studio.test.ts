@@ -43,7 +43,7 @@ describe('the real Image Generation workflow (workflows R3, R5)', () => {
       suite.begin(context, {
         id: 'wf-t2i-a',
         title: 'wf-t2i-a: ./asha --run-workflow name=image-generation',
-        agents: ['director-1', 'analyst-1', 'writer-1', 'critic-1'],
+        agents: ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'],
         expectation:
           'The run launches the real team on image-generation-<8 hex>, the default generate rung draws the workflow’s teapot, the critic looks once, and the image and its record return; the team is stopped.',
       });

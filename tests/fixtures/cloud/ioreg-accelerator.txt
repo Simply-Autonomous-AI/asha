@@ -1,0 +1,24 @@
++-o AGXAcceleratorG16X  <class AGXAcceleratorG16X, id 0x10000040e, registered, matched, active, busy 0 (15891 ms), retain 57>
+    {
+      "SchedulerState" = {"Stamps"=(),"BusyWorkQueues"=()}
+      "IOMatchedAtBoot" = Yes
+      "vendor-id" = <6b100000>
+      "GPURawCounterBundleName" = "AGXGPURawCounterBundle"
+      "MetalPluginClassName" = "AGXG16SDevice"
+      "CommandSubmissionEnabled" = Yes
+      "IONameMatched" = "gpu,t6040"
+      "MetalPluginName" = "AGXMetalG16X"
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=2779414528,"Tiler Utilization %"=20,"recoveryCount"=0,"lastRecoveryTime"=0,"Renderer Utilization %"=32,"TiledSceneBytes"=2818048,"Device Utilization %"=35,"SplitSceneCount"=0,"Allocated PB Size"=72482816,"In use system memory"=1553072128}
+      "IOGLBundleName" = "AppleMetalOpenGLRenderer"
+      "IOSourceVersion" = "362.5.1"
+      "IOPowerManagement" = {"CurrentPowerState"=1,"CapabilityFlags"=2,"MaxPowerState"=1,"DriverPowerState"=1}
+      "model" = "Apple M4 Pro"
+      "CFBundleIdentifier" = "com.apple.AGXG16X"
+      "gpu-core-count" = 20
+      "IOProviderClass" = "AppleARMIODevice"
+      "IOClass" = "AGXAcceleratorG16X"
+      "GPUConfigurationVariable" = {"num_gps"=8,"kickid_qid_shift"=40,"is_sksm"=1,"usc_gen"=3,"kickid_qid_mask"=127,"num_cores"=20,"num_mgpus"=2,"gpu_gen"=16,"core_mask_list"=(1023,1023),"gpu_var"="S","num_frags"=20}
+      "IOMatchCategory" = "IOAccelerator"
+      "IOProbeScore" = 10000
+      "SurfaceList" = ()
+    }

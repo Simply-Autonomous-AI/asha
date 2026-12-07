@@ -86,6 +86,7 @@ import { parseModuleManifest, type ModuleManifest } from '../../src/shared/modul
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import { oneArgument, TestTimers } from '../helpers/modules.js';
+import { skipOffMacOS } from '../helpers/host-platform.js';
 import { DEFAULT_CHANNEL_BOUNDS } from '../../src/shared/allowance.js';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -189,7 +190,7 @@ const MANIFEST: ModuleManifest = parseModuleManifest(
         required: ['src', 'out'],
       },
       {
-        // docs/plans/resource-scheduler.md R14, R15: a job, given a read path, a write path and an earlier job.
+        // docs/plans/archive/resource-scheduler.md R14, R15: a job, given a read path, a write path and an earlier job.
         name: 'train',
         description: 'Trains on the source into the output folder.',
         classes: [],
@@ -321,7 +322,11 @@ async function host(
   /** Each path copied out of the channel space, in order: one `readForPlugin` (one `docker cp`) each. */
   const channelReads: string[] = [];
   /** Each write-back into a file space: its team space (undefined for the channel's) and its tar. */
-  const spaceWrites: { readonly space: string | undefined; readonly tar: Buffer }[] = [];
+  const spaceWrites: {
+    readonly space: string | undefined;
+    readonly tar: Buffer;
+    readonly keep: readonly string[] | undefined;
+  }[] = [];
   const hostEnvAsked: (readonly [string, string])[] = [];
   /** Each call's rung peak, as the server was given it (resource-scheduler R11): undefined for a command with no ladder. */
   const peaks: (number | undefined)[] = [];
@@ -356,10 +361,10 @@ async function host(
         return { ok: true };
       },
       // A write-back into a file space: recorded, its tar's entries by name, and answered ok.
-      writeFromPlugin: async (_channel, _adds, archive, _signal, teamSpace) => {
+      writeFromPlugin: async (_channel, _adds, archive, _signal, teamSpace, keep) => {
         const parts: Buffer[] = [];
         for await (const chunk of archive()) parts.push(Buffer.from(chunk));
-        spaceWrites.push({ space: teamSpace, tar: Buffer.concat(parts) });
+        spaceWrites.push({ space: teamSpace, tar: Buffer.concat(parts), keep });
         return { ok: true };
       },
     },
@@ -385,10 +390,11 @@ async function host(
     command === undefined || MANIFEST.kind !== 'TeamPack'
       ? MANIFEST
       : { ...MANIFEST, commands: [command, ...MANIFEST.commands.filter((c) => c.name !== command.name)] };
-  const call = (onStep?: (progress: StepProgress) => void) =>
+  const call = (onStep?: (progress: StepProgress) => void, spaces?: readonly string[]) =>
     runner.call({
       agent: 'agent-1',
       channel: 'ch',
+      ...(spaces === undefined ? {} : { spaces }),
       plugin: { manifest, dir: join(checkout, 'modules', 'pack_host') },
       command: command ?? (engineTools === undefined ? commandOf(joining) : QUANTISE),
       ...(engineTools === undefined ? {} : { engineTools }),
@@ -941,6 +947,9 @@ describe("a job's team space paths (model-training-team R29)", () => {
     expect(h.spaceWrites.map((w) => [w.space, tarNames(w.tar)])).toEqual([
       ['train', ['channel/out', 'channel/out/r.jsonl']],
     ]);
+    // What the job read in that space, as at its start: an eviction there keeps its build (image-generation R40, the
+    // round-2 short review's low 11).
+    expect(h.spaceWrites.map((w) => w.keep)).toEqual([['rows.jsonl']]);
     // From a member of another space only: refused, nothing written.
     expect(await h.collect(out, outputs, undefined, ['eval'])).toMatchObject({
       ok: false,
@@ -964,6 +973,45 @@ function tarNames(tar: Buffer): string[] {
   }
   return names;
 }
+
+// image-generation R40 (the round-3 short review's R3-BEHAVIOUR-001): the host call's write-back — the path Image
+// Generation's `edit` takes — hands the file space the root names its own call read there, so that write's eviction
+// never takes the build the call read; a read in a team space, or under a named root, names nothing in the channel's.
+describe("a host call's write-back keeps what the call read (image-generation R40)", () => {
+  const ok = () => Promise.resolve({ exit_code: 0, stdout: 'ok', stderr: '' });
+  const done = { ok: true, result: { exit_code: 0, stdout: 'ok', stderr: '' } };
+  const PNG = Buffer.concat([tarFile('b1.png', Buffer.from('PNG'), 0), Buffer.alloc(1024)]);
+
+  it('a read of /channel/b1.png, written to /channel/, keeps exactly b1.png', async () => {
+    const h = await host(ok, undefined, () => ({ parts: ['/channel/b1.png'], out: '/channel/' }), {
+      space: new Map([['b1.png', PNG]]),
+      readBytes: 1024,
+    });
+    expect(await h.call()).toEqual(done);
+    expect(h.spaceWrites.map((w) => [w.space, w.keep])).toEqual([[undefined, ['b1.png']]]);
+  });
+
+  it("a read in a team space keeps nothing in the channel's space", async () => {
+    const h = await host(ok, undefined, () => ({ first: 'space:eval/b1.png', out: '/channel/' }), {
+      space: new Map([['eval:b1.png', PNG]]),
+      readBytes: 1024,
+      command: 'mix',
+    });
+    expect(await h.call(undefined, ['eval'])).toEqual(done);
+    expect(h.spaceWrites.map((w) => [w.space, w.keep])).toEqual([[undefined, []]]);
+  });
+
+  it("a read under a named root keeps nothing in the channel's space", async () => {
+    const h = await host(ok, undefined, () => ({ first: '/roots/work/src/b1.png', out: '/channel/' }), {
+      space: new Map(),
+      readBytes: 1024,
+      command: 'mix',
+    });
+    await writeFile(join(h.work, 'src', 'b1.png'), 'PNG');
+    expect(await h.call()).toEqual(done);
+    expect(h.spaceWrites.map((w) => [w.space, w.keep])).toEqual([[undefined, []]]);
+  });
+});
 
 describe("a host command's list of channel files (docs/plans/film-crew.md R24b)", () => {
   /** The space as `docker cp` gives a path: a tar whose top entry is the path's last component. */
@@ -1455,26 +1503,29 @@ describe("a host command's call folder, filled and read back through no link the
     }
   });
 
-  it('refuses a file under a folder the server swaps for a symbolic link between the listing and the file’s lstat', async () => {
-    const h = await host(async (args) => {
-      const out = outOf(args);
-      await mkdir(join(out, 'sub'), { recursive: true });
-      await writeFile(join(out, 'sub', 'mine.txt'), 'mine');
-      // The outside folder holds the same name, so the file's lstat through the swapped link finds a file.
-      const secret = await secretIn(join(callOf(out), '..', 'elsewhere'));
-      await writeFile(join(secret, 'mine.txt'), 'TOP-SECRET-BYTES');
-      hook.lstat = {
-        suffix: '/out/roots/work/out/sub/mine.txt',
-        act: async () => {
-          await rename(join(out, 'sub'), join(out, 'kept'));
-          await symlink(secret, join(out, 'sub'));
-        },
-      };
-      return { exit_code: 0, stdout: 'wrote', stderr: '' };
-    });
-    // The open follows no link in any component, so the outside file is never opened.
-    await refused(h, 'out/sub/mine.txt: it changed after it was checked', { ...OUT, 'out/sub': '/' });
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'refuses a file under a folder the server swaps for a symbolic link between the listing and the file’s lstat',
+    async () => {
+      const h = await host(async (args) => {
+        const out = outOf(args);
+        await mkdir(join(out, 'sub'), { recursive: true });
+        await writeFile(join(out, 'sub', 'mine.txt'), 'mine');
+        // The outside folder holds the same name, so the file's lstat through the swapped link finds a file.
+        const secret = await secretIn(join(callOf(out), '..', 'elsewhere'));
+        await writeFile(join(secret, 'mine.txt'), 'TOP-SECRET-BYTES');
+        hook.lstat = {
+          suffix: '/out/roots/work/out/sub/mine.txt',
+          act: async () => {
+            await rename(join(out, 'sub'), join(out, 'kept'));
+            await symlink(secret, join(out, 'sub'));
+          },
+        };
+        return { exit_code: 0, stdout: 'wrote', stderr: '' };
+      });
+      // The open follows no link in any component, so the outside file is never opened.
+      await refused(h, 'out/sub/mine.txt: it changed after it was checked', { ...OUT, 'out/sub': '/' });
+    },
+  );
 
   /** A server that writes `out/sub/mine.txt` and an outside folder holding `inner/`, swapped in for sub by `arm`. */
   const subAndOutside = (arm: (swap: () => Promise<void>, back: () => Promise<void>) => void) =>
@@ -1623,68 +1674,77 @@ describe("a host command's call folder, filled and read back through no link the
       return { ...line, fields: { ...line.fields, pathsBack: [] } };
     };
 
-    it('refuses a folder of in/ the server made a symbolic link before the daemon made it, writing nothing through it', async () => {
-      const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
-      const victim = join(h.home, 'victim');
-      await mkdir(victim);
-      // Before the daemon checks in/ for its first folder, a running server plants in/roots as a link.
-      hook.open = {
-        suffix: '/in',
-        act: () => symlink(victim, join(h.callFolder, 'in', 'roots')),
-      };
-      const detail = '/roots: the call folder was changed while the read set was copied in';
-      expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
-      expect(await tree(victim)).toEqual({});
-      await expect(stat(h.callFolder)).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(h.seen).toEqual([]);
-      expect(h.logger.entries).toEqual([refusedIn(detail)]);
-    });
+    it.skipIf(skipOffMacOS('noFollowAny'))(
+      'refuses a folder of in/ the server made a symbolic link before the daemon made it, writing nothing through it',
+      async () => {
+        const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
+        const victim = join(h.home, 'victim');
+        await mkdir(victim);
+        // Before the daemon checks in/ for its first folder, a running server plants in/roots as a link.
+        hook.open = {
+          suffix: '/in',
+          act: () => symlink(victim, join(h.callFolder, 'in', 'roots')),
+        };
+        const detail = '/roots: the call folder was changed while the read set was copied in';
+        expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
+        expect(await tree(victim)).toEqual({});
+        await expect(stat(h.callFolder)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(h.seen).toEqual([]);
+        expect(h.logger.entries).toEqual([refusedIn(detail)]);
+      },
+    );
 
-    it('refuses a folder of in/ the server swapped for a symbolic link before its first folder is made in it, making nothing through it', async () => {
-      const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
-      const victim = join(h.home, 'victim');
-      await mkdir(victim);
-      const made = join(h.callFolder, 'in', 'roots');
-      // The first open of in/roots checks it once made; the swap comes at the second, the check before roots/work.
-      hook.open = {
-        suffix: '/in/roots',
-        act: () => {
-          hook.open = {
-            suffix: '/in/roots',
-            act: async () => {
-              await rename(made, `${made}-kept`);
-              await symlink(victim, made);
-            },
-          };
-          return Promise.resolve();
-        },
-      };
-      const detail = '/roots/work: the call folder was changed while the read set was copied in';
-      expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
-      expect(await tree(victim)).toEqual({});
-      expect(h.seen).toEqual([]);
-      expect(h.logger.entries).toEqual([refusedIn(detail)]);
-    });
+    it.skipIf(skipOffMacOS('noFollowAny'))(
+      'refuses a folder of in/ the server swapped for a symbolic link before its first folder is made in it, making nothing through it',
+      async () => {
+        const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
+        const victim = join(h.home, 'victim');
+        await mkdir(victim);
+        const made = join(h.callFolder, 'in', 'roots');
+        // The first open of in/roots checks it once made; the swap comes at the second, the check before roots/work.
+        hook.open = {
+          suffix: '/in/roots',
+          act: () => {
+            hook.open = {
+              suffix: '/in/roots',
+              act: async () => {
+                await rename(made, `${made}-kept`);
+                await symlink(victim, made);
+              },
+            };
+            return Promise.resolve();
+          },
+        };
+        const detail = '/roots/work: the call folder was changed while the read set was copied in';
+        expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
+        expect(await tree(victim)).toEqual({});
+        expect(h.seen).toEqual([]);
+        expect(h.logger.entries).toEqual([refusedIn(detail)]);
+      },
+    );
 
-    it('refuses a file of in/ under a folder the server swapped for a symbolic link, creating nothing through it', async () => {
-      const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
-      await writeFile(join(h.work, 'src', 'a.txt'), 'A');
-      const victim = join(h.home, 'victim');
-      await mkdir(victim);
-      const src = join(h.callFolder, 'in', 'roots', 'work', 'src');
-      hook.open = {
-        suffix: '/in/roots/work/src/a.txt',
-        act: async () => {
-          await rename(src, `${src}-kept`);
-          await symlink(victim, src);
-        },
-      };
-      const detail = '/roots/work/src/a.txt: the call folder was changed while the read set was copied in';
-      expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
-      expect(await tree(victim)).toEqual({});
-      expect(h.seen).toEqual([]);
-      expect(h.logger.entries).toEqual([refusedIn(detail)]);
-    });
+    it.skipIf(skipOffMacOS('noFollowAny'))(
+      'refuses a file of in/ under a folder the server swapped for a symbolic link, creating nothing through it',
+      async () => {
+        const h = await host(() => Promise.resolve({ exit_code: 0, stdout: 'none', stderr: '' }));
+        await writeFile(join(h.work, 'src', 'a.txt'), 'A');
+        const victim = join(h.home, 'victim');
+        await mkdir(victim);
+        const src = join(h.callFolder, 'in', 'roots', 'work', 'src');
+        hook.open = {
+          suffix: '/in/roots/work/src/a.txt',
+          act: async () => {
+            await rename(src, `${src}-kept`);
+            await symlink(victim, src);
+          },
+        };
+        const detail = '/roots/work/src/a.txt: the call folder was changed while the read set was copied in';
+        expect(await h.call()).toEqual({ ok: false, reason: 'path_refused', detail, logged: true });
+        expect(await tree(victim)).toEqual({});
+        expect(h.seen).toEqual([]);
+        expect(h.logger.entries).toEqual([refusedIn(detail)]);
+      },
+    );
   });
 });
 

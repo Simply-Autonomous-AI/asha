@@ -17,6 +17,9 @@
 // file as the run ends, flushed before the next starts (run.sh sets it to <records>/progress.jsonl; the studio's
 // a30guard.sh reads it), and CODING_TEAM_EVAL_STOP_ON_FAIL=1 skips every run after a failed one, so the file ends at
 // once (./coding-team-eval-progress.ts; the lead, 2026-11-28). Neither changes the record or its 15-of-15 rule.
+// Every case once (CODING_TEAM_EVAL_REPEATS=1, no CODING_TEAM_EVAL_CASES) is the re-qualification check after a team
+// change (model-ladder R14a; the owner's answer (a) to `coding-team-requalify-after-change`, 2026-11-29): it writes
+// evals/coding-team/results/checks/<model>.json, passed or failed, which the ladder's load reads (R3).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
@@ -39,7 +42,9 @@ import { parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
 import { entryIdentity } from '../../src/daemon/definitions/ladders.js';
 import { llamaServerVersionOnce } from '../../src/daemon/modules/model-ladder.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
-import { writeEvalRecord, type EvalRun } from '../../src/shared/eval-record.js';
+import { evalListings, parseEvalDescription, writeEvalRecord, type EvalRun } from '../../src/shared/eval-record.js';
+import { CHECK_REPEATS, writeCheckRecord } from '../../src/shared/eval-check-record.js';
+import { imageTags, unitFile, writeUnitRecord } from '../../evals/coding-team/units.js';
 import { CLI_MS, LAUNCH_MS, caseMs, runMs } from './coding-team-eval-bounds.js';
 import {
   appendProgress,
@@ -183,42 +188,98 @@ describe(`the coding team's eval on ${MODEL} (coding-team R30, A30; model-ladder
     );
   });
 
-  it.runIf(!SELECTION.writes)('a diagnostic pass writes no results record', () => {
+  it.runIf(SELECTION.writes === 'none')('a diagnostic pass writes no results record', () => {
     expect(failed, 'the pass made, its failed runs').toEqual([]);
     expect(runs).toHaveLength(SELECTION.cases.length * REPEATS);
   });
 
-  it.runIf(SELECTION.writes)(
+  // A30 in units (the owner, 2026-11-29): one case three times writes its unit record at 3 of 3, which the combiner
+  // (tools/coding-team/combine-a30.mts) joins with the other four into R14's record.
+  it.runIf(SELECTION.writes === 'unit')(
+    `writes ${EVAL_PATH}/results/units/${MODEL}/<case>.json at 3 of 3, and nothing below`,
+    async () => {
+      expect(failed, 'a unit with fewer than 3 passes writes no record').toEqual([]);
+      const [id] = SELECTION.cases;
+      if (id === undefined || SELECTION.cases.length !== 1) throw new Error('a unit is one case');
+      expect(runs).toHaveLength(REPEATS);
+      const facts = await servingFacts();
+      const description = parseEvalDescription(
+        JSON.parse(readFileSync(join(REPO, EVAL_PATH, 'eval.json'), 'utf8')) as unknown,
+        join(REPO, EVAL_PATH, 'eval.json'),
+      );
+      const listings = await evalListings(REPO, EVAL_PATH, description, (p) => new Error(p));
+      const file = await writeUnitRecord(
+        REPO,
+        {
+          case: id,
+          model: MODEL,
+          commit: facts.tree.commit,
+          entry: facts.entry,
+          llamaServer: facts.llamaServer,
+          machine: facts.machine,
+          ...listings,
+          images: imageTags(readFileSync(join(suite.home, 'logs', 'daemon.jsonl'), 'utf8')),
+          ranAt: new Date().toISOString(),
+          runs,
+        },
+        { dirty: facts.tree.dirty },
+      );
+      expect(file).toBe(unitFile(REPO, MODEL, id));
+    },
+  );
+
+  /** What R14's record and a unit record bind a pass to: the entry, the serving llama.cpp, the machine, the tree. */
+  async function servingFacts(): Promise<{
+    readonly entry: Awaited<ReturnType<typeof entryIdentity>>;
+    readonly llamaServer: string;
+    readonly machine: { readonly memoryGiB: number; readonly colimaGiB: number };
+    readonly tree: { readonly commit: string; readonly dirty: boolean };
+  }> {
+    const file = join(REPO, 'catalogue', `${MODEL}.json`);
+    const parsedEntry = parseCatalogueEntry(JSON.parse(readFileSync(file, 'utf8')), file);
+    const entry = await entryIdentity({ file, entry: parsedEntry });
+    const runner = new ExecCommandRunner();
+    // The binary that served the rung (model-ladder R14, ML-C1): the entry's engine build in the suite's home when it
+    // names one, at the engine store's folder `<home>/engines/<id>-<first 12 of commit>`; else the stock one.
+    const engineId = parsedEntry.kind === 'chat' ? parsedEntry.engine : undefined;
+    const engineCommit =
+      engineId === undefined
+        ? undefined
+        : (JSON.parse(readFileSync(join(REPO, 'engines', `${engineId}.json`), 'utf8')) as { commit: string }).commit;
+    const binary =
+      engineId === undefined || engineCommit === undefined
+        ? undefined
+        : join(suite.home, 'engines', `${engineId}-${engineCommit.slice(0, 12)}`, 'bin', 'llama-server');
+    const llama = await llamaServerVersionOnce(runner)(binary);
+    if (!llama.ok) throw new Error(`llama-server's version cannot be read: ${llama.reason}`);
+    const vm = await readVmAllocations(runner, ASHA_VM_PROFILE);
+    // The eval's own results folder is outside R14's listings, and a unit's record lands there before the next unit
+    // runs, so it never makes the tree dirty.
+    const status = treeGit([
+      'status',
+      '--porcelain',
+      '--',
+      '.',
+      ...[...RESULTS_PATHS, `${EVAL_PATH}/results/`].map((p) => `:!${p}`),
+    ]);
+    return {
+      entry,
+      llamaServer: llama.line,
+      machine: { memoryGiB: totalmem() / GIB, colimaGiB: vm.allocatedGiB },
+      tree: { commit: treeGit(['rev-parse', 'HEAD']), dirty: status !== '' },
+    };
+  }
+
+  it.runIf(SELECTION.writes === 'record')(
     `writes ${EVAL_PATH}/results/${MODEL}.json through R14's writer at 15 of 15, and nothing below`,
     async () => {
       expect(failed, 'a run with fewer than 15 passes writes no record').toEqual([]);
       expect(runs).toHaveLength(CODING_TEAM_CASES.length * REPEATS);
-      const file = join(REPO, 'catalogue', `${MODEL}.json`);
-      const parsedEntry = parseCatalogueEntry(JSON.parse(readFileSync(file, 'utf8')), file);
-      const entry = await entryIdentity({ file, entry: parsedEntry });
-      const runner = new ExecCommandRunner();
-      // The binary that served the rung (model-ladder R14, ML-C1): the entry's engine build in the suite's home when it
-      // names one, at the engine store's folder `<home>/engines/<id>-<first 12 of commit>`; else the stock one.
-      const engineId = parsedEntry.kind === 'chat' ? parsedEntry.engine : undefined;
-      const engineCommit =
-        engineId === undefined
-          ? undefined
-          : (JSON.parse(readFileSync(join(REPO, 'engines', `${engineId}.json`), 'utf8')) as { commit: string }).commit;
-      const binary =
-        engineId === undefined || engineCommit === undefined
-          ? undefined
-          : join(suite.home, 'engines', `${engineId}-${engineCommit.slice(0, 12)}`, 'bin', 'llama-server');
-      const llama = await llamaServerVersionOnce(runner)(binary);
-      if (!llama.ok) throw new Error(`llama-server's version cannot be read: ${llama.reason}`);
-      const vm = await readVmAllocations(runner, ASHA_VM_PROFILE);
-      const status = treeGit(['status', '--porcelain', '--', '.', ...RESULTS_PATHS.map((p) => `:!${p}`)]);
+      const facts = await servingFacts();
       const written = await writeEvalRecord({
         root: REPO,
         evalPath: EVAL_PATH,
-        entry,
-        llamaServer: llama.line,
-        machine: { memoryGiB: totalmem() / GIB, colimaGiB: vm.allocatedGiB },
-        tree: { commit: treeGit(['rev-parse', 'HEAD']), dirty: status !== '' },
+        ...facts,
         allowDirty: false,
         ranAt: new Date(),
         runs,
@@ -231,4 +292,26 @@ describe(`the coding team's eval on ${MODEL} (coding-team R30, A30; model-ladder
       ]);
     },
   );
+
+  // The re-qualification check (model-ladder R14a): every case once writes its record whether it passed or not, so a
+  // failed check blocks the rung at the ladder's load (R3) and a passing one clears its "changed since qualified".
+  it.runIf(
+    SELECTION.writes === 'none' && REPEATS === CHECK_REPEATS && SELECTION.cases.length === CODING_TEAM_CASES.length,
+  )(`writes ${EVAL_PATH}/results/checks/${MODEL}.json, passed or failed, from every case once`, async () => {
+    expect(runs).toHaveLength(CODING_TEAM_CASES.length);
+    const written = await writeCheckRecord({
+      root: REPO,
+      evalPath: EVAL_PATH,
+      ...(await servingFacts()),
+      allowDirty: false,
+      ranAt: new Date(),
+      runs,
+    });
+    expect([written.record.cases, written.record.repeats, written.record.dirty]).toEqual([
+      CODING_TEAM_CASES.length,
+      CHECK_REPEATS,
+      false,
+    ]);
+    expect(failed, 'the check, its failed runs').toEqual([]);
+  });
 });

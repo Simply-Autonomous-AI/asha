@@ -199,7 +199,8 @@ describe('module manifest (R2)', () => {
     kind: {
       module: 'module.json',
       field: 'kind',
-      message: 'module module.json: kind: must be "ToolModule", "ModelProvider", "CommandTool" or "TeamPack"',
+      message:
+        'module module.json: kind: must be "ToolModule", "ModelProvider", "CommandTool", "TeamPack" or "Application"',
     },
     version: TOOL('version', 'module fixture_tool: version: missing'),
     entry: TOOL('entry', 'module fixture_tool: entry: missing'),
@@ -321,6 +322,8 @@ describe('module manifest (R2)', () => {
       'aws_cli__codepipeline_get_state',
       'aws_cli__codepipeline_retry_stage',
       'aws_cli__s3_upload',
+      'suite_app_stage__ok',
+      'suite_app_stage__fail',
       'suite_image_generation__generate',
       'suite_image_generation__edit',
       'suite_image_generation__crops',
@@ -1672,7 +1675,7 @@ describe("what an agent's value and the model's schema meet (the cleanup review'
   });
 });
 
-describe('job commands and the job argument (docs/plans/resource-scheduler.md R14, R15; A13)', () => {
+describe('job commands and the job argument (docs/plans/archive/resource-scheduler.md R14, R15; A13)', () => {
   type Raw = Record<string, unknown>;
   const FILES = [
     'team.json',
@@ -1857,7 +1860,7 @@ describe('job commands and the job argument (docs/plans/resource-scheduler.md R1
     [
       "a container environment's job entry",
       (raw: Raw) => (python(raw, 1)['job'] = { entry: 'python/train/job.py' }),
-      'python[1].job: a container environment runs no job (docs/plans/resource-scheduler.md R14)',
+      'python[1].job: a container environment runs no job (docs/plans/archive/resource-scheduler.md R14)',
     ],
     [
       'a job entry not in files',
@@ -2041,6 +2044,68 @@ describe('job commands and the job argument (docs/plans/resource-scheduler.md R1
         field: 'adapter',
         problem: 'must be a job id: 16 lower-case hex characters',
       });
+  });
+
+  // model-training-team Answered 93: a host job environment may declare the catalogue models its jobs are given.
+  describe("a host job environment's models (model-training-team Answered 93)", () => {
+    it('loads a declared list, in its order, and leaves it out when absent', () => {
+      const raw = pack();
+      python(raw, 0)['models'] = ['qwen3-8b-q4_k_m', 'a.b_c-1'];
+      const manifest = parseModuleManifest(raw, 'module.json');
+      if (manifest.kind !== 'TeamPack') throw new Error('not a pack');
+      expect(manifest.python[0]?.models).toEqual(['qwen3-8b-q4_k_m', 'a.b_c-1']);
+      const bare = parseModuleManifest(pack(), 'module.json');
+      if (bare.kind !== 'TeamPack') throw new Error('not a pack');
+      expect(bare.python[0]).not.toHaveProperty('models');
+    });
+
+    it.each([
+      [
+        'an id that is no catalogue id',
+        (raw: Raw) => (python(raw, 0)['models'] = ['Qwen3']),
+        'python[0].models: must be a list of 1 to 8 catalogue ids matching /^[a-z0-9][a-z0-9._-]*$/, none twice',
+      ],
+      [
+        'an id named twice',
+        (raw: Raw) => (python(raw, 0)['models'] = ['qwen3-8b-q4_k_m', 'qwen3-8b-q4_k_m']),
+        'python[0].models: must be a list of 1 to 8 catalogue ids matching /^[a-z0-9][a-z0-9._-]*$/, none twice',
+      ],
+      [
+        'an empty list',
+        (raw: Raw) => (python(raw, 0)['models'] = []),
+        'python[0].models: must be a list of 1 to 8 catalogue ids matching /^[a-z0-9][a-z0-9._-]*$/, none twice',
+      ],
+      [
+        'nine ids',
+        (raw: Raw) => (python(raw, 0)['models'] = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9']),
+        'python[0].models: must be a list of 1 to 8 catalogue ids matching /^[a-z0-9][a-z0-9._-]*$/, none twice',
+      ],
+      [
+        'a string for the list',
+        (raw: Raw) => (python(raw, 0)['models'] = 'qwen3-8b-q4_k_m'),
+        'python[0].models: must be a list of 1 to 8 catalogue ids matching /^[a-z0-9][a-z0-9._-]*$/, none twice',
+      ],
+      [
+        'a host environment with no job entry',
+        (raw: Raw) => {
+          delete python(raw, 0)['job'];
+          delete command(raw, 0)['job'];
+          delete command(raw, 1)['job'];
+          command(raw, 0)['timeoutMs'] = 60_000;
+          command(raw, 1)['timeoutMs'] = 60_000;
+          command(raw, 1)['arguments'] = {};
+          python(raw, 0)['models'] = ['qwen3-8b-q4_k_m'];
+        },
+        "python[0].models: only a host environment that declares job.entry declares models: they are its jobs' (Answered 93)",
+      ],
+      [
+        'a container environment',
+        (raw: Raw) => (python(raw, 1)['models'] = ['qwen3-8b-q4_k_m']),
+        'python[1].models: a container environment loads no catalogue model (Answered 93)',
+      ],
+    ])('refuses %s, naming python[i].models', (_name, change, message) => {
+      expect(refusal(change)).toBe(`module model_training: ${message}`);
+    });
   });
 
   // resource-scheduler Answered 18, model-training-team Answered 49: a list of succeeded jobs of one command.

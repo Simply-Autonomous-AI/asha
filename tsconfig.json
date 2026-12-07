@@ -18,13 +18,19 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "images/*/src/**/*.ts", "evals/**/*.ts", "tools/**/*.mts", "tests/**/*.ts", "*.config.mts"],
+  "include": ["src/**/*.ts", "images/*/src/**/*.ts", "evals/**/*.ts", "modules/*/evals/**/*.ts", "tools/**/*.mts", "tests/**/*.ts", "*.config.mts"],
   "exclude": [
     "node_modules",
     "dist",
     "src/portal",
+    "src/app-kit",
+    "src/app-shell",
+    "modules/app_*/src",
     "tests/**/*.dom.test.ts",
     "tests/helpers/fake-dom.ts",
-    "tests/helpers/fake-canvas.ts"
+    "tests/helpers/fake-canvas.ts",
+    "tests/fixtures/apps",
+    "tests/unit/app-kit-*.test.ts",
+    "tests/unit/app-image-*.test.ts"
   ]
 }

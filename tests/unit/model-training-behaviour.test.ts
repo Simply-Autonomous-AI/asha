@@ -285,6 +285,14 @@ describe('model training: the written item\'s schema (A33, R30; the build notes\
     expect(await fault(item('c-3', NO_CALL))).toBe('accepted');
   });
 
+  it('takes an item with no source, which an eval-writer’s carries and a supplied set’s need not, and refuses a source that is not closed', async () => {
+    const plain: Json = item('c-1', NO_CALL);
+    expect(await fault(Object.fromEntries(Object.entries(plain).filter(([key]) => key !== 'source')))).toBe('accepted');
+    expect(await fault({ ...item('c-1', NO_CALL), source: { by: 'eval-writer', target: 'checkout' } })).toBe(
+      'ItemFault: item 1: its source has no revises',
+    );
+  });
+
   it('refuses a key outside the schema, an id out of pattern, a tool set by name, and an expect of another form', async () => {
     expect(await fault({ ...item('c-1', NO_CALL), note: 'x' })).toBe('ItemFault: item 1: the item holds the key note');
     expect(await fault(item('C_1', NO_CALL))).toBe(
@@ -329,7 +337,16 @@ describe('model training: the scorer loads no model (A33, R30)', () => {
   it('imports nothing but the standard library modules json, re and collections, and its own', async () => {
     const dir = join(TRAIN_DIR, 'scorer');
     const files = (await readdir(dir)).filter((f) => f.endsWith('.py')).sort(byCodeUnit);
-    expect(files).toEqual(['__init__.py', 'behaviour.py', 'defects.py', 'items.py', 'replies.py']);
+    expect(files).toEqual([
+      '__init__.py',
+      'ast_checker.py',
+      'behaviour.py',
+      'defects.py',
+      'function_calling.py',
+      'items.py',
+      'replies.py',
+      'toolgate.py',
+    ]);
     const texts = await Promise.all(files.map((f) => readFile(join(dir, f), 'utf8')));
     // An import line's module, its words split on white space: "from .replies import x" gives ".replies", "import
     // json" gives "json"; "imported = 1" is no import.

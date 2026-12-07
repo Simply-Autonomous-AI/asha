@@ -6,6 +6,7 @@
 import { argumentPatternProblem } from './argument-pattern.js';
 import { present } from './assert-present.js';
 import { PERMISSIVE_LICENCES } from './licences.js';
+import { displayNameOk, MODEL_ID, RUNG_NAME_MAX, rungName } from './loaded-names.js';
 import { NAME_PATTERN } from './protocol.js';
 import { moduleToolWireName, parseToolParameters, ToolSchemaInvalid, type ToolParameters } from './tools.js';
 import { hasInvisible, invisibleIn, visible } from './visible.js';
@@ -16,7 +17,7 @@ export { PERMISSIVE_LICENCES };
 export const MODULE_ID_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
 /**
  * Module ids the harness keeps for itself: `cloud` is Cloud Connect's binding (its host key and token are the secret
- * store's `cloud` secrets, docs/plans/cloud-connect-binding.md). No manifest may claim one, and `--set-secret` and
+ * store's `cloud` secrets, docs/plans/archive/cloud-connect-binding.md). No manifest may claim one, and `--set-secret` and
  * `--uninstall-module` refuse them, so no module is handed, and no command overwrites or removes, those secrets.
  */
 const RESERVED_MODULE_IDS: readonly string[] = ['cloud'];
@@ -107,7 +108,7 @@ type ToolClassName = (typeof TOOL_CLASSES)[number];
  */
 const MAX_MODULE_TOOL_TIMEOUT_MS = 60_000;
 const MAX_COMMAND_TIMEOUT_MS = 21_600_000;
-/** A job command's bound (docs/plans/resource-scheduler.md R14): 72 hours. */
+/** A job command's bound (docs/plans/archive/resource-scheduler.md R14): 72 hours. */
 const MAX_JOB_TIMEOUT_MS = 259_200_000;
 /** A tool's description, and each parameter's, in UTF-8 bytes (R10 (b)): they enter the model's prompt. */
 const MAX_TOOL_DESCRIPTION_BYTES = 512;
@@ -183,7 +184,7 @@ const ENGINE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MAX_PATHS_ARGUMENT = 64;
 
 /**
- * The most jobs a `jobs` argument may declare (docs/plans/resource-scheduler.md R15a, Answered 18): a list argument's
+ * The most jobs a `jobs` argument may declare (docs/plans/archive/resource-scheduler.md R15a, Answered 18): a list argument's
  * one bound, `paths`'s, which covers the most frozen sets a training specification may name (model-training-team R1,
  * Answered 49).
  */
@@ -198,10 +199,10 @@ export type CommandArgument = (
   | { readonly type: 'path'; readonly mode: 'read' | 'write'; readonly recursive: boolean }
   /** A list of `min` to `max` channel files, read (docs/plans/film-crew.md R24b): `option`, when given, precedes each. */
   | { readonly type: 'paths'; readonly mode: 'read'; readonly min: number; readonly max: number }
-  /** A succeeded job of this pack's `command` (docs/plans/resource-scheduler.md R15): given to a job only. */
+  /** A succeeded job of this pack's `command` (docs/plans/archive/resource-scheduler.md R15): given to a job only. */
   | { readonly type: 'job'; readonly command: string }
   /**
-   * `min` to `max` succeeded jobs of this pack's `command`, each checked as a `job` is (docs/plans/resource-scheduler.md
+   * `min` to `max` succeeded jobs of this pack's `command`, each checked as a `job` is (docs/plans/archive/resource-scheduler.md
    * R15a): given to a job only, 1 <= min <= max <= MAX_JOBS_ARGUMENT.
    */
   | { readonly type: 'jobs'; readonly command: string; readonly min: number; readonly max: number }
@@ -330,8 +331,13 @@ interface PythonEnvironmentDeclaration {
    * scheduler R14, its Answered 15): such an environment starts no server and runs jobs alone.
    */
   readonly serve?: { readonly entry: string };
-  /** A `host` environment's job entry (docs/plans/resource-scheduler.md R14): one process of its bundle per job. */
+  /** A `host` environment's job entry (docs/plans/archive/resource-scheduler.md R14): one process of its bundle per job. */
   readonly job?: { readonly entry: string };
+  /**
+   * The catalogue models a host job environment's jobs are given as `--model <id>=<folder>`, beside its own catalogue
+   * entries' (model-training-team Answered 93): verified into the cache at install and agreed at launch. Absent when none.
+   */
+  readonly models?: readonly string[];
 }
 
 /**
@@ -366,7 +372,7 @@ export interface CommandLadder {
 }
 
 /**
- * A pack command that runs as a job (docs/plans/resource-scheduler.md R14): whether it takes the GPU, may be resumed,
+ * A pack command that runs as a job (docs/plans/archive/resource-scheduler.md R14): whether it takes the GPU, may be resumed,
  * the disk it needs, the memory it keeps free beside itself while it runs, and its resident peak — the called rung's
  * when the command has a ladder, so `peakGiB` is then absent.
  */
@@ -417,6 +423,46 @@ export interface TeamPackManifest {
    * manifest names none: no member of the pack may ask.
    */
   readonly runModels?: RunModelsGrant;
+  /**
+   * The pack's application on the website's console (docs/plans/archive/console-live-fields.md R1, R2, its Answered 1): the
+   * console page the website opens for it, by id and never an address, and the name it shows. Absent: no application.
+   * Kept as written: the console's list checks it (`checkPackApp`, daemon/cloud/app-frames.ts), so a bad one leaves
+   * only this module unlisted, logged, and never fails the manifest (the plan review's M2, 2026-12-04).
+   */
+  readonly app?: unknown;
+}
+
+/** A pack's `app` (console-live-fields R2): checked as the session's `apps` frame checks each entry (R12). */
+export interface PackApp {
+  /** 1 to 64 lower-case letters, digits and dashes: a console page's id, so never a URL, a host or a path. */
+  readonly page: string;
+  /** 1 to 64 UTF-16 code units, no control character (U+0000–U+001F, U+007F–U+009F). */
+  readonly name: string;
+}
+
+/**
+ * A console page's id (console-live-fields R2): 1 to 64 lower-case letters, digits and dashes. Matches
+ * `"image-generation"`; rejects `"https://example.com/x"`, `"a.b"`, `"images/x"` and `"Images"`.
+ * https://regex101.com/?regex=%5E%5Ba-z0-9-%5D%7B1%2C64%7D%24&testString=image-generation
+ */
+export const APP_PAGE_PATTERN = /^[a-z0-9-]{1,64}$/;
+/** The longest application name, in UTF-16 code units (console-live-fields R1). */
+const APP_NAME_MAX = 64;
+/**
+ * A control character: C0 (U+0000–U+001F), DEL, or C1 (U+0080–U+009F), which no application name holds (R1, R12).
+ * Matches `"\u0007"` and `"\u009b"`; rejects `"Image Generation"`.
+ * https://regex101.com/?regex=%5Cp%7BCc%7D&flags=u&testString=Image%20Generation
+ */
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+/** Whether `name` is an application name R1 allows: 1 to 64 code units, no control character. */
+export function appNameOk(name: unknown): name is string {
+  return typeof name === 'string' && name !== '' && name.length <= APP_NAME_MAX && !CONTROL_CHARACTER.test(name);
+}
+
+/** A pack's `app` (R2), as written: checked where the console's list is made, so a bad one never fails the manifest. */
+function packApp(o: Obj): { readonly app: unknown } | undefined {
+  return Object.hasOwn(o, 'app') ? { app: o['app'] } : undefined;
 }
 
 /** A pack's `runModels` (model-training-team R33), as the manifest's parse checks it alone. */
@@ -436,8 +482,52 @@ const RUN_MODELS_MAX_BASES = 8;
 /** A pack notice's bound (docs/plans/licence-agreement.md R8). */
 const NOTICE_MAX = 2000;
 
-/** A parsed module.json, one of the four kinds, as {@link parseModuleManifest} gives it. */
+/** A parsed module.json of one of the four kinds the installer and the daemon's module loader take. */
 export type ModuleManifest = ToolModuleManifest | ModelProviderManifest | CommandToolManifest | TeamPackManifest;
+
+/**
+ * An application's own declaration (docs/plans/applications.md, Version 1, R54): what the daemon serves at
+ * `/apps/<slug>/` and the website's console opens.
+ */
+export interface ApplicationDeclaration {
+  /** {@link APP_SLUG_PATTERN}: `app-<slug>` is its channel, at most 32 characters. */
+  readonly slug: string;
+  /** 1 to 40 characters. */
+  readonly title: string;
+  /** 1 to 200 characters. */
+  readonly summary: string;
+  /** The bundle's entry module, a `.js` path under its `ui/`. */
+  readonly entry: string;
+  /** 1 to 8 module ids: the teams it starts. */
+  readonly teams: readonly string[];
+  /** The contract it needs: this major, at least this minor. */
+  readonly contract: { readonly major: number; readonly minMinor: number };
+}
+
+/**
+ * An Application (R54): a page the daemon serves and the website opens, with no code the harness runs, no tool, model,
+ * host or secret. Never installed: it ships in the tree, and `src/daemon/apps/` reads it.
+ */
+export interface ApplicationManifest {
+  readonly id: string;
+  readonly kind: 'Application';
+  readonly version: string;
+  /** Every committed file of the module but module.json, by path → sha256. */
+  readonly files: Readonly<Record<string, string>>;
+  readonly licence: LicenceRecord;
+  readonly application: ApplicationDeclaration;
+}
+
+/** Any parsed module.json, as {@link parseModuleManifest} gives it: one of the four module kinds, or an Application. */
+export type AnyModuleManifest = ModuleManifest | ApplicationManifest;
+
+/**
+ * An application's slug (R54): a lower-case letter, then at most 27 lower-case letters, digits and dashes, so that
+ * `app-<slug>` is a channel name of at most 32 characters. Matches `"image-generation"`; rejects `"Bad"`, `"-x"`,
+ * `"a_b"` and a 29-character slug.
+ * https://regex101.com/?regex=%5E%5Ba-z%5D%5Ba-z0-9-%5D%7B0%2C27%7D%24&testString=image-generation
+ */
+export const APP_SLUG_PATTERN = /^[a-z][a-z0-9-]{0,27}$/;
 
 /**
  * A manifest fails the schema. Names the module (or the file, before its id is read) and the field. Each is shown with
@@ -1289,8 +1379,8 @@ function pythonEnvironment(
   const o = r.closed(
     raw,
     field,
-    ['id', 'mode', 'python', 'lock', 'licences', 'limits', 'memoryGiB', 'serve', 'job'],
-    ['limits', 'memoryGiB', 'serve', 'job'],
+    ['id', 'mode', 'python', 'lock', 'licences', 'limits', 'memoryGiB', 'serve', 'job', 'models'],
+    ['limits', 'memoryGiB', 'serve', 'job', 'models'],
   );
   const id = r.string(o, field, 'id', PYTHON_ENV_ID_PATTERN);
   const imageProblem = imageNameProblem(id, `asha-env-<pack>-${id}`);
@@ -1308,8 +1398,42 @@ function pythonEnvironment(
   inFiles(lock, 'lock');
   const licences = r.string(o, field, 'licences');
   inFiles(licences, 'licences');
-  if (mode === 'container') return { id, mode, python, lock, licences, limits: containerLimits(r, o, field) };
-  return { id, mode, python, lock, licences, ...hostEnvironment(r, o, field, inFiles) };
+  if (mode === 'container') {
+    if (o['models'] !== undefined)
+      r.fail(`${field}.models`, 'a container environment loads no catalogue model (Answered 93)');
+    return { id, mode, python, lock, licences, limits: containerLimits(r, o, field) };
+  }
+  const host = hostEnvironment(r, o, field, inFiles);
+  const models = o['models'] === undefined ? undefined : jobModels(r, o['models'], field, host.job !== undefined);
+  return { id, mode, python, lock, licences, ...host, ...(models === undefined ? {} : { models }) };
+}
+
+/** The most catalogue models a host job environment may declare (model-training-team Answered 93). */
+const JOB_MODELS_MAX = 8;
+
+/**
+ * A host job environment's `models` (model-training-team Answered 93), at `<field>.models`: 1 to 8 catalogue ids, none
+ * twice, on an environment that declares `job.entry`. That each is a catalogue entry of the pack's or the tree's, and
+ * pinned, is the install's; that the user agreed to its licence, the launch's.
+ */
+function jobModels(r: Reader, raw: unknown, field: string, hasJob: boolean): readonly string[] {
+  if (
+    !Array.isArray(raw) ||
+    raw.length < 1 ||
+    raw.length > JOB_MODELS_MAX ||
+    !raw.every((m) => typeof m === 'string' && CATALOGUE_ID.test(m)) ||
+    new Set(raw).size !== raw.length
+  )
+    r.fail(
+      `${field}.models`,
+      `must be a list of 1 to ${String(JOB_MODELS_MAX)} catalogue ids matching ${String(CATALOGUE_ID)}, none twice`,
+    );
+  if (!hasJob)
+    r.fail(
+      `${field}.models`,
+      "only a host environment that declares job.entry declares models: they are its jobs' (Answered 93)",
+    );
+  return raw as string[];
 }
 
 /**
@@ -1349,7 +1473,7 @@ function containerLimits(r: Reader, o: Obj, field: string): { readonly memoryGiB
     r.fail(`${field}.memoryGiB`, "a container environment's memory is limits.memoryGiB (R6)");
   if (o['serve'] !== undefined) r.fail(`${field}.serve`, 'a container environment runs no server of its own (R5)');
   if (o['job'] !== undefined)
-    r.fail(`${field}.job`, 'a container environment runs no job (docs/plans/resource-scheduler.md R14)');
+    r.fail(`${field}.job`, 'a container environment runs no job (docs/plans/archive/resource-scheduler.md R14)');
   const l = r.closed(o['limits'] ?? { memoryGiB: 1, cpus: 1 }, `${field}.limits`, ['memoryGiB', 'cpus']);
   return {
     memoryGiB: r.number(l, `${field}.limits`, 'memoryGiB', isLimit(1, 8), 'an integer in 1..8'),
@@ -1370,7 +1494,7 @@ function packEntry(
   return { entry };
 }
 
-/** A job's disk and floor bounds in GiB (docs/plans/resource-scheduler.md R14). */
+/** A job's disk and floor bounds in GiB (docs/plans/archive/resource-scheduler.md R14). */
 const JOB_DISK_GIB = { lo: 0, hi: 4096 } as const;
 const JOB_FLOOR_GIB = { lo: 1, hi: 256 } as const;
 
@@ -1528,6 +1652,13 @@ interface LadderContext {
 function ladderRung(r: Reader, raw: unknown, field: string, ctx: LadderContext): LadderRung {
   const o = r.closed(raw, field, ['value', 'peakGiB', 'benchmarkSeconds', 'steps', 'summary', 'models']);
   const value = r.string(o, field, 'value');
+  // The telemetry sample names a loaded pipeline by its rung's value and its summary's name (review M1 of 00b42c194):
+  // a pack that installs is one whose every rung the sample can name.
+  if (!MODEL_ID.test(value))
+    r.fail(
+      `${field}.value`,
+      `must be lower-case letters, digits, dots, dashes and underscores, 1 to 128, the first a letter or digit, matching ${String(MODEL_ID)}: the telemetry sample names a loaded pipeline by it`,
+    );
   const peakGiB = r.number(
     o,
     field,
@@ -1554,6 +1685,12 @@ function ladderRung(r: Reader, raw: unknown, field: string, ctx: LadderContext):
     r.fail(
       `${field}.summary`,
       `holds an invisible or direction-changing character (${invisibleIn(summary).join(', ')})`,
+    );
+  const name = rungName(summary);
+  if (!displayNameOk(name))
+    r.fail(
+      `${field}.summary`,
+      `names the rung ${JSON.stringify(name)} by its words before the first colon or comma, which must be 1 to ${String(RUNG_NAME_MAX)} characters with no slash, backslash or control character`,
     );
   const models = o['models'];
   if (!Array.isArray(models) || !models.every((m) => typeof m === 'string' && CATALOGUE_ID.test(m)))
@@ -1726,6 +1863,7 @@ function parseTeamPackManifest(
   });
   const notice = packNotice(r, o);
   const runModels = o['runModels'] === undefined ? undefined : runModelsGrant(r, o['runModels'], commands);
+  const app = packApp(o);
   return {
     id,
     version,
@@ -1739,6 +1877,7 @@ function parseTeamPackManifest(
     commands,
     ...(notice === undefined ? {} : { notice }),
     ...(runModels === undefined ? {} : { runModels }),
+    ...(app === undefined ? {} : { app: app.app }),
   };
 }
 
@@ -1821,8 +1960,9 @@ function parseTeamPack(r: Reader, raw: unknown, id: string): TeamPackManifest {
       'commands',
       'notice',
       'runModels',
+      'app',
     ],
-    ['notice', 'runModels'],
+    ['notice', 'runModels', 'app'],
   );
   const files = o['files'];
   if (!isObject(files)) r.fail('files', 'must be an object of path → sha256');
@@ -1845,18 +1985,122 @@ function moduleId(pre: Reader, idRaw: unknown, expectedId: string | undefined): 
   return idRaw;
 }
 
+/** The top-level fields an Application may not have (R54), each refused by name. */
+const APPLICATION_REFUSED = [
+  'tools',
+  'commands',
+  'models',
+  'hosts',
+  'secrets',
+  'python',
+  'executable',
+  'entry',
+] as const;
+const APP_TITLE_MAX = 40;
+const APP_SUMMARY_MAX = 200;
+const APP_TEAMS_MAX = 8;
+
+/** A whole number from 0, at `field` (R54's contract figures). */
+function wholeNumber(r: Reader, o: Obj, field: string, key: string): number {
+  return r.number(o, field, key, (n) => Number.isInteger(n) && n >= 0, 'a whole number from 0');
+}
+
+/** Text of 1 to `max` characters with no control character, at `application.<key>` (R54). */
+function appText(r: Reader, o: Obj, key: string, max: number): string {
+  const v = o[key];
+  if (typeof v !== 'string' || v === '' || v.length > max || CONTROL_CHARACTER.test(v))
+    r.fail(`application.${key}`, `must be 1 to ${String(max)} characters with no control character`);
+  return v;
+}
+
+/** An Application's `application` object (R54): exactly its six fields, each checked. */
+function applicationDeclaration(r: Reader, raw: unknown): ApplicationDeclaration {
+  const o = r.closed(raw, 'application', ['slug', 'title', 'summary', 'entry', 'teams', 'contract']);
+  const slug = r.string(o, 'application', 'slug', APP_SLUG_PATTERN);
+  const title = appText(r, o, 'title', APP_TITLE_MAX);
+  const summary = appText(r, o, 'summary', APP_SUMMARY_MAX);
+  const entry = r.string(o, 'application', 'entry');
+  if (moduleFilePathProblem(entry) !== undefined || !entry.endsWith('.js'))
+    r.fail('application.entry', `"${entry}" must be a relative .js path`);
+  const teams = o['teams'];
+  if (!Array.isArray(teams) || teams.length === 0 || teams.length > APP_TEAMS_MAX)
+    r.fail('application.teams', `must be 1 to ${String(APP_TEAMS_MAX)} module ids`);
+  const ids = teams.map((each: unknown, i): string => {
+    if (typeof each !== 'string' || !MODULE_ID_PATTERN.test(each))
+      r.fail(`application.teams[${String(i)}]`, `${JSON.stringify(each)} does not match ${String(MODULE_ID_PATTERN)}`);
+    return each;
+  });
+  if (new Set(ids).size !== ids.length) r.fail('application.teams', 'names a module twice');
+  const contract = r.closed(o['contract'], 'application.contract', ['major', 'minMinor']);
+  return {
+    slug,
+    title,
+    summary,
+    entry,
+    teams: ids,
+    contract: {
+      major: wholeNumber(r, contract, 'application.contract', 'major'),
+      minMinor: wholeNumber(r, contract, 'application.contract', 'minMinor'),
+    },
+  };
+}
+
+/** An Application's manifest (R54): its five base fields and `application`; a tool, model or code field refused by name. */
+function parseApplication(r: Reader, raw: Obj, id: string): ApplicationManifest {
+  for (const key of APPLICATION_REFUSED)
+    if (Object.hasOwn(raw, key)) r.fail(key, 'an Application declares no tools, models, hosts, secrets or code');
+  const o = r.closed(raw, '', ['id', 'kind', 'version', 'files', 'licence', 'application']);
+  const version = r.string(o, '', 'version', VERSION_PATTERN);
+  const files = o['files'];
+  if (!isObject(files)) r.fail('files', 'must be an object of path → sha256');
+  validateManifestFiles(r, files);
+  const licence = r.licence(o['licence'], 'licence');
+  return {
+    id,
+    kind: 'Application',
+    version,
+    files: files as Record<string, string>,
+    licence: { id: licence.id, url: licence.url, read: licence.read },
+    application: applicationDeclaration(r, o['application']),
+  };
+}
+
 /**
- * Parses a module.json (R2). `expectedId`: the directory's name when the daemon loads an installed module, whose id
- * must match it. Throws ManifestInvalid naming the module and the field.
+ * Parses a module.json of one of the four module kinds (R2): the installer's, the module loader's and the packs' parse.
+ * An Application (docs/plans/applications.md R54) is refused naming its kind: it is served from the tree by
+ * `src/daemon/apps/`, never installed or run as a module. `expectedId`: the directory's name when the daemon loads an
+ * installed module, whose id must match it. Throws ManifestInvalid naming the module and the field.
  */
 export function parseModuleManifest(raw: unknown, file: string, expectedId?: string): ModuleManifest {
+  const manifest = parseAnyModuleManifest(raw, file, expectedId);
+  if (manifest.kind === 'Application')
+    throw new ManifestInvalid(
+      manifest.id,
+      'kind',
+      'an Application is served from the tree, never installed or run as a module',
+    );
+  return manifest;
+}
+
+/**
+ * Parses any module.json (R2), an Application included (docs/plans/applications.md R54): what reads every folder of the
+ * tree's modules/. `expectedId` as {@link parseModuleManifest}'s. Throws ManifestInvalid naming the module and the field.
+ */
+export function parseAnyModuleManifest(raw: unknown, file: string, expectedId?: string): AnyModuleManifest {
   const pre: Reader = new Reader(expectedId ?? file);
   if (!isObject(raw)) pre.fail('', 'top level must be an object');
   const kind = raw['kind'];
-  if (kind !== 'ToolModule' && kind !== 'ModelProvider' && kind !== 'CommandTool' && kind !== 'TeamPack')
-    pre.fail('kind', 'must be "ToolModule", "ModelProvider", "CommandTool" or "TeamPack"');
+  if (
+    kind !== 'ToolModule' &&
+    kind !== 'ModelProvider' &&
+    kind !== 'CommandTool' &&
+    kind !== 'TeamPack' &&
+    kind !== 'Application'
+  )
+    pre.fail('kind', 'must be "ToolModule", "ModelProvider", "CommandTool", "TeamPack" or "Application"');
   const idRaw = moduleId(pre, raw['id'], expectedId);
   const r: Reader = new Reader(idRaw);
+  if (kind === 'Application') return parseApplication(r, raw, idRaw);
   if (kind === 'TeamPack') return parseTeamPack(r, raw, idRaw);
   const own = ownFields(kind);
   const o = r.closed(

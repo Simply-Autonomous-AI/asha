@@ -1,4 +1,4 @@
-// Cloud Connect end to end over loopback (docs/plans/cloud-connect-binding.md; the web plan's R17, R39, A19): the
+// Cloud Connect end to end over loopback (docs/plans/archive/cloud-connect-binding.md; the web plan's R17, R39, A19): the
 // production wiring of `asha --login` — runCli's table, the real HTTPS client over `fetch`, the real key, secret store
 // and binding file — binds one ASHA_HOME against a fake cloud on 127.0.0.1 (the only address besides https the client
 // accepts), then the daemon's own start call, `startCloud`, given that home and no terminal, checks in, signed over the
@@ -16,9 +16,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { EXIT, runCli, type CliContext } from '../../src/cli/commands.js';
 import { allowLoopbackCloud } from '../../src/daemon/cloud/client.js';
+import { HARDWARE_NOTICE } from '../../src/daemon/cloud/host-facts.js';
 import { startCloud } from '../../src/daemon/cloud/index.js';
 import type { CheckinScheduler } from '../../src/daemon/cloud/scheduler.js';
 import { canonicalBytes } from '../../src/daemon/cloud/signature.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths, insideGitTree } from '../../src/shared/paths.js';
 import { NOT_INTERACTIVE, NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
 
@@ -113,6 +115,8 @@ afterEach(async () => {
   server = undefined;
 });
 
+const HARDWARE = { model: 'Mac Studio', chip: 'Apple M3 Ultra', cpuCores: 32, diskBytes: 3_996_329_328_640 };
+
 describe('bind one home, then its daemon checks in with no terminal (R39, A19)', () => {
   it('login → startCloud check-in, signed and verified → logout', async () => {
     const cloud = await fakeCloud();
@@ -193,6 +197,8 @@ describe('bind one home, then its daemon checks in with no terminal (R39, A19)',
         version: '0.2.7',
         build: 'loop-build',
         lastActivity: () => Date.now(),
+        // host-facts R5: this login printed the hardware notice, so the check-in carries what the reader gives.
+        hardwareReader: { read: () => Promise.resolve(HARDWARE) },
       });
       await expect.poll(() => logger.events(), { timeout: 5_000 }).toEqual(['cloud.checkin']);
       // The next check-in is armed, an hour off, on a timer that keeps nothing alive: a bound daemon's idle exit is
@@ -217,7 +223,13 @@ describe('bind one home, then its daemon checks in with no terminal (R39, A19)',
       uptime: expect.any(Number) as unknown,
       state: 'idle',
       usedInLast24h: true,
+      hardware: HARDWARE,
     });
+    // The login said so first, before the code (host-facts R7), and bind/start carried none of it (R5).
+    expect(out.join('').indexOf(HARDWARE_NOTICE)).toBeGreaterThan(-1);
+    expect(out.join('').indexOf(HARDWARE_NOTICE)).toBeLessThan(out.join('').indexOf('To bind this server'));
+    const started = JSON.parse(cloud.seen.find((each) => each.path === '/hosts/bind/start')?.body ?? '{}') as object;
+    expect(Object.keys(started).sort(byCodeUnit)).toEqual(['name', 'platform', 'publicKey', 'version']);
 
     out.length = 0;
     expect(await runCli(['--logout'], ctx)).toBe(EXIT.ok);

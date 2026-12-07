@@ -5,15 +5,35 @@
 // a `continued` line, then the step the ledger is at (Answered 47). The files and the run-model routes are injected,
 // so that a test holds every call.
 
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { dirname, join } from 'node:path';
 
-import type { AgentContext } from '../../../src/agent-sdk/index.js';
+import type { AgentContext, DeliveryHandler } from '../../../src/agent-sdk/index.js';
+import { boundedSignal } from '../../../src/shared/abort.js';
 import type { Delivery, GatherAnswer } from '../../../src/shared/protocol.js';
 import type { ConsultTry } from './consults.js';
 import { messageTurn } from './director.js';
+import { byCodeUnit } from '../../../src/shared/order.js';
 import { endedWith, ledgerLine, parseLedger, type LedgerEvent } from './ledger.js';
-import { NEXT, type Turns, type TurnInput, type TurnPorts } from './turns.js';
+import { NEXT, Turns, type RunFacts, type TurnInput, type TurnPorts } from './turns.js';
+
+/**
+ * How long the director drains on SIGTERM (`serveAgent`'s `drainMs`), in place of AGENT_DRAIN_MS's 2,225,000 ms, which
+ * is sized to a model call (src/shared/protocol.ts). A daemon's stop SIGTERMs its agents before it interrupts their
+ * jobs (src/daemon/compose.ts stopDaemon), so a director draining for long goes on deciding: at the studio gate of
+ * 6a7f76998 it cancelled the held train job at its own 600,000 ms bound and ended the run `stopped: time (train)`,
+ * where R4 has the relaunch go on from the ledger. The director makes no model call; the one write a stop must let
+ * finish is a ledger line's append (`append` below), and every step after it is re-entered from the ledger.
+ *
+ * Measured 2026-11-30 (US Central) on the dev Mac, the largest ledger line of the twin's eleven cases (834 bytes, an
+ * `intake` line) appended 20,000 times with its mkdir, as `append` does: in a container of asha's VM on a volume as
+ * `/channel` is mounted, three runs, p99 0.241 to 0.271 ms and max 1.639 to 13.133 ms; on the host's APFS p99 0.107 ms,
+ * max 6.701 ms. Two to three times the worst, the floor, is about 40 ms. 15,000 ms is over 1,000 times it: room for a
+ * VM under the studio's load or a long GC pause, and still a stop well inside the director's least bound of its own,
+ * 600,000 ms (director.ts), so a stop can never reach a decision that bound makes.
+ */
+export const DIRECTOR_DRAIN_MS = 15_000;
 
 /** What a delivery is to the director. */
 export type Arrival =
@@ -75,6 +95,32 @@ export class Director {
   }
 }
 
+/**
+ * The director's delivery handler (`serveAgent`'s): each delivery read by `arrivalOf` and given to `director` over the
+ * turns and their ports, built for it over the run's facts, which `facts` reads with the recipe's `chatTimeoutMs`.
+ */
+export function directorHandler(props: {
+  readonly director: Director;
+  readonly facts: (chatTimeoutMs: number | undefined) => Promise<RunFacts>;
+  readonly paths: DirectorPaths;
+  readonly runModels: RunModelRoutes;
+  readonly datasets: TurnPorts['datasets'];
+  readonly clock: () => number;
+}): DeliveryHandler {
+  return async (delivery, context) => {
+    const facts = await props.facts(context.chatTimeoutMs);
+    const ports = turnPorts({
+      delivery,
+      context,
+      paths: props.paths,
+      runModels: props.runModels,
+      datasets: props.datasets,
+      clock: props.clock,
+    });
+    await props.director.deliver(arrivalOf(delivery, context.handle), new Turns(ports, facts), ports);
+  };
+}
+
 /** R33's routes, as the turns call them (`POST` and `DELETE /agent/v1/run-models`). */
 export type RunModelRoutes = TurnPorts['runModels'];
 
@@ -95,6 +141,17 @@ const isMissing = (error: unknown): boolean =>
 /** A path read through a file as though it were a folder. */
 const isNotFolder = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && (error as { readonly code?: unknown }).code === 'ENOTDIR';
+
+/** Where the director records the channel's shared space before a consult (R14 (2)): the space `measure`, its own. */
+const SHARED_MARK = 'consult/shared.json';
+
+/** Every entry under `dir` by its path relative to it, a folder's ending `/`, in code-unit order. */
+async function entriesOf(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .map((e) => `${relative(dir, join(e.parentPath, e.name))}${e.isDirectory() ? '/' : ''}`)
+    .sort(byCodeUnit);
+}
 
 /** Writes `text` at `path`, its folder made first. */
 async function written(path: string, text: string): Promise<void> {
@@ -213,6 +270,26 @@ export function turnPorts(props: {
       const answer = await context.replyWithFiles({ conversation, text, files });
       if (!answer.ok) throw new Error(`the card's files were refused: ${answer.reason}`);
     },
+    shared: {
+      mark: async (tag) => {
+        await written(measure(SHARED_MARK), `${JSON.stringify({ tag, entries: await entriesOf(paths.channel) })}\n`);
+      },
+      sweep: async (tag) => {
+        let marked: { readonly tag: string; readonly entries: readonly string[] };
+        try {
+          marked = JSON.parse(await readFile(measure(SHARED_MARK), 'utf8')) as typeof marked;
+        } catch (error) {
+          if (isMissing(error)) return null;
+          throw error;
+        }
+        if (marked.tag !== tag) return null;
+        // A new folder goes whole; it is named only when it held no new file, so that every name is a file or a folder.
+        const kept = new Set(marked.entries);
+        const left = (await entriesOf(paths.channel)).filter((e) => !kept.has(e));
+        for (const entry of left) await rm(inChannel(entry), { recursive: true, force: true });
+        return left.filter((e) => !e.endsWith('/') || !left.some((f) => f !== e && f.startsWith(e)));
+      },
+    },
   };
 }
 
@@ -230,7 +307,7 @@ export function runModelRoutes(props: {
       method,
       headers: { authorization: `Bearer ${props.agentToken}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: boundedSignal(timeoutMs),
     });
     const text = await response.text();
     if (response.status !== OK)

@@ -42,12 +42,14 @@ import {
   TEST_LIFETIME,
   fixtureRoot,
   FAKE_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingAgentLog, RecordingLogger } from '../helpers/fakes.js';
 import type { LogFields } from '../../src/daemon/log.js';
 import { agreeToLicences } from '../helpers/licences.js';
 import { llamaChunks, sseText } from '../helpers/llama-stream.js';
 import { portalStub } from '../helpers/portal-folders.js';
+import { httpFetch } from '../helpers/http-fetch.js';
 
 /** What happened, in order, across the daemon, the agent and the model server. */
 const order: string[] = [];
@@ -204,7 +206,7 @@ async function replied(drainMs: number) {
       requestTimeoutMs: 5_000,
       filesRequestTimeoutMs: 30_000,
       streamIdleTimeoutMs: 5_000,
-      fetch: globalThis.fetch,
+      fetch: httpFetch,
       telemetry,
     });
     const proc: AgentProcess = {
@@ -264,12 +266,13 @@ async function replied(drainMs: number) {
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer,
       store,
       ...REAL_STATE,
       ...FAKE_VM,
-      fetch: globalThis.fetch,
+      fetch: httpFetch,
     },
     heartbeatMs: 1_000,
     chatTimeoutMs: 5_000,
@@ -288,7 +291,7 @@ async function replied(drainMs: number) {
   const space = `asha-${paths.homeId}-${runId}-main`;
 
   const hangUp = new AbortController();
-  const answer = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.conversations}`, {
+  const answer = await httpFetch(`http://127.0.0.1:${String(daemon.port)}${Routes.conversations}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
     body: JSON.stringify({ channel: 'main', recipe: 'greeter', message: 'Please say: Hello World.' }),
@@ -377,14 +380,12 @@ const stopRecords = (container: string, call: Record<string, unknown>, callAfter
 const GREETER_IMAGE = 'asha-image-greeter-image:8b74a62341a0f0cbc4f6d4f77606c81080452876047f0db2ed8722a58d0ba63b';
 
 /**
- * greeter's image, the one the launch ensured: its repository, the digest of the fixture tree staged into a context
- * folder of its own (12 random hex) in the home's staging, and no labels (greeter's image.json asks for none).
+ * greeter's image, the one the launch ensured: its repository, the digest of the fixture tree staged into its digest's
+ * folder in the home's staging (`ctx-<image>-<hex>`, debt D322), and no labels (greeter's image.json asks for none).
  */
 const greeterImage = (home: string) => ({
   repository: 'asha-image-greeter-image',
-  contextDir: expect.stringMatching(
-    new RegExp(`^${join(home, 'staging').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/greeter-image-[0-9a-f]{12}$`),
-  ) as unknown,
+  contextDir: join(home, 'staging', `ctx-greeter-image-${GREETER_IMAGE.slice(GREETER_IMAGE.indexOf(':') + 1)}`),
   sourceDigest: `sha256:${GREETER_IMAGE.slice(GREETER_IMAGE.indexOf(':') + 1)}`,
   labels: {},
 });
@@ -475,7 +476,7 @@ describe('the daemon stop order', () => {
     await drainBegun;
     // Draining: the agent still has its model server, and nothing new starts — the control API answers 503.
     expect(modelServer.stopped).toBe(0);
-    const late = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.conversations}`, {
+    const late = await httpFetch(`http://127.0.0.1:${String(daemon.port)}${Routes.conversations}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
       body: JSON.stringify({ channel: 'main', message: 'Please say: Hello World.' }),
@@ -483,7 +484,7 @@ describe('the daemon stop order', () => {
     expect(late.status).toBe(503);
     expect(await late.json()).toEqual({ error: 'the daemon is stopping', reason: 'stopping' });
     // The board's read too (docs/plans/archive/patterns-phase-4.md R2): answered 503 before its handler.
-    const board = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.blackboard}?channel=main`, {
+    const board = await httpFetch(`http://127.0.0.1:${String(daemon.port)}${Routes.blackboard}?channel=main`, {
       headers: { authorization: `Bearer ${credential}` },
     });
     expect([board.status, await board.json()]).toEqual([503, { error: 'the daemon is stopping', reason: 'stopping' }]);

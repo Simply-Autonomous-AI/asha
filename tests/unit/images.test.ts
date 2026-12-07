@@ -1,8 +1,16 @@
+// `stageAgentImage`, `agentPackagePaths`; staging this repo's eleven OpenTelemetry packages, runtime files only,
+// loadable under ESM (otel-traces A9); each staging phase's ms (sources, digest, materialize) on the clock it is given
+// (2026-12-01, the A10 spike of node-24-upgrade step 5); the context byte-identical to the per-launch staging before
+// (its digest, and the packages' bytes and modes as a plain copy gives them), with the agent packages' file count and
+// bytes; one folder per digest, reused, never one half made (a failed copy, two launches at once, a copy that is not
+// its digest), immutable with every mode kept, a dead process's temporary folder swept, and only older folders no
+// launch holds pruned; `removeStagedTree` removing an immutable folder whole, and nothing for a missing one (debt D322)
+
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -10,10 +18,14 @@ import type { ImageDefinition } from '../../src/daemon/definitions/index.js';
 import {
   AgentPackagesInvalid,
   ImageSourceMissing,
+  StagedContextMismatch,
+  StagedContexts,
   agentPackagePaths,
   directoryDigest,
   imageLabels,
+  removeStagedTree,
   stageAgentImage,
+  type FileReader,
 } from '../../src/daemon/images/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
@@ -100,14 +112,27 @@ async function absent(path: string): Promise<boolean> {
   }
 }
 
+/** The fixture's context digest as staged by plain copies, before the agent packages were cloned (6c0ea1515). */
+const PLAIN_COPY_DIGEST = 'sha256:84e1f7ba09d394ff4a3ccb79210b160acd85984858dd44399886438d7c22e922';
+
+/** copyAgentPackages' filter as it stood at 6c0ea1515, for the plain reference copy. */
+const plainRuntimeFile = (source: string): boolean => {
+  const name = basename(source);
+  return (
+    !name.endsWith('.map') && !name.endsWith('.d.ts') && name !== 'esm' && name !== 'esnext' && name !== 'node_modules'
+  );
+};
+
 describe('stageAgentImage', () => {
   let root: string;
   let stagingParent: string;
   let image: ImageDefinition;
+  let contexts: StagedContexts;
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'asha-root-'));
     stagingParent = await mkdtemp(join(tmpdir(), 'asha-staging-'));
+    contexts = new StagedContexts();
     for (const [path, content] of Object.entries({ ...INPUTS, ...PACKAGES })) await write(root, placed(path), content);
     image = {
       name: 'demo',
@@ -117,14 +142,34 @@ describe('stageAgentImage', () => {
     };
   });
 
-  const stage = () => stageAgentImage({ root, image, stagingParent });
+  const stage = () => stageAgentImage({ root, image, stagingParent, contexts });
+  /** A staged folder's path for a digest: `ctx-<image>-<hex>` (debt D322). */
+  const folderOf = (digest: string): string => join(stagingParent, `ctx-demo-${digest.slice('sha256:'.length)}`);
+
+  it("times each phase of the staging on the clock it is given: listing the sources, their digest, and making the digest's folder (node-24-upgrade's A10 spike, debt D322)", async () => {
+    // Each read of the clock moves it on by the next step, so each phase's ms is the step it was given.
+    const clock = (steps: number[]) => (): number => {
+      const step = steps.shift();
+      if (step === undefined) throw new Error('the staging read the clock more than four times');
+      return step;
+    };
+    const cold = [0, 10, 30, 60];
+    const first = await stageAgentImage({ root, image, stagingParent, contexts, now: clock(cold) });
+    expect(first.phasesMs).toEqual({ sources: 10, digest: 20, materialize: 30 });
+    expect(cold).toEqual([]);
+    // A warm staging of the same digest makes nothing; its last phase is the clock's step between two reads only.
+    const warm = [100, 105, 111, 111];
+    const second = await stageAgentImage({ root, image, stagingParent, contexts, now: clock(warm) });
+    expect(second.phasesMs).toEqual({ sources: 5, digest: 6, materialize: 0 });
+    expect(warm).toEqual([]);
+  });
 
   it('stages exactly the Dockerfile at the root, and under app/ the compiled JS and the runtime files of the production dependencies', async () => {
     const staged = await stage();
     const { contextDir } = staged.spec;
 
     expect(dirname(contextDir)).toBe(stagingParent);
-    expect(contextDir.startsWith(join(stagingParent, 'demo-'))).toBe(true);
+    expect(contextDir).toBe(folderOf(staged.spec.sourceDigest));
     expect(await listFiles(contextDir)).toEqual([
       'Dockerfile',
       'app/images/demo/image.json',
@@ -150,6 +195,33 @@ describe('stageAgentImage', () => {
     );
   });
 
+  it('stages a context byte-identical to the one staged per launch before: the same digest, and the packages the same files, bytes and modes as a plain copy (debt D322)', async () => {
+    const staged = await stage();
+    // The fixture's digest as staged per launch and digested from the staged folder, at 6c0ea1515.
+    expect(staged.spec.sourceDigest).toBe(PLAIN_COPY_DIGEST);
+    // And the agent packages, file by file, against a plain recursive copy of the same files.
+    const plain = await mkdtemp(join(tmpdir(), 'asha-plain-'));
+    const source = join(root, 'dist', 'agent-packages');
+    for (const path of await agentPackagePaths(source)) {
+      await cp(join(source, path), join(plain, path), { recursive: true, filter: plainRuntimeFile });
+    }
+    const cloned = join(staged.spec.contextDir, 'app');
+    const packages = (await listFiles(cloned)).filter((f) => f.startsWith('node_modules/'));
+    expect(packages).toEqual((await listFiles(plain)).filter((f) => f.startsWith('node_modules/')));
+    for (const file of packages) {
+      expect(await readFile(join(cloned, file))).toEqual(await readFile(join(plain, file)));
+      expect((await stat(join(cloned, file))).mode).toBe((await stat(join(plain, file))).mode);
+    }
+  });
+
+  it("records the agent packages' file count and bytes as staged (debt D322)", async () => {
+    const staged = await stage();
+    const files = (await listFiles(staged.spec.contextDir)).filter((f) => f.startsWith('app/node_modules/'));
+    const sizes = await Promise.all(files.map(async (f) => (await stat(join(staged.spec.contextDir, f))).size));
+    expect(staged.agentPackages).toEqual({ files: 6, bytes: sizes.reduce((a, b) => a + b, 0) });
+    expect(files).toHaveLength(6);
+  });
+
   it("uses the image's repository and a sha256 digest of the staged context", async () => {
     const staged = await stage();
 
@@ -173,12 +245,127 @@ describe('stageAgentImage', () => {
     expect(imageLabels({ manifest: memory })).toEqual({ 'asha.erase-user': 'true', 'asha.state-schema': '1' });
   });
 
-  it('produces the same digest for two stagings of the same inputs, in different directories', async () => {
+  it('reuses the one folder of a digest: a second staging of the same inputs copies nothing (debt D322)', async () => {
     const first = await stage();
+    const made = await stat(first.spec.contextDir);
     const second = await stage();
 
-    expect(second.spec.contextDir).not.toBe(first.spec.contextDir);
     expect(second.spec.sourceDigest).toBe(first.spec.sourceDigest);
+    expect(second.spec.contextDir).toBe(first.spec.contextDir);
+    const again = await stat(second.spec.contextDir);
+    expect([again.ino, again.mtimeMs]).toEqual([made.ino, made.mtimeMs]);
+    expect(await readdir(stagingParent)).toEqual([basename(first.spec.contextDir)]);
+  });
+
+  it('makes the folder immutable: a new file, a write, a removal and a rename are refused, and every mode kept (debt D322)', async () => {
+    const { contextDir } = (await stage()).spec;
+
+    const created = await writeFile(join(contextDir, 'added.txt'), 'x').catch((e: unknown) => e);
+    const nested = await writeFile(join(contextDir, 'app/src/shared/added.js'), 'x').catch((e: unknown) => e);
+    const changed = await writeFile(join(contextDir, 'Dockerfile'), 'FROM scratch\n').catch((e: unknown) => e);
+    const removed = await rm(join(contextDir, 'Dockerfile')).catch((e: unknown) => e);
+    const renamed = await rename(join(contextDir, 'app'), join(contextDir, 'moved')).catch((e: unknown) => e);
+    expect([created, nested, changed, removed, renamed].map((e) => (e as NodeJS.ErrnoException).code)).toEqual([
+      'EPERM',
+      'EPERM',
+      'EPERM',
+      'EPERM',
+      'EPERM',
+    ]);
+    // Not chmod: a build copies each mode into the image, so the modes are what a plain copy gives.
+    expect((await stat(join(contextDir, 'Dockerfile'))).mode & 0o777).toBe(
+      (await stat(join(root, 'images/demo/Dockerfile'))).mode & 0o777,
+    );
+    expect(await readFile(join(contextDir, 'Dockerfile'), 'utf8')).toBe(INPUTS['images/demo/Dockerfile']);
+    expect(await directoryDigest(contextDir)).toBe((await stage()).spec.sourceDigest);
+  });
+
+  it('never reuses a folder half made: a copy that fails leaves no folder for its digest, and the next staging makes it whole (debt D322)', async () => {
+    // A package file that cannot be read fails the copy part-way, after other files are copied.
+    const unreadable = join(root, AP, 'node_modules', 'dep-b', 'index.js');
+    const digest = (
+      await stageAgentImage({ root, image, stagingParent: await mkdtemp(join(tmpdir(), 'asha-staging-')), contexts })
+    ).spec.sourceDigest;
+    await chmod(unreadable, 0o000);
+    const error = await stage().catch((e: unknown) => e);
+    await chmod(unreadable, 0o644);
+    expect((error as NodeJS.ErrnoException).code).toBe('EACCES');
+    expect(await readdir(stagingParent)).toEqual([]);
+    expect(contexts.isHeld(folderOf(digest))).toBe(false);
+
+    const staged = await stage();
+    expect(staged.spec.contextDir).toBe(folderOf(digest));
+    expect(await directoryDigest(staged.spec.contextDir)).toBe(digest);
+  });
+
+  it('two launches staging one new digest at once both build from the one folder made whole (debt D322)', async () => {
+    const [first, second] = await Promise.all([stage(), stage()]);
+
+    expect(second.spec.contextDir).toBe(first.spec.contextDir);
+    expect(await readdir(stagingParent)).toEqual([basename(first.spec.contextDir)]);
+    expect(await directoryDigest(first.spec.contextDir)).toBe(first.spec.sourceDigest);
+  });
+
+  it('refuses, keeping no folder, a copy whose files are not the digest its sources gave (StagedContextMismatch, debt D322)', async () => {
+    // The sources read once for the digest give other bytes than the copy holds: a source changed between the two.
+    const changing: FileReader = async function* (path) {
+      yield path.endsWith('Dockerfile') ? Buffer.from('FROM changed\n') : await readFile(path);
+    };
+    const error = await stageAgentImage({ root, image, stagingParent, contexts, read: changing }).catch(
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(StagedContextMismatch);
+    expect(await readdir(stagingParent)).toEqual([]);
+    expect(contexts.isHeld(folderOf((error as StagedContextMismatch).expected))).toBe(false);
+  });
+
+  it("removes a dead process's half-made temporary folder, and keeps a live one's (debt D322)", async () => {
+    const dead = execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+      encoding: 'utf8',
+    });
+    const deadTemp = join(stagingParent, `.ctx-demo-${dead}-aaaaaaaaaaaa`);
+    const liveTemp = join(stagingParent, `.ctx-demo-${String(process.pid)}-bbbbbbbbbbbb`);
+    for (const temp of [deadTemp, liveTemp]) await write(temp, 'app/partial.js', 'half\n');
+
+    const staged = await stage();
+    expect((await readdir(stagingParent)).sort(byCodeUnit)).toEqual(
+      [basename(liveTemp), basename(staged.spec.contextDir)].sort(byCodeUnit),
+    );
+  });
+
+  it("prunes only the image's older folders no launch holds: never the one just made, nor one a launch still builds from (debt D322)", async () => {
+    const dockerfile = present(INPUTS['images/demo/Dockerfile'], "INPUTS['images/demo/Dockerfile']");
+    const older = await stage(); // held: its cleanup not yet called
+    await write(root, 'images/demo/Dockerfile', `${dockerfile}# two\n`);
+    const held = await stage();
+    expect(await absent(older.spec.contextDir)).toBe(false);
+    await older.cleanup();
+    await held.cleanup();
+    const otherImage = join(stagingParent, 'ctx-other-0000');
+    await mkdir(otherImage);
+    // Another image whose name starts with this one's, `demo-two`: its staged folder and a dead process's temporary
+    // folder are its own, never this image's to prune (node-24-upgrade's completion review, F2).
+    const dead = execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+      encoding: 'utf8',
+    });
+    const longer = [
+      join(stagingParent, `ctx-demo-two-${'a'.repeat(64)}`),
+      join(stagingParent, `.ctx-demo-two-${dead}-cccccccccccc`),
+    ];
+    for (const folder of longer) await mkdir(folder);
+
+    await write(root, 'images/demo/Dockerfile', `${dockerfile}# three\n`);
+    const current = await stage();
+    expect((await readdir(stagingParent)).sort(byCodeUnit)).toEqual(
+      [basename(otherImage), ...longer.map((f) => basename(f)), basename(current.spec.contextDir)].sort(byCodeUnit),
+    );
+
+    // A launch still holding the current folder keeps it through the next digest's prune.
+    await write(root, 'images/demo/Dockerfile', `${dockerfile}# four\n`);
+    const next = await stage();
+    expect(await absent(current.spec.contextDir)).toBe(false);
+    expect(await absent(next.spec.contextDir)).toBe(false);
   });
 
   it('changes the digest when any one byte of any input changes', async () => {
@@ -230,12 +417,20 @@ describe('stageAgentImage', () => {
     expect(await readdir(stagingParent)).toEqual([]);
   });
 
-  it('cleanup removes the staged context', async () => {
+  it('removeStagedTree removes an immutable folder whole, and a missing one is nothing to remove, as rm with force (debt D322)', async () => {
+    const { contextDir } = (await stage()).spec;
+    await removeStagedTree(contextDir);
+    expect(await absent(contextDir)).toBe(true);
+    await expect(removeStagedTree(contextDir)).resolves.toBeUndefined();
+  });
+
+  it('cleanup gives back the hold and keeps the folder for the next launch of the digest (debt D322)', async () => {
     const staged = await stage();
+    expect(contexts.isHeld(staged.spec.contextDir)).toBe(true);
     await staged.cleanup();
 
-    expect(await absent(staged.spec.contextDir)).toBe(true);
-    expect(await readdir(stagingParent)).toEqual([]);
+    expect(contexts.isHeld(staged.spec.contextDir)).toBe(false);
+    expect(await readdir(stagingParent)).toEqual([basename(staged.spec.contextDir)]);
   });
 
   it('fails with ImageSourceMissing naming a missing package directory or lockfile, leaving no staging directory', async () => {
@@ -303,6 +498,7 @@ describe('stageAgentImage', () => {
         manifest: { tools: [], answerTools: [], keepsMemory: false, eraseUser: false, stateSchema: null },
       },
       stagingParent,
+      contexts,
     }).catch((e: unknown) => e);
 
     const missing = join(empty, 'dist', 'src', 'shared');
@@ -351,8 +547,11 @@ describe("stageAgentImage with this repo's package-lock.json and node_modules (d
         manifest: { tools: [], answerTools: [], keepsMemory: false, eraseUser: false, stateSchema: null },
       },
       stagingParent: await mkdtemp(join(tmpdir(), 'asha-staging-')),
+      contexts: new StagedContexts(),
     });
-    const app = join(staged.spec.contextDir, 'app');
+    // The staged folder is immutable (debt D322): the probe runs from a writable copy of its app.
+    const app = join(await mkdtemp(join(tmpdir(), 'asha-app-')), 'app');
+    await cp(join(staged.spec.contextDir, 'app'), app, { recursive: true });
     const files = (await listFiles(join(app, 'node_modules'))).map((f) => `node_modules/${f}`);
 
     const packages = [...new Set(files.map((f) => f.split('/').slice(1, 3).join('/')))].sort(byCodeUnit);
@@ -425,6 +624,7 @@ describe("every image's model-call bound (decision record chat-margin-default-im
       ['image-generation-director', 'AGENT_CHAT_TIMEOUT_MS'],
       ['memory', 'AGENT_CHAT_TIMEOUT_MS'],
       ['model-training-director', 'AGENT_CHAT_TIMEOUT_MS'],
+      ['suite-app-stage', 'AGENT_CHAT_TIMEOUT_MS'],
       ['suite-coding', 'AGENT_CHAT_TIMEOUT_MS'],
       ['suite-coding-team-member', 'AGENT_CHAT_TIMEOUT_MS'],
       ['suite-erase-fails', 'AGENT_CHAT_TIMEOUT_MS'],

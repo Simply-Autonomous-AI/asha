@@ -1,0 +1,45 @@
+{
+  "case": "coverage",
+  "model": "deepseek-v4.1-flash-1017-ud-q4_k_xl",
+  "commit": "79f1333082a58872472b12cad33c3273ac7d955b",
+  "entry": {
+    "id": "deepseek-v4.1-flash-1017-ud-q4_k_xl",
+    "repo": "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+    "revision": "dfcee0ec8d6b874c6663eca0fc55d90ab32534c8",
+    "sha256": "81ac6c6b7f5e6ee658d88738b7d893770dd15e101bf3b323ff70053e99cdbc0e",
+    "treeDigest": "sha256-234a690418e440e678032be62fbed5f46deb2bc444320f8cf9a84c97e17dda73"
+  },
+  "llamaServer": "version: 0.7.0-dev (build 1, commit b72050d)",
+  "machine": {
+    "memoryGiB": 512,
+    "colimaGiB": 9
+  },
+  "evalSha256": "532bb52c4dedbe2538dda9c7a6d75061417515f54d2d382b532247b65aa58cb8",
+  "recipesSha256": "f9aafe80954985da47923bab7cd4d871e0cb4889360732a6ecb96f33d7c7bc19",
+  "inputsSha256": "cf3f7cf81efff19f709f042222085ffc81800a8c685477c7008f97a263a576a4",
+  "images": {
+    "coding-team-director": "asha-image-coding-team-director:7fd6042ba55a72a866b0344552e76c1d9239e5caa366734b508b3d18b815d8a4",
+    "coding-team-member": "asha-image-coding-team-member:5b8a5674ab582e7f85bd428d5ed1bbd85b3e86b755883bf0041b6b05c2a967f2"
+  },
+  "ranAt": "2026-11-30T08:04:06.134Z",
+  "runs": [
+    {
+      "case": "coverage",
+      "repeat": 1,
+      "passed": true,
+      "ms": 1281188
+    },
+    {
+      "case": "coverage",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2220273
+    },
+    {
+      "case": "coverage",
+      "repeat": 3,
+      "passed": true,
+      "ms": 1380672
+    }
+  ]
+}

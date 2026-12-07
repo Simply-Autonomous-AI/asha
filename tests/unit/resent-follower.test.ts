@@ -172,7 +172,7 @@ describe('ResentFollower', () => {
       { type: 'status', conversation: 'c1', working: ['keep-1'] },
       { type: 'agent_left', conversation: 'c1', agent: 'keep-1', detail: 'stopped', working: [] },
       { type: 'model_delta', handle: 'keep-1', conversation: 'c1', call: 'k1', seq: 0, text: 'o', part: 'text' },
-      { type: 'model_done', handle: 'keep-1', conversation: 'c1', call: 'k1', outcome: 'ok' },
+      { type: 'model_done', handle: 'keep-1', conversation: 'c1', call: 'k1', outcome: 'ok', model: 'chat-model' },
     ];
     const notCarried: ConversationEvent[] = [
       { type: 'phase', phase: 'image', detail: 'current' },

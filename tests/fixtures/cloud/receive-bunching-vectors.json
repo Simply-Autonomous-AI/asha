@@ -1,0 +1,35 @@
+{
+  "about": "When a sender's frames reach a receiver of this repository bunched (the web plan cloud-connect-wake-telemetry R20 as amended 2026-12-06, and R41; the review .qa/reviews/2026-12-06-delta-review-files-ux.md H1). Each sender keeps its kinds' rates exactly, but its PublishScheduler keeps one request of a session in flight and puts up to 5 waiting frames of the session in the next, so a publish slower than a kind's period, or one retried, lands frames admitted apart at one instant. The tab's scheduler (web auth-src/console/live/appsync.ts, PublishScheduler) and the host's (src/daemon/cloud/relay-socket.ts) are the same algorithm with the same constants, listed under scheduler. Each stream is that scheduler run on a fake clock with frame n queued at admittedMs[n] (each within the kind's rate, as its sender's bucket admits it), every publish answered ok after latencyMs but those listed in answers (by the 0-based number of the publish call), the retry delays drawn from a constant random; a frame reaches the receiver when the publish that carried it is answered ok, and arrivals are those times, ms, frame by frame. kinds are the kinds of one rate the stream stands for: file_req and up_part from the tab to the host (src/daemon/cloud/relay-sessions.ts), inf_out from the host to the connector (src/connector/session.ts). Written and checked against the scheduler by tests/unit/cloud-relay-receive-bunching.test.ts; replayed into the host's HostSessions by tests/unit/cloud-relay-sessions.test.ts and into the connector's session by tests/unit/connector-session.test.ts.",
+  "scheduler": { "requestsPerSecond": 20, "framesPerRequest": 5, "firstCeilingMs": 250, "maxCeilingMs": 8000 },
+  "latencyMs": 80,
+  "random": 0.9,
+  "streams": [
+    {
+      "kinds": ["file_req"],
+      "admittedMs": [0, 1000, 2000, 3000, 4000, 5000],
+      "scenarios": [
+        { "name": "every publish on time", "answers": [], "arrivals": [80, 1080, 2080, 3080, 4080, 5080] },
+        { "name": "the second publish 1,100 ms slow", "answers": [{ "call": 1, "afterMs": 1100, "code": "ok" }], "arrivals": [80, 2100, 2180, 3080, 4080, 5080] },
+        { "name": "the second publish stalled 2.5 s", "answers": [{ "call": 1, "afterMs": 2500, "code": "ok" }], "arrivals": [80, 3500, 3580, 3580, 4080, 5080] },
+        {
+          "name": "the second publish refused throttled three times, 300 ms each, then retried",
+          "answers": [
+            { "call": 1, "afterMs": 300, "code": "throttled" },
+            { "call": 2, "afterMs": 300, "code": "throttled" },
+            { "call": 3, "afterMs": 300, "code": "throttled" }
+          ],
+          "arrivals": [80, 3555, 3635, 3635, 4080, 5080]
+        }
+      ]
+    },
+    {
+      "kinds": ["up_part", "inf_out"],
+      "admittedMs": [0, 0, 0, 0, 250, 500, 750, 1000, 1250, 1500],
+      "scenarios": [
+        { "name": "every publish on time", "answers": [], "arrivals": [80, 160, 160, 160, 330, 580, 830, 1080, 1330, 1580] },
+        { "name": "the second publish 1,100 ms slow", "answers": [{ "call": 1, "afterMs": 1100, "code": "ok" }], "arrivals": [80, 1180, 1180, 1180, 1260, 1260, 1260, 1260, 1340, 1580] },
+        { "name": "the second publish refused throttled once, after 300 ms, then retried", "answers": [{ "call": 1, "afterMs": 300, "code": "throttled" }], "arrivals": [80, 685, 685, 685, 765, 765, 845, 1080, 1330, 1580] }
+      ]
+    }
+  ]
+}

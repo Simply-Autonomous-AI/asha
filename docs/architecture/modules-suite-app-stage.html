@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Generated from docs/architecture/modules-suite-app-stage.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module · suite_app_stage</title>
+<meta name="description" content="The stage suite's stub team, test-only and never shipped — one scripted member that makes no model call, writes a text file and a small picture, streams five outputs, returns the files, and runs one job that succeeds and one that fails; placed over image_generation in a stage build's copy of the tree.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Module · suite_app_stage</nav>
+<h1>suite_app_stage</h1>
+<p class="lede">The test-only team pack of the web repository's plan <code>stage-e2e.md</code> (R12, step 3): the team a stage's end-to-end suite launches through the Image Generation application in place of the real one, so that a deployment's tests drive every relay path with no model loaded. Like every <code>modules/suite_*</code> folder and <code>images/suite-*</code> image it never ships (<code>NOT_SHIPPED</code> in <a href="../../tools/release/preconditions.mts"><code>tools/release/preconditions.mts</code></a>; refused in a tarball by <a href="../../tests/unit/release.test.ts"><code>release.test.ts</code></a>).</p>
+<div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>One job-only <code>host</code> environment, <code>jobs</code> (Python 3.14, <code>job: {entry: &quot;python/jobs/job.py&quot;}</code>), whose lock pins nothing: the job uses the standard library alone. Two commands, <strong><code>ok</code></strong> and <strong><code>fail</code></strong>, each 60,000 ms, no GPU, not resumable, no arguments, peak 0.5 GiB and floor 1. Each counts three steps a second apart, printing <code>jobs server: step &lt;i&gt;/3</code>, the line a job's progress is read from; <code>ok</code> then writes <code>out/result.json</code> and exits 0, <code>fail</code> says so on stderr and exits 1, so the website sees one job end <code>succeeded</code> and one <code>failed</code>.</li>
+<li>One member, <code>stage</code>, on the test-only scripted image <code>images/suite-app-stage</code> (no model call; its recipe names no model, which only a scripted image's may, so its launch fetches, builds and serves none, and a chat call from it is refused: <a href="recipes.html">Recipes</a>). On each message it writes <code>/channel/stage.txt</code> and <code>/channel/stage.png</code> (a 1×1 PNG, the picture the website reads back over the session), posts five outputs in order, <code>stage 1 of 5</code> to <code>stage 5 of 5</code>, the first naming each attached file by its path and sha256, replies with the two files, starts <code>ok</code> and <code>fail</code>, waits for each, and replies <code>jobs ok succeeded, fail failed</code>. A refusal is replied as <code>refused &lt;step&gt; &lt;reason&gt;: &lt;detail&gt;</code>. Its turn is <a href="../../images/suite-app-stage/src/stage.ts"><code>stage.ts</code></a>, every effect injected.</li>
+<li>The recipe selects the harness tool <code>reply_with_files</code>, without which its reply with files is refused. <strong>No <code>app</code> in the tree,</strong> so a developer's daemon, which installs the tree's modules at its start, lists no second Image Generation. The stage build places it: <code>tools/stage-e2e/place-stub.mts</code> (internal: the public export leaves it out with the pack it places over), given a copy of the tree (it refuses this checkout), removes <code>modules/image_generation</code>, copies the stub there, rewrites its module, team and granted command ids to <code>image_generation</code>, carries the real pack's <code>app</code> over, and hashes its files again. The member reads its pack's name from its granted tools (<code>&lt;pack&gt;__ok</code>), so one image serves both names.</li>
+<li>Tests: <a href="../../tests/unit/suite-app-stage.test.ts"><code>suite-app-stage.test.ts</code></a> (the pack, the job and the turn, without a daemon), and two internal ones the export leaves out with the pack: <code>suite-app-stage-tree.test.ts</code> (the placement) and <code>tests/integration/cloud-relay-paths.test.ts</code> (every relay path on a real daemon, the stub placed in its tree).</li>
+</ul>
+</div>
+</header>
+
+<footer class="page"><span>Source: <code>docs/architecture/modules-suite-app-stage.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

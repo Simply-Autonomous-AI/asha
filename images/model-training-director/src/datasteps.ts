@@ -31,8 +31,10 @@ const inTrain = (name: string): string => `${TRAIN_MOUNT}/${name}`;
 /** A name of the space `train` as a job's `path` argument gives it (R29). */
 export const trainPath = (name: string): string => `space:train/${name}`;
 
-/** The parent's rows exported for the curator (`export-rows`' `out`). */
-export const workingRows = (n: number): string => `working/iteration-${String(n)}.jsonl`;
+/** The folder of the parent's rows exported for the curator (`export-rows`' `out`; a collect copies a write path only as a folder, R29). */
+export const workingRows = (n: number): string => `working/iteration-${String(n)}`;
+/** The curator's working copy, `rows.jsonl` in that folder (the set's own name). */
+const workingRowsFile = (n: number): string => `${workingRows(n)}/rows.jsonl`;
 /** The curator's file of round `round`: rows to add or replace, or the ids of rows to remove. */
 export const curatorFile = (n: number, round: DataRound, removing: boolean): string =>
   `rows/iteration-${String(n)}-${String(round)}.${removing ? 'txt' : 'jsonl'}`;
@@ -200,7 +202,7 @@ export function curatorAsk(p: PreregistrationEvent, round: DataRound, withheld: 
   return [
     `Iteration ${String(n)} makes the change ${changeLine(p)}.`,
     ...(withheld ? [] : [`Its reason: ${p.text}`]),
-    `The rows it changes: ${inTrain(workingRows(n))}.`,
+    `The rows it changes: ${inTrain(workingRowsFile(n))}.`,
     ...(round === 1
       ? []
       : [

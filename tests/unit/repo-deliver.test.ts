@@ -1,4 +1,4 @@
-// The delivery (docs/plans/coding-agent.md R24, A24; R25's daemon half, A25; R16's copy-out records): the host's real
+// The delivery (docs/plans/archive/coding-agent.md R24, A24; R25's daemon half, A25; R16's copy-out records): the host's real
 // git under the full shape. An accepted, unflagged result on an unchanged folder fast-forwards the user's branch and
 // nothing else; each broken check keeps the result outside the repository, every ref, object and file as it was, with
 // its reason and the next step from R24's table, which the test then follows to bring the commits home. A fetch or

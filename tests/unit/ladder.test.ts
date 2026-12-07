@@ -241,6 +241,32 @@ describe("the manifest's ladder (R2; A1)", () => {
       'holds an invisible or direction-changing character (\\u202e)',
     ],
     [
+      'a rung value that is no rung id, so the telemetry sample could not name it (review M1 of 00b42c194)',
+      (raw) => {
+        rungOf(raw, 0, 0)['value'] = 'SDXL-Turbo';
+        const pipeline = (commandOf(raw, 0)['arguments'] as Raw)['pipeline'] as Raw;
+        pipeline['values'] = ['SDXL-Turbo', 'mid', 'big'];
+      },
+      'commands[0].ladder.rungs[0].value',
+      'must be lower-case letters, digits, dots, dashes and underscores, 1 to 128, the first a letter or digit, matching /^[a-z0-9][a-z0-9._-]{0,127}$/: the telemetry sample names a loaded pipeline by it',
+    ],
+    [
+      'a summary whose name holds a slash',
+      (raw) => {
+        rungOf(raw, 0, 0)['summary'] = 'Wan 2.2 T2V/I2V: 4 steps';
+      },
+      'commands[0].ladder.rungs[0].summary',
+      'names the rung "Wan 2.2 T2V/I2V" by its words before the first colon or comma, which must be 1 to 64 characters with no slash, backslash or control character',
+    ],
+    [
+      'a summary whose name is empty',
+      (raw) => {
+        rungOf(raw, 0, 0)['summary'] = ': 4 steps';
+      },
+      'commands[0].ladder.rungs[0].summary',
+      'names the rung "" by its words before the first colon or comma, which must be 1 to 64 characters with no slash, backslash or control character',
+    ],
+    [
       'a sixth key on a rung',
       (raw) => {
         rungOf(raw, 0, 0)['quality'] = 'high';
@@ -698,7 +724,7 @@ describe("the pack's own team and the server's entries (R6; A5)", () => {
     await expect(packTeamResidents(dir, parsed(), REPO)).rejects.toStrictEqual(
       new DefinitionError(
         join(dir, 'catalogue', 'peakless.json'),
-        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+        'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
       ),
     );
   });

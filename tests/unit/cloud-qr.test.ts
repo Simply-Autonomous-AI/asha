@@ -1,4 +1,4 @@
-// The QR encoder of `asha --login` (docs/plans/cloud-connect-binding.md; the web plan's R18, A8): against a reference
+// The QR encoder of `asha --login` (docs/plans/archive/cloud-connect-binding.md; the web plan's R18, A8): against a reference
 // encoder's codes, segno 1.6.6, kept in tests/fixtures/cloud/qr-codes.json — every version 1 to 6, at each of the 8
 // masks, module for module (made by tests/fixtures/cloud/make-qr-codes.py from segno's encoder steps) — then its own
 // mask choice, its bounds, and the terminal drawing.

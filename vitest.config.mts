@@ -19,14 +19,25 @@ export default defineConfig({
     // Eight workers measured the whole suite faster than the default (38 s against 60 s, 2026-10-25) and green
     // beside that load.
     maxWorkers: 8,
+    // Not while the machine's load is over 1.5 times its cores (21 on the 14-core dev Mac, 48 on the 32-core studio): the
+    // 5 s bounds fail past it, and a whole-suite run cannot be re-run into a pass. A run of named files is never refused
+    // (tests/helpers/unit-load-guard.ts; debt D298). It follows the run folder's setup and comes before the registration
+    // below, so that a refused run has registered nothing.
     // Not beside an agent suite or eval: its CPU load breaks their timing bounds (tests/helpers/suite-lock.ts).
-    globalSetup: ['tests/helpers/run-temp.global.ts', 'tests/helpers/refuse-agent-suite.global.ts'],
+    globalSetup: [
+      'tests/helpers/run-temp.global.ts',
+      'tests/helpers/refuse-unit-load.global.ts',
+      'tests/helpers/refuse-agent-suite.global.ts',
+    ],
     // No connection to any address but loopback (extension-modules A17): a test that reaches out fails, naming it.
     // And, only when ASHA_PLAN_LEDGER is set, the resource scheduler's ledger (tests/helpers/plan-ledger.setup.ts).
+    // And every read of the repository's tree each test file makes, checked against tests/unit/tree-reads.json, the
+    // record `npm run test:affected` selects the guards from (tools/affected/tree-reads.mts).
     setupFiles: [
       'tests/helpers/network-guard.setup.ts',
       'tests/helpers/fake-clock-guard.setup.ts',
       'tests/helpers/plan-ledger.setup.ts',
+      'tests/helpers/tree-reads.setup.ts',
     ],
     // Line and branch coverage of the code the unit tests exercise: `npm run test:coverage`
     // (off for a plain `npm test`). Reports land in coverage/, which git ignores.

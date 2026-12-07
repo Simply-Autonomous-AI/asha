@@ -1,4 +1,4 @@
-// The field checks Cloud Connect's client, binding store and command line share (docs/plans/cloud-connect-binding.md):
+// The field checks Cloud Connect's client, binding store and command line share (docs/plans/archive/cloud-connect-binding.md):
 // one JSON-object reader, one strict time, one token form, and one rule for a string the cloud gives that reaches a
 // terminal. Every string the cloud sends is untrusted: one that holds a control character, an escape or a direction
 // override, or that is longer than any the contract names, is outside the contract, never printed.

@@ -5,7 +5,10 @@
 // file tests/fixtures/cloud/relay-channel-vectors.json holds the website's and this side's cases.
 
 import { byCodeUnit } from '../../shared/order.js';
+import { appJobOk, appsOk } from './app-frames.js';
+import { appResOk, UPLOAD_ID } from './app-requests.js';
 import { fileInfoOk } from './artifacts-frames.js';
+import { isoTime } from './fields.js';
 
 /** The longest `channel`, `to` and `conversation` a frame may name. */
 const NAME_MAX = 128;
@@ -21,7 +24,14 @@ export type ChannelAction =
   | { readonly a: 'list' }
   | { readonly a: 'subscribe'; readonly channel: string; readonly details: boolean }
   | { readonly a: 'unsubscribe'; readonly channel: string }
-  | { readonly a: 'say'; readonly channel: string; readonly text: string; readonly to?: string }
+  /** `upload` (docs/plans/applications.md R82): the id of an image this session uploaded and has not yet sent. */
+  | {
+      readonly a: 'say';
+      readonly channel: string;
+      readonly text: string;
+      readonly to?: string;
+      readonly upload?: string;
+    }
   | { readonly a: 'answer'; readonly channel: string; readonly conversation: string; readonly text: string }
   | { readonly a: 'stop'; readonly channel: string };
 
@@ -62,13 +72,20 @@ const READERS: Readonly<Record<string, (value: Fields, channel: string) => Chann
   unsubscribe: (value, channel) => (keysAre(value, [...BASE, 'channel']) ? { a: 'unsubscribe', channel } : undefined),
   stop: (value, channel) => (keysAre(value, [...BASE, 'channel']) ? { a: 'stop', channel } : undefined),
   say: (value, channel) => {
-    const said = value['text'];
-    const to = value['to'];
-    if (!text(said)) return undefined;
-    if (keysAre(value, [...BASE, 'channel', 'text'])) return { a: 'say', channel, text: said };
-    return keysAre(value, [...BASE, 'channel', 'text', 'to']) && name(to)
-      ? { a: 'say', channel, text: said, to }
-      : undefined;
+    const { text: said, to, upload } = value;
+    // `to` and `upload` are each optional (R82 adds `upload`); the keys are exactly the base's, `channel`, `text` and
+    // those given.
+    const optional = [...(to === undefined ? [] : ['to']), ...(upload === undefined ? [] : ['upload'])];
+    if (!text(said) || !keysAre(value, [...BASE, 'channel', 'text', ...optional])) return undefined;
+    if (to !== undefined && !name(to)) return undefined;
+    if (upload !== undefined && (typeof upload !== 'string' || !UPLOAD_ID.test(upload))) return undefined;
+    return {
+      a: 'say',
+      channel,
+      text: said,
+      ...(to === undefined ? {} : { to }),
+      ...(upload === undefined ? {} : { upload }),
+    };
   },
   answer: (value, channel) => {
     const said = value['text'];
@@ -158,6 +175,22 @@ function agentOk(value: unknown): boolean {
   );
 }
 
+/**
+ * A channel's `lastAt` (console-live-fields R7, R8): its newest relayed message's time as an ISO 8601 UTC string, or
+ * null when it has none since the daemon started. Always present: an entry without it is refused.
+ */
+function lastAtOk(value: unknown): boolean {
+  return value === null || (isoTime(value) !== undefined && (value as string).endsWith('Z'));
+}
+
+/**
+ * A channel's `entry` (team-default-recipient R9): the handle of the agent a message that names none is for, one of the
+ * entry's own `agents`, or null for none. Always present: an entry without it is refused.
+ */
+function entryOk(value: unknown, agents: readonly unknown[]): boolean {
+  return value === null || agents.some((each) => isRecord(each) && each['handle'] === value);
+}
+
 function listOk(body: Fields): boolean {
   const channels = body['channels'];
   if (!Array.isArray(channels)) return false;
@@ -173,10 +206,12 @@ function listOk(body: Fields): boolean {
     channels.every(
       (each) =>
         isRecord(each) &&
-        keysAre(each, ['name', 'agents']) &&
+        keysAre(each, ['name', 'agents', 'lastAt', 'entry']) &&
         name(each['name']) &&
+        lastAtOk(each['lastAt']) &&
         Array.isArray(each['agents']) &&
-        each['agents'].every(agentOk),
+        each['agents'].every(agentOk) &&
+        entryOk(each['entry'], each['agents']),
     )
   );
 }
@@ -238,8 +273,13 @@ function deltaOk(body: Fields): boolean {
   );
 }
 
-/** The host's kinds of this project, and Cloud Connect 4's `file_info`, which shares its queue and budget. */
-export type HostChannelKind = 'ch_reply' | 'ch_list' | 'ch_event' | 'ch_delta' | 'file_info';
+/**
+ * The host's kinds of this project, Cloud Connect 4's `file_info`, the console's `apps` and `app_job`
+ * (console-live-fields R1, R4) and an application's `app_res` (docs/plans/applications.md R62), which share its queue
+ * and budget.
+ */
+export type HostChannelKind =
+  'ch_reply' | 'ch_list' | 'ch_event' | 'ch_delta' | 'file_info' | 'apps' | 'app_job' | 'app_res';
 
 /** Whether a host frame's body, `k` included, is exactly its kind's form (The frames' fields). */
 export function hostBodyOk(kind: HostChannelKind, body: Fields): boolean {
@@ -248,5 +288,8 @@ export function hostBodyOk(kind: HostChannelKind, body: Fields): boolean {
   if (kind === 'ch_list') return listOk(body);
   if (kind === 'ch_event') return eventOk(body);
   if (kind === 'file_info') return fileInfoOk(body);
+  if (kind === 'apps') return appsOk(body);
+  if (kind === 'app_job') return appJobOk(body);
+  if (kind === 'app_res') return appResOk(body);
   return deltaOk(body);
 }

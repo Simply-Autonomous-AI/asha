@@ -26,8 +26,8 @@ export const THUMBNAIL_REPOSITORY = 'asha-image-thumbnailer';
 /** Its tag, `asha-image-thumbnailer:<64 hex>`: "asha-image-thumbnailer:ab12…" matches, ":latest" does not. */
 const TAG_PATTERN = /^asha-image-thumbnailer:[0-9a-f]{64}$/;
 
-/** A file over 50 MB gets no thumbnail (Thumbnails). */
-const MAX_INPUT_BYTES = 50 * 1024 * 1024;
+/** A file over 50 MB gets no thumbnail (Thumbnails); a thumbnail read's source is read to it (applications R124). */
+export const THUMBNAIL_MAX_INPUT_BYTES = 50 * 1024 * 1024;
 /** A thumbnail is at most 100 KB; one byte more is read so that an overflow is seen (R42). */
 const MAX_THUMBNAIL_BYTES = 102_400;
 /** The longer side, in pixels (R30). */
@@ -68,7 +68,7 @@ export type ThumbnailRun =
   | { readonly kind: 'timeout' };
 
 /** Starts `docker <args>` in asha's VM with `input` on standard input, bounded and removed at `timeoutMs`. */
-interface ThumbnailRunner {
+export interface ThumbnailRunner {
   run(args: readonly string[], input: Uint8Array, maxStdoutBytes: number, timeoutMs: number): Promise<ThumbnailRun>;
 }
 
@@ -91,6 +91,9 @@ export interface ThumbnailInput {
 
 export type ThumbnailResult =
   { readonly kind: 'made'; readonly jpeg: Buffer } | { readonly kind: 'none'; readonly code: string };
+
+/** The maker as its users are given it: one file's thumbnail, or none (`makeThumbnail` over the daemon's hooks). */
+export type ThumbnailMaker = (input: ThumbnailInput) => Promise<ThumbnailResult>;
 
 const startsWith = (bytes: Uint8Array, prefix: readonly number[], at = 0): boolean =>
   bytes.length >= at + prefix.length && prefix.every((byte, i) => bytes[at + i] === byte);
@@ -147,9 +150,11 @@ export function jpegSize(bytes: Buffer): { readonly width: number; readonly heig
 /** What one container's result is: a JPEG within the limits, or the code saying why not, and whether to retry. */
 function judge(run: ThumbnailRun): ThumbnailResult {
   if (run.kind === 'timeout') return { kind: 'none', code: 'timeout' };
+  // A container that printed past the bound was ended by the runner, so its exit code says nothing more than this.
+  if (run.overflow) return { kind: 'none', code: 'over_size' };
   if (run.code !== 0) return { kind: 'none', code: `exit_${String(run.code)}` };
   if (!startsWith(run.stdout, [0xff, 0xd8, 0xff])) return { kind: 'none', code: 'not_jpeg' };
-  if (run.overflow || run.stdout.length > MAX_THUMBNAIL_BYTES) return { kind: 'none', code: 'over_size' };
+  if (run.stdout.length > MAX_THUMBNAIL_BYTES) return { kind: 'none', code: 'over_size' };
   const size = jpegSize(run.stdout);
   if (size === null) return { kind: 'none', code: 'no_frame' };
   if (size.width > MAX_SIDE || size.height > MAX_SIDE) return { kind: 'none', code: 'over_side' };
@@ -163,7 +168,7 @@ export async function makeThumbnail(deps: ThumbnailDeps, file: ThumbnailInput): 
     return { kind: 'none', code };
   };
   if (DECLARED[file.type] === undefined) return none('not_image_type');
-  if (file.size > MAX_INPUT_BYTES) return none('input_too_large');
+  if (file.size > THUMBNAIL_MAX_INPUT_BYTES) return none('input_too_large');
   try {
     const bytes = await file.read();
     const format = signatureFormat(file.type, bytes.subarray(0, 12));

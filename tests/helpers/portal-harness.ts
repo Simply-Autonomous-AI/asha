@@ -34,6 +34,7 @@ import {
   TEST_LIFETIME,
   fixtureRoot,
   FAKE_PROCESSES,
+  NO_DATASET_HOST,
 } from './daemon-fakes.js';
 import { ManualSchedule, NOT_INTERACTIVE, NO_PORTAL, RecordingAgentLog, RecordingLogger } from './fakes.js';
 import { llamaChunks, scriptOf, sseText } from './llama-stream.js';
@@ -273,6 +274,7 @@ export async function portalHarness(): Promise<PortalHarness> {
     logger,
     dependencies: {
       ...FAKE_PROCESSES,
+      datasetHost: NO_DATASET_HOST,
       runtime,
       modelServer: new FakeModelServer(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`),
       store: new FakeStore(),

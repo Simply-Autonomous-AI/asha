@@ -131,7 +131,7 @@ export function requireProgress(run: Pick<Run, 'args' | 'stderr'>): void {
 }
 
 /**
- * docs/plans/resource-scheduler.md R38: a run the scheduler refused for memory — the CLI's
+ * docs/plans/archive/resource-scheduler.md R38: a run the scheduler refused for memory — the CLI's
  * `✗ insufficient_resources: <detail>` line — is a failed precondition of the suite, red, with R7's detail, and is
  * never retried: the machine had not the memory, which no second try makes. Throws naming the run's arguments.
  */
@@ -204,6 +204,11 @@ export interface AgentSuite {
   ): Promise<Run & { readonly events: TranscriptEvent[] }>;
   /** Starts recording a scenario; call first in each test. */
   begin(context: TestContext, scenario: Scenario): void;
+  /**
+   * Declares one line of stopTimeErrors the current scenario caused on purpose, read and asserted by the scenario
+   * itself: the suite's finish then requires that line, whole, and accepts it alone (FinishSuiteProps.expectedLosses).
+   */
+  expectLoss(context: TestContext, line: string): void;
   /** Records the current scenario's proof: its checker's claims that hold, with their evidence (orchestration-patterns R10). */
   prove(context: TestContext, proof: readonly { readonly claim: string; readonly evidence: string }[]): void;
   /**
@@ -296,6 +301,7 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
       );
     });
 
+  const expectedLosses: string[] = [];
   return {
     channel,
     home,
@@ -312,6 +318,11 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
       const entry = recorded.get(context.task.id);
       if (entry === undefined) throw new Error('record() before begin(): every scenario must be recorded');
       entry.runs.push({ ...run, events: parseTranscript(run.stderr, channel) });
+    },
+    expectLoss(context, line) {
+      if (!recorded.has(context.task.id))
+        throw new Error('expectLoss() before begin(): every scenario must be recorded');
+      expectedLosses.push(line);
     },
     prove(context, proof) {
       const entry = recorded.get(context.task.id);
@@ -345,6 +356,7 @@ export async function agentSuite(name: string, channel: string): Promise<AgentSu
         llamaServers: hostLlamaServers,
         volumesLeft: () => homeVolumes(home),
         removeBundles: () => removeHomeBundles(REPO, home, env.ASHA_MODELS_DIR),
+        expectedLosses,
       });
     },
   };
@@ -369,6 +381,12 @@ export interface FinishSuiteProps {
   readonly volumesLeft: () => Promise<readonly string[]>;
   /** Removes the bundles the home signed into the shared host venvs (host-pack-auto-install R10), after the stop. */
   readonly removeBundles: () => Promise<void>;
+  /**
+   * Losses a scenario caused on purpose and declared with AgentSuite.expectLoss, each a whole line of stopTimeErrors:
+   * each must be found, and covers only itself (the twin's resume case: its director's delivery, abandoned at
+   * DIRECTOR_DRAIN_MS and delivered again at the relaunch, docs/plans/model-training-team.md mt7t).
+   */
+  readonly expectedLosses: readonly string[];
 }
 
 /**
@@ -395,7 +413,12 @@ export async function finishSuite(props: FinishSuiteProps): Promise<void> {
   await writeFile(join(props.resultsDir, `${props.name}.json`), `${JSON.stringify(results, null, 1)}\n`);
   // The stop-time race (enterprise-targets F2): a clean stop loses no started work, silently or loudly.
   expect({ code: stopped.code, stdout: stopped.stdout, stderr: stopped.stderr }).toMatchObject({ code: 0 });
-  expect(stopTimeErrors(props.home)).toEqual([]);
+  const lost = stopTimeErrors(props.home);
+  expect(lost.filter((line) => !props.expectedLosses.includes(line))).toEqual([]);
+  expect(
+    props.expectedLosses.filter((line) => !lost.includes(line)),
+    'losses a scenario declared that the logs do not hold',
+  ).toEqual([]);
   // The stop's reclaim removed every channel file space of the home (agent-files R10a).
   expect(await props.volumesLeft(), `volumes labelled with ${props.name}'s home after its stop`).toEqual([]);
   const slow = slowChatCalls(calls);

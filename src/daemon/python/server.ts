@@ -55,7 +55,7 @@ export class PythonServerFailed extends Error {
 }
 
 /**
- * The scheduler refused (docs/plans/resource-scheduler.md R6, R7): `of` is `start` when the server's start was refused,
+ * The scheduler refused (docs/plans/archive/resource-scheduler.md R6, R7): `of` is `start` when the server's start was refused,
  * nothing launched, and `rung` when a laddered call's rung was (R11), the call not posted. A failed start to every
  * reader that knows only PythonServerFailed, its message R7's detail whole, for R9's `insufficient_resources`.
  */
@@ -304,7 +304,7 @@ export interface PythonServerProps {
   readonly renderEntitlements: (env: HostEnvironment) => Promise<string>;
   /** The bundle's verification (R7); the tests inject, production runs the real codesign. */
   readonly verify?: (bundle: string, entitlements: string) => Promise<void>;
-  /** Every start is admitted first (docs/plans/resource-scheduler.md R6). */
+  /** Every start is admitted first (docs/plans/archive/resource-scheduler.md R6). */
   readonly scheduler: { admit(request: AdmitRequest): Promise<Admission> };
   /** A pid's start time (`ps -o lstart=`), for its holder (R6, R37): `psIdentity` in production. */
   readonly startedAtOf: (pid: number) => Promise<string>;

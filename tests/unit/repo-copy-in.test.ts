@@ -1,9 +1,10 @@
-// The copy-in (docs/plans/coding-agent.md R12, A12; R16's copy-in records): the host's real git under the full shape
-// on temporary repositories. The bundle holds the checked-out branch alone; a deny-listed path in any commit, a stored
-// secret in any object reachable from the branch (a blob since deleted, a commit message, a tag's message merged in),
-// an oversized bundle, a failed or slow copy and the route's bound are each refused, naming the cause; a stop
-// abandons the work at its next step, its bundle deleted. The copy into the container is the runtime's (its archive
-// through `docker cp -a -`) and the clone the agent's: both wait for the wiring, and here the runtime is a fake.
+// The copy-in (docs/plans/archive/coding-agent.md R12, A12; R16's copy-in records): the host's real git under the full shape
+// on temporary repositories. The bundle holds the checked-out branch alone; a path the credential deny list names
+// passes (its refusal withdrawn by the owner, 2026-11-28); a stored secret in any object reachable from the branch (a
+// blob since deleted, a commit message, a tag's message merged in), an oversized bundle, a failed or slow copy and the
+// route's bound are each refused, naming the cause; a stop abandons the work at its next step, its bundle deleted. The
+// copy into the container is the runtime's (its archive through `docker cp -a -`) and the clone the agent's: both wait
+// for the wiring, and here the runtime is a fake.
 
 import { copyFileSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

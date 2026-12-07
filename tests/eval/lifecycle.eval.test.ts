@@ -274,19 +274,15 @@ describe('the CLI sees a stopping daemon (debt-paydown R14–R16, A13; D21)', ()
   }, 1_200_000);
 });
 
-describe('a daemon told to leave when it has nothing to do does (idle-shutdown R3, A3)', () => {
-  it('asha --server with ASHA_IDLE_EXIT_MS of 3 s and nothing to do stops itself and exits 0, its stop logged with source idle', async () => {
-    const { home, env } = await newHome('idle');
-    const started = Date.now();
+describe('a daemon never stops itself for idleness, and refuses the removed ASHA_IDLE_EXIT_MS (idle-shutdown R3, R4 as amended 2026-12-05)', () => {
+  it('asha --server with ASHA_IDLE_EXIT_MS set exits 1 before it starts, naming the variable as removed', async () => {
+    const { env } = await newHome('idle');
     const server = background({ ...env, ASHA_IDLE_EXIT_MS: '3000' }, ['--server'], 120_000);
     const ended = await server.ended;
-    expect(ended.code, ended.stderr).toBe(0);
-    const log = records(home);
-    const requested = log.filter((r) => r['event'] === 'daemon.stop_requested');
-    expect(requested.map((r) => r['source'])).toEqual(['idle']);
-    expect(Number(present(requested[0], 'the stop request')['idleMs'])).toBeGreaterThanOrEqual(3_000);
-    expect(log.map((r) => r['event'])).toContain('daemon.stopped');
-    // Its start, 3 s with nothing to do, at most one more check of 3 s, then the stop's own work.
-    expect(Date.now() - started).toBeLessThan(60_000);
+    expect([ended.code, ended.stdout, ended.stderr]).toEqual([
+      1,
+      '',
+      '✗ ASHA_IDLE_EXIT_MS is removed: the daemon never stops itself for idleness; unset it (it is set to "3000")\n',
+    ]);
   }, 180_000);
 });

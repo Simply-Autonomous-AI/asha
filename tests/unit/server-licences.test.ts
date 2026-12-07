@@ -15,6 +15,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { fixedRecipe, parseRecipe } from '../../src/daemon/definitions/index.js';
 import { LicenceAgreements, LicencesNotAgreed, readLicenceAgreement } from '../../src/daemon/licences/index.js';
+import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import { present } from '../../src/shared/assert-present.js';
 import { LICENCE_AGREEMENT_FILE } from '../../src/shared/paths.js';
 import { Routes, type AgreementLists, type AgreementOffer, type WatchEvent } from '../../src/shared/protocol.js';
@@ -51,9 +52,10 @@ const card = (id: string, repo: string, revision: string) => ({
   fingerprint: revision,
 });
 /**
- * Every item the fixture tree knows (R2) — tiny-embed and tiny-model, both apache-2.0 cards — written out, never
- * computed by the code under test (the unit-test review's R1-SEM-002); and its digest, the sha256 of its RFC 8785 text,
- * computed once by hand.
+ * Every item the fixture tree knows (R2) — tiny-embed and tiny-model, both apache-2.0 cards, and the harness's own
+ * thumbnail container notice (R11) — written out, never computed by the code under test (the unit-test review's
+ * R1-SEM-002); and its digest, the sha256 of its RFC 8785 text, computed once by hand (2026-11-29, by a script of its
+ * own: it gave this file's old digest for the lists without the notice, a3754c4c…).
  */
 const KNOWN: AgreementLists = {
   licences: [
@@ -65,9 +67,9 @@ const KNOWN: AgreementLists = {
       ],
     },
   ],
-  notices: [],
+  notices: [THUMBNAILER_NOTICE],
 };
-const KNOWN_DIGEST = 'a3754c4c23005ba8562aa4c25e76d7310225cc8c1563f1b6e9b9de1167bc9cdc';
+const KNOWN_DIGEST = '2a095cf24bd75ff9ff172c831301dd5ce2e4c0e202608b0b7e7ff0636ab90fb6';
 /** The empty lists, and their digest, computed by hand. */
 const NOTHING: AgreementLists = { licences: [], notices: [] };
 const NOTHING_DIGEST = 'acd72bb7b0016f7328eaa93ab1f7f5a427ccae71b8bbab94912db3621c974903';
@@ -248,7 +250,7 @@ describe('POST /v1/licences, the yes (R4; A4)', () => {
       {
         level: 'info',
         event: 'licences.agreed',
-        fields: { how: 'portal', models: ['tiny-embed', 'tiny-model'], notices: [] },
+        fields: { how: 'portal', models: ['tiny-embed', 'tiny-model'], notices: ['thumbnailer'] },
       },
     ]);
   });

@@ -1,4 +1,4 @@
-// The copy-out route's work end to end (docs/plans/coding-agent.md R20, R24, R25's daemon half): the result taken and
+// The copy-out route's work end to end (docs/plans/archive/coding-agent.md R20, R24, R25's daemon half): the result taken and
 // checked (copy-out.ts), the acceptance decided, then the fast-forward of the user's branch or the result kept outside
 // the repository, with its reason and the next step the user runs. asha creates, moves or deletes no ref in the user's
 // repository but the user's own branch, and only when the result is accepted, nothing is flagged, HEAD is still the

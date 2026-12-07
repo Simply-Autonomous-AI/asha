@@ -18,6 +18,7 @@ import {
   type EvalRecord,
   type EvalRecordEntry,
 } from '../../shared/eval-record.js';
+import { CHECK_REPEATS, checkRecordPath } from '../../shared/eval-check-record.js';
 import { treeDigest } from '../model-store/index.js';
 import { llamaVersion } from '../modules/model-ladder.js';
 import { DefinitionError, PROVIDER_MODEL_REF, type CatalogueEntry } from './index.js';
@@ -64,6 +65,12 @@ interface ModelLadderRung {
   readonly outputTokens?: number;
   /** The entry's engine build (model-builds), whose `llama-server` serves it and R7 reads; absent for the stock one. */
   readonly engine?: string;
+  /**
+   * Present when the rung's record differs from the tree only in the team its eval names (`recipesSha256`,
+   * `inputsSha256`) and no check at the current team has passed every case (R3, R14a): why, which the launch says
+   * and logs as "changed since qualified". Absent for a candidate and for a rung as qualified or checked.
+   */
+  readonly changedSinceQualified?: string;
 }
 
 /** A ladder file, its rungs' entries and records checked (R1, R3). */
@@ -231,6 +238,8 @@ async function evalDescription(
 /** What the record must equal, from the tree as loaded (R3). */
 interface Expected {
   readonly evalRuns: number;
+  /** `eval.json`'s cases: a check's runs (R14a). */
+  readonly cases: number;
   readonly listings: { readonly evalSha256: string; readonly recipesSha256: string; readonly inputsSha256: string };
 }
 
@@ -254,14 +263,6 @@ async function recordDifference(
       () => `its entry.treeDigest is not the tree digest of ${found.entry.id}'s files`,
     ],
     [record.evalSha256 !== expected.listings.evalSha256, () => "its evalSha256 is not the eval folder's as it is now"],
-    [
-      record.recipesSha256 !== expected.listings.recipesSha256,
-      () => "its recipesSha256 is not the eval's recipes' as they are now",
-    ],
-    [
-      record.inputsSha256 !== expected.listings.inputsSha256,
-      () => "its inputsSha256 is not the eval's inputs' as they are now",
-    ],
     [record.dirty, () => 'it was written from a dirty tree'],
     [llamaVersion(record.llamaServer) === undefined, () => `its llamaServer "${record.llamaServer}" holds no version`],
     [record.passed !== runs, () => `it passed ${record.passed}, not ${runs}`],
@@ -269,13 +270,90 @@ async function recordDifference(
   return checks.find(([differs]) => differs)?.[1]();
 }
 
+/**
+ * How a record's team differs from the tree's (R3): its recipes' and its inputs' listings, each named; empty when it
+ * was earned with the team as it is now. A difference here alone leaves the rung loaded, changed since qualified.
+ */
+function teamDifferences(record: EvalRecord, expected: Expected): string[] {
+  return [
+    ...(record.recipesSha256 === expected.listings.recipesSha256
+      ? []
+      : ["its recipesSha256 is not the eval's recipes' as they are now"]),
+    ...(record.inputsSha256 === expected.listings.inputsSha256
+      ? []
+      : ["its inputsSha256 is not the eval's inputs' as they are now"]),
+  ];
+}
+
+/**
+ * The check record of a rung changed since qualified (R14a), at `<eval>/results/checks/<model>.json`: undefined when
+ * a check at the current team passed every case; why it clears nothing when it is absent or was run at another tree;
+ * refused, naming it, when it does not read as a check or when it was run at the current team and failed a case.
+ */
+async function checkStanding(
+  props: { readonly root: string; readonly file: string; readonly evalPath: string; readonly rung: string },
+  record: EvalRecord,
+  expected: Expected,
+): Promise<string | undefined> {
+  const path = checkRecordPath(props.evalPath, record.entry.id);
+  const bytes = await bytesOf(join(props.root, path));
+  if (bytes === undefined) return `${path} does not exist`;
+  let checked: EvalRecord;
+  try {
+    checked = parseEvalRecord(JSON.parse(bytes.toString('utf8')), path);
+  } catch (error) {
+    if (!(error instanceof EvalRecordInvalid || error instanceof SyntaxError)) throw error;
+    throw new DefinitionError(props.file, `${props.rung}: ${path} is no check record: ${error.message}`);
+  }
+  const shape = [
+    ...(checked.repeats === CHECK_REPEATS
+      ? []
+      : [`its repeats is ${String(checked.repeats)}, not ${String(CHECK_REPEATS)}`]),
+    ...(checked.cases === expected.cases
+      ? []
+      : [`its cases is ${String(checked.cases)}, not ${String(expected.cases)}`]),
+  ];
+  if (shape.length > 0)
+    throw new DefinitionError(props.file, `${props.rung}: ${path} is no check record: ${shape.join('; ')}`);
+  const stale: readonly (readonly [boolean, string])[] = [
+    [
+      checked.entry.id !== record.entry.id ||
+        checked.entry.sha256 !== record.entry.sha256 ||
+        checked.entry.treeDigest !== record.entry.treeDigest,
+      'was run on another catalogue entry',
+    ],
+    [checked.evalSha256 !== expected.listings.evalSha256, 'was run at another eval'],
+    [
+      checked.recipesSha256 !== expected.listings.recipesSha256 ||
+        checked.inputsSha256 !== expected.listings.inputsSha256,
+      'was run at another team',
+    ],
+    [checked.dirty, 'was written from a dirty tree'],
+  ];
+  const why = stale.find(([differs]) => differs)?.[1];
+  if (why !== undefined) return `${path} ${why}`;
+  const all = `${String(expected.cases)}/${String(expected.cases)}`;
+  if (checked.passed !== all)
+    throw new DefinitionError(
+      props.file,
+      `${props.rung}: ${path}: the check at the current team passed ${checked.passed}, not ${all}`,
+    );
+  return undefined;
+}
+
 /** A passed rung's record read and checked (R3), or the refusal naming the rung and the difference. */
 async function passedRecord(
   pass: RungPass,
-  props: { readonly root: string; readonly file: string; readonly model: string; readonly i: number },
+  props: {
+    readonly root: string;
+    readonly file: string;
+    readonly model: string;
+    readonly i: number;
+    readonly evalPath: string;
+  },
   found: FoundEntry,
   expected: Expected,
-): Promise<EvalRecord> {
+): Promise<{ readonly record: EvalRecord; readonly changedSinceQualified?: string }> {
   const rung = `rung ${String(props.i + 1)}, ${props.model}`;
   const bytes = await bytesOf(join(props.root, pass.file));
   if (bytes === undefined)
@@ -291,7 +369,14 @@ async function passedRecord(
   }
   const difference = await recordDifference(record, props.model, found, expected);
   if (difference !== undefined) throw new DefinitionError(props.file, `${rung}: ${pass.file}: ${difference}`);
-  return record;
+  const team = teamDifferences(record, expected);
+  if (team.length === 0) return { record };
+  const standing = await checkStanding({ ...props, rung }, record, expected);
+  if (standing === undefined) return { record };
+  return {
+    record,
+    changedSinceQualified: `${pass.file}: ${team.join('; ')}, and no check at the current team has passed: ${standing}`,
+  };
 }
 
 /**
@@ -310,17 +395,15 @@ export async function loadLadder(props: {
   const found = await Promise.all(spec.rungs.map((r) => props.entryOf(r.model)));
   const peaks = spec.rungs.map((r, i) => rungPeak(found[i], file, i, r.model, spec.minContextSize));
   const anyPassed = spec.rungs.some((r) => r.passed !== null);
-  const expected: Expected | undefined = anyPassed
-    ? {
-        evalRuns: spec.evalRuns,
-        listings: await evalListings(
-          root,
-          spec.eval,
-          await evalDescription(root, spec.eval, file, spec.evalRuns),
-          (problem) => new DefinitionError(file, problem),
-        ),
-      }
-    : undefined;
+  const description = anyPassed ? await evalDescription(root, spec.eval, file, spec.evalRuns) : undefined;
+  const expected: Expected | undefined =
+    description === undefined
+      ? undefined
+      : {
+          evalRuns: spec.evalRuns,
+          cases: description.cases,
+          listings: await evalListings(root, spec.eval, description, (problem) => new DefinitionError(file, problem)),
+        };
   const rungs = await Promise.all(
     spec.rungs.map(async (r, i): Promise<ModelLadderRung> => {
       const peakGiB = peaks[i] ?? 0;
@@ -335,8 +418,20 @@ export async function loadLadder(props: {
         return { model: r.model, peakGiB, passed: null, llamaServer: null, ...outputTokens };
       if (entry === undefined)
         throw new DefinitionError(file, `rungs[${String(i)}].model "${r.model}" is no catalogue entry`);
-      const record = await passedRecord(r.passed, { root, file, model: r.model, i }, entry, expected);
-      return { model: r.model, peakGiB, passed: r.passed, llamaServer: record.llamaServer, ...outputTokens };
+      const read = await passedRecord(
+        r.passed,
+        { root, file, model: r.model, i, evalPath: spec.eval },
+        entry,
+        expected,
+      );
+      return {
+        model: r.model,
+        peakGiB,
+        passed: r.passed,
+        llamaServer: read.record.llamaServer,
+        ...outputTokens,
+        ...(read.changedSinceQualified === undefined ? {} : { changedSinceQualified: read.changedSinceQualified }),
+      };
     }),
   );
   return { ...spec, rungs, file, root };

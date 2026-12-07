@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R22, A22's rules: the coding recipe's figures worked out from M1's measures by the rule
+// docs/plans/archive/coding-agent.md R22, A22's rules: the coding recipe's figures worked out from M1's measures by the rule
 // each row of The figures names, and R4's check of the silence bounds. Step 8 feeds these the probe folder's records;
 // until M1 has run, they are proved on stand-in measures.
 import { describe, expect, it } from 'vitest';
@@ -79,14 +79,14 @@ describe("the coding recipe's figures from M1 (R22)", () => {
 
   it('stops step 8 when the memory figure is above 8 GiB, naming it', () => {
     expect(() => codingFigures({ ...M1, peakMemoryGiB: 4.01 })).toThrow(
-      'folderTask.memoryGiB would be 9 (twice the peak 4.01 GiB, rounded up), above R14 range of 2 to 8: step 8 stops (docs/plans/coding-agent.md R22)',
+      'folderTask.memoryGiB would be 9 (twice the peak 4.01 GiB, rounded up), above R14 range of 2 to 8: step 8 stops (docs/plans/archive/coding-agent.md R22)',
     );
     expect(codingFigures({ ...M1, peakMemoryGiB: 4 }).memoryGiB).toBe(8);
   });
 
   it('refuses measures with no session, naming the record', () => {
     expect(() => codingFigures({ ...M1, sessions: [] })).toThrow(
-      "M1's record holds no session: no figure can be worked out (docs/plans/coding-agent.md R22)",
+      "M1's record holds no session: no figure can be worked out (docs/plans/archive/coding-agent.md R22)",
     );
   });
 });

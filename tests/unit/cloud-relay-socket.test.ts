@@ -26,6 +26,7 @@ class FakeClock {
   private timers: { at: number; run: () => void; cancelled: boolean; seq: number }[] = [];
   private seq = 0;
   readonly now = (): number => this.at;
+  readonly elapsed = (): number => this.at;
   readonly schedule = (run: () => void, ms: number): (() => void) => {
     this.seq += 1;
     const timer = { at: this.at + ms, run, cancelled: false, seq: this.seq };
@@ -328,13 +329,17 @@ describe("the connection's one publish budget (R41, A19)", () => {
     expect((calls[2] as Call).events).toEqual(['a2', 'a3', 't1', 't2', 't3']);
   });
 
-  it('drops the oldest of a full drop-oldest kind and closes the session for a full close kind', () => {
-    const { calls, publish } = scheduler();
+  it('drops the oldest of a full drop-oldest kind and closes the session for a full close kind', async () => {
+    const { clock, calls, publish } = scheduler();
     const stops: string[] = [];
     const handle = publish.add(lane('/out/a', stops));
     ['h0', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].forEach((event) => handle.enqueue(HEARTBEAT_ACK, event));
     expect(calls.map((call) => call.events)).toEqual([['h0']]);
     expect(publish.counts).toEqual({ retried: 0, dropped: 1 });
+    // The one dropped is the oldest waiting, h1: the next request carries the five newest.
+    (calls[0] as Call).answer({ ok: true });
+    await clock.advance(0);
+    expect(calls.map((call) => call.events)).toEqual([['h0'], ['h2', 'h3', 'h4', 'h5', 'h6']]);
     (['o1', 'o2', 'o3', 'o4', 'o5'] as const).forEach((event) => {
       expect(handle.enqueue(OPEN_KIND, event)).toBe(true);
     });
@@ -404,6 +409,9 @@ const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toStr
 const HOST_CLAIMS = { aud: 'sa-relay', rol: 'host', acct: ACCT, hst: HST, stg: 'beta', iat: 1_000, exp: 1_300 };
 const token = (claims: Record<string, unknown>): string =>
   `${b64({ alg: 'RS256', kid: 'k1', typ: 'sa-relay+jwt' })}.${b64(claims)}.sig`;
+/** A beta stage bucket's host as the mint names it: AWS's documentation account, not the company's. */
+const BUCKET = 'sa-beta-data-123456789012.s3.us-west-2.amazonaws.com';
+const BUCKET_REFUSED = "bucket is not the stage's own data bucket in us-west-2";
 const GRANT = {
   token: token(HOST_CLAIMS),
   acct: ACCT,
@@ -439,9 +447,27 @@ describe("the mint's answer (R23, R40, R42, R49)", () => {
     expect(parsed.ok && [...parsed.grant.keys.keys()]).toEqual(['k1']);
   });
 
+  it('keeps the bucket host the mint names, whole, and none when the mint names none (D280)', () => {
+    const named = parseGrant({ ...GRANT, artifacts: true, bucket: BUCKET }, HOST_ID);
+    expect(named.ok && named.grant.bucket).toBe(BUCKET);
+    const unnamed = parseGrant({ ...GRANT, artifacts: true }, HOST_ID);
+    expect(unnamed.ok && unnamed.grant.artifacts).toBe(true);
+    expect(unnamed.ok && unnamed.grant.bucket).toBeUndefined();
+  });
+
+  it('reads a prod bucket for a prod token and refuses a beta one', () => {
+    const prod = { ...GRANT, token: token({ ...HOST_CLAIMS, stg: 'prod' }) };
+    const own = parseGrant({ ...prod, bucket: BUCKET.replace('-beta-', '-prod-') }, HOST_ID);
+    expect(own.ok && own.grant.bucket).toBe(BUCKET.replace('-beta-', '-prod-'));
+    expect(parseGrant({ ...prod, bucket: BUCKET }, HOST_ID)).toEqual({ ok: false, why: BUCKET_REFUSED });
+  });
+
   it.each([
     ['another host', { ...GRANT, hst: '1f'.repeat(16) }, "hst is not this host's"],
     ['an acct not of its form', { ...GRANT, acct: 'A1'.repeat(20) }, 'acct or ocal is not of its form'],
+    // CC5's R43 (A6): with no ocal there is no grant held, so no owner's ring is acted on.
+    ['no ocal', { ...GRANT, ocal: undefined }, 'acct or ocal is not of its form'],
+    ['an ocal not of its form', { ...GRANT, ocal: 'CA'.repeat(20) }, 'acct or ocal is not of its form'],
     [
       'a tab token',
       { ...GRANT, token: token({ ...HOST_CLAIMS, rol: 'tab' }) },
@@ -484,6 +510,14 @@ describe("the mint's answer (R23, R40, R42, R49)", () => {
       'the Event API names are not AppSync names in us-west-2',
     ],
     ['channels not a boolean', { ...GRANT, channels: 'yes' }, 'channels is not a boolean'],
+    ['a bucket that is no string', { ...GRANT, bucket: 7 }, BUCKET_REFUSED],
+    ['a bucket host that is not S3', { ...GRANT, bucket: 'evil.example' }, BUCKET_REFUSED],
+    ['a bucket of the other stage (R5)', { ...GRANT, bucket: BUCKET.replace('-beta-', '-prod-') }, BUCKET_REFUSED],
+    ['a bucket in another region', { ...GRANT, bucket: BUCKET.replace('us-west-2', 'us-east-1') }, BUCKET_REFUSED],
+    ['a bucket with a path', { ...GRANT, bucket: `${BUCKET}/x` }, BUCKET_REFUSED],
+    ['a bucket in capitals', { ...GRANT, bucket: BUCKET.toUpperCase() }, BUCKET_REFUSED],
+    ['a bucket of 11 digits', { ...GRANT, bucket: BUCKET.replace('123456789012', '12345678901') }, BUCKET_REFUSED],
+    ['a bucket of the empty string', { ...GRANT, bucket: '' }, BUCKET_REFUSED],
     [
       'a grant not of its form',
       { ...GRANT, grants: [{ cal: OCAL, role: 'Owner', userName: 'x' }] },

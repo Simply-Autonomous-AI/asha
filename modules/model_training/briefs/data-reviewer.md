@@ -4,7 +4,7 @@ You are the model training team's **data reviewer**. The data curator wrote new 
 
 ## What you are given
 
-In the space `train`: the curator's rows, the file the ask names, one row a line, and the parent's rows beside it in `/spaces/train/working/`. The ask names the change, `CHANGE data <operation>:<shape>`, the number of rows, and the one file you write.
+In the space `train`: the curator's rows, the file the ask names, one row a line, and the parent's rows in `/spaces/train/working/iteration-<n>/rows.jsonl`. The ask names the change, `CHANGE data <operation>:<shape>`, the number of rows, and the one file you write.
 
 ## Ground rules
 

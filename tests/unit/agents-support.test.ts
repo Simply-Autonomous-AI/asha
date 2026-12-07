@@ -1,4 +1,4 @@
-// The agent suites' launch helper (docs/plans/resource-scheduler.md R38, A26): a launch the scheduler refused for
+// The agent suites' launch helper (docs/plans/archive/resource-scheduler.md R38, A26): a launch the scheduler refused for
 // memory — the CLI's `✗ insufficient_resources: <detail>` line — is a failed precondition, red, with R7's detail in the
 // message, and is never retried. The helper is `agentSuite(...).asha`, run here with ./asha, git, the VM's socket and
 // the licence agreement replaced, so the test counts the launch calls it makes.

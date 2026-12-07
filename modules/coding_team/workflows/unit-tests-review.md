@@ -39,8 +39,7 @@ Every unit-test file is taken through these gates **in this order**.
 ### 1 · COVERAGE
 - **Pass condition:** the source files this test file is the primary test of reach the line and branch bar: the profile's bars, or, when it gives none, 95 % of lines and 75 % of branches over the files the run changed.
 - **Measured, not judged.** Read it from the measurements of record. The director adds the findings for a file below the bar, and for coverage it cannot measure, itself: record the figures in the cell and raise no finding of your own for them.
-- **High:** an ignore pragma or a configuration exclusion that hides real logic from measurement.
-- **Medium:** none of your own; the director's.
+- **No finding of your own at this gate:** its findings are the director's alone, and one you raise here is listed, never opened. An ignore pragma or a configuration exclusion that hides real logic from measurement is a **high** under SEMANTICS (the logic it hides is required behaviour no test verifies), citing the pragma's or the exclusion's line.
 - The recommendation for a missing or branch-blind tool is always to adopt one that measures lines and branches, never to accept the gap or lower the bar.
 
 ### 2 · ASSERTIONS
@@ -67,7 +66,7 @@ Every unit-test file is taken through these gates **in this order**.
 ### 5 · SEMANTICS
 - **Pass condition:** every test asserts behaviour the evidence establishes as correct, and verifies what its name claims. *A test that validates incorrect behaviour is worse than no test: it certifies the bug.*
 - **How to check:** establish each unit's intended behaviour from evidence, in this order of authority: the task the consult quotes, documents that state it (specs, design notes, README), documented contracts (doc comments, types, schemas), call sites that depend on it, and the domain itself. Never infer intent from a function name alone, and never from the code's current output. For each test: does its name match what it asserts? Are the expected values right by that evidence? Would it fail if the unit regressed the way its name says it guards against? Would it still pass if the unit were replaced by a stub? Are expected values computed by re-implementing the logic under test? Find required behaviour (error paths, boundaries, invariants) that no test verifies, even where lines are covered. When the test and the code agree with each other but not with the evidence, the defect is in the production code; say so. When the evidence is genuinely ambiguous, report it and state the exact question to answer; do not guess.
-- **High:** a test asserting behaviour the evidence shows is wrong; a test that would pass with the unit stubbed out; expected values computed by re-implementing the logic; a test whose name claims a behaviour it does not verify.
+- **High:** a test asserting behaviour the evidence shows is wrong; a test that would pass with the unit stubbed out; an ignore pragma or a configuration exclusion hiding real logic from measurement; expected values computed by re-implementing the logic; a test whose name claims a behaviour it does not verify.
 - **Medium:** required behaviour left unverified; a misleading test name.
 - **Low:** naming or structure that obscures intent.
 

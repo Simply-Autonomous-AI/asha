@@ -44,8 +44,9 @@ export default defineConfig(
     },
     languageOptions: {
       parserOptions: {
-        // The three programs `npm run typecheck` checks: the Node one, the portal's page, and the page's DOM tests.
-        project: ['./tsconfig.json', './tsconfig.portal.json', './tsconfig.dom-tests.json'],
+        // The four programs `npm run typecheck` checks: the Node one, the portal's page, the applications' pages
+        // (docs/plans/applications.md, Version 1) and the pages' DOM tests.
+        project: ['./tsconfig.json', './tsconfig.portal.json', './tsconfig.apps.json', './tsconfig.dom-tests.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -99,6 +100,25 @@ export default defineConfig(
     // install.ts from the rule". Exactly this one file; a host /tmp path written in it is no longer caught.
     files: ['src/daemon/workspace/install.ts'],
     rules: { 'sonarjs/publicly-writable-directories': 'off' },
+  },
+  {
+    // A project rule, beyond the presets: AbortSignal.timeout throws ERR_OUT_OF_RANGE on a fractional delay, and a
+    // bound computed from a high-resolution clock is fractional, so the website's open of an application failed on Prod
+    // on 2026-12-04 (docs/plans/applications.md, Version 1). boundedSignal (src/shared/abort.ts) rounds a bound up and
+    // refuses a bad one; it is the one caller. Not the tests, which spy on and bound by it directly, nor modules/, whose
+    // drop-in modules import nothing of the harness and bound by an integer constant.
+    files: ['**/*.{ts,mts,cts,js,mjs,cjs}'],
+    ignores: ['src/shared/abort.ts', 'tests/**', 'modules/**'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'AbortSignal',
+          property: 'timeout',
+          message: 'Use boundedSignal (src/shared/abort.ts): AbortSignal.timeout throws on a fractional delay.',
+        },
+      ],
+    },
   },
   {
     // These two implement and test the docs' gap marker, so they name it (its test moved with the plans' checks into

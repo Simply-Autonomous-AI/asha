@@ -1,4 +1,4 @@
-// The resource scheduler (docs/plans/resource-scheduler.md R2, R3, R5–R8, R37; A2, A3, A7, A8, A25 and the scheduler's
+// The resource scheduler (docs/plans/archive/resource-scheduler.md R2, R3, R5–R8, R37; A2, A3, A7, A8, A25 and the scheduler's
 // half of A6): free memory as the smaller of the accounting and the measured figure, the foreign claims, the refusal's
 // detail, the eviction of asha's own idle holders, a holder whose stop was not seen, and the decisions' order.
 
@@ -20,6 +20,7 @@ import {
   floorTenth,
   type Evictable,
   type HolderHandle,
+  type Refusal,
   type ResourceSchedulerProps,
 } from '../../src/daemon/resources/scheduler.js';
 import { TenantMatcher, type Tenant } from '../../src/daemon/resources/tenants.js';
@@ -478,6 +479,52 @@ describe('eviction of idle holders (R8, A8)', () => {
   });
 });
 
+describe("a remote caller's admission, evict: false (cloud-connect-inference R40, A19)", () => {
+  const refusedBig = {
+    ok: false,
+    reason: 'insufficient_resources',
+    detail:
+      "insufficient resources: big needs 300 GiB and 100.0 GiB is free (512 GiB less the system's 4, colima's 118, small 40.0 GiB, large 250.0 GiB; 222.0 GiB measured available)",
+  };
+
+  it('refuses a start that only an eviction would fit, stops nothing, reads once and logs resources.refused', async () => {
+    const built = build([reading([])], { allocatedGiB: 512 - 4 - 100 - 40 - 250 });
+    await idleHolder(built.scheduler, 'model', 'small', 40);
+    await idleHolder(built.scheduler, 'model', 'large', 250);
+    built.reader.calls = 0;
+    expect(await built.scheduler.admit({ kind: 'model', name: 'big', needGiB: 300, evict: false })).toEqual(refusedBig);
+    expect(built.models.names).toEqual([]);
+    expect(built.environments.names).toEqual([]);
+    expect(built.reader.calls).toBe(1);
+    expect(built.scheduler.holding('big')).toBe(false);
+    expect(
+      built.logger.entries.filter((e) => e.event.startsWith('resources.') && e.event !== 'resources.admitted'),
+    ).toEqual([
+      {
+        level: 'warn',
+        event: 'resources.refused',
+        fields: { what: 'big', needGiB: 300, freeGiB: 100, detail: refusedBig.detail },
+      },
+    ]);
+  });
+
+  it('the same request without the flag evicts the 250 and admits, as before', async () => {
+    const built = build([reading([])], { allocatedGiB: 512 - 4 - 100 - 40 - 250 });
+    await idleHolder(built.scheduler, 'model', 'small', 40);
+    await idleHolder(built.scheduler, 'model', 'large', 250);
+    expect((await built.scheduler.admit({ kind: 'model', name: 'big', needGiB: 300 })).ok).toBe(true);
+    expect(built.models.names).toEqual(['large']);
+  });
+
+  it('admits a start that fits as measured, stopping nothing', async () => {
+    const built = build([reading([])], { allocatedGiB: 512 - 4 - 100 - 40 - 250 });
+    await idleHolder(built.scheduler, 'model', 'large', 250);
+    expect((await built.scheduler.admit({ kind: 'model', name: 'small', needGiB: 100, evict: false })).ok).toBe(true);
+    expect(built.models.names).toEqual([]);
+    expect(built.scheduler.holding('small')).toBe(true);
+  });
+});
+
 describe('a stopping holder, whose stop was not seen (R37, A25)', () => {
   it('stays, stopping and counted, is named in the refusal, is not evicted again, and goes when a reading no longer holds its process', async () => {
     const child = proc(700, 10 * KIB, 'llama-server', START, DAEMON);
@@ -744,6 +791,257 @@ describe("decisions, one at a time in arrival order (R6, the scheduler's half of
     held.holder.release();
     expect(vi.getTimerCount()).toBe(0);
     expect(built.logger.events().filter((e) => e === 'resources.released')).toHaveLength(1);
+  });
+});
+
+describe("the settle after a stop: memory a released holder's process is still returning (2026-12-01)", () => {
+  /**
+   * The probe of 2026-12-01 (evals/probes/model-training-2026-12-01/records/rerun3): 512 GiB, colima 9, other VMs 64, so
+   * 435 GiB by accounting; the DeepSeek server held 294.5. Read 0.2 s after its stop, 281.7 GiB was measured available;
+   * read 1.2 s or more after, 432. Here nothing is wired until the server loads, `heldWiredGiB` while it serves, and
+   * `afterStop(ms)` once it has stopped, while macOS takes its pages back.
+   */
+  interface Machine extends Built {
+    /** When each reading was taken, ms. */
+    readonly at: () => number[];
+    readonly load: () => void;
+    readonly stop: () => void;
+  }
+
+  function machine(
+    heldWiredGiB: number,
+    afterStop: (ms: number) => number,
+    models?: ReturnType<typeof evictor>,
+  ): Machine {
+    const reads: number[] = [];
+    let loaded = false;
+    let stoppedAt: number | undefined;
+    const wired = (): number => {
+      if (stoppedAt !== undefined) return afterStop(Date.now() - stoppedAt);
+      return loaded ? heldWiredGiB : 0;
+    };
+    const built = build(
+      [
+        () => {
+          reads.push(Date.now());
+          // The server's process, the daemon's child, while it serves: its RSS fills the holder's promise.
+          const server =
+            loaded && stoppedAt === undefined ? [proc(19477, 230 * KIB, 'llama-server', START, DAEMON)] : [];
+          return Promise.resolve({ ...reading(server), wiredGiB: wired() });
+        },
+      ],
+      { allocatedGiB: 9, otherVmsGiB: 64, ...(models === undefined ? {} : { models }) },
+    );
+    return {
+      ...built,
+      at: () => reads,
+      load: () => {
+        loaded = true;
+      },
+      stop: () => {
+        stoppedAt = Date.now();
+      },
+    };
+  }
+
+  /** The DeepSeek server admitted, loaded, read once while it serves, then idle; its holder returned. */
+  async function serving(m: Machine): Promise<HolderHandle> {
+    const admitted = await m.scheduler.admit({ kind: 'model', name: 'deepseek', needGiB: 294.5 });
+    if (!admitted.ok) throw new Error(admitted.detail);
+    admitted.holder.setProcess(19477, START);
+    m.load();
+    await m.scheduler.free();
+    admitted.holder.inUse(false);
+    return admitted.holder;
+  }
+
+  /** The server stopped: its exit seen, its holder released; the log cleared. Two readings were taken before. */
+  async function heldThenReleased(m: Machine): Promise<void> {
+    const holder = await serving(m);
+    m.stop();
+    holder.release();
+    m.logger.entries.splice(0);
+  }
+
+  /** Answers `check` once its promise settles, the fake clock advanced by the caller. */
+  function pending(m: Machine, what: string, needGiB: number): { readonly answer: () => unknown } {
+    let answer: unknown;
+    void m.scheduler.check(what, needGiB).then((a) => (answer = a));
+    return { answer: () => answer };
+  }
+
+  const refusalOf = (what: string, needGiB: number, freeGiB: string): Refusal => ({
+    ok: false,
+    reason: 'insufficient_resources',
+    detail: `insufficient resources: ${what} needs ${String(needGiB)} GiB and ${freeGiB} GiB is free (512 GiB less the system's 4, colima's 9, other colima VMs 64 GiB; ${freeGiB} GiB measured available)`,
+  });
+
+  it('waits after a stop: a check that HEAD refused at once with 282 GiB measured is granted when the memory is back 1 s later', async () => {
+    const m = machine(230, (ms) => (ms < 1_000 ? 230 : 0));
+    await heldThenReleased(m);
+    const check = pending(m, 'team model_training', 294.5);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(check.answer()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(check.answer()).toEqual({ ok: true });
+    expect(m.at().slice(2)).toEqual([0, 250, 500, 750, 1_000]);
+    expect(m.logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'resources.settling',
+        fields: {
+          what: 'team model_training',
+          needGiB: 294.5,
+          measuredGiB: 282,
+          returning: [{ name: 'deepseek', GiB: 294.5 }],
+          deadlineMs: 10_000,
+        },
+      },
+      {
+        level: 'info',
+        event: 'resources.settled',
+        fields: { what: 'team model_training', needGiB: 294.5, freeGiB: 435, measuredGiB: 512, waitedMs: 1_000 },
+      },
+    ]);
+  });
+
+  it('refuses a real shortage once the 10,000 ms bound has passed, logged resources.settle_timeout with the figures', async () => {
+    const m = machine(230, () => 230);
+    await heldThenReleased(m);
+    const check = pending(m, 'team model_training', 294.5);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(check.answer()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    const refused = refusalOf('team model_training', 294.5, '282.0');
+    expect(check.answer()).toEqual(refused);
+    expect(m.at()).toHaveLength(2 + 41);
+    expect(m.logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'resources.settling',
+        fields: {
+          what: 'team model_training',
+          needGiB: 294.5,
+          measuredGiB: 282,
+          returning: [{ name: 'deepseek', GiB: 294.5 }],
+          deadlineMs: 10_000,
+        },
+      },
+      {
+        level: 'error',
+        event: 'resources.settle_timeout',
+        fields: {
+          what: 'team model_training',
+          needGiB: 294.5,
+          freeGiB: 282,
+          accountingGiB: 435,
+          measuredGiB: 282,
+          returning: [{ name: 'deepseek', GiB: 294.5 }],
+          waitedMs: 10_000,
+          error: new Error(
+            'team model_training: 282.0 GiB measured available after 10,000 ms, 294.5 GiB needed; the memory released holders held did not come back',
+          ),
+        },
+      },
+      {
+        level: 'warn',
+        event: 'resources.refused',
+        fields: { what: 'team model_training', needGiB: 294.5, freeGiB: 282, detail: refused.detail },
+      },
+    ]);
+  });
+
+  it('stops waiting 1 s after the memory came back and held, short for another reason: settled, not timed out, and refused', async () => {
+    // Back to 400 GiB at 0.5 s, 118 of the 294.5; something else holds the rest.
+    const m = machine(230, (ms) => (ms < 500 ? 230 : 112));
+    await heldThenReleased(m);
+    const check = pending(m, 'team big', 420);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(check.answer()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    const refused = refusalOf('team big', 420, '400.0');
+    expect(check.answer()).toEqual(refused);
+    expect(m.at().slice(2)).toEqual([0, 250, 500, 750, 1_000, 1_250, 1_500]);
+    expect(m.logger.entries.slice(1)).toEqual([
+      {
+        level: 'info',
+        event: 'resources.settled',
+        fields: { what: 'team big', needGiB: 420, freeGiB: 400, measuredGiB: 400, waitedMs: 1_500 },
+      },
+      {
+        level: 'warn',
+        event: 'resources.refused',
+        fields: { what: 'team big', needGiB: 420, freeGiB: 400, detail: refused.detail },
+      },
+    ]);
+  });
+
+  it('waits not at all when what is returning could not make it fit', async () => {
+    const m = machine(480, () => 480);
+    await heldThenReleased(m);
+    const refused = refusalOf('team big', 400, '32.0');
+    expect(await m.scheduler.check('team big', 400)).toEqual(refused);
+    expect(m.at().slice(2)).toEqual([0]);
+    expect(m.logger.entries).toEqual([
+      {
+        level: 'warn',
+        event: 'resources.refused',
+        fields: { what: 'team big', needGiB: 400, freeGiB: 32, detail: refused.detail },
+      },
+    ]);
+  });
+
+  it('waits not at all when accounting already refuses', async () => {
+    const m = machine(230, () => 230);
+    await heldThenReleased(m);
+    expect(await m.scheduler.check('team big', 440)).toEqual(refusalOf('team big', 440, '282.0'));
+    expect(m.at().slice(2)).toEqual([0]);
+    expect(m.logger.events()).toEqual(['resources.refused']);
+  });
+
+  it('waits not at all for a holder released more than 10,000 ms before, nor when nothing was released', async () => {
+    const late = machine(230, () => 230);
+    await heldThenReleased(late);
+    vi.advanceTimersByTime(10_000);
+    expect(await late.scheduler.check('team model_training', 294.5)).toEqual(
+      refusalOf('team model_training', 294.5, '282.0'),
+    );
+    expect(late.at().slice(2)).toEqual([10_000]);
+    expect(late.logger.events()).toEqual(['resources.refused']);
+
+    const fresh = machine(230, () => 230);
+    fresh.load();
+    expect(await fresh.scheduler.check('team model_training', 294.5)).toEqual(
+      refusalOf('team model_training', 294.5, '282.0'),
+    );
+    expect(fresh.at()).toEqual([10_000]);
+    expect(fresh.logger.events()).toEqual(['resources.refused']);
+  });
+
+  it("waits after an eviction too: the evicted server's memory, back 1 s after its stop, admits the start", async () => {
+    const stopped: { stop?: () => void } = {};
+    const models = evictor(() => {
+      stopped.stop?.();
+      return Promise.resolve(true);
+    });
+    const m = machine(230, (ms) => (ms < 1_000 ? 230 : 0), models);
+    stopped.stop = m.stop;
+    await serving(m);
+    m.logger.entries.splice(0);
+    let answer: unknown;
+    void m.scheduler.admit({ kind: 'model', name: 'deepseek-next', needGiB: 294.5 }).then((a) => (answer = a));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toMatchObject({ ok: true });
+    expect(models.names).toEqual(['deepseek']);
+    expect(m.logger.events()).toEqual([
+      'resources.evicted',
+      'resources.released',
+      'resources.settling',
+      'resources.settled',
+      'resources.admitted',
+    ]);
   });
 });
 

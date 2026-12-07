@@ -5,8 +5,8 @@
 # before it reads a byte. The daemon runs each container with no network, a read-only root, no mount, every
 # capability dropped and bounds (R42); it gives the picture on standard input and reads the JPEG from standard output.
 #
-# Base pinned by digest: the agent images' base (images/*/Dockerfile), node:22-alpine.
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+# Base pinned by digest: the agent images' base (images/*/Dockerfile), node:24-alpine since node-24-upgrade step 6.
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 COPY vendor/ /tmp/vendor/
 RUN set -e; m=/opt/thumbnailer/node_modules; mkdir -p "$m/@img"; \
   for pair in sharp:sharp-0.35.5 @img/sharp-linuxmusl-arm64:sharp-linuxmusl-arm64-0.35.5 \

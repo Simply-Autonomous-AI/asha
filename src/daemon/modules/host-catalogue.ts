@@ -7,11 +7,13 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
+  DefinitionError,
   Definitions,
   parseCatalogueEntry,
   parseRecipe,
   parseTeam,
   PROVIDER_MODEL_REF,
+  type CatalogueEntry,
   type HostedModelEntry,
 } from '../definitions/index.js';
 import { isModelCached } from '../model-store/index.js';
@@ -104,18 +106,63 @@ export async function packTeamResidents(
  * The catalogue entries a host environment's server is given on this machine (image-generation R6): every entry
  * naming the environment when no command of it has a ladder; otherwise those {@link rungDownloads} takes at the
  * install's budget, `installBudgetGiB` (asked only then) — what the install downloads, the currency check requires,
- * the bundle's entitlements admit and the server's `--model` names, all the same set.
+ * the bundle's entitlements admit and the server's `--model` names, all the same set. Then, after them, the models the
+ * environment declares (model-training-team Answered 93, {@link declaredHostModels}) that are not among them.
  */
 export async function servedHostEntries(
   dir: string,
   manifest: TeamPackManifest,
   envId: string,
   installBudgetGiB: () => Promise<number>,
-): Promise<HostedModelEntry[]> {
-  const entries = await hostCatalogueEntries(join(dir, 'catalogue'), envId);
-  if (!manifest.commands.some((c) => c.env === envId && c.ladder !== undefined)) return entries;
-  const { wanted } = rungDownloads(manifest, envId, await installBudgetGiB());
-  return entries.filter((e) => wanted(e.id));
+  root: string,
+): Promise<CatalogueEntry[]> {
+  const all = await hostCatalogueEntries(join(dir, 'catalogue'), envId);
+  const laddered = manifest.commands.some((c) => c.env === envId && c.ladder !== undefined);
+  const wanted = laddered ? rungDownloads(manifest, envId, await installBudgetGiB()).wanted : () => true;
+  const entries: CatalogueEntry[] = all.filter((e) => wanted(e.id));
+  const declared = await declaredHostModels(dir, root, manifest, envId);
+  return [...entries, ...declared.filter((d) => !entries.some((e) => e.id === d.id))];
+}
+
+/**
+ * The catalogue models a host job environment declares (model-training-team Answered 93), in its order: each the
+ * pack's `catalogue/<id>.json` when its files list one, else the tree's. None for an environment that declares none.
+ * An id that is neither is refused, and an entry that does not parse — one not pinned by revision and sha256 — throws
+ * its DefinitionError, each naming the file.
+ */
+export async function declaredHostModels(
+  dir: string,
+  root: string,
+  manifest: TeamPackManifest,
+  envId: string,
+): Promise<CatalogueEntry[]> {
+  const index = manifest.python.findIndex((e) => e.id === envId);
+  const models = manifest.python[index]?.models ?? [];
+  return Promise.all(
+    models.map(async (id) => {
+      const inPack = Object.hasOwn(manifest.files, `catalogue/${id}.json`);
+      const file = join(inPack ? dir : root, 'catalogue', `${id}.json`);
+      let text: string;
+      try {
+        text = await readFile(file, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        throw new DefinitionError(
+          file,
+          `pack ${manifest.id}'s python[${String(index)}].models names "${id}", which is no catalogue entry of the pack's files or of the tree (model-training-team Answered 93)`,
+        );
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch (error) {
+        throw new DefinitionError(file, `not valid JSON: ${(error as Error).message}`);
+      }
+      const entry = parseCatalogueEntry(raw, file);
+      if (entry.id !== id) throw new DefinitionError(file, `id "${entry.id}" does not match its file name "${id}"`);
+      return entry;
+    }),
+  );
 }
 
 /** The venv's folder name holds the lock's sha256 to this many hex (nonneural-3d-modeler R7). */
@@ -135,6 +182,8 @@ const VERIFY_TIMEOUT_MS = 30_000;
 /** What the currency check needs beyond the pack: the model cache, the home, codesign's runner, and the install's budget. */
 export interface HostCurrentProps {
   readonly modelsDir: string;
+  /** The tree: a declared model's entry is its catalogue/'s when the pack's files list none (Answered 93). */
+  readonly root: string;
   readonly home: string;
   readonly runner: Pick<CommandRunner, 'run'>;
   /** The memory a laddered environment's rungs could have beside the pack's team (image-generation R6). */
@@ -169,8 +218,12 @@ export async function hostPackMissing(
         const lockHex = createHash('sha256').update(lockText).digest('hex').slice(0, VENV_HEX);
         const venv = join(props.modelsDir, `python-${lockHex}`);
         const { bundle } = await hostBundleOf(venv, props.home, manifest.id, env.id);
-        const entries = await servedHostEntries(installedDir, manifest, env.id, () =>
-          props.installBudgetGiB(installedDir, manifest),
+        const entries = await servedHostEntries(
+          installedDir,
+          manifest,
+          env.id,
+          () => props.installBudgetGiB(installedDir, manifest),
+          props.root,
         );
         return firstAnswer([
           async () => ((await present(venv)) ? undefined : `environment ${env.id}'s venv ${venv} is missing`),

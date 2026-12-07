@@ -20,6 +20,8 @@ export interface RunGitOptions {
   readonly input?: string | Buffer;
   /** The bound in milliseconds (GIT_BOUND_MS by default); tests of the bound set it small. */
   readonly boundMs?: number;
+  /** The most standard output kept, in bytes (Node's 1 MiB by default); a listing of the whole tree needs more. */
+  readonly maxBufferBytes?: number;
 }
 
 /** Runs `git args` in `cwd`; returns standard output. A call past its bound is killed with SIGKILL and throws. */
@@ -40,6 +42,7 @@ export function runGit(cwd: string, args: readonly string[], options: RunGitOpti
       stdio: [stdin ?? 'ignore', 'pipe', 'pipe'],
       timeout: boundMs,
       killSignal: 'SIGKILL',
+      ...(options.maxBufferBytes === undefined ? {} : { maxBuffer: options.maxBufferBytes }),
     });
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ETIMEDOUT')

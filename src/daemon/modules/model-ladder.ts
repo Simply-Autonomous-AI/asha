@@ -297,15 +297,25 @@ export interface ServingEngines {
   readonly store: { readonly locate: (engine: Engine) => Promise<string> };
 }
 
+/** The commit a version line names: `b72050d` in `version: 0.7.0-dev (build 1, commit b72050d)`. */
+const LINE_COMMIT = /\bcommit ([0-9a-f]{7,40})\b/u;
+
 /**
  * The version of the binary that will serve a rung (R7; the completion review's ML-C1, 2026-11-28): the entry's engine
  * build when it names one, located and checked by the engine store and never built here; else the stock one. An engine
- * the store cannot locate (not built here, or failing its checks) is unreadable, naming it, so the launch refuses rather than compare Homebrew's beside it.
+ * the store cannot locate (not built here yet, or failing its checks, which moves it aside) is built at its pinned
+ * commit before it serves, so (amended 2026-11-30, A31's first run in a fresh home) when the record the rung passed
+ * with names that commit, the build to come is the one that passed and reads as its version; any other is unreadable,
+ * naming the engine and both commits, so the launch refuses rather than compare Homebrew's beside it.
  */
 export function servingLlamaServerVersion(
   read: (binary?: string) => Promise<LlamaServerVersion>,
   engines: ServingEngines | undefined,
-): (rung: { readonly model: string; readonly engine?: string }) => Promise<LlamaServerVersion> {
+): (rung: {
+  readonly model: string;
+  readonly engine?: string;
+  readonly passedWith?: string;
+}) => Promise<LlamaServerVersion> {
   return async (rung) => {
     if (rung.engine === undefined) return read();
     if (engines === undefined)
@@ -316,7 +326,18 @@ export function servingLlamaServerVersion(
       binary = await engines.store.locate(engine);
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      return { ok: false, reason: `its engine ${rung.engine} cannot be located on this machine (${why})` };
+      const unlocated = `its engine ${rung.engine} cannot be located on this machine (${why})`;
+      const passed = rung.passedWith === undefined ? undefined : LINE_COMMIT.exec(rung.passedWith)?.[1];
+      const version = rung.passedWith === undefined ? undefined : llamaVersion(rung.passedWith);
+      if (passed !== undefined && version !== undefined && engine.commit.startsWith(passed))
+        return { ok: true, line: rung.passedWith ?? '', version };
+      return {
+        ok: false,
+        reason:
+          passed === undefined
+            ? unlocated
+            : `${unlocated}, and it builds commit ${engine.commit.slice(0, 12)}, not the commit ${passed} the rung passed with`,
+      };
     }
     return read(binary);
   };

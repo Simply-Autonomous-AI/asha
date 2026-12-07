@@ -28,6 +28,7 @@ import {
 import { nodeStateFs } from '../../src/daemon/state/fs.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
+import { tarFlavour } from '../helpers/host-platform.js';
 
 const sha = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 
@@ -61,20 +62,17 @@ function walkSorted(dir: string, path: string): string[] {
   ];
 }
 
-/** The system tar's archive of `root` under `dir`, in the given format, its entries in walkSorted's order (-n: listed, not recursed). */
+/**
+ * The system tar's archive of `root` under `dir`, in the given format, its entries in walkSorted's order (listed, not
+ * recursed): bsdtar's flags on macOS, the same effect by GNU tar's elsewhere (gnutar is GNU's `gnu`; no extended
+ * attributes or ACLs; `-n` is `--no-recursion`).
+ */
 function systemTar(dir: string, root: string, format: 'ustar' | 'pax' | 'gnutar' = 'ustar'): Buffer {
-  return execFileSync('tar', [
-    '--no-mac-metadata',
-    '--no-xattrs',
-    '--no-acls',
-    `--format=${format}`,
-    '-n',
-    '-cf',
-    '-',
-    '-C',
-    dir,
-    ...walkSorted(dir, root),
-  ]);
+  const flags =
+    tarFlavour() === 'bsdtar'
+      ? ['--no-mac-metadata', '--no-xattrs', '--no-acls', `--format=${format}`, '-n']
+      : ['--no-xattrs', '--no-acls', `--format=${format === 'gnutar' ? 'gnu' : format}`, '--no-recursion'];
+  return execFileSync('tar', [...flags, '-cf', '-', '-C', dir, ...walkSorted(dir, root)]);
 }
 
 /** Feeds `archive` to a normaliser in chunks of `chunk` bytes; returns the result and the normalised bytes. */

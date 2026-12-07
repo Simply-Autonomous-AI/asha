@@ -1,10 +1,12 @@
 // `POST /hosts/relay-token`, the host's one route of the mint (Cloud Connect 2, the web plan's R4, R23, R40, R42, R49):
 // the host token and the request signature of Cloud Connect 1, no body, a 30 s bound and no redirect, as `infra`'s
 // `lib/lambda/hosts-relay/token.ts` serves it (878c695, read 2026-11-28). Its answer: the `host` relay token, `acct`,
-// `hst`, `ocal`, the relay public keys, the Event API's two names, `channels`, `artifacts` (Cloud Connect 4's R2) and `grants`. Every answer is data:
+// `hst`, `ocal`, the relay public keys, the Event API's two names, `channels`, `artifacts` (Cloud Connect 4's R2), `bucket`
+// (the stage's data bucket's host name, which file uploads are pinned to, debt D280) and `grants`. Every answer is data:
 //
 // - 200 and a body of the contract: the token, its stage and lifetime read from its own claims, which must name the
-//   answer's `acct` and `hst` and this host's id; names that are not AppSync's in `us-west-2` are refused (R23);
+//   answer's `acct` and `hst` and this host's id; names that are not AppSync's in `us-west-2` are refused (R23), and so
+//   is a `bucket` that is not the token's own stage's data bucket in `us-west-2`;
 // - 404: the stage's relay is off (R40): the host holds no doorbell and asks again at each check-in;
 // - 429 `capped`, with the scope and `until` (R49); any other 429 or a 5xx is unavailable;
 // - 401 `unbound` or `expired`: the binding is gone (R25); 409 `clock_skew`, the cloud's time;
@@ -51,6 +53,17 @@ const HTTP_HOST = /^[a-z0-9]{1,64}\.appsync-api\.us-west-2\.amazonaws\.com$/;
  */
 const REALTIME_HOST = /^[a-z0-9]{1,64}\.appsync-realtime-api\.us-west-2\.amazonaws\.com$/;
 /**
+ * Each stage's data bucket's virtual-hosted name in `us-west-2`, in the shape infra gives it: `sa-<stage>-data-` and the
+ * company's AWS account, 12 digits. The account is not in this source (the public export holds none,
+ * docs/plans/oss-release.md R9): the mint names the whole host, and this shape only refuses a name of another stage,
+ * another region or another family. Matches `"sa-beta-data-123456789012.s3.us-west-2.amazonaws.com"` for beta; rejects
+ * it for prod, and `"sa-beta-data-12345678901.s3.us-west-2.amazonaws.com"`.
+ */
+const BUCKET_HOSTS: Readonly<Record<'beta' | 'prod', RegExp>> = {
+  beta: /^sa-beta-data-\d{12}\.s3\.us-west-2\.amazonaws\.com$/,
+  prod: /^sa-prod-data-\d{12}\.s3\.us-west-2\.amazonaws\.com$/,
+};
+/**
  * A session role as a grant or a ring names it: a lower-case word. Matches `"owner"`; rejects `"Owner"` and `"a b"`.
  * https://regex101.com/?regex=%5E%5Ba-z%5D%7B1%2C16%7D%24&testString=owner
  */
@@ -78,6 +91,11 @@ export interface RelayGrant {
   readonly channels: boolean;
   /** Cloud Connect 4's file storage is allowed for this host's account (its R2); a missing field is false. */
   readonly artifacts: boolean;
+  /**
+   * The stage's data bucket's host name, as the mint named it (debt D280): the one host a file's or a thumbnail's
+   * `PUT` may go to, compared exactly. Undefined when the mint named none, and then no file is uploaded.
+   */
+  readonly bucket: string | undefined;
   readonly grants: readonly Grant[];
 }
 
@@ -171,7 +189,8 @@ function grantList(value: unknown): readonly Grant[] | undefined {
     : undefined;
 }
 
-function hostsOf(value: unknown): RelayHosts | undefined {
+/** The two AppSync names a grant gives, each of the stage's literal form, or undefined. */
+export function hostsOf(value: unknown): RelayHosts | undefined {
   if (!isRecord(value)) return undefined;
   const { http, realtime } = value;
   return typeof http === 'string' &&
@@ -200,6 +219,9 @@ export function parseGrant(body: Json, hostId: string): ParsedGrant {
   if (hosts === undefined) return no('the Event API names are not AppSync names in us-west-2');
   if (channels !== undefined && typeof channels !== 'boolean') return no('channels is not a boolean');
   if (artifacts !== undefined && typeof artifacts !== 'boolean') return no('artifacts is not a boolean');
+  const bucket = body['bucket'];
+  if (bucket !== undefined && (typeof bucket !== 'string' || !BUCKET_HOSTS[facts.stage].test(bucket)))
+    return no("bucket is not the stage's own data bucket in us-west-2");
   const grants = grantList(body['grants']);
   if (grants === undefined) return no('grants is not a list of grants');
   return {
@@ -214,6 +236,7 @@ export function parseGrant(body: Json, hostId: string): ParsedGrant {
       hosts,
       channels: channels === true,
       artifacts: artifacts === true,
+      bucket,
       grants,
     },
   };

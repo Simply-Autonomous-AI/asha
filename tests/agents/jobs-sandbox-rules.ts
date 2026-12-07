@@ -1,4 +1,4 @@
-// Step 6's sandbox rules (docs/plans/resource-scheduler.md step 6, its first four rules, for R17 and R36): what
+// Step 6's sandbox rules (docs/plans/archive/resource-scheduler.md step 6, its first four rules, for R17 and R36): what
 // tests/agents/jobs-sandbox-rules.studio.test.ts reads from its run, pure, so tests/unit/jobs-sandbox-rules.test.ts
 // pins the reading on fixed records before the studio runs it. The suite pack's `sandbox` environment
 // (modules/suite_jobs/python/sandbox/) runs a server, whose `where` answers its container, HOME and pid, and the jobs

@@ -1,4 +1,4 @@
-// The two repository routes' work (docs/plans/coding-agent.md R12, R20, R24, R25; known gap 15; a workspace team's,
+// The two repository routes' work (docs/plans/archive/coding-agent.md R12, R20, R24, R25; known gap 15; a workspace team's,
 // docs/plans/coding-team.md R3, R5, R7, R21, whose director's copy-out also brings its record out): which delivery a
 // request is for, the copy-in and the copy-out run for it, their stop and their bounds. The delivery is the token's
 // agent's one delivery in flight whose traceparent the request carries: of the deliveries the agent holds, the one in
@@ -19,6 +19,7 @@ import {
   type CopyOutAnswer,
   type RepoRefusal,
 } from '../../shared/repo.js';
+import { boundedSignal } from '../../shared/abort.js';
 import { formatTraceparent, type TraceParent } from '../../shared/protocol.js';
 import type { Logger } from '../log.js';
 import {
@@ -92,7 +93,7 @@ export interface RepoRoutesProps {
   readonly logger: Logger;
   /** Milliseconds, for the copy's bound. */
   readonly now: () => number;
-  /** A signal aborted after `ms`: AbortSignal.timeout unless a test names its own. */
+  /** A signal aborted after `ms`: boundedSignal (AbortSignal.timeout, rounded up) unless a test names its own. */
   readonly timeout?: (ms: number) => AbortSignal;
 }
 
@@ -213,7 +214,7 @@ export class RepoRoutes {
   constructor(private readonly props: RepoRoutesProps) {}
 
   private timeout(ms: number): AbortSignal {
-    return (this.props.timeout ?? AbortSignal.timeout)(ms);
+    return (this.props.timeout ?? boundedSignal)(ms);
   }
 
   /** The stop of one route's work: the request's close, the container's exit, the daemon's stop, each in its words. */

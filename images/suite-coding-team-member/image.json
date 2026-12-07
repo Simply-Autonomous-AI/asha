@@ -144,10 +144,10 @@
     },
     {
       "name": "libffi",
-      "version": "3.8.1-r0",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libffi-3.8.1-r0.apk",
-      "sha256": "f6f6de8c25f181e3c96ee9d1120880565d970a8bf5dd06acbcfb9f2df8159963",
-      "file": "libffi-3.8.1-r0.apk",
+      "version": "3.8.2-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libffi-3.8.2-r0.apk",
+      "sha256": "231d78957b26072bee17deab6cfc26c6ad3336ab52435f479ad63a2af1e6d1d4",
+      "file": "libffi-3.8.2-r0.apk",
       "licence": {
         "id": "MIT",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"

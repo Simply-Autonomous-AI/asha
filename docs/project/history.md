@@ -86,7 +86,7 @@ The contract's class table said `.note` looks like an "Amber bar" and `.tip` a "
 
 ## 2026-09-26: built in one day {#built}
 
-From `git log`, read on 2026-09-27: 59 commits up to `719dad4`, all dated 2026-09-26 from 17:48 to 23:35 (UTC−5), all by the owner. Development used Claude Code: the repo carries a [CLAUDE.md](../../CLAUDE.md) for it, and every commit carries the trailer `Co-Authored-By: Claude Opus 5.5`.
+From `git log`, read on 2026-09-27: 59 commits up to `719dad4`, all dated 2026-09-26 from 17:48 to 23:35 (UTC−5), all by the owner. Development used Claude Code: the repo carries a [CLAUDE.md](../../CLAUDE.md) for it.
 
 | Milestone | Commit | What it added |
 |---|---|---|

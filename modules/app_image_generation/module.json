@@ -1,0 +1,40 @@
+{
+  "id": "app_image_generation",
+  "kind": "Application",
+  "version": "0.1.0",
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-03"
+  },
+  "application": {
+    "slug": "image-generation",
+    "title": "Image Generation",
+    "summary": "Make a picture from words, or edit one, and watch the team work.",
+    "entry": "app.js",
+    "teams": [
+      "image_generation"
+    ],
+    "contract": {
+      "major": 1,
+      "minMinor": 0
+    }
+  },
+  "files": {
+    "src/app.ts": "acdb65b3be28c7fa050b7736dedadfb22e5418b769798209946322acad63b7bc",
+    "src/attach.ts": "e08a29897528b937aeefa529cd531e6a4322b1f720afe5537c5d7b7869c76f8d",
+    "src/board.ts": "0b86521e88c6368b05041071107814175cfae55f65723862c8108950d5a4ac60",
+    "src/dom.ts": "977178de27de6d891ef5aac126a7ff9a178982e28c71e7bccffdf804497debb4",
+    "src/home.ts": "a15ee017a156b961c717e820712361376ca47a41b9d86b59442b1d22dfdbb911",
+    "src/lanes.ts": "e5929db28c4d3da1ef7a44713fdfba7b5fa23c0a1f8e89bf5b7c7e7f17010a9c",
+    "src/marks.ts": "f6c9d2ec28e1f1528152692580c7bcabc6d91251a99ac0f7ec610a319c8a2754",
+    "src/models.ts": "184195fa3e89ad692fc1e06771bd51db2fadcb41f1bc1144cf051824252bb43f",
+    "src/presets.ts": "7612b664d622e06d3f591bb58e09ab35c090f8edba6145a48cc3f8d86dc18fd8",
+    "src/reply.ts": "d07060d304692a8040d0bd85a0958c2dbf06c94c9456a6e0d958ae532a158649",
+    "src/result.ts": "7186e69a8884f5d24194b1be7ea4df90017c8630ace74da2957eb5c799724582",
+    "src/run.ts": "6fa3fa95973a948c83277d53f3c286fb8b107f350a643e096a11044ade66906d",
+    "src/sender.ts": "1b8d9a53b0b7410d61331ce9341ba9d9dbc4c97c17120b6532032d1d3f7d30e6",
+    "src/viewer.ts": "0298a8daf3f3e483548e20f5ec7abefae64986612cd57125f4fc7e40e8d764eb",
+    "static/app.css": "612a667fe27723b73f953b1f948d65180176689d2819dfb6cd45bf5d9cf4ef8c"
+  }
+}

@@ -29,6 +29,9 @@ import {
 import {
   FRAME_KINDS,
   KindRates,
+  RECEIVE_TOLERANCE,
+  holdLimit,
+  kindIn,
   kindOf,
   readTabFrame,
   registryProblems,
@@ -110,6 +113,15 @@ describe('the transcript and the hello (R11)', () => {
     expect(transcript(input('ok'))).toHaveLength(224);
   });
 
+  it('puts the role in its 22nd byte, owner 1 and operator 2 (Cloud Connect 5), and changes nothing else', () => {
+    const owner = transcript(input('ok'));
+    const operator = transcript({ ...input('ok'), role: 'operator' });
+    expect([owner[21], operator[21]]).toEqual([1, 2]);
+    expect(Buffer.concat([operator.subarray(0, 21), operator.subarray(22)])).toEqual(
+      Buffer.concat([owner.subarray(0, 21), owner.subarray(22)]),
+    );
+  });
+
   it('is signed by the bound identity key into the exact hello events the vectors give', () => {
     expect(signHello(IDENTITY, input('ok')).event).toEqual(V.hello.ok);
     expect(signHello(IDENTITY, input('busy')).event).toEqual(V.hello.busy);
@@ -118,10 +130,18 @@ describe('the transcript and the hello (R11)', () => {
   it('refuses a field of the wrong length or case, and a key that is not a point on P-256', () => {
     const offCurve = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]);
     const compressed = b(V.keys.tabEcdhPublic).subarray(0, 33);
-    expect(() => transcript({ ...input('ok'), acct: 'aa'.repeat(19) })).toThrow("a transcript's acct is not 20 bytes");
-    expect(() => transcript({ ...input('ok'), hst: V.session.hst.toUpperCase() })).toThrow("a transcript's hst");
-    expect(() => transcript({ ...input('ok'), tabKey: offCurve })).toThrow("a transcript's tab key is not");
-    expect(() => transcript({ ...input('ok'), hostKey: compressed })).toThrow("a transcript's host key is not");
+    expect(() => transcript({ ...input('ok'), acct: 'aa'.repeat(19) })).toThrow(
+      new Error("a transcript's acct is not 20 bytes of lower-case hex"),
+    );
+    expect(() => transcript({ ...input('ok'), hst: V.session.hst.toUpperCase() })).toThrow(
+      new Error("a transcript's hst is not 16 bytes of lower-case hex"),
+    );
+    expect(() => transcript({ ...input('ok'), tabKey: offCurve })).toThrow(
+      new Error("a transcript's tab key is not a 65-byte uncompressed point on P-256"),
+    );
+    expect(() => transcript({ ...input('ok'), hostKey: compressed })).toThrow(
+      new Error("a transcript's host key is not a 65-byte uncompressed point on P-256"),
+    );
     expect(isPoint(offCurve)).toBe(false);
     expect(isPoint(compressed)).toBe(false);
     expect(isPoint(Buffer.concat([b(V.keys.tabEcdhPublic), Buffer.from([0])]))).toBe(false);
@@ -205,7 +225,7 @@ describe('frames (R12, R14)', () => {
 
   it('read only the exact envelope: a version, the counter and the ciphertext, nothing more', () => {
     const event = JSON.parse(V.frames.capsAt0.event) as Record<string, unknown>;
-    expect(readEnvelope(event)).toBeDefined();
+    expect(readEnvelope(event)).toEqual({ counter: 0, sealed: Buffer.from(String(event['c']), 'base64url') });
     expect(Object.keys(event).sort(byCodeUnit)).toEqual(['c', 'n', 'v']);
     expect(readEnvelope({ ...event, x: 1 })).toBeUndefined();
     expect(readEnvelope({ ...event, v: 2 })).toBeUndefined();
@@ -259,25 +279,40 @@ describe('the frame registry (R20, R41)', () => {
       ['heartbeat_ack', 'host>tab', 3, 20, 64, 'drop-oldest'],
       ['telemetry', 'host>tab', 3, 10, 3_000, 'drop-oldest'],
     ]);
+    // Every kind a tab sends is open to both roles but an application's request and an upload's part, the owner's alone
+    // (applications R62, R80).
     expect(
-      FRAME_KINDS.filter((each) => each.direction === 'tab>host').every((each) => each.roles?.join() === 'owner'),
-    ).toBe(true);
+      FRAME_KINDS.filter((each) => each.direction === 'tab>host').map((each) => [each.kind, each.roles?.join()]),
+    ).toEqual([
+      ['open', 'owner,operator'],
+      ['heartbeat', 'owner,operator'],
+      ['bye', 'owner,operator'],
+      ['ch_action', 'owner,operator'],
+      ['ch_ack', 'owner,operator'],
+      ['file_req', 'owner,operator'],
+      ['app_req', 'owner'],
+      ['up_part', 'owner'],
+    ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
   it('fails a kind over 3 KB once padded, a direction over 12 frames a second, a repeat and roles on the wrong side', () => {
     const base = kindOf('telemetry');
     if (base === undefined) throw new Error('no telemetry kind');
-    const big: FrameKind = { ...base, kind: 'big', maxBytes: 3_069 };
-    // The host's direction holds 11.66… a second (Cloud Connect 3's 10.5, Cloud Connect 4's file_info 1, project 2's own
-    // 0.16…; the web plan cloud-connect-artifacts.md, What a session carries), so a kind of 0.5 a second takes it over 12.
+    // Once an hour, so that only its size is over: the host's direction holds 11.98 a second (Cloud Connect 3's 10.5,
+    // Cloud Connect 4's file_info 1, project 2's own 0.16…, Cloud Connect 5's host_bye 0.016…; the web plan
+    // cloud-connect-artifacts.md, What a session carries; console-live-fields R5's apps 0.016… and app_job 0.25; the
+    // applications' app_res 0.033…, their R62), so a kind of 0.1 a second, as telemetry's own, takes it over 12, one of
+    // 0.5 does too, and even one a minute does.
+    const slow: FrameKind = { ...base, everySeconds: 3_600 };
+    const big: FrameKind = { ...slow, kind: 'big', maxBytes: 3_069 };
     const fast: FrameKind = { ...base, kind: 'fast', everySeconds: 2 };
-    const roles: FrameKind = { ...base, kind: 'roles', roles: ['owner'] };
+    const roles: FrameKind = { ...slow, kind: 'roles', roles: ['owner'] };
     expect(registryProblems([...FRAME_KINDS, big])).toEqual(['big is over 3 KB once padded']);
-    expect(registryProblems([...FRAME_KINDS, fast])[0]).toMatch(
-      /^the host>tab kinds add up to 12\.\d+ frames a second, over 12$/,
-    );
-    expect(registryProblems([...FRAME_KINDS, base])).toEqual(['a kind is registered twice']);
+    expect(registryProblems([...FRAME_KINDS, fast])).toEqual([
+      'the host>tab kinds add up to 12.491666666666667 frames a second, over 12',
+    ]);
+    expect(registryProblems([...FRAME_KINDS, slow])).toEqual(['a kind is registered twice']);
     expect(registryProblems([...FRAME_KINDS, roles])).toEqual(['roles names roles for the wrong direction']);
   });
 
@@ -333,6 +368,35 @@ describe('the frame registry (R20, R41)', () => {
     expect([0, 0, 0, 0].map((at) => rates.admit(heartbeat, at))).toEqual([true, true, true, false]);
     expect(rates.admit(heartbeat, 19_999)).toBe(false);
     expect(rates.admit(heartbeat, 20_000)).toBe(true);
+  });
+
+  it("says how long until a kind's next frame is taken, its turn exact though the bucket refilled in steps (R20)", () => {
+    const rates = new KindRates(RECEIVE_TOLERANCE);
+    const action = kindOf('ch_action');
+    if (action === undefined) throw new Error('no ch_action kind');
+    expect(rates.waitMs(action, 0)).toBe(0);
+    expect([0, 0, 0, 0].map((at) => rates.admit(action, at))).toEqual([true, true, true, false]);
+    // At 499 ms the bucket holds 0.998 of a token; (1 - 0.998) * 500 is 1.0000000000000009 in floating point, which
+    // rounded up would make the frame due at 500 ms wait until 501.
+    expect([rates.waitMs(action, 0), rates.waitMs(action, 250), rates.waitMs(action, 499)]).toEqual([500, 250, 1]);
+    expect(rates.admit(action, 499)).toBe(false);
+    expect([rates.waitMs(action, 500), rates.admit(action, 500)]).toEqual([0, true]);
+  });
+
+  it("holds at most a kind's burst, the receive tolerance and its rate over the silence window (R20)", () => {
+    const limits = ['file_req', 'up_part', 'ch_action', 'heartbeat', 'bye', 'inf_out'].map((name) => {
+      const kind = kindOf(name) ?? kindIn(name, 'inference');
+      if (kind === undefined) throw new Error(`no ${name} kind`);
+      return [holdLimit(kind, 150_000), holdLimit(kind, 90_000)];
+    });
+    expect(limits).toEqual([
+      [152, 92],
+      [605, 365],
+      [303, 183],
+      [12, 9],
+      [5, 4],
+      [605, 365],
+    ]);
   });
 });
 

@@ -10,7 +10,7 @@
 //   bytes: the label `sa-relay-hello-v1` and a zero byte; one byte each for the protocol version, the stage, the status
 //   and the session's role; `acct` (20 bytes), `hst` (16), `sid` (16), `cal` (20), the tab's public key (65) and the
 //   host's (65). The one-byte codes are the website's: stage `beta` 1 and `prod` 2, status `ok` 1 and `busy` 2, role
-//   `owner` 1.
+//   `owner` 1 and `operator` 2 (Cloud Connect 5).
 // - Both sides derive two AES-256-GCM keys with HKDF-SHA-256 over the ECDH secret, the transcript's SHA-256 as salt and
 //   `sa-relay-v1 tab>host` and `sa-relay-v1 host>tab` as info; each serves one direction.
 // - A frame's nonce is its counter as a 96-bit big-endian number; its authenticated data is the channel path; its
@@ -28,6 +28,7 @@ import {
   createPublicKey,
   hkdfSync,
   sign,
+  verify,
   type ECDH,
   type KeyObject,
 } from 'node:crypto';
@@ -41,15 +42,15 @@ const POINT_BYTES = 65;
 const TAB_TO_HOST = 'sa-relay-v1 tab>host';
 const HOST_TO_TAB = 'sa-relay-v1 host>tab';
 
-type RelayStage = 'beta' | 'prod';
+export type RelayStage = 'beta' | 'prod';
 type HelloStatus = 'ok' | 'busy';
-export type SessionRole = 'owner';
+export type SessionRole = 'owner' | 'operator';
 
 const FIRST_CODE = 1;
 const SECOND_CODE = 2;
 const STAGE_BYTE: Readonly<Record<RelayStage, number>> = { beta: FIRST_CODE, prod: SECOND_CODE };
 const STATUS_BYTE: Readonly<Record<HelloStatus, number>> = { ok: FIRST_CODE, busy: SECOND_CODE };
-const ROLE_BYTE: Readonly<Record<SessionRole, number>> = { owner: FIRST_CODE };
+const ROLE_BYTE: Readonly<Record<SessionRole, number>> = { owner: FIRST_CODE, operator: SECOND_CODE };
 
 const ACCOUNT_BYTES = 20;
 const ID_BYTES = 16;
@@ -169,6 +170,62 @@ export function signHello(identity: KeyObject, input: TranscriptInput): { event:
   };
 }
 
+/** The 32-byte Ed25519 public key's SPKI prefix (RFC 8410): a bound identity key, imported to verify a `hello`. */
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+const IDENTITY_BYTES = 32;
+const SIGNATURE_BYTES = 64;
+
+/**
+ * What the tab's side holds when a `hello` comes (the connector's, Cloud Connect 6's R35): its own values, never the
+ * `hello`'s, its own P-256 pair (the same kind of key either side, so `newHostSessionKey` makes it), and the host's
+ * bound Ed25519 public key, 32 bytes.
+ */
+export interface TabSide {
+  readonly stage: RelayStage;
+  readonly role: SessionRole;
+  readonly acct: string;
+  readonly hst: string;
+  readonly sid: string;
+  readonly cal: string;
+  readonly key: HostSessionKey;
+  readonly identity: Buffer;
+}
+
+/** What a `hello` gives the tab: for `ok` the two keys; `dropped` is counted and the wait goes on (R11). */
+export type HelloOutcome =
+  { readonly kind: 'ok'; readonly keys: DirectionKeys } | { readonly kind: 'busy' } | { readonly kind: 'dropped' };
+
+/** A `hello` of exactly R14's form: its status, the host's point and the signature, or undefined. */
+function readHello(event: unknown): { status: HelloStatus; hostKey: Buffer; signature: Buffer } | undefined {
+  if (!isRecord(event) || Object.keys(event).sort(byCodeUnit).join(',') !== 'pk,sig,st,v') return undefined;
+  const { v, st, pk, sig } = event;
+  if (v !== PROTOCOL_VERSION || (st !== 'ok' && st !== 'busy')) return undefined;
+  if (typeof pk !== 'string' || typeof sig !== 'string' || !BASE64URL.test(pk) || !BASE64URL.test(sig))
+    return undefined;
+  const hostKey = Buffer.from(pk, 'base64url');
+  const signature = Buffer.from(sig, 'base64url');
+  return isPoint(hostKey) && signature.length === SIGNATURE_BYTES ? { status: st, hostKey, signature } : undefined;
+}
+
+/**
+ * The tab's check of a `hello` (R11; Cloud Connect 6's R35), the website's `acceptHello`: the transcript is built
+ * from the tab's own values and the `hello`'s status and point, and verified with the host's bound identity key. A
+ * `busy` is signed the same way. Anything that fails is `dropped`.
+ */
+export function acceptHello(tab: TabSide, event: unknown): HelloOutcome {
+  const hello = readHello(event);
+  if (hello === undefined || tab.identity.length !== IDENTITY_BYTES) return { kind: 'dropped' };
+  const signed = transcript({ ...tab, status: hello.status, tabKey: tab.key.publicKey, hostKey: hello.hostKey });
+  const identity = createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, tab.identity]),
+    format: 'der',
+    type: 'spki',
+  });
+  if (!verify(null, signed, identity, hello.signature)) return { kind: 'dropped' };
+  if (hello.status === 'busy') return { kind: 'busy' };
+  return { kind: 'ok', keys: directionKeys(tab.key.secretWith(hello.hostKey), signed) };
+}
+
 /** The two directions' keys of a session (R12): held in memory only. */
 export interface DirectionKeys {
   readonly tabToHost: Buffer;
@@ -274,7 +331,10 @@ export function openEnvelope(key: Buffer, channel: string, envelope: Envelope): 
   }
 }
 
-/** How many counters behind the highest accepted a receiver still takes (R12). */
+/**
+ * The replay window's width (R12): a counter this many or more behind the highest accepted is refused, so a receiver
+ * still takes one up to 63 behind (the website's crypto.ts the same).
+ */
 const REPLAY_WINDOW = 64;
 
 /**

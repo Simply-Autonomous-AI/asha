@@ -330,7 +330,7 @@ describe('the baseline step (coding-team R15, A15)', () => {
         ? '"test": "npm test", "lint": "npm run lint", "tsc": "npx tsc"'
         : read(path, line);
     const ports: DirectorPorts = {
-      now: () => 0,
+      progress: () => Promise.resolve(),
       sizeAllowance: () => Promise.resolve(true),
       copyIn: () => Promise.resolve({ ok: true, base: 'b'.repeat(40), branch: 'main' }),
       clone: () => Promise.resolve(),
@@ -384,7 +384,6 @@ describe('the baseline step (coding-team R15, A15)', () => {
       pack: () => Promise.resolve(),
       copyOut: () => Promise.resolve({ ok: true, outcome: { kind: 'nothing-to-deliver' }, record: '/runs/r/record' }),
       reply: () => Promise.resolve(),
-      consultBoundMs: 630_000,
     };
     await runDirector('Make sum([]) return 0.', ports);
     // Each profiled command once, in R15's order, with the accepted argument list and bound, after the rule files are

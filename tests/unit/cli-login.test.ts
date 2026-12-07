@@ -1,4 +1,4 @@
-// `asha --login`, `--logout` and `--cloud status` (docs/plans/cloud-connect-binding.md; the web plan's R17–R19, R23,
+// `asha --login`, `--logout` and `--cloud status` (docs/plans/archive/cloud-connect-binding.md; the web plan's R17–R19, R23,
 // R44, R46, R52–R54; A8, A11, A22) through runCli's command table, against a fake cloud, a fake clock, typed lines and a
 // Ctrl-C the test sends: the device flow with and without a browser, every row of the recovery table that reaches the
 // terminal, the secrets written only through the store under `cloud` with their modes, and no line holding the token.
@@ -27,10 +27,13 @@ import { NO_LONGER_BOUND } from '../../src/daemon/cloud/scheduler.js';
 import { LockHeld } from '../../src/daemon/process/index.js';
 import { SecretsInsideGitTree } from '../../src/daemon/secrets/index.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
+import { HARDWARE_NOTICE } from '../../src/daemon/cloud/host-facts.js';
+import { APPS_LOGIN_LINE, AppsFiles } from '../../src/daemon/cloud/apps-settings.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { BOUND, FakeCloud, STARTED } from '../helpers/fake-cloud.js';
 import { NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
+import { typedLines } from '../helpers/typed-stdin.js';
 
 // A lock path built at test time, not a home folder (oss-release R11).
 const LOCK_FILE = join('asha-home', 'cloud', 'cloud.lock');
@@ -119,22 +122,9 @@ async function world(options: Options = {}) {
     },
     terminal: { stdout: false, stderr: false },
     input: {
-      lines: {
-        [Symbol.asyncIterator]: () => ({
-          next: () => {
-            reads.count += 1;
-            const line = typed.shift();
-            if (line === null) {
-              interrupt();
-              return new Promise<IteratorResult<string>>(() => undefined);
-            }
-            return Promise.resolve(
-              line === undefined ? { done: true, value: undefined } : { done: false, value: line },
-            );
-          },
-          return: () => Promise.resolve({ done: true, value: undefined }),
-        }),
-      },
+      lines: typedLines(typed, interrupt, () => {
+        reads.count += 1;
+      }),
       isTerminal: options.terminal ?? true,
     },
     interrupt: () => interrupted,
@@ -234,6 +224,7 @@ describe('asha --login (R17–R19, A8)', () => {
     expect(w.text()).toBe(
       [
         'This server is named Lab Mac-s mini.local, after this computer; you can rename it on the website.',
+        HARDWARE_NOTICE,
         `To bind this server, open ${STARTED.verificationUri} and enter the code BCDF-GHJK`,
         'It is open in your browser.',
         'Then approve the binding from the email SimplyAutonomous.AI sends you. Waiting…',
@@ -326,10 +317,13 @@ describe('asha --login (R17–R19, A8)', () => {
       ['cloud=http://example.com'],
       '✗ cloud=: "http://example.com" is not https: the cloud is reached over HTTPS only\n',
     ],
-    [['now'], '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "now"\n'],
+    [
+      ['now'],
+      '--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: "now"\n',
+    ],
     [
       ['no-browser', 'no-browser'],
-      '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "no-browser"\n',
+      '--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: "no-browser"\n',
     ],
   ])('refuses %j before any request', async (args, message) => {
     const w = await world();
@@ -401,7 +395,7 @@ describe('asha --login (R17–R19, A8)', () => {
       new SecretsInsideGitTree('/repo/home').message,
     ],
   ])(
-    'a binding the store refuses to save (%s): says so, and that the server may now be listed on the website and removed at /account/hosts, exit 1',
+    'a binding the store refuses to save (%s): says so, and that the server may now be listed on the website and removed in its console, exit 1',
     async (_what, refusal, said) => {
       const w = await world();
       w.cloud.polls.push(bound);
@@ -418,7 +412,7 @@ describe('asha --login (R17–R19, A8)', () => {
       expect(await login(w.full(), [`cloud=${BETA}`], io)).toBe(EXIT.failed);
       expect(w.err).toEqual([
         `✗ ${said}\n`,
-        'The cloud has already bound this server, so it may now be listed on the SimplyAutonomous.AI website; it can be removed at /account/hosts. Run asha --login again to bind it.\n',
+        'The cloud has already bound this server, so it may now be listed on the SimplyAutonomous.AI website; it can be removed from its Settings in the console, at /console/servers. Run asha --login again to bind it.\n',
       ]);
       expect(await w.store.readBinding()).toBeUndefined();
     },
@@ -611,66 +605,50 @@ describe('every timeout and refusal ends with its next step (the recovery table;
     ]);
   });
 
-  it('a host already bound: names the account; Ctrl-C keeps the binding (R54)', async () => {
-    const w = await world({ typed: [null] });
-    w.cloud.polls.push(bound);
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
-    w.out.length = 0;
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.interrupted);
-    expect(w.text()).toBe(
-      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\nThe binding to testuser2 is kept.\n',
-    );
-    expect((await w.store.read())?.token).toBe(BOUND.token);
-    expect(w.cloud.routes()).toEqual(['start', 'poll']);
-  });
+  // R54 as the owner amended it on 2026-12-01: a host already bound is already logged in, a plain success that asks
+  // nothing, at a terminal or off one; binding another account is asha --logout, then asha --login.
+  it.each([
+    ['at a terminal', true],
+    ['off a terminal', false],
+  ])(
+    'a host already bound, %s: says so naming the account, exit 0, nothing asked or sent, the binding unchanged (R54)',
+    async (_, terminal) => {
+      const w = await world({ terminal, typed: ['', ''] });
+      w.cloud.polls.push(bound);
+      expect(await w.run('login', [`cloud=${BETA}`, ...(terminal ? [] : ['agree'])])).toBe(EXIT.ok);
+      const before = await w.store.read();
+      const reads = w.reads.count;
+      w.out.length = 0;
+      w.err.length = 0;
+      expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
+      expect({
+        out: w.text(),
+        err: w.err,
+        reads: w.reads.count - reads,
+        routes: w.cloud.routes(),
+        binding: await w.store.read(),
+      }).toEqual({
+        out: '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n',
+        err: [],
+        reads: 0,
+        routes: ['start', 'poll'],
+        binding: before,
+      });
+    },
+  );
 
-  it('a host already bound: Enter unbinds it at the cloud, then binds again (R54)', async () => {
-    const w = await world({ typed: [''] });
+  it('a host already bound binds another account after asha --logout (R54)', async () => {
+    const w = await world();
     w.cloud.polls.push(bound);
     await w.run('login', [`cloud=${BETA}`]);
     w.cloud.polls.push({
       kind: 'ok',
       value: { ...BOUND, token: 'host.token.second', hostId: 'BBBBBBBBBBBBBBBBBBBBBB' },
     });
+    expect(await w.run('logout', [])).toBe(EXIT.ok);
     expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
     expect(w.cloud.routes()).toEqual(['start', 'poll', 'unbind', 'start', 'poll']);
     expect((await w.store.read())?.binding.hostId).toBe('BBBBBBBBBBBBBBBBBBBBBB');
-  });
-
-  // docs/cli/index.md's recovery table: "off a terminal the binding is kept, exit 1: run asha --logout first".
-  it('a host already bound, off a terminal: keeps the binding, says to run asha --logout first, exit 1, nothing sent (R54)', async () => {
-    const w = await world({ terminal: false });
-    w.cloud.polls.push(bound);
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
-    const before = await w.store.read();
-    w.out.length = 0;
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.failed);
-    expect(w.text()).toBe(
-      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\n',
-    );
-    expect(w.err).toEqual([
-      '✗ not at a terminal, so the binding is kept: run asha --logout first, then asha --login\n',
-    ]);
-    expect(w.reads.count).toBe(0);
-    expect(w.cloud.routes()).toEqual(['start', 'poll']);
-    expect(await w.store.read()).toEqual(before);
-  });
-
-  // docs/cli/index.md: the binding is kept unless Enter is pressed; an input that ends is no Enter, exit 1.
-  it('a host already bound, the input ending at the question: keeps the binding and says so, exit 1, nothing sent (R54)', async () => {
-    const w = await world({ typed: [] });
-    w.cloud.polls.push(bound);
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
-    const before = await w.store.read();
-    w.out.length = 0;
-    expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.failed);
-    expect(w.text()).toBe(
-      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\nThe binding to testuser2 is kept.\n',
-    );
-    expect(w.err).toEqual([]);
-    expect(w.reads.count).toBe(1);
-    expect(w.cloud.routes()).toEqual(['start', 'poll']);
-    expect(await w.store.read()).toEqual(before);
   });
 });
 
@@ -878,5 +856,28 @@ describe('the command table (R26)', () => {
     await mkdir(w.home, { recursive: true });
     expect(await runCli(['--cloud', 'status'], w.ctx)).toBe(EXIT.ok);
     expect(w.text()).toBe('This server is not bound to a SimplyAutonomous.AI account. Run asha --login to bind it.\n');
+  });
+});
+
+describe("--login and an application's launch switch (docs/plans/applications.md R64, A46)", () => {
+  it('prints the line word for word with the other notices and stores the switch on for the binding it makes', async () => {
+    const w = await world();
+    w.cloud.polls.push(bound);
+    const apps = new AppsFiles(w.paths.cloudDir);
+    expect(await login(w.full(), [`cloud=${BETA}`], { ...w.io, apps })).toBe(EXIT.ok);
+    expect(APPS_LOGIN_LINE).toBe(
+      'Applications you open in the website may start their own teams on this server; `asha --cloud apps off` stops that.',
+    );
+    expect(w.text()).toContain(
+      [
+        'This server is named Lab Mac-s mini.local, after this computer; you can rename it on the website.',
+        HARDWARE_NOTICE,
+        APPS_LOGIN_LINE,
+        '',
+      ].join('\n'),
+    );
+    const file = join(w.paths.cloudDir, 'apps.json');
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ hostId: BOUND.hostId, on: true });
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 });

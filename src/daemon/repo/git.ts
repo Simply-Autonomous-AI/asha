@@ -1,4 +1,4 @@
-// The host's git, run in one hardened invocation shape (docs/plans/coding-agent.md R11, its build notes' "Host git"):
+// The host's git, run in one hardened invocation shape (docs/plans/archive/coding-agent.md R11, its build notes' "Host git"):
 // every call the preflight, the copy-in, the copy-out and the fast-forward make on the host goes through `HostGit`,
 // whose `argv` builds the whole command line. The environment holds only PATH, an empty HOME, no global or system
 // configuration, no prompt and no optional lock (`env -i`, so no other variable of the daemon's reaches git); the `-c`

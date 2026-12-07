@@ -35,10 +35,10 @@ function tab(hash: string, stored: Readonly<Record<string, string>> = {}) {
 
 describe('takeSession: from the fragment', () => {
   it('a valid credential and user: both returned and kept in the tab, the fragment removed from the address', () => {
-    const t = tab(`#c=${CREDENTIAL}&u=andrew`);
-    expect(takeSession(t.win)).toEqual({ credential: CREDENTIAL, user: 'andrew' });
+    const t = tab(`#c=${CREDENTIAL}&u=alice`);
+    expect(takeSession(t.win)).toEqual({ credential: CREDENTIAL, user: 'alice' });
     expect([Object.fromEntries(t.items), t.replaceState.mock.calls]).toEqual([
-      { 'asha.credential': CREDENTIAL, 'asha.user': 'andrew' },
+      { 'asha.credential': CREDENTIAL, 'asha.user': 'alice' },
       [[null, '', '/portal/?x=1']],
     ]);
   });
@@ -56,11 +56,11 @@ describe('takeSession: from the fragment', () => {
   });
 
   it.each([
-    ['not hex', `#c=${'zz'.repeat(BYTES)}&u=andrew`],
-    ['uppercase hex', `#c=${CREDENTIAL.toUpperCase()}&u=andrew`],
-    ['63 characters', `#c=${CREDENTIAL.slice(1)}&u=andrew`],
-    ['65 characters', `#c=${CREDENTIAL}a&u=andrew`],
-    ['no credential', '#u=andrew'],
+    ['not hex', `#c=${'zz'.repeat(BYTES)}&u=alice`],
+    ['uppercase hex', `#c=${CREDENTIAL.toUpperCase()}&u=alice`],
+    ['63 characters', `#c=${CREDENTIAL.slice(1)}&u=alice`],
+    ['65 characters', `#c=${CREDENTIAL}a&u=alice`],
+    ['no credential', '#u=alice'],
   ])('a credential that is %s: nothing kept, the tab’s own session returned, the fragment still removed', (_, hash) => {
     const t = tab(hash, { 'asha.credential': OTHER_CREDENTIAL, 'asha.user': 'earlier' });
     expect(takeSession(t.win)).toEqual({ credential: OTHER_CREDENTIAL, user: 'earlier' });
@@ -71,15 +71,15 @@ describe('takeSession: from the fragment', () => {
   });
 
   it('an invalid credential and nothing stored: no session', () => {
-    const t = tab('#c=nope&u=andrew');
+    const t = tab('#c=nope&u=alice');
     expect([takeSession(t.win), t.items.size]).toEqual([undefined, 0]);
   });
 });
 
 describe('takeSession: from the tab’s storage (a reload)', () => {
   it.each([[''], ['#']])('with the fragment %j: the stored credential and user, the address left alone', (hash) => {
-    const t = tab(hash, { 'asha.credential': CREDENTIAL, 'asha.user': 'andrew' });
-    expect([takeSession(t.win), t.replaceState.mock.calls]).toEqual([{ credential: CREDENTIAL, user: 'andrew' }, []]);
+    const t = tab(hash, { 'asha.credential': CREDENTIAL, 'asha.user': 'alice' });
+    expect([takeSession(t.win), t.replaceState.mock.calls]).toEqual([{ credential: CREDENTIAL, user: 'alice' }, []]);
   });
 
   it('a stored credential and no stored user: the user undefined', () => {
@@ -94,6 +94,6 @@ describe('takeSession: from the tab’s storage (a reload)', () => {
   });
 
   it('a stored credential that is not 64 lowercase hex characters: no session', () => {
-    expect(takeSession(tab('', { 'asha.credential': 'nope', 'asha.user': 'andrew' }).win)).toBeUndefined();
+    expect(takeSession(tab('', { 'asha.credential': 'nope', 'asha.user': 'alice' }).win)).toBeUndefined();
   });
 });

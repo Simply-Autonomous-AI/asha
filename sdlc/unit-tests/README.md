@@ -63,8 +63,9 @@ the bar (P4), no failing (P5), flaky (P6) or skipped (P7) test.
 Findings are high, medium or low by a fixed rubric per gate (in
 `unit-tests-review.md`). A cell fails on any open high or medium finding. Every
 finding is checked by a skeptic whose job is to refute it before it counts. The
-loop keeps running, round after round with no cap by default, until a fresh
-review **passes every gate** — no open high or medium finding anywhere. The
+loop keeps running until a fresh review **passes every gate**, for at most 3
+rounds (the owner, 2026-12-05: every adversarial review is capped at 3
+iterations) — no open high or medium finding anywhere. The
 updater fixes every high and medium, and defers every open low to the debt
 register, `docs/plans/debt.md` (the owner's rule, AGENTS.md §5).
 
@@ -97,5 +98,5 @@ is done.
 | converged | A fresh review passed every package check and every cell, and the updater's check of that PASS held: written by the reviewer started for the round (its nonce), at HEAD, over the run's whole scope, with no tracked change beyond the run's own (`dirtyPaths`) — and it left no open finding. |
 | converged with N lows deferred (debt <id>) | The same, but the PASS left open lows, each registered in that debt entry in the run's last commit — and, when it also left findings outside a delta review's changed lines, "converged with N lows and K out-of-delta findings deferred (debt <id>)". Reported in those words, never as a plain PASS. |
 | awaiting owner | A fresh review passed, but some findings were set aside as owner questions. Not done until they are answered. |
-| capped at round N with M mediums and L lows deferred (debt <id>) | Round `maxRounds` (3 by default) was reached without a PASS that holds: its highs and hard-floor findings were fixed, its other mediums and its lows registered in that debt entry, and no fresh review followed (the owner, 2026-11-03). Never reported as converged; it completes the change. |
+| capped at round N with M mediums and L lows deferred (debt <id>) | Round `maxRounds` (at most 3) was reached without a PASS that holds: its highs and hard-floor findings were fixed, its other mediums and its lows registered in that debt entry, and no fresh review followed (the owner, 2026-11-03). Never reported as converged; it completes the change. |
 | not converged | The cap was reached with a cell left unchecked; or a PASS failed its check only because tracked files outside the run changed. The report names the cells or the paths. |

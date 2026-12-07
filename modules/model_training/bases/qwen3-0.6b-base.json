@@ -1,0 +1,31 @@
+{
+  "id": "qwen3-0.6b-base",
+  "chatTemplateSha256": "87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5",
+  "toolCall": {
+    "start": "<tool_call>\n",
+    "format": "tagged-json",
+    "end": "</tool_call>"
+  },
+  "stop": [
+    "<|im_end|>",
+    "<|endoftext|>"
+  ],
+  "loraTargets": {
+    "attention": [
+      "self_attn.q_proj",
+      "self_attn.k_proj",
+      "self_attn.v_proj",
+      "self_attn.o_proj"
+    ],
+    "mlp": [
+      "mlp.gate_proj",
+      "mlp.up_proj",
+      "mlp.down_proj"
+    ]
+  },
+  "tensors": 310,
+  "quantisations": [
+    "Q8_0"
+  ],
+  "servedAs": "qwen3-0.6b-base-q8_0"
+}

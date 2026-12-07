@@ -27,7 +27,7 @@ const OWNER_CAL = 'a'.repeat(40);
 describe('maySee (R37, A14)', () => {
   it('lets an owner see every local id and no id of the cloud form, near misses included', () => {
     const ids = [
-      'andrew',
+      'alice',
       'user-1',
       'c0123456789abcdef0123456789abcde',
       'c0123456789abcdef0123456789abcd',
@@ -51,12 +51,12 @@ const MESSAGE = {
   id: 'm-2',
   channel: 'chat',
   from: 'hewo-1',
-  to: 'andrew',
+  to: 'alice',
   kind: 'output',
   text: `the key is ${SECRET}`,
   at: '2026-11-28T10:00:00.000Z',
   conversation: 'm-1',
-  user: 'andrew',
+  user: 'alice',
   asks: true,
   topic: 'build',
   files: [{ id: 'f1', name: 'out.png', size: 10, sha256: 'ab' }],
@@ -66,7 +66,7 @@ const MESSAGE = {
   call: {
     id: 'k-1',
     role: 'gather',
-    context: { from: 'andrew', text: 'ctx' },
+    context: { from: 'alice', text: 'ctx' },
     requests: [{ to: 'b-1', text: 'q?' }],
     answers: [{ from: 'b-1', outcome: 'answered', text: 'a!' }],
   },
@@ -77,23 +77,23 @@ describe('relayMessage (R15, R29, A6)', () => {
     expect(relayMessage(MESSAGE, clean)).toEqual({
       id: 'm-2',
       conversation: 'm-1',
-      user: 'andrew',
+      user: 'alice',
       asks: true,
       message: {
         id: 'm-2',
         from: 'hewo-1',
-        to: 'andrew',
+        to: 'alice',
         kind: 'output',
         text: 'the key is [redacted]',
         at: '2026-11-28T10:00:00.000Z',
         conversation: 'm-1',
-        user: 'andrew',
+        user: 'alice',
         asks: true,
         topic: 'build',
         call: {
           id: 'k-1',
           role: 'gather',
-          context: { from: 'andrew', text: 'ctx' },
+          context: { from: 'alice', text: 'ctx' },
           requests: [{ to: 'b-1', text: 'q?' }],
           answers: [{ from: 'b-1', outcome: 'answered', text: 'a!' }],
         },
@@ -140,7 +140,8 @@ describe('relayMessage (R15, R29, A6)', () => {
 
 describe('relayEvent (R29, A6)', () => {
   const events: WatchEvent[] = [
-    { type: 'model_done', handle: 'a-1', conversation: 'm-1', call: 'c-1', outcome: 'ok' },
+    { type: 'model_start', handle: 'a-1', conversation: 'm-1', call: 'c-1', model: 'chat-model' },
+    { type: 'model_done', handle: 'a-1', conversation: 'm-1', call: 'c-1', outcome: 'ok', model: 'chat-model' },
     {
       type: 'tool_start',
       handle: 'a-1',
@@ -152,6 +153,7 @@ describe('relayEvent (R29, A6)', () => {
       at: 't',
       estimateSeconds: 4,
       firstRunHere: true,
+      rung: 'deep-search-2',
     },
     {
       type: 'tool_progress',
@@ -184,8 +186,20 @@ describe('relayEvent (R29, A6)', () => {
 
   it('builds each field for field, firstRunHere and watching left out, texts redacted', () => {
     expect(events.map((each) => relayEvent(each, clean))).toEqual([
+      // applications R125: a call begun, its agent and id alone.
       {
-        event: { type: 'model_done', handle: 'a-1', conversation: 'm-1', call: 'c-1', outcome: 'ok' },
+        event: { type: 'model_start', handle: 'a-1', conversation: 'm-1', call: 'c-1', model: 'chat-model' },
+        conversation: 'm-1',
+      },
+      {
+        event: {
+          type: 'model_done',
+          handle: 'a-1',
+          conversation: 'm-1',
+          call: 'c-1',
+          outcome: 'ok',
+          model: 'chat-model',
+        },
         conversation: 'm-1',
       },
       {
@@ -199,6 +213,8 @@ describe('relayEvent (R29, A6)', () => {
           at: 't',
           estimateSeconds: 4,
           summary: 'q=[redacted]',
+          // image-generation R39: the rung the call runs on, whole.
+          rung: 'deep-search-2',
         },
         conversation: 'm-1',
       },
@@ -236,6 +252,50 @@ describe('relayEvent (R29, A6)', () => {
       { event: { type: 'error', reason: 'internal', detail: 'boom [redacted]' }, conversation: null },
       undefined,
     ]);
+  });
+
+  // Short review 2026-12-06 M1: a measurement call's model is a run model's name, `job <id>/<path>`, the path a file
+  // name a job's command wrote; only an id-shaped name (a catalogue id, or `<module>/<name>`) is relayed.
+  it('relays only an id-shaped model, a catalogue id or <module>/<name>, and leaves any other out (review M1)', () => {
+    const start = (model: string): WatchEvent => ({
+      type: 'model_start',
+      handle: 'a-1',
+      conversation: 'm-1',
+      call: 'c-1',
+      model,
+    });
+    const done = (model: string): WatchEvent => ({
+      type: 'model_done',
+      handle: 'a-1',
+      conversation: 'm-1',
+      call: 'c-1',
+      outcome: 'ok',
+      model,
+    });
+    const modelOf = (event: WatchEvent): unknown => relayEvent(event, clean)?.event['model'];
+    expect(modelOf(start('qwen3-vl-8b-instruct-q4_k_m'))).toBe('qwen3-vl-8b-instruct-q4_k_m');
+    expect(modelOf(done('openai_compat/gpt-4.1-mini'))).toBe('openai_compat/gpt-4.1-mini');
+    expect(modelOf(start(`a${'b'.repeat(127)}`))).toBe(`a${'b'.repeat(127)}`);
+    const refused = [
+      'job 9f3c2a7b1d4e5f60/model-q8_0.gguf',
+      `a${'b'.repeat(128)}`,
+      'Chat-Model',
+      'a/b/c',
+      '/abs',
+      'mod/',
+      `x ${SECRET}`,
+      '',
+    ];
+    refused.forEach((model) => {
+      expect(relayEvent(start(model), clean)).toEqual({
+        event: { type: 'model_start', handle: 'a-1', conversation: 'm-1', call: 'c-1' },
+        conversation: 'm-1',
+      });
+      expect(relayEvent(done(model), clean)).toEqual({
+        event: { type: 'model_done', handle: 'a-1', conversation: 'm-1', call: 'c-1', outcome: 'ok' },
+        conversation: 'm-1',
+      });
+    });
   });
 });
 

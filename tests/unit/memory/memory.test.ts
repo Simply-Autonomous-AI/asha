@@ -1,3 +1,5 @@
+// Relevance, session, extraction, the smaller of 300 tokens and the recipe's bound, assemble, `AgentMemory`
+
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';

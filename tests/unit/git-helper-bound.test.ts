@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GIT_BOUND_MS } from '../helpers/bounded-git.js';
+import { GIT_BOUND_MS, runGit } from '../helpers/bounded-git.js';
 import { commitAll, makeRepo, plainGit, stageLinks, stubGitPath, tempFolder } from '../helpers/git-repos.js';
 import { git } from '../helpers/release-fixture.js';
 
@@ -105,6 +105,14 @@ describe("the helpers' plain git is bounded", () => {
       plainGit(cwd, ['status'], undefined, { boundMs: SHORT_BOUND_MS, path: stubGitPath(SLEEPER) }),
     );
     expect(error.message).toBe(`git status in ${cwd} ran past its ${String(SHORT_BOUND_MS)} ms bound and was killed`);
+  });
+
+  it('keeps at most maxBufferBytes of standard output when given it: over it the call throws, at it the whole', () => {
+    const cwd = tempFolder('asha-buffer-');
+    const env = { PATH: stubGitPath("printf '%0100d' 0") };
+    const error = thrown(() => runGit(cwd, ['ls-files'], { env, maxBufferBytes: 99 })) as NodeJS.ErrnoException;
+    expect([error.message, error.code]).toEqual(['spawnSync git ENOBUFS', 'ENOBUFS']);
+    expect(runGit(cwd, ['ls-files'], { env, maxBufferBytes: 100 })).toBe('0'.repeat(100));
   });
 
   it('passes every helper git call the 30,000 ms bound and SIGKILL', () => {

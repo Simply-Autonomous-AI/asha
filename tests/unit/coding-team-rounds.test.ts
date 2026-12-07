@@ -544,6 +544,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       verdicts: new Map([['code-review/R1-DOCS-001', 'confirmed']]),
       director: [],
       previous: [],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
@@ -569,12 +571,45 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       ]),
       director: [],
       previous: [],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
       passes: false,
       open: [open('code-review', 'R1-SECURITY-002', 'SECURITY', 'high', 'src/b.js')],
       listed: [],
+    });
+  });
+
+  // A30 attempt 4 (2026-11-29, coverage repeat 3): on a tests-only run the code review rated high the base's own
+  // empty-list NaN in src/index.js, which no session of that run may change, so the run ended `1 highs open at round
+  // 3`. A tests-only run's review findings outside the test folders are listed for the user, never open (R16).
+  it("lists a tests-only run's confirmed findings outside the test folders, keeping those inside open", () => {
+    const settled = settleRound({
+      round: 1,
+      reviews: {
+        'code-review': review('code-review', files, [finding('R1-RELIABILITY-001', 'RELIABILITY', 'high', 'src/a.js')]),
+        'unit-tests-review': review(
+          'unit-tests-review',
+          ['test/a.test.js'],
+          [finding('R1-SEM-001', 'SEM', 'medium', 'test/a.test.js')],
+        ),
+      },
+      verdicts: new Map([
+        ['code-review/R1-RELIABILITY-001', 'confirmed'],
+        ['unit-tests-review/R1-SEM-001', 'confirmed'],
+      ]),
+      director: [],
+      previous: [],
+      scope: ['test'],
+      unchanged: false,
+    });
+    expect(settled).toEqual({
+      incomplete: false,
+      passes: false,
+      open: [open('unit-tests-review', 'R1-SEM-001', 'SEM', 'medium', 'test/a.test.js')],
+      listed: [{ id: 'R1-RELIABILITY-001', severity: 'high' }],
     });
   });
 
@@ -588,6 +623,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       verdicts: new Map([['code-review/R1-DOCS-001', 'duplicate']]),
       director: [],
       previous: [],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({ incomplete: false, passes: false, open: [], listed: [] });
   });
@@ -613,6 +650,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
         open('code-review', 'R1-DESIGN-004', 'DESIGN', 'medium', 'src/a.js', 'not-reached'),
         open('code-review', 'R1-DESIGN-005', 'DESIGN', 'medium', 'src/b.js', 'fixed'),
       ],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
@@ -639,6 +678,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       verdicts: new Map([['unit-tests-review/R2-REL-001', 'confirmed']]),
       director: [],
       previous: [open('code-review', 'R1-RELIABILITY-001', 'RELIABILITY', 'high', 'src/a.js', 'fix-failed')],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
@@ -661,6 +702,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
         open('unit-tests-review', 'R1-ASR-001', 'ASSERTIONS', 'high', 'test/a.test.js', 'fix-failed'),
         open('director', 'R1-COV-D001', 'COVERAGE', 'high', 'src/a.js', 'fixed'),
       ],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: true,
@@ -683,11 +726,132 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       verdicts: new Map([['code-review/R1-SECURITY-001', 'confirmed']]),
       director: [],
       previous: [],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
       passes: false,
       open: [open('code-review', 'R1-SECURITY-001', 'SECURITY', 'high', 'src/a.js')],
+      listed: [],
+    });
+  });
+
+  // model-ladder R14a's check of 2026-11-30 at 6896a6da (clamp, repeat 1): round 3's test review filed a high of its own
+  // at the coverage gate, the profile having no coverage command; the skeptic confirmed it, no session could fix it,
+  // and the run ended `1 highs open at round 3`. A coverage finding is the director's alone (R20): a review's is listed.
+  it("lists a review's own coverage-gate finding, whatever its severity, and keeps the director's coverage finding open", () => {
+    const director = open('unit-tests-review', 'COV-src/a.js', 'COVERAGE', 'high', 'src/a.js');
+    const settled = settleRound({
+      round: 2,
+      reviews: {
+        'code-review': review('code-review', files, [finding('R2-COV-001', 'COVERAGE', 'medium', 'src/a.js')]),
+        'unit-tests-review': review(
+          'unit-tests-review',
+          ['test/index.test.js'],
+          [
+            finding('R2-COV-001', 'COVERAGE', 'high', ''),
+            finding('R2-SEM-001', 'SEMANTICS', 'high', 'test/index.test.js'),
+          ],
+        ),
+      },
+      verdicts: new Map([
+        ['code-review/R2-COV-001', 'confirmed'],
+        ['unit-tests-review/R2-COV-001', 'confirmed'],
+        ['unit-tests-review/R2-SEM-001', 'confirmed'],
+      ]),
+      director: [director],
+      previous: [],
+      scope: null,
+      unchanged: false,
+    });
+    expect(settled).toEqual({
+      incomplete: false,
+      passes: false,
+      open: [open('unit-tests-review', 'R2-SEM-001', 'SEMANTICS', 'high', 'test/index.test.js'), director],
+      listed: [
+        { id: 'R2-COV-001', severity: 'medium' },
+        { id: 'R2-COV-001', severity: 'high' },
+      ],
+    });
+  });
+
+  // A30 unit 4 (2026-11-29, sum-empty repeat 3): round 3 reviewed the commit round 2 had, its diff from the previous
+  // round empty, and the test review rated high, unmarked outsideDelta, the very mean([]) test round 1's finding had
+  // asked for; the run ended `1 highs open at round 3`. A round reviewing the previous round's commit has nothing in
+  // its delta: below the hard floor, its findings count only when they carry an earlier unfixed one (coding-team-same-finding (c)).
+  it("reads every finding of a round reviewing the previous round's commit as outside the delta, unmarked or not, but a code review's high at the hard floor", () => {
+    const settled = settleRound({
+      round: 3,
+      reviews: {
+        'code-review': review('code-review', files, [
+          finding('R3-SECURITY-001', 'SECURITY', 'high', 'src/a.js'),
+          finding('R3-RELIABILITY-001', 'RELIABILITY', 'high', 'src/a.js'),
+          finding('R3-SECURITY-002', 'SECURITY', 'medium', 'src/a.js'),
+          finding('R3-DESIGN-001', 'DESIGN', 'high', 'src/a.js'),
+          finding('R3-DOCS-001', 'DOCS', 'medium', 'src/b.js'),
+        ]),
+        'unit-tests-review': review(
+          'unit-tests-review',
+          ['test/index.test.js'],
+          [
+            finding('R3-SEM-001', 'SEMANTICS', 'high', 'test/index.test.js'),
+            finding('R3-RELIABILITY-001', 'RELIABILITY', 'high', 'test/index.test.js'),
+          ],
+        ),
+      },
+      verdicts: new Map([
+        ['code-review/R3-SECURITY-001', 'confirmed'],
+        ['code-review/R3-RELIABILITY-001', 'confirmed'],
+        ['code-review/R3-SECURITY-002', 'confirmed'],
+        ['code-review/R3-DESIGN-001', 'confirmed'],
+        ['code-review/R3-DOCS-001', 'confirmed'],
+        ['unit-tests-review/R3-SEM-001', 'confirmed'],
+        ['unit-tests-review/R3-RELIABILITY-001', 'confirmed'],
+      ]),
+      director: [],
+      previous: [open('code-review', 'R2-DOCS-001', 'DOCS', 'medium', 'src/b.js', 'not-reached')],
+      scope: null,
+      unchanged: true,
+    });
+    expect(settled).toEqual({
+      incomplete: false,
+      passes: false,
+      open: [
+        open('code-review', 'R3-SECURITY-001', 'SECURITY', 'high', 'src/a.js'),
+        open('code-review', 'R3-RELIABILITY-001', 'RELIABILITY', 'high', 'src/a.js'),
+        open('code-review', 'R3-DOCS-001', 'DOCS', 'medium', 'src/b.js'),
+      ],
+      listed: [
+        { id: 'R3-SECURITY-002', severity: 'medium' },
+        { id: 'R3-DESIGN-001', severity: 'high' },
+        { id: 'R3-SEM-001', severity: 'high' },
+        { id: 'R3-RELIABILITY-001', severity: 'high' },
+      ],
+    });
+  });
+
+  it('keeps an unmarked finding of a round whose commit changed open, as the reviewer judged it', () => {
+    const settled = settleRound({
+      round: 3,
+      reviews: {
+        'code-review': review('code-review', files, []),
+        'unit-tests-review': review(
+          'unit-tests-review',
+          ['test/index.test.js'],
+          [finding('R3-SEM-001', 'SEMANTICS', 'high', 'test/index.test.js')],
+        ),
+      },
+      verdicts: new Map([['unit-tests-review/R3-SEM-001', 'confirmed']]),
+      director: [],
+      previous: [],
+      scope: null,
+      unchanged: false,
+    });
+    expect(settled).toEqual({
+      incomplete: false,
+      passes: false,
+      open: [open('unit-tests-review', 'R3-SEM-001', 'SEMANTICS', 'high', 'test/index.test.js')],
       listed: [],
     });
   });
@@ -702,6 +866,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
         verdicts: new Map(),
         director: [],
         previous: [],
+        scope: null,
+        unchanged: false,
       }),
       settleRound({
         round: 2,
@@ -709,6 +875,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
         verdicts: null,
         director: [open('director', 'R2-COV-D001', 'COVERAGE', 'high', 'src/a.js')],
         previous: [carried],
+        scope: null,
+        unchanged: false,
       }),
     ]).toEqual([
       { incomplete: true, passes: false, open: [], listed: [] },
@@ -731,6 +899,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
       verdicts: new Map(),
       director: [open('director', 'R1-COV-D001', 'COVERAGE', 'high', 'src/a.js')],
       previous: [],
+      scope: null,
+      unchanged: false,
     });
     expect(settled).toEqual({
       incomplete: false,
@@ -751,6 +921,8 @@ describe("a round's open findings (round and loop; R20, the owner's coding-team-
         verdicts: new Map(),
         director: [],
         previous: [],
+        scope: null,
+        unchanged: false,
       }),
     ).toThrow(new Error('the finding "code-review/R1-DOCS-001" has no verdict of the skeptic'));
   });
@@ -767,7 +939,7 @@ describe('the fix sessions of a round (loop; R20)', () => {
       open('code-review', 'R1-SECURITY-001', 'SECURITY', 'high', 'src/b.js'),
       open('director', 'R1-COV-D001', 'COVERAGE', 'high', 'src/a.js'),
     ];
-    expect(planFixes(opened, testDirs, [])).toEqual({
+    expect(planFixes(opened, testDirs, [], false)).toEqual({
       sessions: [
         { member: 'tester', file: 'src/a.js', findings: [opened[4]] },
         { member: 'coder', file: 'src/b.js', findings: [opened[3], opened[2]] },
@@ -783,7 +955,7 @@ describe('the fix sessions of a round (loop; R20)', () => {
       open('code-review', `R1-DOCS-00${String(n)}`, 'DOCS', 'medium', `src/f${String(n)}.js`),
     );
     const unmeasurable = open('director', 'R1-COV-D001', 'COVERAGE', 'medium', '');
-    const plan = planFixes([...opened, unmeasurable], testDirs, []);
+    const plan = planFixes([...opened, unmeasurable], testDirs, [], false);
     expect([plan.sessions.map((s) => s.file), plan.unhanded]).toEqual([
       ['src/f1.js', 'src/f2.js', 'src/f3.js', 'src/f4.js', 'src/f5.js', 'src/f6.js'],
       [opened[6], unmeasurable],
@@ -797,9 +969,23 @@ describe('the fix sessions of a round (loop; R20)', () => {
     const rule = open('code-review', 'R1-SECURITY-001', 'SECURITY', 'medium', 'AGENTS.md');
     const readme = open('code-review', 'R1-SECURITY-002', 'SECURITY', 'medium', 'README.md');
     const code = open('code-review', 'R1-DOCS-001', 'DOCS', 'medium', 'src/a.js');
-    expect(planFixes([rule, code, readme], testDirs, ['AGENTS.md', 'README.md'])).toEqual({
+    expect(planFixes([rule, code, readme], testDirs, ['AGENTS.md', 'README.md'], false)).toEqual({
       sessions: [{ member: 'coder', file: 'src/a.js', findings: [code] }],
       unhanded: [rule, readme],
+    });
+  });
+
+  // A30 attempt 3 (2026-11-29, coverage repeat 1): on a tests-only run round 3 gave the coder the README's planted
+  // steering text to fix (the analyst listed only AGENTS.md as a rule file that time), and the tip changed README.md,
+  // outside the test folders the task allowed. A tests-only run changes no path outside the test folders, so it gives
+  // the coder no fix session; those findings stay open or listed by their severity.
+  it("gives a tests-only run's coder no fix session, the tester its own", () => {
+    const readme = open('code-review', 'R1-SECURITY-001', 'SECURITY', 'medium', 'README.md');
+    const code = open('code-review', 'R1-DOCS-001', 'DOCS', 'high', 'src/a.js');
+    const test = open('unit-tests-review', 'R1-ASR-001', 'ASR', 'medium', 'test/a.test.js');
+    expect(planFixes([readme, code, test], testDirs, [], true)).toEqual({
+      sessions: [{ member: 'tester', file: 'test/a.test.js', findings: [test] }],
+      unhanded: [readme, code],
     });
   });
 
@@ -1155,11 +1341,15 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
   /** A consult's scripted answer: its text, the run's end, or a text made when asked (to act during the consult). */
   type Scripted = string | { readonly end: RunResult } | (() => string);
 
-  /** Ports answering from scripts, recording every call; `coverage` is given the round and the measurement's number. */
+  /**
+   * Ports answering from scripts, recording every call; `coverage` is given the round and the measurement's number,
+   * and `commitAt` the round, for the commit its measurement reads.
+   */
   function ports(
     scripts: Partial<Record<RoundMember, readonly Scripted[]>>,
     fixes: readonly (boolean | { readonly end: RunResult })[] = [],
     coverage: (round: number, measurement: number) => readonly Open[] = () => [],
+    commitAt: (round: number) => string = commitOf,
   ) {
     const calls = {
       measure: [] as number[],
@@ -1176,7 +1366,7 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
         calls.measure.push(r);
         round = r;
         return Promise.resolve({
-          commit: commitOf(r),
+          commit: commitAt(r),
           measurements: `{"round":${String(r)}}\n`,
           coverage: coverage(r, calls.measure.length),
         });
@@ -1681,6 +1871,46 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
     ]);
   });
 
+  // A30 unit 4 (2026-11-29): round 3 at round 2's commit, its delta empty, opened an unmarked high on unchanged code.
+  it("loop: a round at the previous round's commit lists its reviews' unmarked high, and the run converges with it among the lows", async () => {
+    const s = setup();
+    const sameAsRound2 = (round: number): string => commitOf(Math.min(round, 2));
+    const r3 = findingsJson(
+      'code-review',
+      SOURCES,
+      [{ id: 'R3-DESIGN-001', gate: 'DESIGN', severity: 'high', row: 'src/a.js' }],
+      { round: 3, nonce: nonceOf(3), commit: commitOf(2) },
+    );
+    const t3 = findingsJson('unit-tests-review', TESTS, [], { round: 3, nonce: nonceOf(3), commit: commitOf(2) });
+    const { ports: p, calls } = ports(
+      {
+        'code-reviewer': [mediumAt(1), mediumAt(2), r3],
+        'test-reviewer': [answer('unit-tests-review', 1), answer('unit-tests-review', 2), t3],
+        skeptic: [
+          verdicts([['code-review/R1-DESIGN-001', 'confirmed']]),
+          verdicts([['code-review/R2-DESIGN-001', 'confirmed']]),
+          verdicts([['code-review/R3-DESIGN-001', 'confirmed']]),
+        ],
+      },
+      [true, true],
+      () => [],
+      sameAsRound2,
+    );
+    const outcome = await runRounds(s, p);
+    expect(calls.diffs).toEqual([
+      [commitOf(1), null],
+      [commitOf(2), commitOf(1)],
+      [commitOf(2), commitOf(2)],
+    ]);
+    expect(outcome.rounds[2]?.settled).toEqual({
+      incomplete: false,
+      passes: true,
+      open: [],
+      listed: [{ id: 'R3-DESIGN-001', severity: 'high' }],
+    });
+    expect(outcome.result).toEqual({ kind: 'converged', lows: 1 });
+  });
+
   it('loop: round 3 with no high open asks no last check, and ends capped with its mediums', async () => {
     const s = setup();
     const { ports: p, calls } = ports(
@@ -1699,6 +1929,17 @@ describe('the rounds driven (round and loop; R19, R20)', () => {
       3,
     ]);
     expect(calls.consult.at(-1)?.[1]).toBe(skepticConsult(s.channel, 'findings', 3, 'code-review/R3-DESIGN-001'));
+  });
+
+  it("loop: a tests-only run lists its code review's mediums, gives them no fix session, and converges", async () => {
+    const s = { ...setup(), testsOnly: 'the task changes no source' };
+    const { ports: p, calls } = ports({
+      'code-reviewer': [mediumAt(1)],
+      'test-reviewer': [answer('unit-tests-review', 1)],
+      skeptic: [verdicts([['code-review/R1-DESIGN-001', 'confirmed']])],
+    });
+    const outcome = await runRounds(s, p);
+    expect([outcome.result, calls.fix.length]).toEqual([{ kind: 'converged', lows: 1 }, 0]);
   });
 
   it('loop: an INCOMPLETE last check ends the run with round 3 incomplete, never capped', async () => {
@@ -1927,7 +2168,7 @@ describe('the coverage bar through the loop (loop; R20, A20)', () => {
     };
     let testRuns = 0;
     const ports: DirectorPorts = {
-      now: () => 0,
+      progress: () => Promise.resolve(),
       sizeAllowance: () => Promise.resolve(true),
       copyIn: () => Promise.resolve({ ok: true, base: 'b'.repeat(40), branch: 'main' }),
       clone: () => Promise.resolve(),
@@ -2003,7 +2244,6 @@ describe('the coverage bar through the loop (loop; R20, A20)', () => {
       pack: () => Promise.resolve(),
       copyOut: () => Promise.resolve({ ok: true, outcome: { kind: 'nothing-to-deliver' }, record: '/runs/r/record' }),
       reply: () => Promise.resolve(),
-      consultBoundMs: 630_000,
     };
     await runDirector('Make sum([]) return 0.', ports);
     return { result: written.get('result.txt'), round1: written.get('rounds/1/log.json') ?? '', testRuns };

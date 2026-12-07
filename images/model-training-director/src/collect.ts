@@ -25,12 +25,25 @@ interface ItemTool {
   readonly parameters: Readonly<Record<string, unknown>>;
 }
 
-/** What of a frozen item a collection sends: its id, system prompt, tools and messages; the rest is `score`'s. */
+/**
+ * What of a frozen item a collection sends: its id, its system prompt (none for a function-calling item), its tools and
+ * its messages in the gateway's shapes; the rest is `score`'s.
+ */
 export interface FrozenItem {
   readonly id: string;
-  readonly system: string;
+  readonly system: string | null;
   readonly tools: readonly ItemTool[];
   readonly messages: readonly ChatMessage[];
+}
+
+/** The kinds a collection sends through a run model (the measures' `served` kinds; sets.ts `RUNTIME`). */
+export type ServedKind = 'behaviour' | 'function-calling' | 'tool-gate';
+const SERVED_KINDS: readonly string[] = ['behaviour', 'function-calling', 'tool-gate'];
+
+/** The kind of a frozen set the director collects, or a throw naming it: `measure` reads every other. */
+export function servedKind(kind: string): ServedKind {
+  if (!SERVED_KINDS.includes(kind)) throw new Error(`servedKind: a ${kind} set is not collected through a run model`);
+  return kind as ServedKind;
 }
 
 /** One chunk of a collection: its number of `of`, and the set positions `from` to `to`, counted from 1. */
@@ -96,8 +109,112 @@ export function checkSetFile(
 const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The items of a frozen set, one JSON line each; `validate-evals` checked them whole when it froze the set (R31). */
-export function parseFrozenSet(text: string): readonly FrozenItem[] {
+/** Whether `v` is a string, or absent. */
+const optionalText = (v: unknown): boolean => v === undefined || typeof v === 'string';
+
+/**
+ * A tool-gate item's request (the Pico V3 tools' canonical `ModelRequest`: `systemPrompt`, `messages` of content blocks
+ * `text`, `toolUse` and `toolResult`, `tools` of `{name, description, inputSchema}`) in the gateway's shapes (Answered
+ * 89): the system prompt, when not empty, the first message; a user message's `toolResult` blocks each a `tool` message
+ * in their order, then its `text` blocks, when it has any, one user message, joined by a line break; an assistant
+ * message's `text` blocks joined by a line break and its `toolUse` blocks its tool calls; a tool's `inputSchema` its
+ * parameters, an absent description empty. `blocks/requests.py` builds the same request. A shape it cannot carry is
+ * a throw.
+ */
+function toolGateItem(id: string, request: unknown): FrozenItem {
+  if (!isObject(request) || !Array.isArray(request['messages']) || !optionalText(request['systemPrompt']))
+    throw new Error('its request is no systemPrompt and messages');
+  const prompt = request['systemPrompt'];
+  const messages: ChatMessage[] = [];
+  for (const message of request['messages'] as unknown[]) {
+    if (!isObject(message) || !Array.isArray(message['content']))
+      throw new Error('a message of its request is no role and content blocks');
+    messages.push(...messagesOf(message['role'], message['content'] as unknown[]));
+  }
+  const tools = request['tools'];
+  if (tools !== undefined && tools !== null && !Array.isArray(tools))
+    throw new Error('its request’s tools are no list');
+  return {
+    id,
+    system: typeof prompt === 'string' && prompt !== '' ? prompt : null,
+    tools: ((tools ?? []) as unknown[]).map(toolOf),
+    messages,
+  };
+}
+
+function toolOf(tool: unknown): ItemTool {
+  if (
+    !isObject(tool) ||
+    typeof tool['name'] !== 'string' ||
+    !optionalText(tool['description']) ||
+    !(tool['inputSchema'] === undefined || isObject(tool['inputSchema']))
+  )
+    throw new Error('a tool of its request is no name, description and inputSchema');
+  return {
+    name: tool['name'],
+    description: (tool['description'] as string | undefined) ?? '',
+    parameters: tool['inputSchema'] ?? {},
+  };
+}
+
+type Call = { readonly id: string; readonly name: string; readonly arguments: Readonly<Record<string, unknown>> };
+type Block = { readonly text: string } | { readonly result: ChatMessage } | { readonly call: Call };
+
+/** One content block of a canonical message of `role`, or a throw naming what it is not. */
+function blockOf(role: unknown, block: unknown): Block {
+  if (!isObject(block)) throw new Error('a content block of its request is no object');
+  const { type, toolUseId } = block;
+  if (type === 'text' && typeof block['text'] === 'string') return { text: block['text'] };
+  if (role === 'user' && type === 'toolResult' && typeof toolUseId === 'string' && typeof block['content'] === 'string')
+    return { result: { role: 'tool', toolCallId: toolUseId, content: block['content'] } };
+  if (
+    role === 'assistant' &&
+    type === 'toolUse' &&
+    typeof toolUseId === 'string' &&
+    typeof block['name'] === 'string' &&
+    isObject(block['input'])
+  )
+    return { call: { id: toolUseId, name: block['name'], arguments: block['input'] } };
+  throw new Error(`a content block of its request is not one a ${String(role)} message carries`);
+}
+
+/** One canonical message's gateway messages. */
+function messagesOf(role: unknown, blocks: readonly unknown[]): ChatMessage[] {
+  const read = blocks.map((block) => blockOf(role, block));
+  const texts = read.flatMap((b) => ('text' in b ? [b.text] : []));
+  const results = read.flatMap((b) => ('result' in b ? [b.result] : []));
+  const calls = read.flatMap((b) => ('call' in b ? [b.call] : []));
+  if (role === 'assistant')
+    return [{ role: 'assistant', content: texts.join('\n'), ...(calls.length === 0 ? {} : { toolCalls: calls }) }];
+  if (role !== 'user') throw new Error('a message of its request is neither user nor assistant');
+  if (read.length === 0) throw new Error('a user message of its request holds no block');
+  return [...results, ...(texts.length === 0 ? [] : [{ role: 'user' as const, content: texts.join('\n') }])];
+}
+
+/** A written or function-calling item's own fields, `system` absent for a function-calling one. */
+function writtenItem(value: Readonly<Record<string, unknown>>, kind: ServedKind): FrozenItem {
+  const system = value['system'];
+  if (
+    typeof value['id'] !== 'string' ||
+    (kind === 'behaviour' ? typeof system !== 'string' : system !== undefined) ||
+    !Array.isArray(value['tools']) ||
+    !Array.isArray(value['messages'])
+  )
+    throw new Error(`it is not a ${kind} item`);
+  return {
+    id: value['id'],
+    system: typeof system === 'string' ? system : null,
+    tools: value['tools'] as readonly ItemTool[],
+    messages: value['messages'] as readonly ChatMessage[],
+  };
+}
+
+/**
+ * The items of a frozen set of `kind`, one JSON line each, in the gateway's shapes; `validate-evals` checked them whole
+ * when it froze the set (R31). A written item is its system prompt, tools and messages; a function-calling one the same
+ * with no system prompt; a tool-gate one its request made the gateway's (`toolGateItem`).
+ */
+export function parseFrozenSet(text: string, kind: ServedKind): readonly FrozenItem[] {
   return text
     .split('\n')
     .filter((line) => line !== '')
@@ -108,25 +225,24 @@ export function parseFrozenSet(text: string): readonly FrozenItem[] {
       } catch {
         throw new Error(`parseFrozenSet: line ${String(i + 1)} of the frozen set is not JSON`);
       }
-      if (
-        !isObject(value) ||
-        typeof value['id'] !== 'string' ||
-        typeof value['system'] !== 'string' ||
-        !Array.isArray(value['tools']) ||
-        !Array.isArray(value['messages'])
-      )
-        throw new Error(`parseFrozenSet: line ${String(i + 1)} of the frozen set is not an item`);
-      return {
-        id: value['id'],
-        system: value['system'],
-        tools: value['tools'] as readonly ItemTool[],
-        messages: value['messages'] as readonly ChatMessage[],
-      };
+      try {
+        if (!isObject(value)) throw new Error('it is no object');
+        if (kind !== 'tool-gate') return writtenItem(value, kind);
+        if (typeof value['id'] !== 'string') throw new Error('it has no id');
+        return toolGateItem(value['id'], value['request']);
+      } catch (error) {
+        throw new Error(
+          `parseFrozenSet: line ${String(i + 1)} of the frozen set is not an item: ${(error as Error).message}`,
+          {
+            cause: error,
+          },
+        );
+      }
     });
 }
 
 /**
- * The measurement call for one item (R34, R37): the item's system prompt as the first message, its messages, its
+ * The measurement call for one item (R34, R37): the item's system prompt, when it has one, as the first message, its messages, its
  * tools in the gateway's tool shape (absent when it offers none, since the gateway takes 1 or more), `maxTokens` the
  * kind's cap, and the run model's name; no other field.
  */
@@ -134,7 +250,7 @@ export function requestOf(item: FrozenItem, model: string): ChatRequest {
   return {
     model,
     maxTokens: SERVED_TOKEN_CAP,
-    messages: [{ role: 'system', content: item.system }, ...item.messages],
+    messages: [...(item.system === null ? [] : [{ role: 'system' as const, content: item.system }]), ...item.messages],
     ...(item.tools.length === 0
       ? {}
       : { tools: item.tools.map((tool) => ({ type: 'function' as const, function: tool })) }),

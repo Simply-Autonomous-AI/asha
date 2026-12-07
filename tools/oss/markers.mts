@@ -1,7 +1,8 @@
 // The marker scan (docs/plans/oss-release.md R9, R10): the values that must never be published — the owner's login,
 // home, name and email, the NAS, the AWS account, private paths, where a key lives, the other project's name — read
 // only from the file ASHA_OSS_MARKERS names, one `<kind><TAB><value>` a line, which must exist, be readable by its
-// owner alone and lie outside the internal repository and the scanned folder. Each value is matched without regard to
+// owner alone and lie outside the internal repository and the scanned folder; and BUILT_IN_MARKERS, the two values
+// every scan holds out whatever that file says (the owner's first name, the studio's hostname). Each value is matched without regard to
 // case against every file's bytes in the folder (binaries too), every path, and, when the folder is a repository,
 // every commit's author, committer and message and every tag's name, message and tagger. A match is printed by its
 // kind and a location that cannot carry the value — `file:line`, or the sha256 of a path, or a commit or tag id and
@@ -26,7 +27,8 @@ export const REQUIRED_KINDS = [
   'name',
   'other-project',
 ] as const;
-type MarkerKind = (typeof REQUIRED_KINDS)[number];
+/** A built-in marker's kind `host` is no kind the markers file may give: only BUILT_IN_MARKERS holds one. */
+type MarkerKind = (typeof REQUIRED_KINDS)[number] | 'host';
 
 export interface Marker {
   readonly kind: MarkerKind;
@@ -96,12 +98,50 @@ export function readMarkers(env: NodeJS.ProcessEnv, forbidden: readonly string[]
 }
 
 /**
+ * The two values every scan holds out of a published file, whatever the markers file gives (the owner, 2026-11-29: his
+ * first name and the studio's hostname out of every tracked file and kept out): the name as `name`, and the
+ * hostname's own part, its two words after the first name, as `host`, which the name alone does not catch (the same
+ * machine under another first name). They are built from parts, so no file holds either as one string, this one included;
+ * `tests/unit/shipped-files.test.ts` runs them over every file the export ships, in the gate.
+ */
+export const BUILT_IN_MARKERS: readonly Marker[] = [
+  { kind: 'name', value: ['and', 'rew'].join('') },
+  { kind: 'host', value: ['paris', 'studio'].join('-') },
+];
+
+/**
  * The one text a published file may hold that a marker would find (docs/plans/oss-release.md R25a, amended 2026-10-17 by
  * the owner's answer to `release-model-name`, option (b), "Keep the address as the one exception"): the Pico V2 model's
  * Hugging Face address, which names its publisher. It is taken out of a line, exactly as written, before the line is
  * matched, so the name anywhere else — another spelling, another case, the address's earlier form — is still found.
  */
 export const ALLOWED_TEXT = ['OculusMindAI/OculusMind-ToolCall-8B-v2'] as const;
+
+/** One line of one published file that a marker may find, named by the file and the sha256 of the line's exact bytes. */
+interface AllowedLine {
+  readonly file: string;
+  readonly sha256: string;
+  readonly why: string;
+}
+
+/**
+ * The lines a published file may hold that a marker would find (2026-11-29, when the owner's first name left every
+ * tracked file: a quoted licence notice stays verbatim, PRINCIPLES §12). Each is allowed by its file and
+ * the sha256 of the line's exact bytes, so no file spells what the line holds, and one changed byte, or the same line
+ * in another file, is found again. The line's own text is never read from here: a test reads it from the file.
+ */
+export const ALLOWED_LINES: readonly AllowedLine[] = [
+  {
+    file: 'THIRD_PARTY_LICENSES.md',
+    sha256: 'a0ba5d08cea58158002ee4c1f9bac1484962436872e6bbfc8808d9a3c3d9ffc9',
+    why: "the Pico V2 model's row, which quotes its licence file's copyright line exactly as the holder published it on Hugging Face at the revision the row names: a quoted licence notice stays verbatim (PRINCIPLES §12)",
+  },
+];
+
+const isAllowedLine = (file: string, line: string): boolean => {
+  const digest = createHash('sha256').update(line, 'latin1').digest('hex');
+  return ALLOWED_LINES.some((a) => a.file === file && a.sha256 === digest);
+};
 
 /** Each marker whose value `text` holds, any case, ALLOWED_TEXT taken out first. */
 const holding = (markers: readonly Marker[], text: string): Marker[] => {
@@ -115,7 +155,9 @@ function contentMatches(markers: readonly Marker[], file: string, bytes: Buffer)
   // A value is matched in its UTF-8 bytes, as the file holds it.
   const asBytes = markers.map((m) => ({ ...m, value: Buffer.from(m.value, 'utf8').toString('latin1') }));
   return lines.flatMap((line, i) =>
-    holding(asBytes, line).map((m) => ({ kind: m.kind, where: `${file}:${String(i + 1)}` })),
+    isAllowedLine(file, line)
+      ? []
+      : holding(asBytes, line).map((m) => ({ kind: m.kind, where: `${file}:${String(i + 1)}` })),
   );
 }
 
@@ -170,19 +212,30 @@ function gitMatches(markers: readonly Marker[], dir: string): MarkerMatch[] {
   return found;
 }
 
-/** R9's scan of `dir`: its files' bytes, its paths, and when it is a repository, its commits and tags. */
+/** Every match of `markers` in one file: its path (named by the path's sha256), then its bytes by line. */
+export function scanFile(markers: readonly Marker[], file: string, bytes: Buffer): MarkerMatch[] {
+  return [
+    ...holding(markers, file).map((m) => ({ kind: m.kind, where: `path sha256 ${sha(file)}` })),
+    ...contentMatches(markers, file, bytes),
+  ];
+}
+
+/**
+ * R9's scan of `dir` for `markers` and BUILT_IN_MARKERS: its files' bytes, its paths, and when it is a repository, its
+ * commits and tags.
+ */
 export function scanMarkers(markers: readonly Marker[], dir: string): MarkerMatch[] {
   const root = resolve(dir);
+  const all = [...markers, ...BUILT_IN_MARKERS];
   const found: MarkerMatch[] = [];
   for (const file of filesOf(root)) {
-    for (const m of holding(markers, file)) found.push({ kind: m.kind, where: `path sha256 ${sha(file)}` });
     const path = join(root, file);
     // A symlink's bytes are its target's name, as git keeps it.
     const bytes = lstatSync(path).isSymbolicLink() ? Buffer.from(readlinkSync(path)) : readFileSync(path);
-    found.push(...contentMatches(markers, file, bytes));
+    found.push(...scanFile(all, file, bytes));
   }
   const isRepo = existsSync(join(root, '.git'));
-  if (isRepo) found.push(...gitMatches(markers, root));
+  if (isRepo) found.push(...gitMatches(all, root));
   return found;
 }
 

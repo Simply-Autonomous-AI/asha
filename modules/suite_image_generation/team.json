@@ -1,11 +1,15 @@
 {
   "id": "suite_image_generation",
-  "description": "The Image Generation demo suite's variant of the team (docs/plans/archive/text-to-image.md R9): the same four recipes and director image, its generate and edit the container fixture's (checks/fixture.py), so the gate runs the whole team without loading the image model.",
+  "description": "The Image Generation demo suite's variant of the team (docs/plans/archive/text-to-image.md R9): the same five recipes and director image, its artist's generate and edit the container fixture's (checks/fixture.py), so the gate runs the whole team without loading the image model.",
   "entry": "director",
   "members": [
     {
       "name": "director",
       "recipe": "director.json"
+    },
+    {
+      "name": "artist",
+      "recipe": "artist.json"
     },
     {
       "name": "analyst",

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import { fixedRecipe, parseRecipe, type ParsedRecipe, type Recipe } from '../../src/daemon/definitions/index.js';
 import { checkLaunchModules, TURN_OVERHEAD_MS, type InstalledModule } from '../../src/daemon/modules/index.js';
-import { parseModuleManifest } from '../../src/shared/modules.js';
+import { parseAnyModuleManifest, parseModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { toolModuleManifest } from '../helpers/modules.js';
 
@@ -41,14 +41,17 @@ async function existsOf(path: string): Promise<boolean> {
   }
 }
 
-/** Every module in the tree, as installed: its parsed manifest and its folder. */
+/** Every module in the tree, as installed: its parsed manifest and its folder. An Application is never installed. */
 async function treeModules(): Promise<Map<string, InstalledModule>> {
   const ids = await manifested();
-  const modules = await Promise.all(
-    ids.map(async (id): Promise<[string, InstalledModule]> => {
+  const parsed = await Promise.all(
+    ids.map(async (id) => {
       const dir = join(ROOT, 'modules', id);
-      return [id, { manifest: parseModuleManifest(await json(join(dir, 'module.json')), 'module.json', id), dir }];
+      return { id, dir, manifest: parseAnyModuleManifest(await json(join(dir, 'module.json')), 'module.json', id) };
     }),
+  );
+  const modules = parsed.flatMap(({ id, dir, manifest }): [string, InstalledModule][] =>
+    manifest.kind === 'Application' ? [] : [[id, { manifest, dir }]],
   );
   // recipes/suite-modules-grant.json grants the fixture module extension-modules A1's agent suite installs
   // (tests/agents/modules-launch.test.ts), made there by the same helper with the same id.

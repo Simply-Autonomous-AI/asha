@@ -81,7 +81,7 @@ The last line of each is the exit code and time. Output is copied from real runs
 
 ## Install {#install}
 
-From a checkout, you need Homebrew and Node.js `^22.13.0 || ^24.0.0 || >=26.0.0` (`engines.node` in [package.json](../../package.json)). Build once, and again after changing the source; run time never runs npm, and installs colima, the Docker CLI and llama.cpp through Homebrew when first needed.
+From a checkout, you need Homebrew and Node.js `^24.0.0` (`engines.node` in [package.json](../../package.json)). Build once, and again after changing the source; run time never runs npm, and installs colima, the Docker CLI and llama.cpp through Homebrew when first needed.
 
 <div class="term" role="region" aria-label="Build-time transcript">
 <div class="term-bar"><span>build time · fresh clone</span><span class="timing">0.9 s</span></div>
@@ -458,7 +458,7 @@ The first reply is printed as in a single command; after `/watch on`, stdout is 
 
 `--stop` returns once the daemon has removed every agent container and stopped llama-server; colima keeps running, asha's VM too (asha never stops it). The model and image stay cached, so the next message restarts in seconds.
 
-You need not stop it yourself (since 2026-10-15, [its lifetime](../architecture/index.md#lifetime)): a daemon a command started for you stops itself after 30 minutes with no agent and nothing open — an open `--watch` or portal tab keeps it — and a model nobody has used for 15 minutes is unloaded, freeing its memory, and loaded again by the next message that needs it. To keep a daemon however idle, start it yourself with `./asha --server`; `ASHA_IDLE_EXIT_MS` and `ASHA_MODEL_IDLE_MS` change the two bounds ([environment](index.md#env)). A daemon that dies takes its llama-servers with it. Your login name is the same after a restart, so agents that remember users by ID know you again; issued `user-<n>` IDs (control-API clients only) are never reused, even after a restart.
+The daemon never stops itself for being idle (since 2026-12-05, [its lifetime](../architecture/index.md#lifetime)): one a command started for you runs until `./asha --stop`, as one you start with `./asha --server` does. A model nobody has used for 15 minutes is unloaded, freeing its memory, and loaded again by the next message that needs it; `ASHA_MODEL_IDLE_MS` changes that bound ([environment](index.md#env)). `ASHA_IDLE_EXIT_MS`, which once made a daemon leave when idle, is removed: set, the daemon refuses to start, naming it. A daemon that dies takes its llama-servers with it. Your login name is the same after a restart, so agents that remember users by ID know you again; issued `user-<n>` IDs (control-API clients only) are never reused, even after a restart.
 
 <div class="term" role="region" aria-label="Message after a stop">
 <div class="term-bar"><span>daemon restarted · model and image cached · recaptured 2026-09-29 at <code>aa03619</code></span><span class="timing">6.3 s</span></div>

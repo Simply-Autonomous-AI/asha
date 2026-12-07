@@ -1,6 +1,6 @@
 // A supervisor whose `resources` is the daemon's real Scheduler over a scripted machine of 168 GiB (100 free beside the
 // system's 4 and colima's 64; tests/helpers/scheduler.ts) and whose model server is a real LlamaCppServer admitted by
-// that same scheduler, as the composition root wires them (docs/plans/resource-scheduler.md R6, R9, R10; A9, A10).
+// that same scheduler, as the composition root wires them (docs/plans/archive/resource-scheduler.md R6, R9, R10; A9, A10).
 // The containers are FakeRuntime's, each connecting as soon as it starts; the model's process is a FakeLauncher's,
 // listening at once and healthy. The fixture root's one chat model, `tiny-model`, records a peak of 60 GiB, and its
 // team `crew` has one member on it.
@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { Channels } from '../../src/daemon/channel/index.js';
 import { Definitions } from '../../src/daemon/definitions/index.js';
+import { removeStagedTree } from '../../src/daemon/images/index.js';
 import { ChannelFileSpaces } from '../../src/daemon/files/index.js';
 import { LlamaCppServer, realOrphanSweep } from '../../src/daemon/model-server/index.js';
 import { writePrivateFile } from '../../src/daemon/private-file/index.js';
@@ -188,7 +189,9 @@ export async function admittedSupervisor(real: RealScheduler) {
   const close = async (): Promise<void> => {
     await modelServer.stopAll();
     await real.scheduler.stop();
-    for (const dir of [root, home, logDir]) await rm(dir, { recursive: true, force: true });
+    // The home's staged contexts are immutable (debt D322): removed as the daemon removes one.
+    await removeStagedTree(home);
+    for (const dir of [root, logDir]) await rm(dir, { recursive: true, force: true });
   };
   return {
     supervisor,

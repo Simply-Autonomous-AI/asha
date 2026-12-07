@@ -17,7 +17,7 @@ import {
 import { lstat, readFile } from 'node:fs/promises';
 
 import { JsonLinesLogger } from '../daemon/log.js';
-import { ensureTreeModules } from '../daemon/modules/auto-install.js';
+import { ensureTreeModules, sameInstalledCopy } from '../daemon/modules/auto-install.js';
 import { interpreterPresent, packRuntime } from '../daemon/modules/pack-runtime.js';
 import { machineMemory, type MachineMemory } from '../daemon/modules/ladder.js';
 import { freshVmAllocations } from '../daemon/container-runtime/index.js';
@@ -154,6 +154,18 @@ export async function confirm(ctx: Ctx, question: string, yes: boolean): Promise
   return (await readAnswer(ctx.input, ctx.signal)) === 'yes';
 }
 
+/**
+ * Whether `--install-module` of `source` would change nothing (InstallProps.current): the installed copy of
+ * `manifest.id` holds the same files — a plain success, nothing asked (the owner, 2026-12-01). Never for a team pack
+ * with a Python environment, installed again whatever its files: its environments' images and venvs are built only by
+ * the install, after the confirmation, and a launch that finds one missing names `--install-module` to build it (the
+ * short code review of 2026-12-01, R1-DESIGN-001).
+ */
+function installedAlready(manifest: ModuleManifest, source: string, modulesDir: string): Promise<boolean> {
+  if (manifest.kind === 'TeamPack' && manifest.python.length > 0) return Promise.resolve(false);
+  return sameInstalledCopy(source, join(modulesDir, manifest.id));
+}
+
 /** `asha --install-module path=<dir> [archive=<file>] [--yes]` (R1, R4, R26, R28). */
 export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise<number> {
   const parsed = parseModuleArgs(argv, ['path', 'archive'], ['--yes']);
@@ -196,6 +208,7 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
           paths,
           logger,
         ),
+        current: (manifest) => installedAlready(manifest, source, paths.modulesDir),
         io: {
           progress: ctx.progress,
           warn: ctx.stderr,
@@ -205,6 +218,10 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
           },
         },
       });
+      if (installed.current === true) {
+        ctx.stdout(`✓ module ${installed.manifest.id} ${installed.manifest.version} is already installed\n`);
+        return EXIT.ok;
+      }
       // The image, built once at install from the installed directory (R5, R28), offline. A team pack has none: its
       // environments' images and venvs, built above, are what its commands run in (docs/plans/nonneural-3d-modeler.md R4–R7).
       if (installed.manifest.kind !== 'TeamPack') {

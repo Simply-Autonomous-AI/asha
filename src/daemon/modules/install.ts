@@ -49,6 +49,7 @@ import { pythonWorkDir } from '../python/server.js';
 import { hostToolPaths } from '../engine-store/index.js';
 import { hashDirectory, streamFile } from '../images/index.js';
 import { ModuleImages } from './images.js';
+import { declaredHostModels } from './host-catalogue.js';
 import { rungDownloads } from './ladder.js';
 import {
   DefinitionError,
@@ -124,6 +125,12 @@ export interface InstallProps {
   readonly readArchive: (handle: FileHandle, buffer: Buffer, length: number, position: number) => Promise<number>;
   /** The pack's runtime steps (3d-modeler R2 (c)): absent when the CLI composes none, or in a test of a pack without environments. */
   readonly packRuntime?: PackRuntime;
+  /**
+   * Whether the copy installed already is the one at `source`, asked after every check and before the summary: true
+   * ends the install there, nothing asked, copied or built (`current` in its result). `--install-module` asks it, so
+   * installing what is installed already is a plain success (the owner, 2026-12-01); absent, every install goes on.
+   */
+  readonly current?: (manifest: ModuleManifest) => Promise<boolean>;
 }
 
 /** The real read of an archive's descriptor. */
@@ -138,6 +145,8 @@ export interface Installed {
   readonly manifest: ModuleManifest;
   readonly dir: string;
   readonly upgraded: boolean;
+  /** The copy installed already was this one (InstallProps.current): nothing was asked or changed. */
+  readonly current?: true;
 }
 
 /** Repairs what a killed install left (R28), before anything else; each repair logged at warn and said. */
@@ -668,7 +677,9 @@ function packSummaryLines(manifest: TeamPackManifest, pack: PackContents): strin
 
 /** A member's summary: its channel name and its model (helper of {@link packSummaryLines}). */
 function memberSummary(m: PackMember): string {
-  return m.model === null ? `${m.name} (ladder ${String(m.modelLadder)})` : `${m.name} (${m.model})`;
+  if (m.model !== null) return `${m.name} (${m.model})`;
+  // stage-e2e G3: a scripted member whose recipe names no model.
+  return m.modelLadder === null ? `${m.name} (no model)` : `${m.name} (ladder ${m.modelLadder})`;
 }
 
 /** The summary R26 prints before anything is copied: id, version, hosts (wildcards marked), secrets, tool classes, cost, every description in full. A pack's summary (3d-modeler R2) adds its members with their models, its catalogue entries with their licence ids, and every environment and command. */
@@ -986,6 +997,8 @@ export async function installModule(props: InstallProps): Promise<Installed> {
     // A pack's team, recipes, catalogue and Python locks are checked before the summary lists them (R2); the
     // environments' image and venv, and the pack's own images, are built after the confirmation (R2 (c)–(e)).
     const pack = manifest.kind === 'TeamPack' ? await checkPack(props, manifest) : undefined;
+    if (archive === undefined && (await props.current?.(manifest)) === true)
+      return { manifest, dir: join(props.modulesDir, manifest.id), upgraded: false, current: true };
     await confirmModule(props, manifest, pack);
     let hostVenvs: ReadonlyMap<string, HostEnvBuilt> = new Map();
     if (manifest.kind === 'TeamPack') {
@@ -1051,6 +1064,11 @@ export interface PackRuntime {
     envId: string,
     /** Whether to take the entry `id` (docs/plans/image-generation.md R6: a laddered environment's fitting rungs'). */
     wanted: (id: string) => boolean,
+    /**
+     * The models the environment declares (model-training-team Answered 93), the pack's or the tree's, verified after
+     * its own entries; one among them is not verified twice.
+     */
+    declared: readonly CatalogueEntry[],
   ) => Promise<readonly { readonly id: string; readonly dir: string; readonly status: CachedModel['status'] }[]>;
 }
 
@@ -1095,7 +1113,10 @@ async function buildPackEnvironments(
       // stopped or failed mid-download leaves no promoted pack to be taken for current. The source's catalogue is
       // the one the staging copies.
       const wanted = await rungsToDownload(props, manifest, env.id);
-      const models = await runtime.ensureHostModels(join(props.source, 'catalogue'), env.id, wanted);
+      // The models it declares (model-training-team Answered 93): an id of no catalogue, or an entry not pinned, is
+      // refused here, before anything is downloaded, naming the file.
+      const declared = await declaredHostModels(props.source, props.root, manifest, env.id);
+      const models = await runtime.ensureHostModels(join(props.source, 'catalogue'), env.id, wanted, declared);
       // Logged here, under the pack being installed, the one that owns the catalogue entry.
       for (const model of models)
         props.logger.info('module.model_verified', {

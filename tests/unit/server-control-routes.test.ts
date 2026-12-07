@@ -403,3 +403,43 @@ describe('GET /v1/health', () => {
     expect(h.logger.entries).toEqual([]);
   });
 });
+
+// ------------------------------------------------------------------ GET /v1/models-in-use (R28, A16's Metrics clause)
+
+describe('GET /v1/models-in-use: what the telemetry sample names, for `asha --cloud status`', () => {
+  it("answers the supervisor's models in use by catalogue id, in code-unit order, and asks it once", async () => {
+    // The set's own order is b, a, c: an answer in that order, or one sorted any other way, is not this one.
+    const supervisor = {
+      modelsInUse: vi.fn<AgentSupervisor['modelsInUse']>(
+        () => new Set(['qwen3-8b-q4_k_m', 'bge-m3-q8_0', 'qwen3-8b-q4_k_l']),
+      ),
+    };
+    h = await serverHarness(supervisor);
+    expect(await answered(await h.request(Routes.modelsInUse))).toStrictEqual({
+      status: 200,
+      headers: JSON_HEADERS,
+      body: { models: ['bge-m3-q8_0', 'qwen3-8b-q4_k_l', 'qwen3-8b-q4_k_m'] },
+    });
+    expect(supervisor.modelsInUse.mock.calls).toEqual([[]]);
+    expect(h.logger.entries).toEqual([]);
+  });
+
+  it('answers an empty list, not an absent key, when no agent needs a model', async () => {
+    const supervisor = { modelsInUse: vi.fn<AgentSupervisor['modelsInUse']>(() => new Set<string>()) };
+    h = await serverHarness(supervisor);
+    expect(await answered(await h.request(Routes.modelsInUse))).toStrictEqual({
+      status: 200,
+      headers: JSON_HEADERS,
+      body: { models: [] },
+    });
+    expect(supervisor.modelsInUse.mock.calls).toEqual([[]]);
+  });
+
+  it('refuses a request without the control credential, the supervisor not asked', async () => {
+    const supervisor = { modelsInUse: vi.fn<AgentSupervisor['modelsInUse']>(() => new Set(['a'])) };
+    h = await serverHarness(supervisor);
+    const refused = await fetch(`${h.base}${Routes.modelsInUse}`);
+    expect(refused.status).toBe(401);
+    expect(supervisor.modelsInUse.mock.calls).toEqual([]);
+  });
+});

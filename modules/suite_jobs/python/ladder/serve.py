@@ -1,4 +1,4 @@
-"""The suite pack's `ladder` host server (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28 and 29):
+"""The suite pack's `ladder` host server (docs/plans/archive/resource-scheduler.md step 6, its last rule; Answered 28 and 29):
 the server of the suite pack's one laddered command, ``rung``, whose call runs beside the GPU job. It loads no model:
 each rung runs 500 MLX matrix products a step on the GPU, the work a laddered call puts beside a GPU job (R12), with
 the gpu environment's lock (MLX 0.32.5), whose venv it shares.

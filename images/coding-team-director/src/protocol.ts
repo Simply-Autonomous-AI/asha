@@ -38,18 +38,8 @@ import {
 import type { SessionCheck, SessionRules } from './sessions.js';
 import type { Snapshot } from './snapshot.js';
 
-/** R27's margin before the director's bound, and the copy-out's allowance: its route's bound and the agent's wait. */
-const DEADLINE_MARGIN_MS = 125_000;
-const COPY_OUT_ALLOWANCE_MS = 870_000;
 /** A step asked and, when refused, re-asked once (R15, R16). */
 const ATTEMPTS = 2;
-/** The director's `messageTimeoutMs` (R27): 8 h. */
-const DIRECTOR_MESSAGE_TIMEOUT_MS = 28_800_000;
-/**
- * The deadline after the run's start (R27): the director's bound less a 125,000 ms margin and 870,000 ms for the
- * copy-out, `COPY_OUT_BOUND_MS` (840,000) and the 30,000 the asking agent waits beyond it.
- */
-export const RUN_DEADLINE_MS = DIRECTOR_MESSAGE_TIMEOUT_MS - DEADLINE_MARGIN_MS - COPY_OUT_ALLOWANCE_MS;
 /** The answer to a second task message in one launch (the Requirements' opening). */
 export const SECOND_TASK = 'this run has its task; launch the team again';
 /** The coder's sessions at R16's step 3, and the disputes a run may raise (R16). */
@@ -115,7 +105,12 @@ export interface InstallAnswer {
 
 /** What the director's run is given: every step it does not do in itself. */
 export interface DirectorPorts {
-  readonly now: () => number;
+  /**
+   * R27: a status naming the step about to start, posted in the task's conversation. The director's recipe names
+   * `progressBound`, so each one restarts the daemon's wait for it: the run has no clock on the whole, only on the time
+   * between two steps' starts (the owner's record `coding-team-production-bounds` (b)).
+   */
+  readonly progress: (step: string) => Promise<void>;
   /** R33's sizing `{run: 1}`; false when the channel refused it. */
   readonly sizeAllowance: () => Promise<boolean>;
   readonly copyIn: () => Promise<CopyInAnswer | RepoRefusal>;
@@ -161,8 +156,6 @@ export interface DirectorPorts {
   readonly copyOut: (request: TeamCopyOutRequest) => Promise<CopyOutAnswer | RepoRefusal>;
   /** The run's reply, posted in the task's conversation. */
   readonly reply: (text: string) => Promise<void>;
-  /** The longest a member's consult may take, its `messageTimeoutMs` (R27; the lead's call, Answered 39). */
-  readonly consultBoundMs: number;
 }
 
 /** The run ended with `result` before its last step: thrown, and caught where the run delivers. */
@@ -206,7 +199,6 @@ const reAsked = (refusal: string | null): string[] =>
 
 /** The director's run of one task. */
 class DirectorRun {
-  private readonly start: number;
   private profile: Profile | undefined;
   private snapshot: Snapshot | undefined;
   private readonly baseline = new Map<string, CommandRun>();
@@ -219,9 +211,7 @@ class DirectorRun {
   constructor(
     private readonly task: string,
     private readonly ports: DirectorPorts,
-  ) {
-    this.start = ports.now();
-  }
+  ) {}
 
   /** The whole run (R16): its result, then the bundle, the record, the copy-out and the reply. */
   async run(): Promise<void> {
@@ -230,6 +220,7 @@ class DirectorRun {
       await this.ports.reply(resultLine(reason('the post budget could not be raised')));
       return;
     }
+    await this.ports.progress('copy-in');
     const copied = await this.ports.copyIn();
     if (!copied.ok) {
       await this.ports.reply(copied.detail === '' ? copied.reason : `${copied.reason}\n${copied.detail}`);
@@ -247,9 +238,10 @@ class DirectorRun {
     await this.deliver(result, copied);
   }
 
-  /** R27: ends the run `time budget reached` before a step whose bound is longer than the time left. */
-  private inTime(boundMs: number): void {
-    if (this.ports.now() + boundMs > this.start + RUN_DEADLINE_MS) ended(reason('time budget reached'));
+  /** R27: the tree restored, its progress posted first: a restore is a step of its own. */
+  private async restore(why: string, commit?: string): Promise<void> {
+    await this.ports.progress('restore');
+    await this.ports.restore(why, commit);
   }
 
   private get accepted(): Profile {
@@ -293,15 +285,15 @@ class DirectorRun {
 
   /** R13: one command of record within the time left; over 16 GiB ends the run (R8). */
   private async runCommand(command: CommandOfRecord): Promise<CommandRun> {
-    this.inTime(command.timeoutMs);
+    await this.ports.progress(`command ${command.key}`);
     const run = await this.ports.command(command);
     if (run.overSize) ended(reason('workspace over 16 GiB'));
     return run;
   }
 
-  /** One consult within the time left (R27). */
+  /** One consult, its progress posted first (R27). */
   private async ask(member: Member, text: string): Promise<TakenAnswer> {
-    this.inTime(this.ports.consultBoundMs);
+    await this.ports.progress(`consult ${member}`);
     return this.ports.ask(member, text);
   }
 
@@ -332,7 +324,7 @@ class DirectorRun {
   private async installStep(): Promise<void> {
     const step = this.accepted.commands.install;
     if (step !== null) {
-      this.inTime(step.timeoutMs);
+      await this.ports.progress('install');
       const answer = await this.ports.install(step);
       // The route's refusal (an input no regular file by lstat, R36): no stage ran; the run's install failed, the
       // refusal kept (the lead's call under the owner's 2026-11-26 instruction, Answered 42).
@@ -420,7 +412,7 @@ class DirectorRun {
           ? checked
           : { kind: 'ok', answer, commit: checked.kind === 'committed' ? checked.commit : null };
     } else {
-      await this.ports.restore(`the ${member}'s session failed: ${invalid}`);
+      await this.restore(`the ${member}'s session failed: ${invalid}`);
       sat = { kind: 'failed', reason: invalid };
     }
     this.sessionSeq += 1;
@@ -667,13 +659,17 @@ class DirectorRun {
         "the reviews' answers: findings-code-review.json, findings-unit-tests-review.json",
         ...fix.findings.flatMap((o) => (o.title === undefined ? [] : [`${o.workflow}/${o.id}: ${o.title}`])),
         '',
+        // The user's task beside the findings, so a finding the task forbids fixing is left open (the briefs' rule).
+        'The task:',
+        this.task,
+        '',
         ...this.facts(),
       ].join('\n');
       const step = `fix ${fix.findings.map((o) => o.id).join(' ')}`;
       const sat = await this.session(fix.member, step, text, fix.member === 'tester' ? this.anyForm : this.coderForm);
       if (sat.kind === 'failed') return { kind: 'value', value: false };
       if (green(await this.runCommand(this.testCommand()))) return { kind: 'value', value: true };
-      await this.ports.restore(`the fix session ${step} left the tests red`, before);
+      await this.restore(`the fix session ${step} left the tests red`, before);
       return { kind: 'value', value: false };
     } catch (error) {
       if (error instanceof RunEnded) return { kind: 'end', result: error.result };
@@ -749,6 +745,7 @@ class DirectorRun {
   private async deliver(result: RunResult, copied: CopyInAnswer): Promise<void> {
     const line = resultLine(result);
     await this.ports.write(RECORD_LAYOUT.result, `${line}\n`);
+    await this.ports.progress('copy-out');
     const bundle = await this.ports.bundle(copied.base, copied.branch);
     const commits = await this.ports.commits(copied.base);
     await this.ports.pack();

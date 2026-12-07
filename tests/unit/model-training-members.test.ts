@@ -20,6 +20,7 @@ import {
   type ConsultPorts,
   type Table,
 } from '../../images/suite-model-training-members/src/answers.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 const IMAGE_DIR = join(import.meta.dirname, '..', '..', 'images', 'suite-model-training-members');
 
@@ -224,7 +225,7 @@ describe('the twin members image (Answered 32, 53)', () => {
       "the twin's answers table: cases.c.strategist[0].answer must be a string",
     );
     expect(refused(one({ iteration: 1, answer: 'x', said: 1 }))).toBe(
-      'the twin\'s answers table: cases.c.strategist[0] has the key "said", not one of iteration, try, when, answer, write, probe',
+      'the twin\'s answers table: cases.c.strategist[0] has the key "said", not one of iteration, try, when, answer, write, probe, through',
     );
     expect(refused(one({ iteration: 1, answer: 'x', write: { '/workspace/a': 'x' } }))).toBe(
       'the twin\'s answers table: cases.c.strategist[0].write names "/workspace/a", not a file under /channel/ or /spaces/<name>/ with no "." or ".." part',
@@ -241,6 +242,51 @@ describe('the twin members image (Answered 32, 53)', () => {
     expect(refused(one({ iteration: 1, answer: 'x', probe: ['relative'] }))).toBe(
       "the twin's answers table: cases.c.strategist[0].probe[0] must be an absolute path",
     );
+    for (const through of [0, 2.5, '3', null])
+      expect(refused(one({ iteration: 3, through, answer: 'x' }))).toBe(
+        "the twin's answers table: cases.c.strategist[0].through must be a whole number from its iteration, 3",
+      );
+  });
+
+  it('answers a run of iterations from one entry whose through names the last of them (A28)', () => {
+    const table = parseTable(
+      tableMd({
+        cases: {
+          forty: {
+            analyst: [
+              { iteration: 4, answer: 'CAUSE the fourth' },
+              { iteration: 2, through: 5, answer: 'CAUSE any of two to five' },
+              { iteration: 6, through: 6, answer: 'CAUSE the sixth' },
+            ],
+          },
+        },
+      }),
+    );
+    expect(table.get('forty')?.get('analyst')?.[1]).toEqual({
+      iteration: 2,
+      through: 5,
+      try: null,
+      when: null,
+      answer: 'CAUSE any of two to five',
+      write: [],
+      probe: [],
+    });
+    const answer = (n: number): string => {
+      try {
+        return entryFor(table, 'forty', 'analyst', `training iteration ${String(n)} analyst try 1`).answer;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect([1, 2, 3, 4, 5, 6, 7].map(answer)).toEqual([
+      'twin member analyst: case "forty" has no answer for "training iteration 1 analyst try 1"',
+      'CAUSE any of two to five',
+      'CAUSE any of two to five',
+      'CAUSE the fourth',
+      'CAUSE any of two to five',
+      'CAUSE the sixth',
+      'twin member analyst: case "forty" has no answer for "training iteration 7 analyst try 1"',
+    ]);
   });
 
   it('answers by the first entry of its case and member whose iteration, try and text match', () => {
@@ -406,9 +452,7 @@ describe('the twin members image (Answered 32, 53)', () => {
   it('is a scripted image with no tools, a pinned base and its own entry point, and its main never calls a model', async () => {
     expect(JSON.parse(await readFile(join(IMAGE_DIR, 'image.json'), 'utf8'))).toEqual({ tools: [], scripted: true });
     const dockerfile = await readFile(join(IMAGE_DIR, 'Dockerfile'), 'utf8');
-    expect(dockerfile).toContain(
-      'FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32\n',
-    );
+    expect(dockerfile).toContain(`FROM ${pinnedBase('default-image')}\n`);
     expect(dockerfile).toContain('ENTRYPOINT ["node", "/app/images/suite-model-training-members/src/main.js"]\n');
     const main = await readFile(join(IMAGE_DIR, 'src', 'main.ts'), 'utf8');
     expect(main).not.toContain('context.model');

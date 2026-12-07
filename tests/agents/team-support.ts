@@ -89,14 +89,16 @@ export function internalText(events: readonly TranscriptMessage[], from: string,
 
 /** The names of the files a reply returned, from the CLI's `file: asha-files/<channel>/<name> (…)` lines, in code-unit order. */
 export function returnedFiles(stdout: string, channel: string): string[] {
+  return returnedInOrder(stdout, channel).sort(byCodeUnit);
+}
+
+/** The same names in the order the CLI saved them, the reply's own (it saves each in turn, src/cli/commands.ts). */
+export function returnedInOrder(stdout: string, channel: string): string[] {
   // The channel is matched as text: a name's regex characters (a dot, say) never widen the match.
   const literal = channel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const line = new RegExp(`^file: asha-files/${literal}/(\\S+) \\(`);
-  return stdout
-    .split('\n')
-    .flatMap((l) => {
-      const name = line.exec(l)?.[1];
-      return name === undefined ? [] : [name];
-    })
-    .sort(byCodeUnit);
+  return stdout.split('\n').flatMap((l) => {
+    const name = line.exec(l)?.[1];
+    return name === undefined ? [] : [name];
+  });
 }

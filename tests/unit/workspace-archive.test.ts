@@ -1,6 +1,6 @@
 // The archive that carries a recipe's documents into an agent's /workspace
 // (docs/plans/archive/collaborating-agents.md R2), read back by the host's own `tar`
-// (bsdtar on macOS), an independent reader: a check that parsed it with our
+// (bsdtar on macOS, GNU tar on Linux), an independent reader: a check that parsed it with our
 // own code would prove nothing about what docker cp will make of it.
 
 import { execFileSync } from 'node:child_process';
@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { bundleArchive, workspaceArchive } from '../../src/daemon/container-runtime/archive.js';
 import { present } from '../../src/shared/assert-present.js';
+import { tarFlavour } from '../helpers/host-platform.js';
 
 const OWNER = { uid: 1000, gid: 1000 };
 const MTIME = Date.UTC(2026, 8, 29) / 1000;
@@ -36,6 +37,41 @@ async function tar(archive: Buffer, options: string[], members: string[] = []): 
   });
 }
 
+/** One row of `tar -tv --numeric-owner`, whichever flavour wrote it: bsdtar's `-rw-r--r--  0 1000 1000 25 Sep 29  2026 name`, GNU's `-rw-r--r-- 1000/1000 25 2026-09-29 00:00 name`. */
+interface Row {
+  readonly mode: string;
+  readonly uid: string;
+  readonly gid: string;
+  readonly size: string;
+  readonly name: string;
+}
+
+function row(line: string): Row {
+  const f = line.split(/\s+/);
+  const mode = present(f[0], "the listing row's mode");
+  const name = present(f.at(-1), "the listing row's name");
+  if (tarFlavour() === 'bsdtar') {
+    return {
+      mode,
+      uid: present(f[2], "the listing row's owner-uid column"),
+      gid: present(f[3], "the listing row's owner-gid column"),
+      size: present(f[4], "the listing row's size column"),
+      name,
+    };
+  }
+  const [uid, gid] = present(f[1], "the listing row's owner column").split('/');
+  return {
+    mode,
+    uid: present(uid, "the listing row's owner-uid column"),
+    gid: present(gid, "the listing row's owner-gid column"),
+    size: present(f[2], "the listing row's size column"),
+    name,
+  };
+}
+
+/** `Sep 29 00:00` as bsdtar writes the clock `MTIME` gives, and `2026-09-29 00:00` as GNU tar does. */
+const STAMP = (): string => (tarFlavour() === 'bsdtar' ? 'Sep 29 00:00' : '2026-09-29 00:00');
+
 describe('workspaceArchive', () => {
   const files = [
     { path: 'guidance.md', content: Buffer.from('1. Reply with the words.\n') },
@@ -48,13 +84,8 @@ describe('workspaceArchive', () => {
     const rows = listing
       .trim()
       .split('\n')
-      .map((line) => line.split(/\s+/))
-      .map((f) => ({
-        mode: f[0],
-        owner: `${present(f[2], "the listing row's owner-uid column")}:${present(f[3], "the listing row's owner-gid column")}`,
-        size: f[4],
-        name: f.at(-1),
-      }));
+      .map(row)
+      .map((r) => ({ mode: r.mode, owner: `${r.uid}:${r.gid}`, size: r.size, name: r.name }));
     expect(rows).toEqual([
       { mode: '-rw-r--r--', owner: '1000:1000', size: '25', name: 'guidance.md' },
       { mode: 'drwxr-xr-x', owner: '1000:1000', size: '0', name: 'flows/' },
@@ -77,7 +108,7 @@ describe('workspaceArchive', () => {
 
   it('dates every entry by the clock it is given', async () => {
     const listing = await tar(workspaceArchive(files.slice(0, 1), OWNER, MTIME), ['-tv', '--numeric-owner']);
-    expect(listing).toContain('Sep 29 00:00 guidance.md');
+    expect(listing).toContain(`${STAMP()} guidance.md`);
   });
 
   it('an empty set is an empty archive', async () => {
@@ -116,7 +147,7 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-// docs/plans/coding-agent.md R12: base.bundle reaches the folder member's /bundle as an archive of that one entry,
+// docs/plans/archive/coding-agent.md R12: base.bundle reaches the folder member's /bundle as an archive of that one entry,
 // root's at mode 0444, because root in the container holds no CHOWN and could not fix an owner.
 describe('bundleArchive', () => {
   it('is one entry, base.bundle, owned by root at 0444, its bytes whole, ending on a block boundary', async () => {
@@ -126,10 +157,10 @@ describe('bundleArchive', () => {
     const archive = await collect(bundleArchive(bundle, MTIME));
     expect(archive.byteLength % 512).toBe(0);
     const rows = (await tar(archive, ['-tv', '--numeric-owner'])).trim().split('\n');
-    expect(rows.map((line) => line.split(/\s+/)).map((f) => [f[0], f[2], f[3], f[4], f.at(-1)])).toEqual([
+    expect(rows.map(row).map((r) => [r.mode, r.uid, r.gid, r.size, r.name])).toEqual([
       ['-r--r--r--', '0', '0', String(content.byteLength), 'base.bundle'],
     ]);
-    expect(rows[0]).toContain('Sep 29 00:00 base.bundle');
+    expect(rows[0]).toContain(`${STAMP()} base.bundle`);
     expect(Buffer.from(await tar(archive, ['-xO'], ['base.bundle']), 'latin1')).toEqual(content);
   });
 

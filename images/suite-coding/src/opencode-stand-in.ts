@@ -1,4 +1,4 @@
-// The suite-coding image's opencode (docs/plans/coding-agent.md R18): a script at opencode's program path, run by the
+// The suite-coding image's opencode (docs/plans/archive/coding-agent.md R18): a script at opencode's program path, run by the
 // task as opencode is (`opencode run --format json --title <id> -- <prompt>`, uid 1001, in /work, R8's environment).
 // The prompt's first word selects the case, and each check it makes is printed as one JSON line,
 // {"type":"isolation","case":…,"check":…,"outcome":…,"detail":…}, which the task logs as `opencode.output` and the

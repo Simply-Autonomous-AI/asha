@@ -1,4 +1,4 @@
-// The copy-out (docs/plans/coding-agent.md R20, A20) and the flagged paths (R23, A23): the host's real git under the
+// The copy-out (docs/plans/archive/coding-agent.md R20, A20) and the flagged paths (R23, A23): the host's real git under the
 // full shape, with bundles the test makes. A good bundle passes every check in a temporary repository and leaves the
 // user's repository as it was; every other bundle, archive and request is refused with its reason, the user's refs,
 // objects, hooks, config and working tree byte-identical, and the temporary repository and base.bundle gone. The

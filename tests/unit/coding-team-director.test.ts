@@ -71,7 +71,6 @@ import {
   WORKSPACE_MAX_BYTES,
 } from '../../images/coding-team-director/src/snapshot.js';
 import {
-  RUN_DEADLINE_MS,
   runDirector,
   type CommandRun,
   type DirectorPorts,
@@ -1766,14 +1765,9 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
     readonly copyIn?: CopyInAnswer | RepoRefusal;
     readonly copyOut?: CopyOutAnswer | RepoRefusal;
     readonly bundle?: boolean;
-    /** How far the clock moves at each command of record (1,000 ms unless given). */
-    readonly commandMs?: number;
-    /** How far the clock moves at each consult (0 unless given). */
-    readonly askMs?: number;
     readonly ask?: (member: Member, text: string) => TakenAnswer | undefined;
     readonly install?: InstallAnswer | RepoRefusal;
     readonly installed?: { readonly changed: boolean; readonly bytes: number };
-    readonly consultBoundMs?: number;
   }
 
   /** `value`, or a throw naming `what` when it is absent. */
@@ -1784,6 +1778,12 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
 
   function protocolRig(options: RigOptions = {}) {
     const events: string[] = [];
+    /** Every event and every progress status (R27), in the order they came. */
+    const timeline: string[] = [];
+    const event = (e: string): void => {
+      events.push(e);
+      timeline.push(e);
+    };
     /** Each restore's reason, in order (R32). */
     const reasons: string[] = [];
     const written = new Map<string, string>();
@@ -1799,7 +1799,6 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       ...Object.fromEntries(Object.entries(options.answers ?? {}).map(([m, a]) => [m, [...a]])),
     };
     const sessions = [...(options.sessions ?? [])];
-    let clock = 1_000;
     let commits = 0;
     let copies = 0;
     const defaults: Partial<Record<Member, Scripted>> = {
@@ -1823,23 +1822,25 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       ...Object.fromEntries(Object.entries(options.commands ?? {}).map(([k, q]) => [k, [...(q ?? [])]])),
     };
     const ports: DirectorPorts = {
-      now: () => clock,
+      progress: (step) => {
+        timeline.push(`progress ${step}`);
+        return Promise.resolve();
+      },
       sizeAllowance: () => {
-        events.push('size');
+        event('size');
         return Promise.resolve(options.sized ?? true);
       },
       copyIn: () => {
-        events.push('copyIn');
+        event('copyIn');
         return Promise.resolve(options.copyIn ?? { ok: true, base: BASE, branch: 'main' });
       },
       clone: (branch) => {
-        events.push(`clone ${branch}`);
+        event(`clone ${branch}`);
         return Promise.resolve();
       },
       ask: (member, text) => {
-        events.push(`ask ${member}`);
+        event(`ask ${member}`);
         asked.push([member, text]);
-        clock += options.askMs ?? 0;
         const own = options.ask?.(member, text);
         if (own !== undefined) return Promise.resolve(own);
         const next = queues[member]?.shift() ?? defaults[member];
@@ -1850,21 +1851,20 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       evidence: (path, n) =>
         path === 'package.json' && n > 0 ? '"test": "npm test", "lint": "npm run lint"' : undefined,
       ruleFile: (path) => {
-        events.push(`rule ${path}`);
+        event(`rule ${path}`);
         return Promise.resolve(path === 'AGENTS.md' ? 'Every exported function has a JSDoc comment.\n' : undefined);
       },
       install: (step) => {
-        events.push(`install ${step.manager}`);
+        event(`install ${step.manager}`);
         return Promise.resolve(present(options.install, 'the install'));
       },
       installed: () => Promise.resolve(options.installed ?? { changed: false, bytes: 0 }),
       snapshot: () => {
-        events.push('snapshot');
+        event('snapshot');
         return Promise.resolve(NO_SNAPSHOT);
       },
       command: (command) => {
-        events.push(`command ${command.key}`);
-        clock += options.commandMs ?? 1_000;
+        event(`command ${command.key}`);
         const n = commandRuns.get(command.key) ?? 0;
         commandRuns.set(command.key, n + 1);
         const scripted = commandQueues[command.key]?.shift() ?? 0;
@@ -1881,7 +1881,7 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
         });
       },
       session: (rules) => {
-        events.push(`session ${rules.member} ${rules.step}`);
+        event(`session ${rules.member} ${rules.step}`);
         const next = sessions.shift();
         if (next !== undefined) return Promise.resolve(next);
         commits += 1;
@@ -1889,7 +1889,7 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       },
       restore: (reason, commit) => {
         reasons.push(reason);
-        events.push(commit === undefined ? 'restore' : `restore ${commit}`);
+        event(commit === undefined ? 'restore' : `restore ${commit}`);
         return Promise.resolve();
       },
       head: () => Promise.resolve(commits === 0 ? BASE : `c${String(commits)}`),
@@ -1897,26 +1897,26 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
         Promise.resolve({ nameStatusZ: '', fromBase: '', fromPrevious: previous === null ? null : '' }),
       nonce: () => NONCE,
       voided: (input) => {
-        events.push(`voided ${input.file}`);
+        event(`voided ${input.file}`);
       },
       channel: mkdtempSync(join(tmpdir(), 'ct-protocol-')),
       write: (name, text) => {
-        events.push(`write ${name}`);
+        event(`write ${name}`);
         if (written.has(name)) throw new Error(`the record's ${name} is written twice`);
         written.set(name, text);
         return Promise.resolve();
       },
       keepRound: (round, log) => {
-        events.push(`keepRound ${String(round)}`);
+        event(`keepRound ${String(round)}`);
         written.set(`rounds/${String(round)}/log.json`, log);
         return Promise.resolve();
       },
       bundle: () => {
-        events.push('bundle');
+        event('bundle');
         return Promise.resolve(options.bundle ?? commits > 0);
       },
       commits: () => {
-        events.push('commits');
+        event('commits');
         return Promise.resolve(
           Array.from({ length: commits }, (_, i) => ({
             sha: `c${String(i + 1)}`,
@@ -1925,11 +1925,11 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
         );
       },
       pack: () => {
-        events.push('pack');
+        event('pack');
         return Promise.resolve();
       },
       copyOut: (request) => {
-        events.push('copyOut');
+        event('copyOut');
         copyOuts.push(request);
         return Promise.resolve(
           options.copyOut ?? {
@@ -1940,13 +1940,12 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
         );
       },
       reply: (text) => {
-        events.push('reply');
+        event('reply');
         replies.push(text);
         return Promise.resolve();
       },
-      consultBoundMs: options.consultBoundMs ?? 630_000,
     };
-    return { ports, events, reasons, written, asked, replies, copyOuts, files };
+    return { ports, events, timeline, reasons, written, asked, replies, copyOuts, files };
   }
 
   /** Runs the task and gives the result line the director sent with its copy-out. */
@@ -2211,30 +2210,43 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
     expect(killed.result).toBe('not accepted: lint failed at the end (exit 137)');
   });
 
-  it('runs a command whose bound ends at the deadline, ends one a millisecond past it unstarted, and still copies out (budget)', async () => {
-    const at = await resultOf({ consultBoundMs: 1, commandMs: RUN_DEADLINE_MS - 300_000 });
-    // At the deadline the tester's failing check runs; the clock is then past it, so the coder's consult is not asked.
-    expect([at.result, at.events.slice(-9)]).toEqual([
-      'not accepted: time budget reached',
-      ['session tester tests', 'write sessions/001-tester.json', 'command test', ...DELIVERY],
+  it('posts a progress status before each step: the copy-in, each consult, each command, each restore and the copy-out (budget)', async () => {
+    const rig = await resultOf({
+      // The tester's first session gives no form: it is restored, then asked again (R16).
+      answers: { tester: [{ failed: 'no form' }, { file: '["test/sum.test.js"]' }] },
+    });
+    // Each step's own event comes straight after its status: the daemon's wait restarts as each step starts (R27).
+    const steps: [RegExp, (e: string) => string][] = [
+      [/^copyIn$/, () => 'copy-in'],
+      [/^ask /, (e) => `consult ${e.slice('ask '.length)}`],
+      [/^command /, (e) => e],
+      [/^restore/, () => 'restore'],
+      [/^bundle$/, () => 'copy-out'],
+    ];
+    const checked = rig.timeline.flatMap((e, i) => {
+      const step = steps.find(([pattern]) => pattern.test(e));
+      return step === undefined ? [] : [[e, rig.timeline[i - 1]]];
+    });
+    expect(checked.length).toBeGreaterThan(8);
+    expect(checked).toEqual(
+      checked.map(([e]) => [
+        e,
+        `progress ${present(
+          steps.find(([p]) => p.test(present(e, 'e'))),
+          'step',
+        )[1](present(e, 'e'))}`,
+      ]),
+    );
+    expect(rig.timeline.filter((e) => e.startsWith('progress ')).slice(0, 3)).toEqual([
+      'progress copy-in',
+      'progress consult analyst',
+      'progress command test',
     ]);
-    expect(at.asked.map(([m]) => m)).toEqual(['analyst', 'tester']);
-    const past = await resultOf({ consultBoundMs: 1, commandMs: RUN_DEADLINE_MS - 300_000 + 1 });
-    expect(past.result).toBe('not accepted: time budget reached');
-    expect(past.events.slice(-10)).toEqual([
-      'command test',
-      'ask tester',
-      'session tester tests',
-      'write sessions/001-tester.json',
-      ...DELIVERY,
-    ]);
-    expect(RUN_DEADLINE_MS).toBe(27_805_000);
+    expect(rig.timeline).toContain('progress restore');
+    expect(rig.timeline.at(-6)).toBe('progress copy-out');
   });
 
-  it('ends a consult past the deadline unasked, and the 54th consult `consult budget reached` (budget)', async () => {
-    const late = await resultOf({ commandMs: RUN_DEADLINE_MS - 630_000 + 1 });
-    expect(late.result).toBe('not accepted: time budget reached');
-    expect(late.asked.map(([m]) => m)).toEqual(['analyst']);
+  it('ends the 54th consult `consult budget reached` (budget)', async () => {
     const spent = await resultOf({
       ask: (member) => {
         if (member === 'coder') throw new ConsultBudgetReached();
@@ -2332,6 +2344,88 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       "a round's findings: round 2",
       "a round's findings: round 3",
       "round 3's last check: round 3",
+    ]);
+  });
+
+  // The harness task of 2026-11-30 (run dabdf6de): the task said "Change nothing else", and a fix session, given only
+  // the findings, rewrote the plan's Status and Context to answer a review's docs finding. A fix session is given the
+  // user's task beside its findings, so it can leave a finding the task forbids it to fix open (the briefs' rule).
+  it("gives each fix session the user's task beside its findings (R20)", async () => {
+    const judged = (text: string): Spec =>
+      verdicts(text.startsWith("round 3's last check") ? 'not fixed' : 'confirmed')(text);
+    const rig = await resultOf({
+      answers: {
+        'code-reviewer': [1, 2, 3].map(() => findings(() => [finding('R1-DESIGN-001', 'high')])),
+        skeptic: [judged, judged, judged, judged],
+        coder: ['DONE', { failed: 'no form' }, { failed: 'no form' }, { failed: 'no form' }],
+      },
+    });
+    const fixes = rig.asked.filter(([m, t]) => m === 'coder' && t.startsWith('Fix these findings'));
+    expect(fixes.map(([, t]) => t.replace(/: \S+\/round-(\d)\/$/mu, ': <channel>/round-$1/'))).toEqual(
+      [1, 2, 3].map((round) =>
+        [
+          `Fix these findings of round ${String(round)} in src/index.js: code-review/R1-DESIGN-001`,
+          `the round's folder: <channel>/round-${String(round)}/`,
+          "the reviews' answers: findings-code-review.json, findings-unit-tests-review.json",
+          '',
+          'The task:',
+          'Make sum([]) return 0.',
+          '',
+          'the source folders: src',
+          'the test folders: test',
+          'the test command: npm test',
+        ].join('\n'),
+      ),
+    );
+  });
+
+  // The short unit-test review of 2026-11-30 (R1-COV-001): a fix session that leaves the test command red is undone
+  // to the commit before it, named, and the round goes on as if that session had not run (R20).
+  it('restores a fix session that leaves the tests red, naming it, and the run goes on (R20)', async () => {
+    const rig = await resultOf({
+      answers: {
+        'code-reviewer': [findings(() => [finding('R1-DESIGN-001', 'high')])],
+        skeptic: [verdicts('confirmed')],
+        coder: ['DONE', 'DONE'],
+      },
+      commands: { test: [0, 1, 0, 0, 1] },
+    });
+    expect(rig.reasons).toEqual(['the fix session fix R1-DESIGN-001 left the tests red']);
+    const fixAt = rig.events.indexOf('session coder fix R1-DESIGN-001');
+    expect([rig.result, rig.events.slice(fixAt, fixAt + 6)]).toEqual([
+      'accepted: converged',
+      [
+        'session coder fix R1-DESIGN-001',
+        'write sessions/003-coder.json',
+        'command test',
+        'restore c2',
+        'command test',
+        'ask code-reviewer',
+      ],
+    ]);
+  });
+
+  // R1-COV-001's other two lines: a fix session that ends the run (a BLOCKED answer) or meets the consult budget
+  // ends the run with that result, restoring nothing.
+  it('ends the run from inside a fix session: BLOCKED, or the consult budget (R20, budget)', async () => {
+    const review = {
+      'code-reviewer': [findings(() => [finding('R1-DESIGN-001', 'high')])],
+      skeptic: [verdicts('confirmed')],
+    };
+    const blocked = await resultOf({ answers: { ...review, coder: ['DONE', { blocked: 'the task forbids it' }] } });
+    const spent = await resultOf({
+      answers: review,
+      ask: (member, text) => {
+        if (member === 'coder' && text.startsWith('Fix these findings')) throw new ConsultBudgetReached();
+        return undefined;
+      },
+    });
+    expect([blocked.result, blocked.reasons, spent.result, spent.reasons, spent.copyOuts.length]).toEqual([
+      'not accepted: blocked: coder: the task forbids it',
+      [],
+      'not accepted: consult budget reached',
+      [],
+      1,
     ]);
   });
 
@@ -2499,7 +2593,7 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       expect(at.events.indexOf('command test')).toBeGreaterThan(at.events.indexOf('write install/manifest.json'));
     });
 
-    it('ends `time budget reached` before an install whose bound is past the deadline, starting none (budget)', async () => {
+    it('posts its progress before the install (budget)', async () => {
       const late = {
         ...INSTALL_PROFILE,
         commands: {
@@ -2509,19 +2603,10 @@ describe('the director’s run (coding-team R16, R17, R27, R33; order, result, b
       };
       const rig = await resultOf({
         answers: { analyst: [{ file: JSON.stringify(late) }] },
-        consultBoundMs: 1,
-        askMs: RUN_DEADLINE_MS - 1_800_000 + 1,
-      });
-      expect(rig.result).toBe('not accepted: time budget reached');
-      expect(rig.events.slice(-7)).toEqual(['write profile.json', ...DELIVERY]);
-      // At the deadline exactly, the install starts.
-      const at = await resultOf({
-        answers: { analyst: [{ file: JSON.stringify(late) }] },
-        consultBoundMs: 1,
-        askMs: RUN_DEADLINE_MS - 1_800_000,
         install: { fetch: stage(1), build: null },
       });
-      expect(at.events).toContain('install npm');
+      const at = rig.timeline.indexOf('install npm');
+      expect(rig.timeline.slice(at - 1, at + 1)).toEqual(['progress install', 'install npm']);
     });
   });
 });
@@ -2684,7 +2769,12 @@ describe('the director’s ports (coding-team R4, R12, R15, R21; order, result)'
     ]);
     expect(await r.ports.sizeAllowance()).toBe(false);
     await r.ports.reply('the line');
-    expect(r.posted).toEqual([{ conversation: 'c1', kind: 'output', text: 'the line' }]);
+    await r.ports.progress('consult analyst');
+    // R27: a step's progress is a status in the task's conversation, which restarts the daemon's wait for the director.
+    expect(r.posted).toEqual([
+      { conversation: 'c1', kind: 'output', text: 'the line' },
+      { conversation: 'c1', kind: 'status', text: 'step: consult analyst' },
+    ]);
   });
 
   // R36: the install asked of the daemon with the step's manager, inputs and bound alone (its evidence is the

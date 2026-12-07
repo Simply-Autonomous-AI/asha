@@ -28,6 +28,7 @@ import {
   FAKE_VM,
   TEST_LIFETIME,
   REAL_PROCESSES,
+  NO_DATASET_HOST,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
 import { builtPortal, portalStub } from '../helpers/portal-folders.js';
@@ -181,6 +182,7 @@ describe("the portal's files (A2; R2, R13)", () => {
       logger,
       dependencies: {
         ...REAL_PROCESSES,
+        datasetHost: NO_DATASET_HOST,
         runtime: new FakeRuntime('127.0.0.1'),
         modelServer: new FakeModelServer('http://127.0.0.1:1'),
         store: new FakeStore(),

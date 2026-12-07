@@ -14,7 +14,7 @@ import { isHostPack } from '../../src/daemon/modules/auto-install.js';
 import { servedHostEntries } from '../../src/daemon/modules/host-catalogue.js';
 import { bundleIdFor, hostBundleOf } from '../../src/daemon/python/bundle.js';
 import { present } from '../../src/shared/assert-present.js';
-import { parseModuleManifest, type TeamPackManifest } from '../../src/shared/modules.js';
+import { parseAnyModuleManifest, type TeamPackManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 
@@ -57,7 +57,8 @@ async function treeHostEnvs(root: string, modelsDir: string): Promise<TreeHostEn
     names.toSorted(byCodeUnit).map(async (name): Promise<TreeHostEnv[]> => {
       const file = join(modules, name, 'module.json');
       if (!(await exists(file))) return [];
-      const manifest = parseModuleManifest(JSON.parse(await readFile(file, 'utf8')), file, name);
+      // Every kind, an Application among them, which ships no environment (docs/plans/applications.md R54).
+      const manifest = parseAnyModuleManifest(JSON.parse(await readFile(file, 'utf8')), file, name);
       if (manifest.kind !== 'TeamPack' || !isHostPack(manifest)) return [];
       return Promise.all(
         manifest.python
@@ -174,7 +175,7 @@ export async function coldHostCache(
 ): Promise<string[]> {
   const perEnv = await Promise.all(
     (await treeHostEnvs(root, modelsDir)).map(async ({ dir, manifest, env, venv }) => {
-      const entries = await servedHostEntries(dir, manifest, env, () => installBudgetGiB(dir, manifest));
+      const entries = await servedHostEntries(dir, manifest, env, () => installBudgetGiB(dir, manifest), root);
       const cached = await Promise.all(entries.map((entry) => isModelCached(modelsDir, entry)));
       const lines = [
         ...((await exists(venv)) ? [] : [`pack ${manifest.id}'s environment ${env} has no venv at ${venv}`]),

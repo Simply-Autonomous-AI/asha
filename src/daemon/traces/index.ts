@@ -100,10 +100,16 @@ export interface OpenSpan {
 export interface StartSpanProps {
   readonly name: DaemonSpanName;
   readonly traceId: string;
-  /** Null for asha.conversation only. */
+  /** Null for asha.conversation only, and for a remote caller's asha.chat, the root of its own trace. */
   readonly parentSpanId: string | null;
   readonly channel: string;
   readonly handle: string;
+  /**
+   * `remote`: a relayed request's asha.chat (the web plan cloud-connect-inference, R40, R41), in a trace of its own,
+   * in no conversation. A record carries no attributes (R4, R12), so the caller is its handle, `remote`, and its
+   * channel is empty: no record holds any text of the request.
+   */
+  readonly caller?: 'remote';
 }
 
 /** Starts the daemon's spans; each one's record goes to `record` when it ends. */
@@ -122,7 +128,17 @@ export class DaemonTracer implements Tracer {
   constructor(private readonly props: DaemonTracerProps) {}
 
   start(props: StartSpanProps): OpenSpan {
-    if ((props.parentSpanId === null) !== (props.name === 'asha.conversation')) {
+    if (props.caller === 'remote') {
+      if (
+        props.name !== 'asha.chat' ||
+        props.parentSpanId !== null ||
+        props.channel !== '' ||
+        props.handle !== 'remote'
+      )
+        throw new Error(
+          `${props.name}: a remote caller's span is an asha.chat with no parent, in no channel, handle remote`,
+        );
+    } else if ((props.parentSpanId === null) !== (props.name === 'asha.conversation')) {
       throw new Error(`${props.name}: only asha.conversation has no parent span`);
     }
     const spanId = this.props.newSpanId();

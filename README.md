@@ -28,7 +28,7 @@ LLC; it is before version 1.0, so nothing it offers is yet a promise of compatib
 
 ## Quickstart
 
-On a Mac with Apple silicon, [Homebrew](https://brew.sh) and Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`:
+On a Mac with Apple silicon, [Homebrew](https://brew.sh) and Node.js `^24.0.0`:
 
 ```sh
 git clone https://github.com/Simply-Autonomous-AI/asha.git
@@ -44,7 +44,7 @@ pinned by revision and checked by sha256 before it is used.
 **Prerequisites, with their numbers:**
 
 - macOS on Apple silicon, and Homebrew, which asha never installs itself.
-- Node.js `^22.13.0 || ^24.0.0 || >=26.0.0` (`engines` in [package.json](./package.json)).
+- Node.js `^24.0.0` (`engines` in [package.json](./package.json)); Homebrew's formula depends on `node@24`.
 - The models the agents name, downloaded the first time one is needed: `pico-v2-q8_0` (9,028,871,552 bytes; the
   quickstart, and the sub-agents of 18 demo teams) and `qwen3-8b-q4_k_m` (5,027,783,488 bytes; the demos' routers and
   the rest); the memory agents' embedding model, `qwen3-embedding-0.6b-q8_0`, is 639,150,592 bytes more.

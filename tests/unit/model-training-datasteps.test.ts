@@ -14,6 +14,7 @@ import {
   parseCurator,
   parseDataReviewer,
   trainPath,
+  workingRows,
 } from '../../images/model-training-director/src/datasteps.js';
 import type { LedgerEvent, PreregistrationEvent } from '../../images/model-training-director/src/ledger.js';
 
@@ -132,7 +133,8 @@ describe('dataStep: the first step of a data change with no event (R4, R13, R14)
     const events = [consulted('data-curator', 1, ROWS, null), consulted('data-curator', 1, REMOVED, null, N - 1)];
     expect(curatedRows(events, N, 1)).toBe(ROWS);
     expect(() => curatedRows(events, N, ROUND_2)).toThrow('iteration 3 has no rows of round 2');
-    expect(trainPath('working/iteration-3.jsonl')).toBe('space:train/working/iteration-3.jsonl');
+    // export-rows' out is a folder, its rows.jsonl inside: a collect copies a write path only as a folder (R29).
+    expect(trainPath(workingRows(N))).toBe('space:train/working/iteration-3');
   });
 
   it('names the operation of the change and refuses a change that is not of data', () => {
@@ -208,12 +210,12 @@ describe('what each data member is asked', () => {
     expect(curatorAsk(ADD, 1, false)).toEqual([
       'Iteration 3 makes the change CHANGE data add-rows:answer-after-result.',
       'Its reason: More answers after a result.',
-      'The rows it changes: /spaces/train/working/iteration-3.jsonl.',
+      'The rows it changes: /spaces/train/working/iteration-3/rows.jsonl.',
       'Write the rows to /spaces/train/rows/iteration-3-1.jsonl and answer ROWS <n> /spaces/train/rows/iteration-3-1.jsonl.',
     ]);
     expect(curatorAsk(ADD, ROUND_2, true)).toEqual([
       'Iteration 3 makes the change CHANGE data add-rows:answer-after-result.',
-      'The rows it changes: /spaces/train/working/iteration-3.jsonl.',
+      'The rows it changes: /spaces/train/working/iteration-3/rows.jsonl.',
       'Rewrite the rows the reviewer refused, each listed with its reason in /spaces/train/reviews/iteration-3-1.txt, in /spaces/train/rows/iteration-3-1.jsonl, and write the whole file again.',
       'Write the rows to /spaces/train/rows/iteration-3-2.jsonl and answer ROWS <n> /spaces/train/rows/iteration-3-2.jsonl.',
     ]);

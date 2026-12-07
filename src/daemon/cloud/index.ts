@@ -1,9 +1,10 @@
-// Cloud Connect 1's daemon side (docs/plans/cloud-connect-binding.md): the one call the daemon's composition makes at
+// Cloud Connect 1's daemon side (docs/plans/archive/cloud-connect-binding.md): the one call the daemon's composition makes at
 // start, and the stop it makes at its stop. Everything here is built from the daemon's own paths, logger and identity;
 // the network is `fetch` to the bound cloud's address only, and only while a binding exists (the web plan's R21).
 
 import { statfs } from 'node:fs/promises';
-import { arch, freemem, loadavg, platform, totalmem } from 'node:os';
+import { arch, cpus, freemem, loadavg, platform, totalmem } from 'node:os';
+import type { Agent } from 'node:https';
 
 import type { HarnessPaths } from '../../shared/paths.js';
 import type { Logger } from '../log.js';
@@ -12,19 +13,42 @@ import { FileSecretStore } from '../secrets/index.js';
 import { BindingStore } from './binding.js';
 import { HttpsCloudClient } from './client.js';
 import { ExecCommandRunner } from '../process/index.js';
-import { SystemMemoryReader } from '../resources/reader.js';
-import { HostMetrics, osMemory, readerMemory, type MetricSources } from './host-metrics.js';
+import { HostMetrics, machineMemory, type MetricSources } from './host-metrics.js';
+import type { LoadedModel } from './loaded-models.js';
+import { CheckinHardware, HostFactsFile, HostFactsReader, UsageAgreement } from './host-facts.js';
+import { GpuPoller, HostUsage } from './host-usage.js';
 import { relayTokenRequest } from './relay-api.js';
 import { RelayFiles } from './relay-settings.js';
-import type { RelayClock, SocketLike } from './relay-socket.js';
+import type { OpenSocket, RelayClock, SocketLike } from './relay-socket.js';
 import { Relay } from './relay.js';
 import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../transcripts/index.js';
 import { ChannelRelay } from './channel-relay.js';
+import { InstalledApps } from './app-frames.js';
+import type { JobView } from './app-jobs.js';
+import type { ModuleManifest } from '../../shared/modules.js';
+import { StartedFile } from './started-record.js';
 import { LoopbackControl } from './channel-control.js';
-import { ChannelFiles, channelHistory, type ChannelSettings } from './channel-settings.js';
+import {
+  ChannelFiles,
+  channelHistory,
+  channelReporter,
+  effectiveMode,
+  type ChannelSettings,
+} from './channel-settings.js';
 import type { Uploader } from './artifacts.js';
 import { newUploader } from './artifacts-wiring.js';
+import { thumbnailMaker, thumbnailsReady, type ThumbnailHooks } from './thumbnail-wiring.js';
 import { CheckinScheduler } from './scheduler.js';
+import { intervalEvery, type ChatBounds } from '../model-gateway/serve.js';
+import { InferenceRelay, type RemoteChat } from './inference.js';
+import { InferenceFiles, InferenceSwitch } from './inference-settings.js';
+import { AppsFiles, appsSwitch } from './apps-settings.js';
+import { ArtifactFiles, FILES_AGREEMENT_NUMBER, storageState } from './artifacts-settings.js';
+import { manageReady, SwitchesHook, switchesReader } from './switches.js';
+
+/** The one place an AppSync socket is made (Node's own `WebSocket`, TLS at its floor): the daemon's relay and the connector's session. */
+export const openRelaySocket: OpenSocket = (url, protocols): SocketLike => new WebSocket(url, protocols);
+import type { RelayInference } from './relay.js';
 
 /** This machine's platform as the cloud is told it: `darwin arm64`. */
 export function hostPlatform(): string {
@@ -62,6 +86,16 @@ export interface StartCloudProps {
   /** Whether the daemon's stop has been requested already: then nothing is started, and nothing need be stopped. */
   readonly stopping?: () => boolean;
   /**
+   * The reader of the machine's description (host-facts R1). The daemon gives none and the machine's own is built
+   * (`system_profiler`, `ioreg`, `sw_vers`, `os` and `statfs`); a test gives its own, so no test runs a command.
+   */
+  readonly hardwareReader?: Pick<HostFactsReader, 'read'>;
+  /**
+   * How the relay opens its AppSync socket. The daemon gives none and {@link openRelaySocket} is used; only the relay's
+   * integration test gives its own, which opens a stand-in of the Event API on loopback (the web plan stage-e2e.md R19).
+   */
+  readonly openSocket?: OpenSocket;
+  /**
    * What the relay (Cloud Connect 2) needs of the daemon: without it no relay runs, and a check-in reports `idle` as
    * Cloud Connect 1's does. With it, the relay still holds no doorbell unless the mint's answer and the stored `live`
    * switch both allow one.
@@ -75,8 +109,8 @@ interface RelayHooks {
   readonly begin: () => () => void;
   /** The agents running now. */
   readonly agents: () => number;
-  /** The loaded models' catalogue ids. */
-  readonly models: () => readonly string[];
+  /** Every model loaded now (`loadedModels`): the chat models llama.cpp serves and each pack's pipeline. */
+  readonly models: () => readonly LoadedModel[];
   /** Cloud Connect 3's live channels (the web plan cloud-connect-live-channels): what its relay needs of the daemon. */
   readonly channels: {
     /** The control API's loopback port. */
@@ -84,9 +118,29 @@ interface RelayHooks {
     readonly credential: string;
     /** What no relayed text may hold: the transcripts' secrets (R29). */
     readonly secrets: () => readonly string[];
-    readonly consequential: (handle: string, tool: string) => boolean;
+    readonly consequential: (channel: string, handle: string, tool: string) => boolean;
     /** The user a binding with no stored fields is read with; never posted as, since its mode is off (R1). */
     readonly loginUser: string;
+    /** Each channel's newest message's time, or null (docs/plans/archive/console-live-fields.md R7, R8). */
+    readonly lastAt: (channel: string) => string | null;
+  };
+  /** The console's applications (console-live-fields R1, R2, R4): the installed modules' manifests, and their jobs. */
+  readonly apps: {
+    readonly modules: () => Iterable<ModuleManifest>;
+    readonly jobs: (listener: (job: JobView) => void) => () => void;
+  };
+  /** Cloud Connect 4's thumbnail maker: the image's exact tag or none, and the runner (thumbnail-wiring.ts). */
+  readonly thumbnails: ThumbnailHooks;
+  /** Cloud Connect 4's uploads through a proxy the daemon's environment names, or straight (upload-proxy.ts). */
+  readonly uploadAgent: (target: URL) => Agent | undefined;
+  /**
+   * Cloud Connect 6's remote inference (the web plan cloud-connect-inference, R40): the supervisor's call for a remote
+   * caller and its bounds from the catalogue. Every inference session is answered through them, while the switch at
+   * the machine is on.
+   */
+  readonly inference: {
+    readonly call: RemoteChat;
+    readonly bounds: (modelId: string) => Promise<ChatBounds>;
   };
 }
 
@@ -106,6 +160,14 @@ export function startCloud(props: StartCloudProps): CloudCheckin {
   if (props.stopping?.() === true) return NOT_STARTED;
   const store = bindingStore(props.paths, props.logger, props.pid, props.isAlive, props.insideGitTree);
   const box: { relay?: Relay } = {};
+  // host-facts R1, R5, R21: the machine's description, read at the first check-in of a binding made after the
+  // hardware notice, and by no other daemon.
+  const hardware = new CheckinHardware(
+    new HostFactsFile(props.paths.cloudDir),
+    props.hardwareReader ?? machineFacts(props),
+    props.logger,
+    CLOCK,
+  );
   const scheduler = new CheckinScheduler({
     store,
     client: new HttpsCloudClient({ fetch: globalThis.fetch, schedule: timerSchedule, now: () => Date.now() }),
@@ -115,9 +177,14 @@ export function startCloud(props: StartCloudProps): CloudCheckin {
     report: { version: props.version, build: props.build, platform: hostPlatform() },
     startedAt: Date.now(),
     lastActivity: props.lastActivity,
+    hardware: (hostId) => hardware.of(hostId),
     ...(props.relay === undefined
       ? {}
-      : { state: () => box.relay?.checkinState() ?? 'off', afterCheckin: () => box.relay?.atCheckin() }),
+      : {
+          state: () => box.relay?.checkinState() ?? 'off',
+          sharing: () => box.relay?.sharingOn === true,
+          afterCheckin: () => box.relay?.atCheckin(),
+        }),
   });
   if (props.relay === undefined) {
     scheduler.start();
@@ -138,6 +205,21 @@ export function startCloud(props: StartCloudProps): CloudCheckin {
   };
 }
 
+/** The machine's own facts reader: its commands with no shell, Node's `os`, and the file system that holds ASHA_HOME. */
+function machineFacts(props: StartCloudProps): HostFactsReader {
+  return new HostFactsReader({
+    runner: new ExecCommandRunner(),
+    platform: platform(),
+    cpus: () => cpus().length,
+    totalmem,
+    diskBytes: async () => {
+      const stats = await statfs(props.paths.home);
+      return stats.blocks * stats.bsize;
+    },
+    logger: props.logger,
+  });
+}
+
 /**
  * The relay's start, the channel relay's first (its mode is read before any session opens), its failure logged: it
  * never stops the check-in.
@@ -155,7 +237,8 @@ async function startRelay(
   }
 }
 
-const CLOCK: RelayClock = { now: () => Date.now(), schedule: timerSchedule };
+/** The wall clock for signed times, the monotonic one for durations (CC5's R45; the security review's M2). */
+const CLOCK: RelayClock = { now: () => Date.now(), elapsed: () => performance.now(), schedule: timerSchedule };
 
 /** The relay of this daemon, from its own paths and hooks; the network is the bound cloud and the mint's AppSync. */
 function newRelay(
@@ -165,18 +248,17 @@ function newRelay(
   checkinNow: () => void,
 ): { readonly relay: Relay; readonly channels: ChannelRelay; readonly uploader: Uploader } {
   const mac = platform() === 'darwin';
+  const runner = new ExecCommandRunner();
+  const memory = machineMemory({
+    platform: platform(),
+    runner,
+    os: { totalmem, freemem },
+    now: () => performance.now(),
+    logger: props.logger,
+  });
   const sources: MetricSources = {
-    memorySource: mac ? 'vm_stat' : 'os',
-    memory: mac
-      ? readerMemory(
-          new SystemMemoryReader({
-            runner: new ExecCommandRunner(),
-            hwMemsizeBytes: totalmem,
-            now: () => performance.now(),
-            logger: props.logger,
-          }),
-        )
-      : osMemory({ totalmem, freemem }),
+    memorySource: memory.source,
+    memory: memory.read,
     cpuLoad: () => {
       const [oneMinute] = loadavg();
       if (oneMinute === undefined) throw new Error('os.loadavg() returned no one-minute figure');
@@ -192,7 +274,22 @@ function newRelay(
   const metrics = new HostMetrics(sources, CLOCK, props.logger);
   const folder = new TranscriptFolder({ dir: transcriptsDir(props.paths.logsDir), files: nodeTranscriptFiles });
   const channelFiles = new ChannelFiles(props.paths.cloudDir);
+  const installedApps = new InstalledApps(hooks.apps.modules, props.logger);
   const holder: { relay?: Relay; channels?: ChannelRelay } = {};
+  // host-facts R13 to R18: the sample's core count, CPU share and GPU figure, where telemetry is on and the binding
+  // agreed to the text naming them.
+  const agreement = new UsageAgreement(new HostFactsFile(props.paths.cloudDir), channelFiles, props.logger, CLOCK);
+  const usage = new HostUsage({
+    cpus: () => cpus().map((each) => each.times),
+    poller: new GpuPoller({ runner, platform: platform(), clock: CLOCK, logger: props.logger }),
+    mayReport: async () => {
+      if (holder.relay?.telemetryOn !== true) return false;
+      const host = await store.read();
+      return host !== undefined && (await agreement.agreed(host.binding.hostId));
+    },
+    clock: CLOCK,
+    logger: props.logger,
+  });
   const readSettings = async (): Promise<ChannelSettings | undefined> => {
     const host = await store.read();
     return host === undefined ? undefined : channelFiles.settings(host.binding.hostId, hooks.channels.loginUser);
@@ -206,25 +303,59 @@ function newRelay(
     channels: readSettings,
     port: hooks.channels.port,
     credential: hooks.channels.credential,
+    thumbnails: hooks.thumbnails,
+    uploadAgent: hooks.uploadAgent,
     announce: (user, body) => {
       holder.channels?.announce(user, body);
     },
   });
+  const control = new LoopbackControl({
+    port: hooks.channels.port,
+    credential: hooks.channels.credential,
+    fetch: globalThis.fetch,
+  });
+  const artifactFiles = new ArtifactFiles(props.paths.cloudDir);
+  const hostId = async (): Promise<string | undefined> => (await store.read())?.binding.hostId;
+  const appsFiles = new AppsFiles(props.paths.cloudDir);
+  const inference = newInference(props, hooks);
   const channels = new ChannelRelay({
     clock: CLOCK,
     logger: props.logger,
-    api: new LoopbackControl({
-      port: hooks.channels.port,
-      credential: hooks.channels.credential,
-      fetch: globalThis.fetch,
-    }),
+    api: control,
+    // docs/plans/applications.md R62, R63, R78: an application's requests and channel.
+    applications: {
+      control,
+      launchOn: appsSwitch(appsFiles, hostId, props.logger),
+      filesOn: async () => {
+        const id = await hostId();
+        const state = storageState({
+          stageArtifacts: holder.relay?.artifactsGranted === true,
+          stageChannels: holder.relay?.channelsGranted === true,
+          channels: await readSettings(),
+          artifacts: id === undefined ? undefined : await artifactFiles.stored(id),
+        });
+        return state.on;
+      },
+      // Applications R124: the uploader's thumbnail maker, for a host record's thumbnail read over the session.
+      thumbnail: thumbnailMaker(hooks.thumbnails, props.logger),
+    },
     readSettings,
     stageAllows: () => holder.relay?.channelsGranted === true,
     grants: () => holder.relay?.grants ?? [],
     history: (channel) => channelHistory(folder, channel),
     secrets: hooks.channels.secrets,
     consequential: hooks.channels.consequential,
+    lastAt: hooks.channels.lastAt,
+    telemetry: () => holder.relay?.telemetryOn === true,
+    apps: { list: () => installedApps.list(), jobs: hooks.apps.jobs },
     files: uploader,
+    started: new StartedFile(props.paths.cloudDir),
+    reported: channelReporter({
+      files: channelFiles,
+      hostId: async () => (await store.read())?.binding.hostId,
+      logger: props.logger,
+      now: () => Date.now(),
+    }),
   });
   holder.channels = channels;
   const relay = new Relay({
@@ -233,14 +364,65 @@ function newRelay(
     readHost: () => store.read(),
     files: new RelayFiles(props.paths.cloudDir),
     requestToken: relayTokenRequest({ fetch: globalThis.fetch, schedule: timerSchedule }),
-    open: (url, protocols): SocketLike => new WebSocket(url, protocols),
+    open: props.openSocket ?? openRelaySocket,
     random: Math.random,
     checkinNow,
     begin: hooks.begin,
     caps: () => ({ memory: sources.memorySource, unified: mac && arch() === 'arm64' }),
     sample: () => metrics.take(),
-    channels,
+    usage,
+    // docs/plans/cloud-connect-all.md R12: the channels' hook, with the `switches` frame for each owner's session.
+    channels: new SwitchesHook({
+      inner: channels,
+      read: switchesReader(
+        {
+          telemetry: () => holder.relay?.telemetryOn === true,
+          sharing: () => holder.relay?.sharingOn === true,
+          channels: async () => {
+            const settings = await readSettings();
+            return settings === undefined ? 'off' : effectiveMode(settings).mode;
+          },
+          files: async () => {
+            const id = await hostId();
+            const stored = id === undefined ? undefined : await artifactFiles.stored(id);
+            return stored?.on === true && stored.agreement?.number === FILES_AGREEMENT_NUMBER;
+          },
+          apps: async () => {
+            const id = await hostId();
+            return id !== undefined && (await appsFiles.on(id));
+          },
+          inference: () => inference.on(),
+          // files-tab-redesign R29: on while the thumbnail maker's image has its tag.
+          thumbs: thumbnailsReady(hooks.thumbnails),
+          // files-delete-rename R8: the relay above is given the uploader as its files hook.
+          manage: manageReady(uploader),
+        },
+        props.logger,
+      ),
+      schedule: CLOCK.schedule,
+      logger: props.logger,
+    }),
+    inference,
   });
   holder.relay = relay;
   return { relay, channels, uploader };
+}
+
+/** CC6's inference relay and the switch it reads, for the relay (R38, R40, R41). */
+function newInference(props: StartCloudProps, hooks: RelayHooks): RelayInference {
+  const inferenceSwitch = new InferenceSwitch(new InferenceFiles(props.paths.cloudDir), props.logger);
+  const relay = new InferenceRelay({
+    clock: CLOCK,
+    every: intervalEvery,
+    state: () => inferenceSwitch.state,
+    call: hooks.inference.call,
+    bounds: hooks.inference.bounds,
+    logger: props.logger,
+  });
+  return {
+    hook: relay,
+    refresh: (hostId) => inferenceSwitch.refresh(hostId),
+    on: () => inferenceSwitch.state.on,
+    relayed: () => relay.relayed,
+  };
 }

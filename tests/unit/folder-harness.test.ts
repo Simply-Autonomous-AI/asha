@@ -1,4 +1,4 @@
-// The coding image's task loop wired to the harness and the container (docs/plans/coding-agent.md R8, R12, R14, R20):
+// The coding image's task loop wired to the harness and the container (docs/plans/archive/coding-agent.md R8, R12, R14, R20):
 // the copy-in and copy-out routes each POST with the delivery's traceparent and the token, waited on for the route's
 // bound and ROUTE_MARGIN_MS, their answers and refusals read as the wire contract gives them and any other answer a
 // HarnessRequestError; the model id is the model list's first; a task's program is spawned by Node as the uid it is
@@ -15,6 +15,7 @@ import {
   nodeTaskSpawn,
   workspaceInstall,
 } from '../../src/agent-sdk/folder-harness.js';
+import { TASK_UID } from '../../src/agent-sdk/folder-task.js';
 import { HarnessRequestError } from '../../src/agent-sdk/index.js';
 import { LOOP_SILENCE_MARGIN_MS } from '../../src/shared/protocol.js';
 import { until } from '../helpers/until.js';
@@ -359,10 +360,15 @@ describe('nodeFolderTaskDeps: the loop on Node (the build notes’ step by step)
     expect(deps.now() - before).toBeGreaterThanOrEqual(19);
   });
 
-  it('reads /proc for the processes left of the task’s uid, 1001, which this test runs none of', async () => {
+  it('reads /proc for the processes left of the task’s uid, 1001: none of this test’s, unless it runs as that uid', async () => {
     const left = nodeFolderTaskDeps(parts).processesLeft();
     // The container's Linux has /proc; the Mac the gate runs on has none, and processesOf's readdir says so.
-    if (process.platform === 'linux') expect(await left).toEqual([]);
-    else await expect(left).rejects.toThrow("ENOENT: no such file or directory, scandir '/proc'");
+    if (process.platform !== 'linux') {
+      await expect(left).rejects.toThrow("ENOENT: no such file or directory, scandir '/proc'");
+      return;
+    }
+    // The Coding Team runs its commands as uid 1001 itself (coding-team R13), so there this very process is one of them.
+    if (process.getuid?.() === TASK_UID) expect(await left).toContain(String(process.pid));
+    else expect(await left).toEqual([]);
   });
 });

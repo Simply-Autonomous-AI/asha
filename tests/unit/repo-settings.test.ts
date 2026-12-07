@@ -1,4 +1,4 @@
-// The folder setting (docs/plans/coding-agent.md R10, A10): every refusal R10 lists, named; a folder that is not the
+// The folder setting (docs/plans/archive/coding-agent.md R10, A10): every refusal R10 lists, named; a folder that is not the
 // top of a git work tree refused as a security violation, by the host's real git under the shape; folders.json at
 // mode 0600; the launch's folder and the launch lock. The CLI's `--set-folder` and `--unset-folder`, which call these,
 // are wired later (step 5's wiring waits for model-ladder and asha-vm).

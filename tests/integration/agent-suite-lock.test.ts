@@ -10,10 +10,10 @@
 // held). An agent suite starting on this machine in those seconds
 // is refused, naming this process, as it would be beside any other.
 
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -26,35 +26,7 @@ import {
   stderrLogger,
   takeAgentSuiteLock,
 } from '../helpers/suite-lock.js';
-
-const REPO = resolve(import.meta.dirname, '..', '..');
-const VITEST = join(REPO, 'node_modules', '.bin', 'vitest');
-
-// ESC written via its character code, not a literal control character in the pattern (no-control-regex).
-const ESC = String.fromCharCode(0x1b);
-const ANSI_SGI = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
-
-function vitest(args: readonly string[]): Promise<{ code: number; out: string }> {
-  return new Promise((done, fail) =>
-    execFile(VITEST, [...args], { cwd: REPO, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
-      if (error?.killed) {
-        fail(new Error(`vitest ${args.join(' ')} exceeded 60 s\n${stdout}${stderr}`));
-        return;
-      }
-      let code: number;
-      if (error === null) {
-        code = 0;
-      } else {
-        code = typeof error.code === 'number' ? error.code : -1;
-      }
-      // Colour codes stripped: a FORCE_COLOR in the environment colours vitest's report (the parse below reads it as text).
-      done({
-        code,
-        out: `${stdout}${stderr}`.replace(ANSI_SGI, ''),
-      });
-    }),
-  );
-}
+import { runVitest } from '../helpers/run-vitest.js';
 
 describe('the unit config and the agent-suite lock', () => {
   it('exits non-zero, naming the holder pid, while the lock is held, and runs once it is released', async () => {
@@ -68,7 +40,7 @@ describe('the unit config and the agent-suite lock', () => {
     }
     try {
       expect(Number.parseInt(await readFile(AGENT_SUITE_LOCK, 'utf8'), 10)).toBe(holder);
-      const refused = await vitest(['run', '--config', 'vitest.config.mts', 'tests/unit/pid-lock.test.ts']);
+      const refused = await runVitest(['run', '--config', 'vitest.config.mts', 'tests/unit/pid-lock.test.ts']);
       expect(refused.code, refused.out).not.toBe(0);
       expect(refused.out).toContain(
         `an agent suite or eval is running on this machine (pid ${String(holder)} holds ${AGENT_SUITE_LOCK})`,
@@ -79,7 +51,7 @@ describe('the unit config and the agent-suite lock', () => {
     }
     // Released (or held by another suite, which this cannot release): only this process's lock gates the second half.
     if (release === undefined) return;
-    const ran = await vitest(['run', '--config', 'vitest.config.mts', 'tests/unit/pid-lock.test.ts']);
+    const ran = await runVitest(['run', '--config', 'vitest.config.mts', 'tests/unit/pid-lock.test.ts']);
     expect(ran.code, ran.out).toBe(0);
     expect(ran.out).toMatch(/Test Files\s+1 passed/);
     // Two vitest starts, each bounded at 60 s above; about 0.5 s each on an idle machine (2026-09-27).

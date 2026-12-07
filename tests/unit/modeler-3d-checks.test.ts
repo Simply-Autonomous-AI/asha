@@ -26,10 +26,11 @@ import { present } from '../../src/shared/assert-present.js';
 import { fileNameProblem } from '../../src/shared/files.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { resolvePluginPath } from '../../src/daemon/modules/paths.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const CHECKS = join(REPO, 'modules', 'modeler_3d', 'checks');
-const PYTHON = '/opt/homebrew/bin/python3.14';
+const PYTHON = hostPython314();
 
 /** The committed good cube's report, as check.py writes it under the good spec: its bboxes, triangles and file sizes. */
 const GOOD_REPORT = {

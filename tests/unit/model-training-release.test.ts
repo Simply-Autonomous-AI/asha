@@ -231,8 +231,8 @@ const SERVED_AT: Served = {
   servers: [3],
   removed: { ok: true },
   space: [
-    ['support.0.jsonl', COPY.text],
-    ['support.1.jsonl', COPY.text],
+    ['support.0/set.jsonl', COPY.text],
+    ['support.1/set.jsonl', COPY.text],
   ],
 };
 
@@ -247,8 +247,8 @@ async function release(props: {
   readonly collected?: boolean;
 }) {
   const jobs = new ScriptedJobs(props.script, known(props.templates ?? SAME));
-  if (props.collected !== false)
-    jobs.collected.set('c000000000000004', ['/channel/card/README.md', '/channel/card/NOTICE']);
+  // The daemon's collect answers the write path it copied, a folder (resource-scheduler R29, `collectJob`).
+  if (props.collected !== false) jobs.collected.set('c000000000000004', ['/channel/card/release']);
   const held = portsOf({
     jobs,
     ledger: props.ledger,
@@ -270,6 +270,13 @@ const engineer = (text: string, attempt: 1 | 2 = 1): TurnInput => ({
   tag: tagOf(1, 'release-engineer', attempt),
   tried: { kind: 'answer', text },
 });
+
+/** The card's small files, as its job wrote them in its write path and the collect copied them (R18, Answered 87). */
+const CARD_FILES: readonly (readonly [string, string])[] = [
+  ['card/release/README.md', '# pico-v3\n'],
+  ['card/release/LICENSE', '# Licences of pico-v3\n'],
+  ['card/release/NOTICE', 'pico-v3\n'],
+];
 
 const PROSE =
   'pico-v3 passes {{behaviour.pass-pct@checkout.1}} of checkout; reported: {{behaviour.pass-pct@support.0}}.';
@@ -355,7 +362,7 @@ describe('model training director: the release check (R16, R18, unit 6, A41 sets
     const { jobs, calls, events } = await release({
       ledger: candidate(false),
       script: [INSPECTED(sha('e')), scored('support', 0, SUPPORT_0, 70), scored('support', 1, SUPPORT_1, 72), CARD],
-      channel: [['card/draft.md', PROSE]],
+      channel: [['card/draft.md', PROSE], ...CARD_FILES],
       then: [engineer('Here it is.\nCARD card/draft.md'), { kind: 'next' }],
     });
     expect(calls.filter((c) => c.startsWith('writeText card/'))).toEqual([
@@ -363,13 +370,21 @@ describe('model training director: the release check (R16, R18, unit 6, A41 sets
       'writeText card/NOTICE ',
     ]);
     expect(jobs.calls.filter((c) => c.startsWith('start card'))).toEqual([
-      `start card {"ledger":"/channel/ledger.jsonl","prose":"/channel/card/prose.md","notice":"/channel/card/NOTICE","fused":"${FUSE}","quantised":"${QUANT}"}`,
+      `start card {"ledger":"/channel/ledger.jsonl","prose":"/channel/card/prose.md","notice":"/channel/card/NOTICE","fused":"${FUSE}","quantised":"${QUANT}","base":"${BASE}","spec":"/roots/job/spec.json","out":"/channel/card/release"}`,
     ]);
     expect(events.filter((e) => e.event === 'job' && e.block === 'card')).toEqual([
       { event: 'job', at: NOW, iteration: 1, block: 'card', job: 'c000000000000004', state: 'succeeded' },
     ]);
-    expect(calls.slice(-3)).toEqual([
-      'post the release folder is the output of card job c000000000000004 ["/channel/card/README.md","/channel/card/NOTICE"]',
+    // A returned file is `/channel/<name>` or an upload's (files R12): the collected folder's small files are copied
+    // to the channel's top level and those posted, never the folder (the gate's `file_refused` of 2026-11-30).
+    expect(calls.slice(-9)).toEqual([
+      'readText card/release/README.md',
+      'writeText release-README.md # pico-v3\n',
+      'readText card/release/LICENSE',
+      'writeText release-LICENSE # Licences of pico-v3\n',
+      'readText card/release/NOTICE',
+      'writeText release-NOTICE pico-v3\n',
+      'post the release folder is the output of card job c000000000000004 ["/channel/release-README.md","/channel/release-LICENSE","/channel/release-NOTICE"]',
       'say release candidate',
       'resume false',
     ]);

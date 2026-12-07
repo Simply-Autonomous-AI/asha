@@ -1,4 +1,4 @@
-// Step 6's sandbox rules, their reading (docs/plans/resource-scheduler.md step 6's rules for R17 and R36):
+// Step 6's sandbox rules, their reading (docs/plans/archive/resource-scheduler.md step 6's rules for R17 and R36):
 // tests/agents/jobs-sandbox-rules.ts on fixed records, so what the studio run decides about R17 and R36 is pinned here
 // before it runs.
 

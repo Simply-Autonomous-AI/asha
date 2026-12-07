@@ -168,6 +168,11 @@ describe('model training: the ledger (R17, DOCS-001)', () => {
     expect(parseLedger(text(all))).toEqual(all);
   });
 
+  it("reads a train job's steps and whether stopAfter bound them (the strategy cases' sixth run, Status mtE)", () => {
+    const trained = line('job', { block: 'train', steps: 150, stopAfterBound: true });
+    expect(parseLedger(text([trained]))).toEqual([trained]);
+  });
+
   it('reads an intake line in its closed form, each file applied or unused and never both (R36, Answered 70)', () => {
     const rows = { path: 'input/rows.jsonl', sha256: 'a'.repeat(64), class: 'training-rows', slot: 'train' };
     const intake = {
@@ -259,6 +264,8 @@ describe('model training: the ledger (R17, DOCS-001)', () => {
       'budget',
     ],
     ['a reading with no hours', 'reading', { wallClockHours: null }, 'wallClockHours'],
+    ['a train job whose steps are no whole number', 'job', { steps: 1.5 }, 'steps'],
+    ['a train job whose stopAfterBound is no flag', 'job', { stopAfterBound: 'yes' }, 'stopAfterBound'],
   ])('refuses %s', (_why, name, change, field) => {
     expect(() => parseLedger(text([line(name, change)]))).toThrow(
       `ledger line 1: the ${name} event's ${field} is not of its form`,

@@ -6,23 +6,34 @@
 // (the code review's R5-DESIGN-005). The installer is injected; the tree comparison runs on real files.
 
 import { execFileSync } from 'node:child_process';
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ensureTreeModules, type EnsureTreeModulesProps } from '../../src/daemon/modules/auto-install.js';
+import { hostPackMissing, packTeamResidents } from '../../src/daemon/modules/host-catalogue.js';
 import { readHandle, type InstallProps, type PackRuntime } from '../../src/daemon/modules/install.js';
+import { ladderBudgetGiB } from '../../src/daemon/modules/ladder.js';
+import { treeDigest } from '../../src/daemon/model-store/index.js';
+import { hostBundleOf } from '../../src/daemon/python/bundle.js';
+import { FakeRunner, ok } from '../helpers/fakes.js';
 import {
   pluginManifest,
   providerManifest,
   pythonEnv as env,
   pythonPackFiles as files,
   pythonPackManifest as pack,
+  sha256,
   toolModuleManifest,
   writeModuleDir,
 } from '../helpers/modules.js';
+
+/** The tree: its catalogue/ holds the chat model the laddered fixture pack's member names. */
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
 
 const roots: string[] = [];
 
@@ -364,6 +375,148 @@ describe('the daemon start ensures the tree modules are installed (extension-mod
     expect(asked).toEqual([`pack_h ${join(modulesDir, 'pack_h')}`, `pack_h ${join(modulesDir, 'pack_h')}`]);
     expect(handed(h)).toEqual([expected(tree, modulesDir)]);
     expect(h.rec.logs).toEqual([]);
+  });
+
+  it("a laddered host pack on a 96 GiB machine is current with only its fitting rungs' models cached, and installed again when one of them is gone — never for a rung that does not fit (image-generation R6; A5)", async () => {
+    const root = await scratch();
+    const home = await scratch();
+    const modulesDir = join(home, 'modules');
+    const modelsDir = join(home, 'models');
+    const revision = 'f'.repeat(40);
+    const entry = (id: string) => ({
+      kind: 'hosted',
+      id,
+      repo: `fixture/${id}`,
+      revision,
+      weights: 'w.safetensors',
+      files: [
+        { path: 'README.md', size: 2, sha256: sha256('r\n') },
+        { path: 'w.safetensors', size: 4, sha256: sha256(id.slice(0, 4)) },
+      ],
+      license: {
+        id: 'mit',
+        source: `https://huggingface.co/fixture/${id}/blob/${revision}/README.md`,
+        verified: '2026-11-05',
+      },
+      serve: { env: 'h' },
+    });
+    const rung = (value: string, peakGiB: number, models: string[]) => ({
+      value,
+      peakGiB,
+      benchmarkSeconds: 30,
+      steps: 4,
+      summary: `${value}, a fixture pipeline`,
+      models,
+    });
+    const lock = `numpy==2.4.4 \\\n  --hash=sha256:${'a'.repeat(64)}\n`;
+    const tree = await writeModuleDir(
+      {
+        ...pack('pack_l', [{ ...env('h', 'host'), memoryGiB: 10 }]),
+        commands: [
+          {
+            name: 'draw',
+            description: 'Draws.',
+            classes: [],
+            timeoutMs: 60_000,
+            env: 'h',
+            prefix: [],
+            arguments: {
+              pipeline: { type: 'enum', values: ['small', 'huge'], description: 'The rung.' },
+              out: { type: 'path', mode: 'write', description: 'The output folder.' },
+            },
+            ladder: {
+              argument: 'pipeline',
+              default: 'small',
+              rungs: [rung('small', 9.6, ['m-small']), rung('huge', 70, ['m-huge'])],
+            },
+          },
+        ],
+      },
+      {
+        'team.json': JSON.stringify({
+          id: 'pack_l',
+          description: 'A test pack.',
+          entry: 'designer',
+          members: [{ name: 'designer', recipe: 'designer.json' }],
+        }),
+        'designer.json': JSON.stringify({
+          id: 'designer',
+          image: 'default-image',
+          description: 'The designer.',
+          prompt: 'Design.',
+          model: 'qwen3-8b-q4_k_m',
+          startupTimeoutMs: 60_000,
+          messageTimeoutMs: 300_000,
+          chat: {},
+          tools: [],
+          modules: ['pack_l/draw'],
+        }),
+        'python/h/requirements.lock': lock,
+        'python/h/licences.json': '[]',
+        'python/h/serve.py': 'serve',
+        'catalogue/m-small.json': JSON.stringify(entry('m-small')),
+        'catalogue/m-huge.json': JSON.stringify(entry('m-huge')),
+      },
+      join(root, 'modules'),
+    );
+    await mkdir(modulesDir, { recursive: true });
+    await cp(tree, join(modulesDir, 'pack_l'), { recursive: true });
+    // This home's venv and bundle are whole and verify; the bundle admits the venv alone, as no engine tool is wanted.
+    const venv = join(modelsDir, `python-${createHash('sha256').update(lock).digest('hex').slice(0, 12)}`);
+    await mkdir(venv, { recursive: true });
+    await mkdir((await hostBundleOf(venv, home, 'pack_l', 'h')).bundle, { recursive: true });
+    const runner = new FakeRunner()
+      .on('/usr/bin/codesign --verify', ok())
+      .on('/usr/bin/codesign -d --entitlements :-', ok('PRINTED'))
+      .on(
+        '/usr/bin/plutil -convert json -o -',
+        ok(
+          JSON.stringify({
+            'com.apple.security.app-sandbox': true,
+            'com.apple.security.temporary-exception.files.absolute-path.read-only': [`${venv}/`],
+            'com.apple.security.temporary-exception.files.absolute-path.read-write': ['/w/'],
+          }),
+        ),
+      );
+    // m-small cached whole, as the store promotes it; m-huge, which only the unfit rung names, never.
+    const smallDir = join(modelsDir, `sha256-${treeDigest(entry('m-small').files)}`);
+    await mkdir(smallDir, { recursive: true });
+    for (const file of entry('m-small').files) {
+      await writeFile(join(smallDir, file.path), '');
+      await truncate(join(smallDir, file.path), file.size);
+    }
+    // The budget as the daemon computes it (compose's installBudgetGiB) on a fake 96 GiB machine, colima at 8,
+    // beside the designer's 14.9: 96 − 4 − 8 − 14.9 = 69.1, so huge (70) does not fit.
+    const budgets: number[] = [];
+    const machine = { hwMemsizeBytes: 96 * 2 ** 30, colimaGiB: 8, otherVmsGiB: 0 };
+    const h = harness(root, modulesDir);
+    const ensure = () =>
+      ensureTreeModules({
+        ...h.props,
+        hostMissing: (installedDir, manifest) =>
+          hostPackMissing(installedDir, manifest, {
+            modelsDir,
+            root: REPO,
+            home,
+            runner,
+            engineTools: () => Promise.resolve([]),
+            installBudgetGiB: async (dir, m) => {
+              const budget = ladderBudgetGiB(machine, await packTeamResidents(dir, m, REPO, machine));
+              budgets.push(budget);
+              return budget;
+            },
+          }),
+      });
+    expect(await ensure()).toEqual({ installed: [], unchanged: ['pack_l'], failed: [] });
+    await rm(smallDir, { recursive: true });
+    expect(await ensure()).toEqual({ installed: ['pack_l'], unchanged: [], failed: [] });
+    expect([budgets, h.rec.progress, h.rec.warns, h.rec.logs]).toEqual([
+      [69.1, 69.1],
+      ['module pack_l: model m-small is not in the cache; installing it again\n'],
+      [],
+      [],
+    ]);
+    expect(handed(h)).toEqual([expected(tree, modulesDir)]);
   });
 
   it('a module whose install fails is logged and named in failed, and the next is still installed (R1; A1)', async () => {

@@ -4,16 +4,20 @@
 // relay lines. Against the fake cloud, typed lines and a Ctrl-C the test sends, with the real binding store and relay
 // files in a temporary ASHA_HOME.
 
-import { mkdtemp } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { cloud, login, type LoginIo } from '../../src/cli/login.js';
+import { SHARING_STATEMENTS, TELEMETRY_LINES, cloud, login, logout, type LoginIo } from '../../src/cli/login.js';
+import { AGREEMENT_NUMBER } from '../../src/daemon/cloud/channel-settings.js';
+import { HARDWARE_NOTICE, HARDWARE_NOTICE_NUMBER, HostFactsFile } from '../../src/daemon/cloud/host-facts.js';
 import { bindingStore } from '../../src/daemon/cloud/index.js';
 import { RelayFiles } from '../../src/daemon/cloud/relay-settings.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { BOUND, FakeCloud, STARTED } from '../helpers/fake-cloud.js';
 import { NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
@@ -22,7 +26,7 @@ const START = Date.parse('2026-11-28T12:00:00.000Z');
 const HOST_ID = BOUND.hostId;
 const LINES = [
   "While you have this server's page open, the account you bind can also see its load:",
-  'CPU, memory, free disk, the number of running agents and the ids of the loaded models,',
+  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models,',
   'every 15 seconds, encrypted between your browser and your server and stored nowhere.',
   'Turn it off at any time on this machine:  asha --cloud telemetry off',
 ].join('\n');
@@ -47,6 +51,7 @@ async function world(options: { terminal?: boolean; typed?: (string | null)[] } 
     () => Promise.resolve(false),
   );
   const relay = new RelayFiles(paths.cloudDir);
+  const hostFacts = new HostFactsFile(paths.cloudDir);
   const io: LoginIo = {
     client: fake,
     store,
@@ -55,6 +60,7 @@ async function world(options: { terminal?: boolean; typed?: (string | null)[] } 
     platform: 'linux x64',
     insideGitTree: () => Promise.resolve(false),
     relay,
+    hostFacts,
   };
   const ctx = {
     env: { ASHA_HOME: home },
@@ -86,7 +92,7 @@ async function world(options: { terminal?: boolean; typed?: (string | null)[] } 
       },
     },
   } as unknown as Parameters<typeof cloud>[0];
-  return { home, out, err, fake, store, relay, io, ctx, text: () => out.join('') };
+  return { home, paths, out, err, fake, store, relay, hostFacts, io, ctx, text: () => out.join('') };
 }
 
 async function bindFirst(w: Awaited<ReturnType<typeof world>>): Promise<void> {
@@ -105,6 +111,56 @@ async function bindFirst(w: Awaited<ReturnType<typeof world>>): Promise<void> {
 }
 
 describe("--login's telemetry agreement (R27, A11)", () => {
+  it('pins the lines to the agreement number they are text of (host-facts R10, A8)', () => {
+    expect(TELEMETRY_LINES).toBe(LINES);
+    expect([AGREEMENT_NUMBER, createHash('sha256').update(TELEMETRY_LINES).digest('hex')]).toEqual([
+      3,
+      '5c3fa44149f2a5e293d29a0d9e170d93da4bfd7c1a895d8f6854ea39bc9794cb',
+    ]);
+  });
+
+  // host-facts R7, R9 (A6): the hardware notice, on a stage that offers no relay and on one that offers it without
+  // channels (cloud-channels-cli.test.ts has the stage with channels).
+  it.each([
+    ['no relay', STARTED],
+    ['the relay without channels', { ...STARTED, relay: true as const }],
+  ])(
+    'prints the hardware notice once, after the server is named and before bind/start, with %s',
+    async (_name, started) => {
+      const w = await world({ typed: [''] });
+      w.fake.starts.push({ kind: 'ok', value: started });
+      w.fake.polls.push({ kind: 'ok', value: BOUND });
+      const before: string[] = [];
+      const bindStart = w.fake.bindStart.bind(w.fake);
+      w.fake.bindStart = (...args) => {
+        before.push(w.text());
+        return bindStart(...args);
+      };
+      await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+      const text = w.text();
+      expect(text.split(HARDWARE_NOTICE)).toHaveLength(2);
+      expect(before).toEqual([
+        `This server is named lab-mac, after this computer; you can rename it on the website.\n${HARDWARE_NOTICE}\n`,
+      ]);
+      expect(text.indexOf(HARDWARE_NOTICE)).toBeLessThan(text.indexOf('To bind this server'));
+      // R5: bind/start's body is the four keys it always was.
+      expect(Object.keys(w.fake.calls[0]?.body ?? {}).sort(byCodeUnit)).toEqual([
+        'name',
+        'platform',
+        'publicKey',
+        'version',
+      ]);
+      await expect(w.hostFacts.stored(HOST_ID)).resolves.toMatchObject({ notice: HARDWARE_NOTICE_NUMBER });
+    },
+  );
+
+  it('pins the hardware notice to its number: the words change only with HARDWARE_NOTICE_NUMBER', () => {
+    expect([HARDWARE_NOTICE_NUMBER, createHash('sha256').update(HARDWARE_NOTICE).digest('hex')]).toEqual([
+      1,
+      '3830e004b13d209062d4f6dda603019d8ed3e8e12067bbfa22f2aa1baad09458',
+    ]);
+  });
+
   it('prints the lines before the code where relay is true, and Enter at the question turns telemetry on', async () => {
     const w = await world({ typed: [''] });
     w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
@@ -114,7 +170,21 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     expect(text.indexOf(LINES)).toBeGreaterThan(-1);
     expect(text.indexOf(LINES)).toBeLessThan(text.indexOf(STARTED.userCode));
     expect(text).toContain(`${QUESTION}\nTelemetry is on for this server.\n`);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: true });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: true,
+      sharing: false,
+    });
+    // host-facts R8, R11 (A7, A9): the text naming CPU use and GPU use is stored as agreed, mode 0600.
+    const factsFile = join(w.paths.cloudDir, 'host-facts.json');
+    await expect(readFile(factsFile, 'utf8')).resolves.toBe(
+      `{\n  "hostId": "${HOST_ID}",\n  "notice": 1,\n  "usageText": 3\n}\n`,
+    );
+    expect((await stat(factsFile)).mode & 0o777).toBe(0o600);
+    // And --logout removes it with the binding.
+    await expect(logout(w.ctx, [], w.io)).resolves.toBe(0);
+    await expect(stat(factsFile)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('keeps the binding with telemetry off at a Ctrl-C', async () => {
@@ -124,11 +194,20 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
     expect(w.text()).toContain(`${QUESTION}\nTelemetry is off for this server.\n`);
     await expect(w.store.readBinding()).resolves.toMatchObject({ hostId: HOST_ID });
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: null });
   });
 
   it.each([
     [['no-browser', 'agree'], true],
+    [['no-browser', 'agree=testuser2'], true],
+    // An agree=<user name> naming another account opens nothing (the security review of 2026-11-30, M1).
+    [['no-browser', 'agree=scammer'], false],
     [['no-browser'], false],
   ])('without a terminal, %j stores telemetry %s and asks nothing', async (args, telemetry) => {
     const w = await world({ terminal: false });
@@ -137,7 +216,17 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     await expect(login(w.ctx, args, w.io)).resolves.toBe(0);
     expect(w.text()).not.toContain(QUESTION);
     expect(w.text()).toContain(`Bound to testuser2.\nTelemetry is ${telemetry ? 'on' : 'off'} for this server.\n`);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry,
+      sharing: false,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      notice: 1,
+      usageText: telemetry ? AGREEMENT_NUMBER : null,
+    });
   });
 
   it('prints nothing of telemetry and stores it off where relay is not true, agree or not', async () => {
@@ -146,14 +235,20 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
     expect(w.text()).not.toMatch(/telemetry/i);
     expect(w.text()).toContain('Bound to testuser2.\n');
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: null });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
   });
 
   it('refuses agree given twice', async () => {
     const w = await world();
     await expect(login(w.ctx, ['agree', 'agree'], w.io)).resolves.toBe(2);
     expect(w.err.join('')).toBe(
-      '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "agree"\n',
+      '--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: "agree"\n',
     );
   });
 });
@@ -168,15 +263,33 @@ describe('--cloud live and telemetry (R21, R27)', () => {
     );
   });
 
+  it('turns telemetry on without agreeing to the usage text (host-facts R11)', async () => {
+    const w = await world();
+    await bindFirst(w);
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    await expect(cloud(w.ctx, ['telemetry', 'on'], w.io)).resolves.toBe(0);
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: null, usageText: null });
+  });
+
   it('store each switch for this binding, the other kept', async () => {
     const w = await world();
     await bindFirst(w);
     await expect(cloud(w.ctx, ['live', 'off'], w.io)).resolves.toBe(0);
     await expect(cloud(w.ctx, ['telemetry', 'on'], w.io)).resolves.toBe(0);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: false, telemetry: true });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: false,
+      telemetry: true,
+      sharing: false,
+    });
     await expect(cloud(w.ctx, ['live', 'on'], w.io)).resolves.toBe(0);
     await expect(cloud(w.ctx, ['telemetry', 'off'], w.io)).resolves.toBe(0);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
     expect(w.text()).toBe(
       [
         'Live is off for this server.',
@@ -188,10 +301,117 @@ describe('--cloud live and telemetry (R21, R27)', () => {
     );
   });
 
+  // Asked for what already holds, a plain success that changes nothing (the owner, 2026-12-01): each switch at its
+  // stored value, and at the defaults with nothing stored (live on, telemetry and sharing off), relay.json untouched.
+  it('say each switch already holds, storing nothing and printing no statements', async () => {
+    const w = await world();
+    await bindFirst(w);
+    const relayFile = join(w.paths.cloudDir, 'relay.json');
+    await expect(cloud(w.ctx, ['live', 'on'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['telemetry', 'off'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['sharing', 'off'], w.io)).resolves.toBe(0);
+    await expect(stat(relayFile)).rejects.toMatchObject({ code: 'ENOENT' });
+    await w.relay.writeSettings({ hostId: HOST_ID, live: false, telemetry: true, sharing: true });
+    const before = await readFile(relayFile, 'utf8');
+    await expect(cloud(w.ctx, ['live', 'off'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['telemetry', 'on'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['sharing', 'on'], w.io)).resolves.toBe(0);
+    await expect(readFile(relayFile, 'utf8')).resolves.toBe(before);
+    expect({ out: w.text(), err: w.err }).toEqual({
+      out: [
+        '✓ live already on',
+        '✓ telemetry already off',
+        '✓ sharing already off',
+        '✓ live already off',
+        '✓ telemetry already on',
+        '✓ sharing already on',
+        '',
+      ].join('\n'),
+      err: [],
+    });
+  });
+
   it.each([[['live']], [['live', 'maybe']], [['telemetry', 'on', 'now']], [['ring']]])('refuses %j', async (args) => {
     const w = await world();
     await expect(cloud(w.ctx, args, w.io)).resolves.toBe(2);
-    expect(w.err.join('')).toBe('--cloud takes status, live on|off or telemetry on|off\n');
+    expect(w.err.join('')).toBe('--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off\n');
+  });
+});
+
+describe("--cloud sharing (Cloud Connect 5's R13, R14; A6)", () => {
+  it('says the host is not bound and exits non-zero on an unbound host, for either verb', async () => {
+    const w = await world();
+    await expect(cloud(w.ctx, ['sharing', 'on'], w.io)).resolves.toBe(1);
+    await expect(cloud(w.ctx, ['sharing', 'off'], w.io)).resolves.toBe(1);
+    expect(w.err.join('')).toBe(
+      'This server is not bound to a SimplyAutonomous.AI account. Run asha --login to bind it.\n'.repeat(2),
+    );
+    expect(w.text()).toBe('');
+  });
+
+  it('prints its six statements before sharing takes effect, then stores it on; off stores it off and says what follows', async () => {
+    const w = await world();
+    await bindFirst(w);
+    let printedBeforeWrite = '';
+    const write = w.relay.writeSettings.bind(w.relay);
+    let writes = 0;
+    w.relay.writeSettings = async (settings) => {
+      if (writes === 0) printedBeforeWrite = w.text();
+      writes += 1;
+      await write(settings);
+    };
+    await expect(cloud(w.ctx, ['sharing', 'on'], w.io)).resolves.toBe(0);
+    expect(SHARING_STATEMENTS).toHaveLength(6);
+    expect(printedBeforeWrite).toBe(`${SHARING_STATEMENTS.join('\n\n')}\n\n`);
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: true,
+    });
+    await expect(cloud(w.ctx, ['sharing', 'off'], w.io)).resolves.toBe(0);
+    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ sharing: false });
+    expect(w.text().slice(printedBeforeWrite.length)).toBe(
+      [
+        'Sharing is on for this server.',
+        'Sharing is off for this server.',
+        "The daemon closes every operator's session within 5 seconds and checks in at once.",
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('names in its statements what an operator can send and cause, both statements of D-0040 (a), shared agents and what each can notice', () => {
+    const text = SHARING_STATEMENTS.join(' ');
+    [
+      'send messages',
+      'stop a channel',
+      'run code on this machine',
+      'GPU, memory and disk',
+      'start further agents',
+      'only the conversations they started themselves',
+      'You can read everything at this machine',
+      'one working state for everyone',
+      'that an agent is busy',
+    ].forEach((phrase) => {
+      expect(text).toContain(phrase);
+    });
+  });
+
+  it('prints whether sharing is on and each shared person by user name, role and daemon user', async () => {
+    const w = await world();
+    await bindFirst(w);
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: false, sharing: true });
+    await w.relay.writeStatus({
+      hostId: HOST_ID,
+      at: '2026-11-28T12:00:00.000Z',
+      state: 'standing_by',
+      sessions: 0,
+      shared: [{ userName: 'bea', role: 'operator', user: `c${'b'.repeat(31)}` }],
+    });
+    await expect(cloud(w.ctx, ['status'], w.io)).resolves.toBe(0);
+    expect(w.text()).toContain('sharing:        on\n');
+    expect(w.text()).toContain(`shared with:    bea, operator, user=c${'b'.repeat(31)}\n`);
   });
 });
 
@@ -204,6 +424,7 @@ describe("--cloud status's relay lines (R21, R27, R49)", () => {
       [
         'live:           on',
         'telemetry:      off (asha --cloud telemetry on turns it on)',
+        'sharing:        off (asha --cloud sharing on turns it on)',
         'relay:          not reported by the daemon yet',
         '',
       ].join('\n'),
@@ -213,7 +434,7 @@ describe("--cloud status's relay lines (R21, R27, R49)", () => {
   it("prints the daemon's state, open sessions, the doorbell's time, and a cap's scope and time", async () => {
     const w = await world();
     await bindFirst(w);
-    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true });
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
     await w.relay.writeStatus({
       hostId: HOST_ID,
       at: '2026-11-28T12:00:00.000Z',
@@ -227,6 +448,7 @@ describe("--cloud status's relay lines (R21, R27, R49)", () => {
       [
         'live:           on',
         'telemetry:      on',
+        'sharing:        off (asha --cloud sharing on turns it on)',
         'relay:          in session',
         'open sessions:  2',
         'doorbell:       subscribed 2026-11-28T11:59:00.000Z',

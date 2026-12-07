@@ -1,7 +1,7 @@
 {
   "id": "coder",
   "image": "coding",
-  "description": "The coding agent (docs/plans/coding-agent.md R14): one headless opencode session a message on the folder set for it, on the coding model ladder; its folderTask and messageTimeoutMs are R22's figures from M1 (evals/probes/coding-agent-2026-11-27/m1/records/run1/) and the session floor (Answered 23).",
+  "description": "The coding agent (docs/plans/archive/coding-agent.md R14): one headless opencode session a message on the folder set for it, on the coding model ladder; its folderTask and messageTimeoutMs are R22's figures from M1 (evals/probes/coding-agent-2026-11-27/m1/records/run1/) and the session floor (Answered 23).",
   "prompt": "you are the coding agent.",
   "modelLadder": "coding",
   "startupTimeoutMs": 1800000,

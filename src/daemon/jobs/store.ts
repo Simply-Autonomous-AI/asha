@@ -1,4 +1,4 @@
-// Jobs on disk (docs/plans/resource-scheduler.md R18): each record at `ASHA_HOME/jobs/<channel>/<id>/job.json`, 0600,
+// Jobs on disk (docs/plans/archive/resource-scheduler.md R18): each record at `ASHA_HOME/jobs/<channel>/<id>/job.json`, 0600,
 // written whole at every change; each job's folder `<ASHA_HOME>/python-work/<pack>/<env>/jobs/<id>/` with `in/`,
 // `out/` and `work/`, 0700. No text from a manifest, a request or a job becomes a path but the ids the parsers hold.
 

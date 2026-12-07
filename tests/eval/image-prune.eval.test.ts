@@ -26,12 +26,13 @@ import { present } from '../../src/shared/assert-present.js';
 import { TEST_DAEMON_ENV } from '../helpers/test-daemon-env.js';
 import { ashaDockerHost } from '../helpers/asha-vm.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
 const ASHA = join(REPO, 'asha');
 const MODELS = process.env['ASHA_MODELS_DIR'] || join(homedir(), '.simplyautonomous', 'harness', 'models');
 /** The agent images' pinned base, present on any Mac that has run an agent (images/*\/Dockerfile). */
-const BASE = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
+const BASE = pinnedBase('default-image');
 const ID = `prunetest-${String(process.pid)}`;
 const LABEL = `asha.probe=image-prune-eval-${String(process.pid)}`;
 const ASHA_REPOSITORY = /^asha-(image|harness|module|plugin)-[a-z0-9][a-z0-9._-]*$/;

@@ -13,7 +13,7 @@
 <header class="page">
 <nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / The coding agent</nav>
 <h1>The coding agent</h1>
-<p class="lede">The coding agent runs opencode, an open-source coding agent, on a model of the <code>coding</code> ladder that asha serves. It works in its own container on a clone of one git repository you name on this machine, and its commits come home only as a checked fast-forward of your branch. This page describes the system as built; its requirements (R1–R26) and their history are in <code>docs/plans/coding-agent.md</code>.</p>
+<p class="lede">The coding agent runs opencode, an open-source coding agent, on a model of the <code>coding</code> ladder that asha serves. It works in its own container on a clone of one git repository you name on this machine, and its commits come home only as a checked fast-forward of your branch. This page describes the system as built; its requirements (R1–R26) and their history are in <code>docs/plans/archive/coding-agent.md</code>.</p>
 <div class="facts"><span>verified 2026-11-28</span><span>code: <a href="../../src/daemon/repo/">src/daemon/repo/</a>, <a href="../../src/agent-sdk/folder-task.ts">src/agent-sdk/folder-task.ts</a>, <a href="../../src/agent-sdk/loop-shim.ts">src/agent-sdk/loop-shim.ts</a>, <a href="../../src/cli/folders.ts">src/cli/folders.ts</a>, <a href="../../images/coding/">images/coding/</a>, <a href="../../recipes/coding.json">recipes/coding.json</a></span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
@@ -66,7 +66,7 @@
 </section>
 <section id="image">
 <h2>The image and its vendored files</h2>
-<p><a href="../../images/coding/"><code>images/coding/</code></a> builds on <code>node:22-alpine</code>, pinned by digest. Its <code>image.json</code> says <code>&quot;folder&quot;: true</code>, declares seven <code>loopTools</code> and lists 18 <code>vendor</code> records:</p>
+<p><a href="../../images/coding/"><code>images/coding/</code></a> builds on <code>node:24-alpine</code> (since node-24-upgrade's step 6, <code>dc1084f56</code>, 2026-12-01), pinned by digest. Its <code>image.json</code> says <code>&quot;folder&quot;: true</code>, declares seven <code>loopTools</code> and lists 18 <code>vendor</code> records:</p>
 <ul>
 <li>opencode 1.19.4, the musl linux-arm64 npm package, licence MIT;</li>
 <li>the 17 Alpine 3.24 packages that git 2.54.1, ripgrep 15.1.0 and GNU bash 5.3.9 need.</li>

@@ -1,6 +1,6 @@
 ---
 name: code-review-update
-description: Loop until the code of a package passes all six adversarial review gates – hand the code to a fresh, isolated code-review-review agent, fix every finding in its report, prove the suite green, commit, publish an update report, and hand off to a new reviewer, round after round, until a fresh review passes every gate or the round cap (3 by default) is reached. Any language, any framework.
+description: Loop until the code of a package passes all six adversarial review gates – hand the code to a fresh, isolated code-review-review agent, fix every finding in its report, prove the suite green, commit, publish an update report, and hand off to a new reviewer, round after round, until a fresh review passes every gate or the round cap (at most 3) is reached. Any language, any framework.
 ---
 
 # Code-review update
@@ -17,13 +17,13 @@ You are the **updater**. You bring the source code of one project folder or pack
  └─ stop when a fresh review passes every gate, or after round maxRounds (3)
 ```
 
-**Keep the loop running until a fresh review passes every gate** — every package check and every (file, gate) cell PASS — **or round `maxRounds` (3 by default) has been fixed and committed** (Step 3). Do not stop between rounds to report, summarize or ask whether to continue: each update report is published and the next reviewer is started in the same breath. The only pause is for an owner decision a finding genuinely needs (step 4, *Blocked*); once it is answered, carry on.
+**Keep the loop running until a fresh review passes every gate** — every package check and every (file, gate) cell PASS — **or round `maxRounds` (at most 3) has been fixed and committed** (Step 3). Do not stop between rounds to report, summarize or ask whether to continue: each update report is published and the next reviewer is started in the same breath. The only pause is for an owner decision a finding genuinely needs (step 4, *Blocked*); once it is answered, carry on.
 
 The reviewer is never you, and never the same reviewer twice: each round's review is done by a new agent that knows nothing of earlier rounds except the settled rulings and open owner questions you pass it, and — from round 2 — the commit the previous review read (`since`). That is what makes each report an independent check of the code as it now stands.
 
 **The round cap and the delta review** *(the owner, 2026-11-03: "I'm concerned that our principle/guidance for adversarial reviews is cycling too much and nit picking issues. Is there a way we can make it more efficient and/or cap its attempts/cycles at 3?" — and, on the proposal below, "Ok, make those changes.")*. Runs of six rounds and more had kept a near-constant scope while each fresh reviewer re-read every file whole, so a late round found, in code no round had changed, issues earlier reviewers had passed (run `20261103T112351Z`'s round 5: 23 mediums, 12 of them documentation). So:
 
-- **At most `maxRounds` rounds, 3 by default.** The last round fixes its highs and hard-floor findings and defers its other mediums with its lows (Step 3); no fresh review follows it, so the debt entry lists its fixes as not re-reviewed.
+- **At most `maxRounds` rounds, never more than 3.** The last round fixes its highs and hard-floor findings and defers its other mediums with its lows (Step 3); no fresh review follows it, so the debt entry lists its fixes as not re-reviewed.
 - **Round 1 reviews the whole scope; every later round is a delta review** of what changed since the last complete review (Step 2, `since`) — the fixes made since. A judged issue in code unchanged since then keeps its severity but is marked `outsideDelta`: it fails no cell and goes to debt, not to another round, unless it is at the hard floor (ground rules). Measured gates (static analysis, coverage, test runs) still hold the whole scope.
 - **A doc comment that is missing or could be worded better is low;** a doc that says something the code does not do, so that a reader acting on it would go wrong, or a behaviour the change adds that no doc describes (PRINCIPLES §15), stays medium (`code-review-review.md`, Step 4).
 
@@ -33,7 +33,7 @@ The reviewer is never you, and never the same reviewer twice: each round's revie
 |---|---|---|
 | `target` | *required* | The project folder or package. |
 | `scope` | whole target | Limit the reviews to these source files or directories (relative to the target). |
-| `maxRounds` | `3` | The last round: its review is answered (Step 3, *the round cap*) and the loop stops, with no fresh review after it. Raise it only when the owner asks for a longer run. |
+| `maxRounds` | `3` | The last round: its review is answered (Step 3, *the round cap*) and the loop stops, with no fresh review after it. It may be lowered, never raised above 3 (the owner, 2026-12-05: *"All such reviews should be capped at 3 iterations."*). |
 | `commit` | yes | Commit each green round. With `no`, run on a dirty tree and commit nothing. |
 | `gateCommand` | none | An extra command that must pass before a round is committed (e.g. `npm run lint`). |
 | `openBrowser` | yes | Open every report when it is written. |
@@ -108,7 +108,7 @@ For each group:
 3. Run the relevant command(s) to verify the fix resolves the finding (e.g. re-run the linter, re-run coverage, re-run the failing test).
 4. If the fix is non-trivial, you may start a helper sub-agent with the same rules and the finding's whole record; review its diff before integrating.
 
-**Defer the lows** — with the `outsideDelta` findings, and, at the round cap, the mediums (Step 3). Every open low not already fixed goes into the debt register, `docs/plans/debt.md`, in this round's change (its commit, with `commit` on). A low is already fixed only as the code at HEAD shows: read each in the code, since a fix need not name the finding it closes, and search every commit's whole message (`git log --format=%B`), not only its subject. Keep one entry for the run, opened by the first round that defers and extended by each later one: the next free id; a row per deferred finding (its id, file and title), under the path of the round's `findings.json`; why it was accepted (the owner's rule above); its cost while it stays; its payoff; and the date. At the round cap, the entry also lists that round's fixes as fixed at the cap and not re-reviewed. Update every count the register states — here its summary line, and the plans index's open-debt line and count, which the docs check reads. Each deferred low's outcome is `deferred`, with the entry's id.
+**Defer the lows** — with the `outsideDelta` findings, and, at the round cap, the mediums (Step 3). Every open low not already fixed goes into the debt register, `docs/plans/debt.md`, in this round's change (its commit, with `commit` on). A low is already fixed only as the code at HEAD shows: read each in the code, since a fix need not name the finding it closes, and search every commit's whole message (`git log --format=%B`), not only its subject. Keep one entry for the run, opened by the first round that defers and extended by each later one: the next free id; a row per deferred finding (its id, file and title), under the path of the round's `findings.json`; why it was accepted (the owner's rule above); its cost while it stays; its payoff; and the date. At the round cap, the entry also lists that round's fixes as fixed at the cap and not re-reviewed. Run `npm run docs`: it writes the register's and the index's counts and open-debt lists (rules/docs.md); never edit them by hand. Each deferred low's outcome is `deferred`, with the entry's id.
 
 **Parallel helpers** are allowed only when:
 

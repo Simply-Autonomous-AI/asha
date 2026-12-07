@@ -1,4 +1,4 @@
-// The bound daemon's idle check-in (Cloud Connect 1, docs/plans/cloud-connect-binding.md; the web plan's R20, R22,
+// The bound daemon's idle check-in (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md; the web plan's R20, R22,
 // R24, R52, "The idle check-in"). One loop, never overlapping itself:
 //
 // - At the daemon's start, it reads the binding. None: it stops there — an unbound daemon makes no request to the cloud
@@ -24,16 +24,19 @@ import {
   skewMinutes,
   type CheckinAnswer,
   type CheckinReport,
+  type CloudAnswer,
   type CloudClient,
   type CloudFailure,
 } from './client.js';
 import { MS_PER_SECOND } from './fields.js';
+import type { HostHardware } from './host-facts.js';
 
 /** "The machine was used" means within this long (R22), and an unanswered day moves to 4 hours (R20). */
 export const DAY_MS = 86_400_000;
 /** The first retry after a failed check-in; each next one doubles, up to the last interval. */
 const FIRST_RETRY_MS = 60_000;
 const HTTP_UNAUTHORIZED = 401;
+const HTTP_BAD_REQUEST = 400;
 /** Doublings past which the retry stops growing: far past any interval, so only the interval caps it. */
 const MAX_DOUBLINGS = 30;
 const DOUBLING = 2;
@@ -60,6 +63,13 @@ export interface CheckinSchedulerProps {
    * no relay runs, and then `idle`, as Cloud Connect 1 reports it.
    */
   readonly state?: () => CheckinReport['state'];
+  /** Cloud Connect 5's R27: whether sharing is on at the machine, where the daemon runs a relay. */
+  readonly sharing?: () => boolean;
+  /**
+   * The machine's description this binding's check-in may carry (docs/plans/archive/host-facts.md R5): undefined where the
+   * binding was made before the hardware notice, or nothing could be read. Absent in a test that sends none.
+   */
+  readonly hardware?: (hostId: string) => Promise<HostHardware | undefined>;
   /** Called after each check-in: the relay asks the mint again there when the stage's relay was off (R40). */
   readonly afterCheckin?: () => void;
 }
@@ -97,6 +107,8 @@ export class CheckinScheduler {
   private host: BoundHost | undefined;
   /** A check-in was asked for at once while one was in flight: the next follows it at once. */
   private again = false;
+  /** host-facts R6: the cloud refused a check-in that carried `hardware`; none is sent again by this daemon. */
+  private hardwareRefused = false;
 
   constructor(private readonly props: CheckinSchedulerProps) {
     this.lastAnswered = props.startedAt;
@@ -182,7 +194,7 @@ export class CheckinScheduler {
     if (host === undefined) return 'stop';
     this.host = host;
     this.bound = true;
-    const report = await this.report();
+    const report = await this.report(host.binding.hostId);
     const signer = new HostSigner(host.key.privateKey, this.props.now);
     signer.offsetMs = this.offsetMs;
     let answer = await this.send(host, signer, report);
@@ -203,19 +215,45 @@ export class CheckinScheduler {
     return answer.kind === 'ok' ? this.answered(host, answer.value) : this.refused(host, answer);
   }
 
-  private send(host: BoundHost, signer: HostSigner, report: CheckinReport) {
+  /**
+   * One check-in. host-facts R6: a body that carried `hardware` and was answered 400 `invalid` met a cloud that does
+   * not take the object yet; it is logged, sent again at once without it, and this daemon sends none until it restarts,
+   * so a rollout done out of order never leaves the host reading as offline.
+   */
+  private async send(host: BoundHost, signer: HostSigner, report: CheckinReport): Promise<CloudAnswer<CheckinAnswer>> {
+    const { hardware, ...plain } = report;
+    const body = this.hardwareRefused ? plain : report;
+    const answer = await this.checkin(host, signer, body);
+    const refused =
+      hardware !== undefined &&
+      !this.hardwareRefused &&
+      answer.kind === 'refused' &&
+      answer.status === HTTP_BAD_REQUEST &&
+      answer.code === 'invalid';
+    if (!refused) return answer;
+    this.hardwareRefused = true;
+    this.props.logger.error('cloud.hardware_refused', {
+      error: new Error('the cloud refused a check-in that carried the hardware description: 400 invalid'),
+    });
+    return this.checkin(host, signer, plain);
+  }
+
+  private checkin(host: BoundHost, signer: HostSigner, report: CheckinReport): Promise<CloudAnswer<CheckinAnswer>> {
     return this.props.client.checkin(host.binding.cloud, signer, host.token, report, this.abort.signal);
   }
 
   /** The check-in's body (R22): the saved last-use time and the daemon's own, whichever is later, within a day. */
-  private async report(): Promise<CheckinReport> {
+  private async report(hostId: string): Promise<CheckinReport> {
     const lastUse = await this.saveLastUse();
     const now = this.props.now();
+    const hardware = this.hardwareRefused ? undefined : await this.props.hardware?.(hostId);
     return {
       ...this.props.report,
       uptime: Math.max(0, Math.floor((now - this.props.startedAt) / MS_PER_SECOND)),
       state: this.props.state?.() ?? 'idle',
       usedInLast24h: now - lastUse < DAY_MS,
+      ...(this.props.sharing === undefined ? {} : { sharing: this.props.sharing() }),
+      ...(hardware === undefined ? {} : { hardware }),
     };
   }
 

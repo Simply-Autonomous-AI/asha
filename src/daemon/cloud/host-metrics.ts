@@ -1,29 +1,23 @@
 // The live session's telemetry sample (Cloud Connect 2, the web plan's "Telemetry", R28, R29): named `host-metrics`
 // because `src/daemon/telemetry/` is the portal's agent telemetry. A sample holds exactly CPU load (the one-minute load
 // average), memory used and total, disk free under `ASHA_HOME`, the number of running agents and the loaded models, each
-// by its catalogue id, and never a file name, a path, a user name or an agent's name. On macOS memory comes from the
+// by its catalogue id, and each of those again with its name, kind, peak and pack (`loaded`, R28 as amended 2026-12-06),
+// and never a file name, a path, a user name or an agent's name. On macOS memory comes from the
 // harness's own reader (`src/daemon/resources/reader.ts`, `vm_stat`: wired, anonymous and compressed pages as used); on
 // any other platform from Node's `os.totalmem()` and `os.freemem()`; the `caps` frame says which. A sample is taken
 // only inside an open session, is bounded at 5 s, delays no agent work (nothing awaits it but the session's own timer),
 // and one that fails is skipped and logged once per failure kind per hour.
 
 import type { Logger } from '../log.js';
-import type { MemoryReader } from '../resources/reader.js';
-import type { Sample } from './relay-frames.js';
+import type { CommandRunner } from '../process/index.js';
+import { BYTES_PER_GIB, measuredFreeGiB, SystemMemoryReader, type MemoryReader } from '../resources/reader.js';
+import { loadedListOk, wireLoaded, type LoadedChange, type LoadedModel } from './loaded-models.js';
+import { sampleFits, TELEMETRY_BYTES, type Sample } from './relay-frames.js';
 import type { RelayClock } from './relay-socket.js';
 
 /** R29: a sample is bounded at 5 s. */
 export const SAMPLE_TIMEOUT_MS = 5_000;
 const HOUR_MS = 3_600_000;
-const BYTES_PER_GIB = 1_073_741_824;
-
-/**
- * A catalogue id as the harness's catalogue spells one: lower-case letters, digits, dots, dashes and underscores, so a
- * path (a slash) or a file name with a space cannot pass for one (R28). Matches `"qwen3-8b-q4_k_m"`; rejects
- * `"models/a.gguf"` and `"A Model"`.
- * https://regex101.com/?regex=%5E%5Ba-z0-9%5D%5Ba-z0-9._-%5D%7B0%2C127%7D%24&testString=qwen3-8b-q4_k_m
- */
-const CATALOGUE_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
 /** Memory as the sample reports it, in bytes. */
 export interface MemoryFigures {
@@ -42,16 +36,19 @@ export interface MetricSources {
   readonly diskFree: () => Promise<number>;
   /** The agents running now. */
   readonly agents: () => number;
-  /** The loaded models' catalogue ids. */
-  readonly models: () => readonly string[];
+  /** Every model loaded now (`loadedModels`): the chat models llama.cpp serves and each pack's pipeline. */
+  readonly models: () => readonly LoadedModel[];
 }
 
-/** macOS memory from the harness's reader: wired, anonymous and compressed pages are what is used. */
+/**
+ * macOS memory from the harness's reader: what is used is the total less the reader's one definition of free memory
+ * (`measuredFreeGiB`: wired, anonymous and compressed pages are what is used; host-facts R19).
+ */
 export function readerMemory(reader: MemoryReader): () => Promise<MemoryFigures> {
   return async () => {
     const reading = await reader.read();
     return {
-      usedBytes: Math.round((reading.wiredGiB + reading.anonymousGiB + reading.compressorGiB) * BYTES_PER_GIB),
+      usedBytes: Math.round((reading.totalGiB - measuredFreeGiB(reading)) * BYTES_PER_GIB),
       totalBytes: Math.round(reading.totalGiB * BYTES_PER_GIB),
     };
   };
@@ -60,6 +57,40 @@ export function readerMemory(reader: MemoryReader): () => Promise<MemoryFigures>
 /** Memory from Node's `os`, for every platform but macOS. */
 export function osMemory(os: { totalmem(): number; freemem(): number }): () => Promise<MemoryFigures> {
   return () => Promise.resolve({ usedBytes: os.totalmem() - os.freemem(), totalBytes: os.totalmem() });
+}
+
+/** What {@link machineMemory} reads the machine with: each injected, so a test replaces any of them. */
+export interface MachineMemoryProps {
+  /** `process.platform`: `darwin` reads `vm_stat`, every other platform Node's `os`. */
+  readonly platform: NodeJS.Platform;
+  readonly runner: CommandRunner;
+  readonly os: { readonly totalmem: () => number; readonly freemem: () => number };
+  /** The monotonic clock, in ms (`performance.now`). */
+  readonly now: () => number;
+  readonly logger: Logger;
+}
+
+/**
+ * The one definition of this machine's memory (R28): what the live session's sample sends, and what `asha --cloud
+ * status` prints, so the server card's Memory dial on the website and the command agree (A16). On macOS the harness's reader, bounded at
+ * 5 s a command and logging a failure; elsewhere Node's `os`. `source` is the `caps` frame's `memory`.
+ */
+export function machineMemory(props: MachineMemoryProps): {
+  readonly source: MetricSources['memorySource'];
+  readonly read: () => Promise<MemoryFigures>;
+} {
+  if (props.platform !== 'darwin') return { source: 'os', read: osMemory(props.os) };
+  return {
+    source: 'vm_stat',
+    read: readerMemory(
+      new SystemMemoryReader({
+        runner: props.runner,
+        hwMemsizeBytes: props.os.totalmem,
+        now: props.now,
+        logger: props.logger,
+      }),
+    ),
+  };
 }
 
 class SampleTimeout extends Error {
@@ -79,6 +110,8 @@ function count(name: string, value: number): number {
 export class HostMetrics {
   /** When each failure kind was last logged. */
   private readonly logged = new Map<string, number>();
+  /** Each change made to `loaded` that has been logged (`changed`). */
+  private readonly said = new Set<string>();
 
   constructor(
     private readonly sources: MetricSources,
@@ -105,17 +138,46 @@ export class HostMetrics {
 
   private async read(): Promise<Sample> {
     const [memory, diskFree] = await Promise.all([this.sources.memory(), this.sources.diskFree()]);
-    const models = this.sources.models();
-    if (!models.every((model) => CATALOGUE_ID.test(model)))
-      throw new Error('a loaded model is not named by a catalogue id');
-    return {
+    // An entry the wire rules refuse costs that entry, never the sample (review M1 of 00b42c194).
+    const { loaded, changes } = wireLoaded(this.sources.models());
+    changes.forEach((change) => {
+      this.changed(change);
+    });
+    if (!loadedListOk(loaded)) throw new Error('the loaded models are not of their form');
+    const sample: Sample = {
       cpuLoad: count('cpuLoad', this.sources.cpuLoad()),
       memUsed: count('memUsed', memory.usedBytes),
       memTotal: count('memTotal', memory.totalBytes),
       diskFree: count('diskFree', diskFree),
       agents: count('agents', this.sources.agents()),
-      models: [...models],
+      models: loaded.map((model) => model.id),
+      loaded: [...loaded],
     };
+    return this.fitted(sample, loaded.length);
+  }
+
+  /**
+   * `sample` with its last `loaded` entries left out, each logged, until it fits its frame with the widest usage figures
+   * (review L1 of 00b42c194); `models` still names every one. Eight `models` ids alone are well under the frame.
+   */
+  private fitted(sample: Sample, kept: number): Sample {
+    const loaded = sample.loaded ?? [];
+    const fits = { ...sample, loaded: loaded.slice(0, kept) };
+    if (sampleFits(fits)) return fits;
+    if (kept === 0) throw new Error(`the sample is over its ${String(TELEMETRY_BYTES)} bytes with no loaded model`);
+    const last = loaded[kept - 1];
+    if (last !== undefined)
+      this.changed({ id: last.id, dropped: `the sample would be over its ${String(TELEMETRY_BYTES)} bytes` });
+    return this.fitted(sample, kept - 1);
+  }
+
+  /** A change {@link wireLoaded} or the frame's size made to `loaded`: logged once a daemon for each entry and change. */
+  private changed(change: LoadedChange): void {
+    const key = JSON.stringify(change);
+    if (this.said.has(key)) return;
+    this.said.add(key);
+    if ('dropped' in change) this.logger.warn('cloud.loaded_dropped', { id: change.id, why: change.dropped });
+    else this.logger.warn('cloud.loaded_renamed', { id: change.id, ...change.renamed });
   }
 
   /** Logged once per failure kind (its error's name) per hour (R29). */

@@ -1,4 +1,4 @@
-// The binding of this host to a SimplyAutonomous.AI account (Cloud Connect 1, docs/plans/cloud-connect-binding.md; the
+// The binding of this host to a SimplyAutonomous.AI account (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md; the
 // web plan's R19, R20, R22–R24). Three kinds of state, each in one place:
 //
 // - the host's private key and its host token: secrets of the module id `cloud`, kept by the secret store (one 0600
@@ -271,13 +271,22 @@ export class BindingStore {
     await this.writeFile(this.statusFile, status);
   }
 
-  /** The saved last-activity time in ms, or undefined when none was saved. */
+  /**
+   * The saved last-activity time in ms, or undefined when none was saved. A file that holds no time (a crash in the
+   * middle of a write) is read as none, and logged as `cloud.last_use_unreadable` (D326 F4): it only feeds the
+   * check-in's `usedInLast24h`, nothing in it is a secret or grants anything, and the scheduler's next save rewrites
+   * it whole, so it is logged once and never stops the check-ins. A file that cannot be read at all still throws.
+   */
   async readLastUse(): Promise<number | undefined> {
     const text = await readIfThere(this.lastUseFile);
     if (text === undefined) return undefined;
     const ms = Date.parse(text.trim());
-    if (!Number.isFinite(ms)) throw new BindingCorrupt(this.lastUseFile, 'it does not hold a time');
-    return ms;
+    if (Number.isFinite(ms)) return ms;
+    this.props.logger.warn('cloud.last_use_unreadable', {
+      file: this.lastUseFile,
+      detail: 'it does not hold a time; read as no saved time',
+    });
+    return undefined;
   }
 
   async writeLastUse(ms: number): Promise<void> {

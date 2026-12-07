@@ -1,4 +1,4 @@
-// A small QR code encoder for `asha --login` (Cloud Connect 1, docs/plans/cloud-connect-binding.md; the web plan's
+// A small QR code encoder for `asha --login` (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md; the web plan's
 // R18): the verification address drawn in the terminal, so a person without a browser on this machine can continue on
 // a phone. Byte mode only, error correction level M (15% of codewords recoverable), versions 1 to 6 (up to 106 bytes;
 // the address is about 50): versions 7 and up need version information blocks, which nothing here draws. Written from

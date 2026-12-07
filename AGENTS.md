@@ -34,7 +34,10 @@ in `principles/` when a task reaches it. These apply to every task:
 harness. `./asha` posts messages to named agent channels, watches them, and runs
 the daemon, which starts colima, runs agent images in it, carries the channel
 between agents and the user, and brokers every model call to open-weight models
-served on the host by llama.cpp. Everything runs locally. Build once with
+served on the host by llama.cpp. Everything runs locally; a granted module's
+container reaches only its manifest's hosts, and a team pack's install only the
+package registries its manifest lists, from a container that holds no source
+([rules/containers.md](rules/containers.md)). Build once with
 `npm install && npm run build`; `./asha` never runs npm. Docs:
 [docs/index.html](./docs/index.html). Install, status, portal and objectives in
 full: [rules/project.md](rules/project.md).
@@ -137,6 +140,9 @@ One line each; the full text and history are in the linked file.
 - **Review (§18):** §5 below for code; for any other change, the one-round
   prompt and the checklists in
   [docs/project/workflows.html](./docs/project/workflows.html#review).
+- **What to work on next:** `docs/plans/priorities.md`, one ordered list across
+  harness and web; a plan not on it is parked. `HANDOFF.md` is the runbook for
+  the item in flight. Older goal and hand-off documents live in git history only.
 - **Plans (§19):** `docs/plans/index.md`, from
   `docs/plans/template.md`.
 - **Debt (§20):** `docs/plans/debt.md`.
@@ -165,9 +171,9 @@ high and medium it finds fixed and every low deferred as debt.
 convenient for the system owner** (the owner, 2026-11-06: *"defer the long code
 reviews to whenever it is convenient for the system owner. Short code review
 skill reviews are fine to start with."*); they are not run before a change is
-reported done. Each change whose longs are not yet run is listed in `D167` in
-`docs/plans/debt.md` with its commit and scope, and the entry records each
-run's outcome when it happens. **Read
+reported done. `npm run reviews:owed` lists each commit whose longs are not
+yet run (`D167` in `docs/plans/debt.md`); a run's outcome is recorded in
+`sdlc/long-reviews.json`. **Read
 [sdlc/README.md](sdlc/README.md) before running or reporting one** — the
 commands, convergence, the cap, deferral and the coverage bar. Any other change
 gets the one-round review of PRINCIPLES §18 and opens no workflow file.

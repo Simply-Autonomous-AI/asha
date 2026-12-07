@@ -8,7 +8,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   PendingRecord,
@@ -19,8 +19,11 @@ import {
 } from '../../src/daemon/state/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import type { Delivery } from '../../src/shared/protocol.js';
-import { harness, persistenceRoot, settle, until, type Harness } from '../helpers/persistence.js';
+import { harness, persistenceRoot, settle, until, type Harness, DISK_LOAD_TIMEOUT_MS } from '../helpers/persistence.js';
 import { SpyFs } from '../helpers/state-fakes.js';
+
+// Real writes and fsyncs: the timeout of disk load (tests/helpers/persistence.ts).
+vi.setConfig({ testTimeout: DISK_LOAD_TIMEOUT_MS });
 
 const LEE = { channel: 'main', team: 'mixed', name: 'lee' };
 const SPAN = 'b'.repeat(16);

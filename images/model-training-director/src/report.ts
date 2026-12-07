@@ -10,6 +10,7 @@ import {
   type PreregistrationEvent,
   type VerdictEvent,
 } from './ledger.js';
+import { gapLine } from './gaps.js';
 import { keyBound, keyBoundDays, objectivesInForce, standings, used } from './stall.js';
 import type { Trained } from './vocabulary.js';
 
@@ -256,10 +257,22 @@ function intakeTable(events: readonly LedgerEvent[]): string {
   return `<table class="intake"><tr><th>file</th><th>class</th><th>slot</th><th>reason</th><th>where it went</th></tr>${[...rows, ...left].join('')}</table>`;
 }
 
+/**
+ * The run's gaps (R32): what came of each, as its `gap` event says; then each gap of an iteration that met every
+ * objective in force, which writes no set and is carried as named and not measured.
+ */
 function gapsList(events: readonly LedgerEvent[]): string {
-  const items = events.flatMap((e) =>
-    e.event === 'gap' ? ['<li>' + escape(`iteration ${String(e.iteration)}, ${e.by}: ${e.outcome}`) + '</li>'] : [],
+  const tried = events.flatMap((e) =>
+    e.event === 'gap' ? [`iteration ${String(e.iteration)}, ${e.by}: ${e.outcome}`] : [],
   );
+  const named = events.flatMap((e) => {
+    if (e.event !== 'verdict' || e.missed.length > 0) return [];
+    const gap = gapLine(events, e);
+    if (gap === undefined) return [];
+    const n = String(e.iteration);
+    return [`iteration ${n}, ${gap.by}: gap named and not measured: ${gap.line} (it met every objective)`];
+  });
+  const items = [...tried, ...named].map((line) => `<li>${escape(line)}</li>`);
   return items.length === 0 ? '' : `<ul class="gaps">${items.join('')}</ul>`;
 }
 

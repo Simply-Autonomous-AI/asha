@@ -1,4 +1,4 @@
-// The repository mechanism's services for the daemon (docs/plans/coding-agent.md R10–R12, R20, R24): the host git
+// The repository mechanism's services for the daemon (docs/plans/archive/coding-agent.md R10–R12, R20, R24): the host git
 // under the invocation shape, its HOME, hooks path and lookup folder empty folders under ASHA_HOME made fresh at each
 // daemon start; the user's global ignore file's lookup; the folder gate a folder member's launch passes (R10's checks
 // on the definitions as they are at the launch, R11 in full, the lock, given back once the routes' work settles); and the two

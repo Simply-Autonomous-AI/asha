@@ -10,10 +10,12 @@ import { describe, expect, it } from 'vitest';
 
 import { ALL_LOADERS, LOADER, QUALITIES, parseArguments } from '../../images/thumbnailer/src/rules.js';
 import { THUMBNAIL_REPOSITORY } from '../../src/daemon/cloud/thumbnail.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
-const BASE = 'FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
+/** The agents' own base, read from the default image's Dockerfile. */
+const BASE = `FROM ${pinnedBase('default-image')}`;
 
 interface Vendored {
   readonly name: string;

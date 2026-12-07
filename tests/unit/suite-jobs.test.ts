@@ -1,4 +1,4 @@
-// The jobs suite's pack and scripted member (docs/plans/resource-scheduler.md step 7, A21), without a daemon: the pack
+// The jobs suite's pack and scripted member (docs/plans/archive/resource-scheduler.md step 7, A21), without a daemon: the pack
 // modules/suite_jobs as the repo's own parser reads it, its job script run by the host's Python 3.14 with its sleep
 // counted rather than waited, and the member's turns (images/suite-jobs/src/runner.ts) over a fake `context.jobs`,
 // every call compared whole and in order. The suite itself, through ./asha and a real job, is
@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { AgentJobs, JobView } from '../../src/agent-sdk/jobs.js';
 import { JOB_WAIT_MARGIN_MS } from '../../src/agent-sdk/jobs.js';
-import { HOST_PYTHONS } from '../../src/daemon/python/venv.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 import { stepLine } from '../../src/daemon/modules/tool-progress.js';
 import { present } from '../../src/shared/assert-present.js';
 import { parseModuleManifest } from '../../src/shared/modules.js';
@@ -273,7 +273,7 @@ async function runJob(
     'sys.exit(code)',
   ].join('\n');
   const { stdout, stderr } = await run(
-    HOST_PYTHONS['3.14'],
+    hostPython314(),
     ['-I', '-B', '-c', script, '--job', ID, '--command', command, '--dir', dir, '--attempt', '2'],
     { timeout: 30_000 },
   );
@@ -375,7 +375,7 @@ async function runGpu(
     '',
   ].join('\n');
   const { stdout, stderr } = await run(
-    HOST_PYTHONS['3.14'],
+    hostPython314(),
     ['-I', '-B', '-c', script, '--job', ID, '--command', 'gpu', '--dir', dir, '--attempt', '1'],
     { timeout: 30_000 },
   );
@@ -885,7 +885,7 @@ async function sandboxHome(args: Record<string, string>): Promise<{ home: string
 /** Runs the sandbox environment's job.py as R17 runs it, printing its own pid first on stdout. */
 const sandboxJob = (command: string, dir: string, env: NodeJS.ProcessEnv) =>
   exited(
-    HOST_PYTHONS['3.14'],
+    hostPython314(),
     [
       '-I',
       '-B',
@@ -1034,7 +1034,7 @@ describe('modules/suite_jobs/python/sandbox/serve.py: the server an inside job r
     const { spawn } = await import('node:child_process');
     // The canaries cannot hold outside a sandbox, so they are replaced; the next case runs them.
     const child = spawn(
-      HOST_PYTHONS['3.14'],
+      hostPython314(),
       [
         '-I',
         '-B',
@@ -1090,12 +1090,12 @@ describe('modules/suite_jobs/python/sandbox/serve.py: the server an inside job r
     const home = await mkdtemp(join(tmpdir(), 'asha-sbx-'));
     made.push(home);
     const serve = join(SANDBOX_DIR, 'serve.py');
-    const unsandboxed = await exited(HOST_PYTHONS['3.14'], ['-I', '-B', serve, '--key-file', join(home, 'key')], {
+    const unsandboxed = await exited(hostPython314(), ['-I', '-B', serve, '--key-file', join(home, 'key')], {
       HOME: home,
     });
     expect([unsandboxed.code, unsandboxed.stderr]).toEqual([3, 'not sandboxed: APP_SANDBOX_CONTAINER_ID is not set\n']);
     const model = await exited(
-      HOST_PYTHONS['3.14'],
+      hostPython314(),
       [
         '-I',
         '-B',
@@ -1183,7 +1183,7 @@ async function ladderServer(home: string, device = 'gpu'): Promise<{ socket: str
   await writeFile(join(home, 'key'), 'k3y\n');
   const { spawn } = await import('node:child_process');
   const child = spawn(
-    HOST_PYTHONS['3.14'],
+    hostPython314(),
     [
       '-I',
       '-B',
@@ -1331,16 +1331,12 @@ describe("modules/suite_jobs/python/ladder/serve.py: step 6's laddered call (Ans
   it('outside a sandbox exits 3, not sandboxed; given a --model it exits 2, serving no model', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asha-ldr-'));
     made.push(home);
-    const unsandboxed = await exited(
-      HOST_PYTHONS['3.14'],
-      ['-I', '-B', LADDER_SERVE, '--key-file', join(home, 'key')],
-      {
-        HOME: home,
-      },
-    );
+    const unsandboxed = await exited(hostPython314(), ['-I', '-B', LADDER_SERVE, '--key-file', join(home, 'key')], {
+      HOME: home,
+    });
     expect([unsandboxed.code, unsandboxed.stderr]).toEqual([3, 'not sandboxed: APP_SANDBOX_CONTAINER_ID is not set\n']);
     const model = await exited(
-      HOST_PYTHONS['3.14'],
+      hostPython314(),
       [
         '-I',
         '-B',

@@ -752,13 +752,13 @@ describe("a member recipe's memberTask (R27, R34; A14's recipe cases)", () => {
 
   it('refuses memberTask on a "folder": true image, folderTask on a "workspace": true one, and neither on it, each naming the key', () => {
     expect(launchRefusal({ memberTask: TASK }, image('coding', { folder: true, loopTools: LOOP }))).toBe(
-      `${FILE}: names no folderTask: its image "coding" says "folder": true and declares loopTools (docs/plans/coding-agent.md R14)`,
+      `${FILE}: names no folderTask: its image "coding" says "folder": true and declares loopTools (docs/plans/archive/coding-agent.md R14)`,
     );
     expect(launchRefusal({ memberTask: TASK }, image('coding-team-director', { folder: true }))).toBe(
       `${FILE}: memberTask is only for a recipe whose image says "workspace": true; image "coding-team-director" does not (docs/plans/coding-team.md R34)`,
     );
     expect(launchRefusal({ folderTask: TASK }, WORKSPACE)).toBe(
-      `${FILE}: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "coding-team-member" does not (docs/plans/coding-agent.md R14)`,
+      `${FILE}: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "coding-team-member" does not (docs/plans/archive/coding-agent.md R14)`,
     );
     expect(launchRefusal({}, WORKSPACE)).toBe(
       `${FILE}: names no memberTask: its image "coding-team-member" says "workspace": true (docs/plans/coding-team.md R34)`,

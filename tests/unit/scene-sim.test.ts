@@ -195,7 +195,7 @@ describe('the scene (portal R9, A10)', () => {
     expect([sim.lamp('hewo-1'), sim.writing()]).toEqual(['amber', ['hewo-1']]);
     apply({ type: 'model_delta', handle: 'hewo-1', conversation: 'c1', call: 'k1', seq: 1, part: 'text', text: 'llo' });
     expect(sim.lamp('hewo-1')).toBe('amber');
-    apply({ type: 'model_done', handle: 'hewo-1', conversation: 'c1', call: 'k1', outcome: 'ok' });
+    apply({ type: 'model_done', handle: 'hewo-1', conversation: 'c1', call: 'k1', outcome: 'ok', model: 'chat-model' });
     expect([sim.lamp('hewo-1'), sim.writing()]).toEqual(['white', []]);
   });
 
@@ -206,7 +206,7 @@ describe('the scene (portal R9, A10)', () => {
     sim.telemetry(telemetry({ 'hewo-1': 1 }));
     expect(sim.lamp('hewo-1')).toBe('amber');
     clock.now = 2_000;
-    apply({ type: 'model_done', handle: 'hewo-1', conversation: 'c1', call: 'k1', outcome: 'ok' });
+    apply({ type: 'model_done', handle: 'hewo-1', conversation: 'c1', call: 'k1', outcome: 'ok', model: 'chat-model' });
     // The answer older than the done: white.
     expect(sim.lamp('hewo-1')).toBe('white');
     clock.now = 3_000;

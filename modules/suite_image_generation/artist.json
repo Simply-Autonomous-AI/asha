@@ -1,0 +1,19 @@
+{
+  "id": "artist",
+  "image": "image-generation-director",
+  "description": "The suite's artist (docs/plans/image-generation.md R37): the same image and script as image_generation's artist, its two commands the fixture's. messageTimeoutMs 4,505,000 = one command's 60,000 + the launch's TURN_OVERHEAD_MS 4,445,000.",
+  "prompt": "you run your one step of the image build exactly as your image's script does (docs/plans/image-generation.md R37) — no model call.",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 4505000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "list_files"
+  ],
+  "modules": [
+    "suite_image_generation/generate",
+    "suite_image_generation/edit"
+  ]
+}

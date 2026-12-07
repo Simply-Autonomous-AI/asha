@@ -100,7 +100,7 @@ export interface ChatModelEntry extends CatalogueEntryBase {
   readonly serve: {
     readonly contextSize: number;
     /**
-     * The window the entry's GGUF states, its `<architecture>.context_length` (docs/plans/coding-agent.md R1), with its
+     * The window the entry's GGUF states, its `<architecture>.context_length` (docs/plans/archive/coding-agent.md R1), with its
      * source and date in docs/architecture/models.md. `contextSize` is never above it, and below it only with a
      * `contextReason`. Every shipped chat entry records it (tests/unit/catalogue-window.test.ts).
      */
@@ -229,13 +229,14 @@ export interface RecipeLadder {
 }
 
 /**
- * A recipe as {@link parseRecipe} reads it (docs/plans/model-ladder.md R2): exactly one of `model` and `modelLadder`.
- * Only a launch's resolution turns it into a {@link Recipe}, whose model is fixed.
+ * A recipe as {@link parseRecipe} reads it (docs/plans/model-ladder.md R2): at most one of `model` and `modelLadder`;
+ * neither is a recipe that names no model, which only a scripted image's member may launch (the web repository's plan
+ * stage-e2e.md, G3). Only a launch's resolution turns it into a {@link Recipe}, whose model is fixed.
  */
 export interface ParsedRecipe extends RecipeFields {
-  /** A catalogue id or a provider's `<module>/<name>`; null when the recipe names a ladder. */
+  /** A catalogue id or a provider's `<module>/<name>`; null when the recipe names a ladder, or no model. */
   readonly model: string | null;
-  /** The id of the ladder the recipe names; null when it names a model. */
+  /** The id of the ladder the recipe names; null when it names a model, or no model. */
   readonly modelLadder: string | null;
 }
 
@@ -245,20 +246,32 @@ export interface ParsedRecipe extends RecipeFields {
  * `ladder: null`; one that named a ladder is given the launch's chosen rung.
  */
 export interface Recipe extends RecipeFields {
-  /** Catalogue id of the model the agent's chat calls are served by: the recipe's own, or its ladder's chosen rung. */
-  readonly model: string;
+  /**
+   * Catalogue id (or a provider's `<module>/<name>`) of the model the agent's chat calls are served by: the recipe's
+   * own, or its ladder's chosen rung; null for a recipe that names no model (a scripted member's, stage-e2e G3), whose
+   * launch fetches and serves none and whose agent's chat calls are refused.
+   */
+  readonly model: string | null;
   /** The ladder the recipe named and the rung its launch chose; null for a recipe that named a model. */
   readonly ladder: RecipeLadder | null;
 }
 
 /**
- * A recipe that names a model, as the launch holds it (R2): itself with `ladder: null`. Throws for one that names a
- * ladder: only the launch's resolution may give it a model.
+ * What a log line, the channel's telemetry and an application's roster show as the model of an agent whose recipe names
+ * none (stage-e2e G3): those fields are strings on the wire, and the website's validation and v0.2.9's both hold them
+ * to it. Never a catalogue id (ids are lower-case words joined by `-`, `_` and `.`, and none is `none`), never looked
+ * up: no model is fetched, served or agreed to for it.
+ */
+export const NO_MODEL = 'none';
+
+/**
+ * A recipe that names a model, or none, as the launch holds it (R2): itself with `ladder: null`. Throws for one that
+ * names a ladder: only the launch's resolution may give it a model.
  */
 export function fixedRecipe(parsed: ParsedRecipe): Recipe {
   const { model, modelLadder, ...fields } = parsed;
-  if (model === null)
-    throw new Error(`fixedRecipe: recipe ${parsed.id} names model ladder ${String(modelLadder)}, not a model`);
+  if (modelLadder !== null)
+    throw new Error(`fixedRecipe: recipe ${parsed.id} names model ladder ${modelLadder}, not a model`);
   return { ...fields, model, ladder: null };
 }
 
@@ -347,6 +360,13 @@ interface RecipeFields {
    */
   readonly selfDelivery?: true;
   /**
+   * Its `messageTimeoutMs` bounds the time between its statuses, not the whole delivery (docs/plans/coding-team.md R27,
+   * the owner's record `coding-team-production-bounds` (b)): each status it posts in the conversation of a delivery it
+   * holds restarts that delivery's bound, so a long run that keeps starting steps is never ended by the clock, and one
+   * that starts nothing for `messageTimeoutMs` is. Absent — the default — the bound is on the whole delivery.
+   */
+  readonly progressBound?: true;
+  /**
    * The shape of its `reply` (docs/plans/image-generation.md R34): a JSON Schema its reply tool takes in place of `text`,
    * every field a string, so the model fills named fields and the SDK writes them as one `KEY: value` line each.
    * Absent: reply takes `text`, byte for byte as before.
@@ -366,13 +386,13 @@ interface RecipeFields {
    */
   readonly maxTokens?: number;
   /**
-   * The bound on one whole model call of its agent (docs/plans/coding-agent.md R4): RECIPE_CHAT_TIMEOUT_MIN_MS to
+   * The bound on one whole model call of its agent (docs/plans/archive/coding-agent.md R4): RECIPE_CHAT_TIMEOUT_MIN_MS to
    * AGENT_CHAT_TIMEOUT_MS, refused outside it at load. The welcome carries it and the agent's SDK takes it in place of
    * its own. Absent — the default — the SDK's own bound, AGENT_CHAT_TIMEOUT_MS in every image.
    */
   readonly chatTimeoutMs?: number;
   /**
-   * A folder image's task bounds (docs/plans/coding-agent.md R14): opencode's calls and session, the container's memory
+   * A folder image's task bounds (docs/plans/archive/coding-agent.md R14): opencode's calls and session, the container's memory
    * and CPUs. Present exactly when its image says `"folder": true` and declares `loopTools`, checked at the launch
    * (`checkFolderTask`); absent — the default — for every other recipe.
    */
@@ -544,10 +564,15 @@ function parseAnswerSchema(value: unknown, file: string): AnswerSchema {
   return value as AnswerSchema;
 }
 
-/** `nestedCalls`, `singleConsult`, `selfDelivery`, and `restart`+`persist` cannot clash (part of `parseRecipe`). */
+/** `nestedCalls`, `singleConsult`, `selfDelivery`, `progressBound`, and `restart`+`persist` cannot clash (part of `parseRecipe`). */
 function checkRecipeFlags(
   file: string,
-  flags: { readonly nestedCalls: unknown; readonly singleConsult: unknown; readonly selfDelivery: unknown },
+  flags: {
+    readonly nestedCalls: unknown;
+    readonly singleConsult: unknown;
+    readonly selfDelivery: unknown;
+    readonly progressBound: unknown;
+  },
   restart: RestartPolicy | undefined,
   persist: readonly AgentAsset[],
 ): void {
@@ -562,6 +587,14 @@ function checkRecipeFlags(
       file,
       "restart cannot be named beside persist: a persisted agent's deliveries are re-sent from its saved record (agent-persistence R9), never by a restart",
     );
+}
+
+/** The flags a recipe names, each kept only when true (checked by {@link checkRecipeFlags}). */
+function recipeFlags(
+  o: Obj,
+): Partial<Record<'nestedCalls' | 'singleConsult' | 'selfDelivery' | 'progressBound', true>> {
+  const names = ['nestedCalls', 'singleConsult', 'selfDelivery', 'progressBound'] as const;
+  return Object.fromEntries(names.filter((name) => o[name] === true).map((name) => [name, true]));
 }
 
 /** decider-tool R10: a turn calling `decide` has room for the call's 30,000 ms bound (part of `parseRecipe`). */
@@ -631,6 +664,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'nestedCalls',
       'singleConsult',
       'selfDelivery',
+      'progressBound',
       'answerSchema',
       'noPass',
       'datasets',
@@ -653,6 +687,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'nestedCalls',
       'singleConsult',
       'selfDelivery',
+      'progressBound',
       'answerSchema',
       'noPass',
       'datasets',
@@ -668,7 +703,12 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
   const { documents, persist, restart, launch, granted } = recipeAssets(o, file, id, tools);
   checkRecipeFlags(
     file,
-    { nestedCalls: o['nestedCalls'], singleConsult: o['singleConsult'], selfDelivery: o['selfDelivery'] },
+    {
+      nestedCalls: o['nestedCalls'],
+      singleConsult: o['singleConsult'],
+      selfDelivery: o['selfDelivery'],
+      progressBound: o['progressBound'],
+    },
     restart,
     persist,
   );
@@ -695,9 +735,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
     roots: o['roots'] === undefined ? [] : parseRoots(o['roots'], (problem) => new DefinitionError(file, problem)),
     ...(restart === undefined ? {} : { restart }),
     ...(launch === undefined ? {} : { launch }),
-    ...(o['nestedCalls'] === true ? { nestedCalls: true as const } : {}),
-    ...(o['singleConsult'] === true ? { singleConsult: true as const } : {}),
-    ...(o['selfDelivery'] === true ? { selfDelivery: true as const } : {}),
+    ...recipeFlags(o),
     ...(o['answerSchema'] === undefined ? {} : { answerSchema: parseAnswerSchema(o['answerSchema'], file) }),
     ...(o['noPass'] === true ? { noPass: true as const } : {}),
     ...granted,
@@ -709,15 +747,17 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
   };
 }
 
-/** A recipe's `model` or `modelLadder` (model-ladder R2): exactly one of the two. */
+/**
+ * A recipe's `model` or `modelLadder` (model-ladder R2): at most one of the two. Neither is a recipe that names no
+ * model (the web repository's plan stage-e2e.md, G3): its launch is refused unless its image is scripted (agents'
+ * `prepareMember`), which the image's file, not the recipe's, says.
+ */
 function recipeModel(o: Obj, file: string): { model: string | null; modelLadder: string | null } {
   const hasModel = o['model'] !== undefined;
   const hasLadder = o['modelLadder'] !== undefined;
   if (hasModel && hasLadder) throw new DefinitionError(file, 'names both model and modelLadder');
-  if (!hasModel && !hasLadder) throw new DefinitionError(file, 'names neither model nor modelLadder');
-  return hasModel
-    ? { model: modelRef(o, file, 'model'), modelLadder: null }
-    : { model: null, modelLadder: matching(o, file, 'modelLadder', ID) };
+  if (hasModel) return { model: modelRef(o, file, 'model'), modelLadder: null };
+  return { model: null, modelLadder: hasLadder ? matching(o, file, 'modelLadder', ID) : null };
 }
 
 /** A recipe's `maxTokens` (R26(e)): absent, or an integer in 1..RECIPE_MAX_TOKENS_LIMIT — refused outside it, never clamped. */
@@ -732,7 +772,7 @@ function recipeMaxTokens(raw: unknown, file: string): number | undefined {
 }
 
 /**
- * A recipe's `chatTimeoutMs` (docs/plans/coding-agent.md R4): absent, or an integer in
+ * A recipe's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4): absent, or an integer in
  * RECIPE_CHAT_TIMEOUT_MIN_MS..AGENT_CHAT_TIMEOUT_MS — refused outside it naming the field, never clamped.
  */
 function recipeChatTimeout(raw: unknown, file: string): number | undefined {
@@ -937,7 +977,7 @@ interface TaskKey {
 const FOLDER_TASK_KEY: TaskKey = {
   key: 'folderTask',
   fixedMs: FOLDER_TASK_FIXED_MS,
-  waits: "the agent's own waits around one opencode session (docs/plans/coding-agent.md R14)",
+  waits: "the agent's own waits around one opencode session (docs/plans/archive/coding-agent.md R14)",
 };
 const MEMBER_TASK_KEY: TaskKey = {
   key: 'memberTask',
@@ -1009,7 +1049,7 @@ function recipeTask(raw: unknown, file: string, messageTimeoutMs: number, rule: 
 }
 
 /**
- * docs/plans/coding-agent.md R14: `folderTask` is for a recipe whose image says `"folder": true` and declares
+ * docs/plans/archive/coding-agent.md R14: `folderTask` is for a recipe whose image says `"folder": true` and declares
  * `loopTools`, and required in one; coding-team's director, a folder image with no loop tools, carries none. Checked
  * against its image before any container starts; throws DefinitionError naming the recipe file.
  */
@@ -1023,12 +1063,12 @@ export function checkFolderTask(props: {
   if (recipe.folderTask !== undefined && !loopFolder)
     throw new DefinitionError(
       recipeFile,
-      `folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "${image.name}" does not (docs/plans/coding-agent.md R14)`,
+      `folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "${image.name}" does not (docs/plans/archive/coding-agent.md R14)`,
     );
   if (recipe.folderTask === undefined && loopFolder)
     throw new DefinitionError(
       recipeFile,
-      `names no folderTask: its image "${image.name}" says "folder": true and declares loopTools (docs/plans/coding-agent.md R14)`,
+      `names no folderTask: its image "${image.name}" says "folder": true and declares loopTools (docs/plans/archive/coding-agent.md R14)`,
     );
 }
 
@@ -1096,7 +1136,7 @@ export function checkFolderTaskFits(props: {
   const { recipe, recipeFile, vm } = props;
   const [key, task, cite] =
     recipe.memberTask === undefined
-      ? (['folderTask', recipe.folderTask, 'docs/plans/coding-agent.md R14'] as const)
+      ? (['folderTask', recipe.folderTask, 'docs/plans/archive/coding-agent.md R14'] as const)
       : (['memberTask', recipe.memberTask, 'docs/plans/coding-team.md R34'] as const);
   if (task === undefined) return;
   if (task.memoryGiB > vm.memoryGiB || task.cpus > vm.cpus)
@@ -1107,7 +1147,7 @@ export function checkFolderTaskFits(props: {
 }
 
 /**
- * docs/plans/coding-agent.md R4, as amended 2026-11-26 for the owner's record `model-ladder-call-timeout`, (a): a
+ * docs/plans/archive/coding-agent.md R4, as amended 2026-11-26 for the owner's record `model-ladder-call-timeout`, (a): a
  * recipe whose image declares `loopTools` runs the image's own agent loop, whose model calls are bounded by silence and
  * the output figure and by no clock on the whole call, so it names no `chatTimeoutMs`; one that does is refused rather
  * than read past, nothing being left to read the value (PRINCIPLES §9).
@@ -1122,7 +1162,7 @@ export function checkChatTimeout(props: {
   if (image.manifest.loopTools === undefined || recipe.chatTimeoutMs === undefined) return;
   throw new DefinitionError(
     recipeFile,
-    `names chatTimeoutMs ${String(recipe.chatTimeoutMs)}, but its image "${image.name}" declares loopTools, whose own loop's model calls are bounded by silence and the output figure, never by a clock on the whole call (docs/plans/coding-agent.md R4)`,
+    `names chatTimeoutMs ${String(recipe.chatTimeoutMs)}, but its image "${image.name}" declares loopTools, whose own loop's model calls are bounded by silence and the output figure, never by a clock on the whole call (docs/plans/archive/coding-agent.md R4)`,
   );
 }
 
@@ -1330,7 +1370,7 @@ function serveAudio(raw: unknown, mmproj: string | undefined, file: string): tru
 }
 
 /**
- * docs/plans/coding-agent.md R1: an entry is served at most at the window its GGUF states, and below it only for a
+ * docs/plans/archive/coding-agent.md R1: an entry is served at most at the window its GGUF states, and below it only for a
  * stated reason — a measurement, a need, or the owner's record that set the smaller value (part of `chatEntry`).
  */
 function checkTrainedContext(
@@ -1343,12 +1383,12 @@ function checkTrainedContext(
   if (contextSize > trainedContext)
     throw new DefinitionError(
       file,
-      `serve.contextSize ${String(contextSize)} is over serve.trainedContext ${String(trainedContext)}, the window its GGUF states (docs/plans/coding-agent.md R1)`,
+      `serve.contextSize ${String(contextSize)} is over serve.trainedContext ${String(trainedContext)}, the window its GGUF states (docs/plans/archive/coding-agent.md R1)`,
     );
   if (contextSize < trainedContext && contextReason === undefined)
     throw new DefinitionError(
       file,
-      `serve.contextSize ${String(contextSize)} is below serve.trainedContext ${String(trainedContext)} and gives no serve.contextReason (docs/plans/coding-agent.md R1)`,
+      `serve.contextSize ${String(contextSize)} is below serve.trainedContext ${String(trainedContext)} and gives no serve.contextReason (docs/plans/archive/coding-agent.md R1)`,
     );
 }
 
@@ -1516,7 +1556,7 @@ function residentPeak(so: Obj, file: string): number {
   if (peak === undefined)
     throw new DefinitionError(
       file,
-      'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/resource-scheduler.md R6)',
+      'serve.residentPeakGiB is missing: every chat and embedding entry records its measured peak (docs/plans/archive/resource-scheduler.md R6)',
     );
   if (typeof peak !== 'number' || !Number.isFinite(peak) || peak <= 0)
     throw new DefinitionError(file, 'serve.residentPeakGiB must be a positive number of GiB');

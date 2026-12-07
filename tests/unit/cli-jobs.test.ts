@@ -1,4 +1,4 @@
-// `asha --cancel-job id=<id>` against a fake daemon (docs/plans/resource-scheduler.md R25): the control route's POST
+// `asha --cancel-job id=<id>` against a fake daemon (docs/plans/archive/resource-scheduler.md R25): the control route's POST
 // with daemon.json's credential, the job's state printed as the stop left it, a refusal and an unknown job one ✗ line,
 // a word that is not a job id a usage error that sends nothing, and no daemon a ✗ line that starts none.
 

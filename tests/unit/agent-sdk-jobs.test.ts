@@ -1,4 +1,4 @@
-// The agent SDK's `context.jobs` (docs/plans/resource-scheduler.md R32; A17's SDK half): each of the six calls sent to
+// The agent SDK's `context.jobs` (docs/plans/archive/resource-scheduler.md R32; A17's SDK half): each of the six calls sent to
 // its route with the run's token, each bounded as R32 bounds it — start 115,000 ms, wait its waitMs + 15,000, collect
 // 615,000, the others the SDK's requestTimeoutMs — a 200 answered as the route gives it, a 400 and a 503 as refusals,
 // any other status thrown.

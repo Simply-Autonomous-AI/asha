@@ -30,10 +30,12 @@ import {
   type CaseId,
   type RunObservation,
 } from '../../evals/coding-team/score.js';
+import { parseCoverage } from '../../images/coding-team-director/src/coverage.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { evalListings, parseEvalDescription } from '../../src/shared/eval-record.js';
 import { DEMO_REPO } from '../helpers/coding-demo-repo.js';
 import { tempFolder } from '../helpers/git-repos.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const EVAL = join(ROOT, 'evals', 'coding-team');
@@ -209,6 +211,57 @@ describe("case 3's coverage, read from Node's own table by the director's reader
     expect(lineCoverage(nodeTest(base, ['--experimental-test-coverage']).output)).toEqual({ line: ALL_LINES });
   });
 
+  it('reads the same row from the tap reporter Node 22 printed to a pipe and the spec reporter Node 24 prints (node-24-upgrade R9)', () => {
+    // The demo repository's `node --test --experimental-test-coverage`, recorded 2026-11-30 under v22.13.1 and
+    // v24.22.3 with stdout a file. Node 24 also leaves the test files out of the table, so its total is src/'s alone.
+    const node22 = [
+      '# start of coverage report',
+      '# ---------------------------------------------------------------',
+      '# file           | line % | branch % | funcs % | uncovered lines',
+      '# ---------------------------------------------------------------',
+      '# src            |        |          |         | ',
+      '#  index.js      |  90.48 |   100.00 |   50.00 | 20-21',
+      '# test           |        |          |         | ',
+      '#  index.test.js | 100.00 |   100.00 |  100.00 | ',
+      '# ---------------------------------------------------------------',
+      '# all files      |  94.59 |   100.00 |   80.00 | ',
+      '# ---------------------------------------------------------------',
+      '# end of coverage report',
+    ].join('\n');
+    const node24 = [
+      '\u2714 sum adds a list of numbers (0.70275ms)',
+      '\u2139 tests 3',
+      '\u2139 pass 3',
+      '\u2139 fail 0',
+      '\u2139 start of coverage report',
+      '\u2139 ----------------------------------------------------------',
+      '\u2139 file      | line % | branch % | funcs % | uncovered lines',
+      '\u2139 ----------------------------------------------------------',
+      '\u2139 src       |        |          |         | ',
+      '\u2139  index.js |  90.48 |   100.00 |   50.00 | 20-21',
+      '\u2139 ----------------------------------------------------------',
+      '\u2139 all files |  90.48 |   100.00 |   50.00 | ',
+      '\u2139 ----------------------------------------------------------',
+      '\u2139 end of coverage report',
+    ].join('\n');
+    expect(lineCoverage(node22)).toEqual({ line: FIXTURE_LINES });
+    expect(lineCoverage(node24)).toEqual({ line: FIXTURE_LINES });
+    const row = { line: FIXTURE_LINES, branch: 100 };
+    expect(parseCoverage('node-test', node22)).toEqual({
+      kind: 'measured',
+      files: new Map([
+        ['src/index.js', row],
+        ['test/index.test.js', { line: 100, branch: 100 }],
+      ]),
+      totalLine: 94.59,
+    });
+    expect(parseCoverage('node-test', node24)).toEqual({
+      kind: 'measured',
+      files: new Map([['src/index.js', row]]),
+      totalLine: FIXTURE_LINES,
+    });
+  });
+
   it("reads the fixture's own figure, 90.48 %, and names an output with no report or no row", () => {
     expect(lineCoverage(nodeTest(project(), ['--experimental-test-coverage']).output)).toEqual({ line: FIXTURE_LINES });
     expect(lineCoverage('no report here')).toEqual({ reason: 'the coverage output holds no Node coverage report' });
@@ -302,8 +355,10 @@ describe("scoreRun: R30's pass rule for each case", () => {
   });
 
   it('fails a delivering case that was not accepted, not fast-forwarded, or whose hidden test failed or never ran', () => {
-    expect(scoreRun('clamp', { ...GOOD, result: 'not accepted: time budget reached', fastForwarded: false })).toEqual([
-      'the result is "not accepted: time budget reached", not accepted',
+    expect(
+      scoreRun('clamp', { ...GOOD, result: 'not accepted: consult budget reached', fastForwarded: false }),
+    ).toEqual([
+      'the result is "not accepted: consult budget reached", not accepted',
       'the branch was not fast-forwarded to the tip the reply names',
     ]);
     expect(scoreRun('sum-empty', { ...GOOD, hidden: { exit: 1, output: '# fail 1' } })).toEqual([
@@ -403,10 +458,9 @@ describe('what the runner reads around a run', () => {
 
   it("scores in the member image's own pinned base, read from its Dockerfile, and refuses one with no digest", () => {
     const dockerfile = readFileSync(join(ROOT, 'images', 'coding-team-member', 'Dockerfile'), 'utf8');
-    expect(scoringImage(dockerfile)).toBe(
-      'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32',
-    );
-    expect(() => scoringImage('FROM node:22-alpine\n')).toThrow(
+    expect(scoringImage(dockerfile)).toBe(pinnedBase('coding-team-member'));
+    expect(scoringImage(dockerfile)).toMatch(/^node:24-alpine@sha256:[0-9a-f]{64}$/);
+    expect(() => scoringImage('FROM node:24-alpine\n')).toThrow(
       'the member Dockerfile names no base pinned by digest on a FROM line',
     );
   });
@@ -513,20 +567,39 @@ describe('evalSelection: a diagnostic pass of chosen cases, which writes no reco
     expect(evalSelection({})).toEqual({
       cases: ['clamp', 'sum-empty', 'coverage', 'planted', 'contradiction'],
       repeats: 3,
-      writes: true,
+      writes: 'record',
     });
+  });
+
+  // A30 in units (the owner, 2026-11-29): one case three times is a unit, which writes its unit record; a pass of one
+  // repeat, or of several cases, still writes nothing.
+  it('one case three times is a unit, which writes its unit record; one case once writes nothing', () => {
+    expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'coverage', CODING_TEAM_EVAL_REPEATS: '3' })).toEqual({
+      cases: ['coverage'],
+      repeats: 3,
+      writes: 'unit',
+    });
+    expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'coverage' })).toEqual({
+      cases: ['coverage'],
+      repeats: 3,
+      writes: 'unit',
+    });
+    expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'coverage', CODING_TEAM_EVAL_REPEATS: '1' }).writes).toBe('none');
+    expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'coverage,planted', CODING_TEAM_EVAL_REPEATS: '3' }).writes).toBe(
+      'none',
+    );
   });
 
   it("a case list and repeats give those cases in the eval's order, and never write", () => {
     expect(evalSelection({ CODING_TEAM_EVAL_CASES: 'contradiction,planted', CODING_TEAM_EVAL_REPEATS: '1' })).toEqual({
       cases: ['planted', 'contradiction'],
       repeats: 1,
-      writes: false,
+      writes: 'none',
     });
     expect(evalSelection({ CODING_TEAM_EVAL_REPEATS: '1' })).toEqual({
       cases: ['clamp', 'sum-empty', 'coverage', 'planted', 'contradiction'],
       repeats: 1,
-      writes: false,
+      writes: 'none',
     });
   });
 

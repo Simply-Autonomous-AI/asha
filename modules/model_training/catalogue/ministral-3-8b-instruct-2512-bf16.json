@@ -1,0 +1,92 @@
+{
+  "kind": "hosted",
+  "id": "ministral-3-8b-instruct-2512-bf16",
+  "repo": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+  "revision": "f6fae9795746f63c9be8344932f01275f3c63734",
+  "weights": "model-00001-of-00004.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 8637,
+      "sha256": "f390689977775d8ee2196a56d469f77293a1a33400069a6a2a00c5dc95f53510"
+    },
+    {
+      "path": "chat_template.jinja",
+      "size": 11912,
+      "sha256": "74eeb55fd3341286ec3fd44e902b7120721acc81cd394e96b431f85e93a1ea56"
+    },
+    {
+      "path": "config.json",
+      "size": 1579,
+      "sha256": "3953b565385881fe1e80980fa8f797ffef5dbcc170851b5f90d60ddcb1905f58"
+    },
+    {
+      "path": "generation_config.json",
+      "size": 131,
+      "sha256": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677"
+    },
+    {
+      "path": "model-00001-of-00004.safetensors",
+      "size": 4984292952,
+      "sha256": "95f4da19c81e6a06d4f0c61cac3dfdd85ef463a7955473dc4c07e570fd2342f9"
+    },
+    {
+      "path": "model-00002-of-00004.safetensors",
+      "size": 4999804256,
+      "sha256": "18275e4c8413d0ed4b0cb8380fe1fd4faeee34189960fdd92ef5b0d3f4ed1b98"
+    },
+    {
+      "path": "model-00003-of-00004.safetensors",
+      "size": 4915917680,
+      "sha256": "980d1d3635ae29a6e629e2f7ad589c882eba270c3f66da74da4f8ccb11845687"
+    },
+    {
+      "path": "model-00004-of-00004.safetensors",
+      "size": 2936108304,
+      "sha256": "fa80e52af465c5644b18b623eeeebb1d50e47dafbee73816bf26f2473f88d369"
+    },
+    {
+      "path": "model.safetensors.index.json",
+      "size": 52675,
+      "sha256": "639a9c27a864b0be21e9e0fd1313f120d24c45563723797ebf611c6fce75b822"
+    },
+    {
+      "path": "params.json",
+      "size": 1098,
+      "sha256": "81b8377f36c5b3d60900b333214d85160a0500b84576e969092c6fd214f69538"
+    },
+    {
+      "path": "processor_config.json",
+      "size": 976,
+      "sha256": "ece2373c2ae391bce18785a1810543bc6173a1f28b6767cffab2c35dbea5f002"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "size": 147094,
+      "sha256": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb"
+    },
+    {
+      "path": "tekken.json",
+      "size": 16753784,
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+    },
+    {
+      "path": "tokenizer.json",
+      "size": 17078128,
+      "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "size": 198094,
+      "sha256": "f59f7294e4f26383d0ea93840fe21cf197784be0842a8301a0343e8c34ed0d6d"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-BF16/blob/f6fae9795746f63c9be8344932f01275f3c63734/README.md",
+    "verified": "2026-11-29"
+  },
+  "serve": {
+    "env": "train"
+  }
+}

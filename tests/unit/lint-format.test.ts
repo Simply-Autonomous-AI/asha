@@ -82,6 +82,25 @@ function exemptions(file: string): string[] {
   ].sort(byCodeUnit);
 }
 
+/**
+ * The project's own rules, beyond the presets, and the files each binds: no-restricted-properties bans
+ * AbortSignal.timeout outside boundedSignal (src/shared/abort.ts), since Node throws on a fractional delay (the
+ * website's open of an application failed on Prod, 2026-12-04). Not the tests, nor modules/'s drop-in modules.
+ */
+const ABORT_BAN: unknown[] = [
+  2,
+  {
+    object: 'AbortSignal',
+    property: 'timeout',
+    message: 'Use boundedSignal (src/shared/abort.ts): AbortSignal.timeout throws on a fractional delay.',
+  },
+];
+function added(file: string): Record<string, unknown[]> {
+  return file === 'src/shared/abort.ts' || file.startsWith('tests/') || file.startsWith('modules/')
+    ? {}
+    : { 'no-restricted-properties': ABORT_BAN };
+}
+
 function byCodeUnit(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
@@ -198,12 +217,17 @@ describe('eslint.config.mjs', () => {
     for (const file of linted()) {
       const actual = (await resolvedConfig(eslint, file)).rules;
       const preset = (await resolvedConfig(bare, file)).rules;
+      const own = added(file);
       const differing = [...new Set([...Object.keys(actual), ...Object.keys(preset)])]
+        .filter((rule) => !(rule in own))
         .filter((rule) => JSON.stringify(normalised(actual[rule])) !== JSON.stringify(normalised(preset[rule])))
         .sort(byCodeUnit);
       const notOff = differing.filter((rule) => normalised(actual[rule])[0] !== 0);
       if (JSON.stringify(differing) !== JSON.stringify(exemptions(file)) || notOff.length > 0)
         wrong.push(`${file}: differs from the presets on [${differing.join(', ')}], not off: [${notOff.join(', ')}]`);
+      for (const [rule, entry] of Object.entries(own))
+        if (JSON.stringify(normalised(actual[rule])) !== JSON.stringify(entry))
+          wrong.push(`${file}: ${rule} is ${JSON.stringify(actual[rule])}, not ${JSON.stringify(entry)}`);
     }
     expect(wrong).toEqual([]);
   });
@@ -343,6 +367,21 @@ describe('eslint.config.mjs', () => {
         "'// eslint-disable-next-line no-unused-vars' has no effect because you have 'noInlineConfig' setting in your config.",
       ],
     ]);
+  });
+
+  it('reports a direct AbortSignal.timeout outside boundedSignal, and not in src/shared/abort.ts', async () => {
+    const code = 'export const s = AbortSignal.timeout(1);\n';
+    const [outside] = await eslint.lintText(code, { filePath: join(ROOT, 'tools/demos/register.mjs') });
+    expect(outside?.messages.map((m) => [m.ruleId, m.line, m.severity, m.message])).toEqual([
+      [
+        'no-restricted-properties',
+        1,
+        2,
+        "'AbortSignal.timeout' is restricted from being used. Use boundedSignal (src/shared/abort.ts): AbortSignal.timeout throws on a fractional delay.",
+      ],
+    ]);
+    const [inside] = await eslint.lintText(code, { filePath: join(ROOT, 'src/shared/abort.ts') });
+    expect(inside?.messages.filter((m) => m.ruleId === 'no-restricted-properties')).toEqual([]);
   });
 });
 

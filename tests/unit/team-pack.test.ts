@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -38,14 +39,20 @@ import {
 } from '../../src/daemon/modules/install.js';
 import type { Logger } from '../../src/daemon/log.js';
 import { ModelCacheCorrupt, treeDigest } from '../../src/daemon/model-store/index.js';
+import { packTeamResidents } from '../../src/daemon/modules/host-catalogue.js';
+import { ladderBudgetGiB } from '../../src/daemon/modules/ladder.js';
 import { packRuntime } from '../../src/daemon/modules/pack-runtime.js';
 import type { SetTimer } from '../../src/daemon/modules/host.js';
 import { hostBundleOf } from '../../src/daemon/python/bundle.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { FakeRuntime } from '../helpers/daemon-fakes.js';
 import { FakeFetch, FakeRunner, RecordingLogger, ok } from '../helpers/fakes.js';
+import { homebrewPythonKeg } from '../helpers/host-platform.js';
 import { oneArgument, toolModuleManifest, writeModuleDir } from '../helpers/modules.js';
 import { DEFAULT_CHANNEL_BOUNDS } from '../../src/shared/allowance.js';
+
+/** The Homebrew-shaped Python keg the venvs below were made from (a Linux machine has no /opt/homebrew). */
+const brewKeg = homebrewPythonKeg();
 
 /** The install command for a module the tree ships, as the daemon composes it (host-pack-auto-install R5). */
 const TREE_COMMAND = (id: string): string => `asha --install-module path=modules/${id} --yes`;
@@ -118,6 +125,9 @@ function teamPackFiles(): Record<string, string> {
     'checks/spec.py': sha('x'),
   };
 }
+
+/** The tree: its catalogue/ holds the chat model the fixture team's member names. */
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
 
 describe('the TeamPack manifest (R1; A1)', () => {
   it('parses a pack with python[] and commands[]', () => {
@@ -263,6 +273,30 @@ describe('the TeamPack manifest (R1; A1)', () => {
   ])('refuses a notice %s, naming the field (licence-agreement R8, A6)', (_label, notice, message) => {
     expect(() => parseModuleManifest({ ...teamPackManifest(), notice, files: teamPackFiles() }, 'm')).toThrow(message);
   });
+
+  it("parses an app's page id and name, and a pack without one has none (console-live-fields R2)", () => {
+    const app = { page: 'image-generation', name: 'Image Generation' };
+    const manifest = parseModuleManifest({ ...teamPackManifest(), app, files: teamPackFiles() }, 'm');
+    expect(manifest.kind === 'TeamPack' ? manifest.app : 'not a pack').toEqual(app);
+    const none = parseModuleManifest({ ...teamPackManifest(), files: teamPackFiles() }, 'm');
+    expect(none.kind === 'TeamPack' && Object.hasOwn(none, 'app')).toBe(false);
+    const longest = { page: 'p'.repeat(64), name: 'n'.repeat(64) };
+    const most = parseModuleManifest({ ...teamPackManifest(), app: longest, files: teamPackFiles() }, 'm');
+    expect(most.kind === 'TeamPack' ? most.app : 'not a pack').toEqual(longest);
+  });
+
+  it.each([
+    ['a URL for its page', { page: 'https://example.com/x', name: 'A' }],
+    ['no name', { page: 'p' }],
+    ['a key more', { page: 'p', name: 'A', url: 'https://example.com' }],
+    ['a string', 'image-generation'],
+  ])(
+    'keeps an app with %s as written, so the pack still loads (console-live-fields R2; the plan review M2)',
+    (_label, app) => {
+      const manifest = parseModuleManifest({ ...teamPackManifest(), app, files: teamPackFiles() }, 'm');
+      expect(manifest.kind === 'TeamPack' ? manifest.app : 'not a pack').toEqual(app);
+    },
+  );
 
   it('refuses a pack without team.json in files, with hosts, or with a cost model that is not local', () => {
     const files = teamPackFiles();
@@ -415,7 +449,7 @@ describe('the pack installer checks (R2; A2)', () => {
         );
         await mkdir(venv, { recursive: true });
         // The venv's pyvenv.cfg, as a real one names the Homebrew keg its interpreter came from.
-        await writeFile(join(venv, 'pyvenv.cfg'), 'home = /opt/homebrew/opt/python@3.14/bin\n');
+        await writeFile(join(venv, 'pyvenv.cfg'), `home = ${brewKeg.pyvenvHome}\n`);
         return { venv, found: false };
       },
       signHostBundle: (signed) => {
@@ -494,7 +528,7 @@ describe('the pack installer checks (R2; A2)', () => {
             '\t<key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>',
             '\t<array>',
             ...[
-              '/opt/homebrew/',
+              `${brewKeg.prefix}/`,
               `${await realpath(venv)}/`,
               `${await realpath(modelDir)}/`,
               `${await realpath(join(modulesDir, 'pack_test', 'python', 'mesh'))}/`,
@@ -556,7 +590,7 @@ describe('the pack installer checks (R2; A2)', () => {
     expect((await stat(join(homeDir, 'python-work', 'pack_test', 'mesh'))).mode & 0o777).toBe(0o700);
   });
 
-  it("a laddered host environment's install takes only the rungs that fit beside the pack's team, a shared model once, and logs and says each rung it skips (docs/plans/image-generation.md R6; A5)", async () => {
+  it("a laddered host environment's install on a 96 GiB machine takes only the rungs that fit beside the pack's team, a shared model once, and logs and says each rung it skips (docs/plans/image-generation.md R6; A5)", async () => {
     const srcRoot = join(homeDir, 'src');
     const dir = join(srcRoot, 'pack_test');
     const revision = 'f'.repeat(40);
@@ -640,7 +674,7 @@ describe('the pack installer checks (R2; A2)', () => {
           },
         ],
         commands: [
-          command('draw', [rung('small', 9.6, ['m-small']), rung('big', 41, ['m-big', 'm-shared'])]),
+          command('draw', [rung('small', 9.6, ['m-small']), rung('big', 70, ['m-big', 'm-shared'])]),
           command('edit', [rung('esmall', 14.2, ['m-shared'])]),
         ],
         files: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, sha(content)])),
@@ -659,14 +693,17 @@ describe('the pack installer checks (R2; A2)', () => {
       ensureHostVenv: async () => {
         const venv = join(homeDir, 'models', 'python-0123456789ab');
         await mkdir(venv, { recursive: true });
-        await writeFile(join(venv, 'pyvenv.cfg'), 'home = /opt/homebrew/opt/python@3.14/bin\n');
+        await writeFile(join(venv, 'pyvenv.cfg'), `home = ${brewKeg.pyvenvHome}\n`);
         return { venv, found: true };
       },
       signHostBundle: () => Promise.resolve(),
-      // 64 GiB with colima at 8 beside the designer's 14.9: 64 − 4 − 8 − 14.9 = 37.1, so big (41) does not fit.
-      installBudgetGiB: (packDir, manifest) => {
-        budgets.push([packDir, manifest.id]);
-        return Promise.resolve(37.1);
+      // The real budget on a fake 96 GiB machine, colima at 8, beside the designer's 14.9 read from the tree's
+      // catalogue: 96 − 4 − 8 − 14.9 = 69.1, so big (70) does not fit and small and esmall do.
+      installBudgetGiB: async (packDir, manifest) => {
+        const machine = { hwMemsizeBytes: 96 * 2 ** 30, colimaGiB: 8, otherVmsGiB: 0 };
+        const residents = await packTeamResidents(packDir, manifest, REPO, machine);
+        budgets.push([packDir, manifest.id, residents]);
+        return ladderBudgetGiB(machine, residents);
       },
       ensureHostModels: async (catalogueDir, env, wanted) => {
         taken.push([catalogueDir, env, ids.filter((id) => wanted(id))]);
@@ -685,7 +722,7 @@ describe('the pack installer checks (R2; A2)', () => {
     // The budget asked once, over the source the install reads; the models taken: small's, esmall's shared one (big
     // shares it, and does not fit), and the one no rung names — never big's own.
     expect({ budgets, taken }).toEqual({
-      budgets: [[dir, 'pack_test']],
+      budgets: [[dir, 'pack_test', [{ name: 'qwen3-8b-q4_k_m', peakGiB: 14.9 }]]],
       taken: [[join(dir, 'catalogue'), 'mesh', ['m-small', 'm-shared', 'm-plain']]],
     });
     expect(
@@ -695,12 +732,12 @@ describe('the pack installer checks (R2; A2)', () => {
       {
         level: 'info',
         event: 'module.pipeline_skipped',
-        fields: { pack: 'pack_test', pipeline: 'big', needsGiB: 41, hasGiB: 37.1 },
+        fields: { pack: 'pack_test', pipeline: 'big', needsGiB: 70, hasGiB: 69.1 },
       },
     ]);
     expect(progress.slice(0, 2)).toEqual([
       `› python mesh: venv found at ${venv}\n`,
-      '› pipeline big: skipped — it needs 41 GiB and this machine has 37.1 GiB for it beside the team, so its models are not downloaded\n',
+      '› pipeline big: skipped — it needs 70 GiB and this machine has 69.1 GiB for it beside the team, so its models are not downloaded\n',
     ]);
   });
 
@@ -1172,7 +1209,7 @@ describe('the pack installer checks (R2; A2)', () => {
         ensureImage: () => Promise.reject(new Error('no container environment')),
         ensureHostVenv: async () => {
           await mkdir(venv, { recursive: true });
-          await writeFile(join(venv, 'pyvenv.cfg'), 'home = /opt/homebrew/opt/python@3.14/bin\n');
+          await writeFile(join(venv, 'pyvenv.cfg'), `home = ${brewKeg.pyvenvHome}\n`);
           return { venv, found: true };
         },
         signHostBundle: ({ bundleId, entitlements }) => {
@@ -1198,7 +1235,7 @@ describe('the pack installer checks (R2; A2)', () => {
         [
           join(folder, 'bin', 'llama-quantize'),
           `${join(folder, 'convert')}/`,
-          '/opt/homebrew/',
+          `${brewKeg.prefix}/`,
           `${join(home, 'modules', 'pack_h', 'python', 'h')}/`,
           `${await realpath(venv)}/`,
         ].toSorted(byCodeUnit),
@@ -1206,9 +1243,11 @@ describe('the pack installer checks (R2; A2)', () => {
       // The environment none of whose commands names a tool is given none.
       [
         (await hostBundleOf(venv, homeDir, 'pack_h', 'g')).bundleId,
-        ['/opt/homebrew/', `${join(home, 'modules', 'pack_h', 'python', 'g')}/`, `${await realpath(venv)}/`].toSorted(
-          byCodeUnit,
-        ),
+        [
+          `${brewKeg.prefix}/`,
+          `${join(home, 'modules', 'pack_h', 'python', 'g')}/`,
+          `${await realpath(venv)}/`,
+        ].toSorted(byCodeUnit),
       ],
     ]);
     // Signed before the engine exists: nothing was built, and no engines/ folder made.
@@ -1482,6 +1521,96 @@ describe('the pack installer checks (R2; A2)', () => {
       expect(confirmed).toEqual([]);
       await rm(source, { recursive: true, force: true });
     }
+  });
+
+  it("a host job environment's declared models are resolved from the tree and verified with its own entries; one of no catalogue is refused before any is verified (model-training-team Answered 93)", async () => {
+    // The tree is the install's root: catalogue/ holds the one chat entry the environment declares.
+    await mkdir(join(homeDir, 'catalogue'), { recursive: true });
+    await cp(
+      join(import.meta.dirname, '..', '..', 'catalogue', 'qwen3-8b-q4_k_m.json'),
+      join(homeDir, 'catalogue', 'qwen3-8b-q4_k_m.json'),
+    );
+    const team = JSON.stringify({
+      id: 'pack_test',
+      description: 'A test pack.',
+      entry: 'designer',
+      members: [{ name: 'designer', recipe: 'designer.json' }],
+    });
+    const recipe = JSON.stringify({
+      id: 'designer',
+      image: 'default-image',
+      description: 'The designer.',
+      prompt: 'Design.',
+      model: 'qwen3-8b-q4_k_m',
+      startupTimeoutMs: 60_000,
+      messageTimeoutMs: 300_000,
+      chat: {},
+      tools: ['read_file'],
+    });
+    const host = (models: readonly string[]) => ({
+      python: [
+        {
+          id: 'twin',
+          mode: 'host',
+          python: '3.14',
+          lock: 'python/twin/requirements.lock',
+          licences: 'python/twin/licences.json',
+          job: { entry: 'python/twin/blocks.py' },
+          models,
+        },
+      ],
+      commands: [
+        {
+          name: 'quantise',
+          description: 'Quantises.',
+          classes: [],
+          timeoutMs: 60_000,
+          env: 'twin',
+          prefix: [],
+          job: { gpu: false, resumable: false, diskGiB: 1, floorGiB: 1, peakGiB: 1 },
+          arguments: {},
+        },
+      ],
+    });
+    const files = {
+      'team.json': team,
+      'designer.json': recipe,
+      'python/twin/requirements.lock': LOCK,
+      'python/twin/licences.json': LICENCES,
+      'python/twin/blocks.py': 'x',
+    };
+    const declared: unknown[][] = [];
+    // The verify is the store's (cli-modules' ensureHostModels cases); here it records what it is given and stops
+    // the install there.
+    const stop = new Error('stopped after the models were asked for');
+    const packRuntime: InstallProps['packRuntime'] = {
+      images: {} as never,
+      imagePresent: () => Promise.resolve(true),
+      downloadWheels: () => Promise.reject(new Error('no container environment')),
+      ensureImage: () => Promise.reject(new Error('no container environment')),
+      ensureHostVenv: () => Promise.resolve({ venv: join(homeDir, 'models', 'python-0123456789ab'), found: true }),
+      signHostBundle: () => Promise.reject(new Error('the install stops before the sign')),
+      installBudgetGiB: () => Promise.reject(new Error('this pack declares no ladder')),
+      ensureHostModels: (catalogueDir, env, _wanted, models) => {
+        declared.push([catalogueDir, env, models.map((m) => [m.id, m.kind, m.files[0]?.size])]);
+        return Promise.reject(stop);
+      },
+    };
+    const source = await writeModuleDir({ ...teamPackManifest(), ...host(['qwen3-8b-q4_k_m']) }, files);
+    expect(await installModule(props(source, packRuntime)).catch((e: unknown) => e)).toBe(stop);
+    expect(declared).toEqual([[join(source, 'catalogue'), 'twin', [['qwen3-8b-q4_k_m', 'chat', 5_027_783_488]]]]);
+    await rm(source, { recursive: true, force: true });
+    declared.length = 0;
+    const nowhere = await writeModuleDir({ ...teamPackManifest(), ...host(['nowhere-model']) }, files);
+    const error = await installModule(props(nowhere, packRuntime)).catch((e: unknown) => e);
+    expect(error).toStrictEqual(
+      new DefinitionError(
+        join(homeDir, 'catalogue', 'nowhere-model.json'),
+        `pack pack_test's python[0].models names "nowhere-model", which is no catalogue entry of the pack's files or of the tree (model-training-team Answered 93)`,
+      ),
+    );
+    expect(declared).toEqual([]);
+    await rm(nowhere, { recursive: true, force: true });
   });
 
   it("a container environment whose image colima lacks: its wheels downloaded, the Dockerfile written — checks/ copied when the pack holds one — and the image built, the context removed after (R5; the code review's R1-COVERAGE-003)", async () => {

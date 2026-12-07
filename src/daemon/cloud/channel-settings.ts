@@ -6,16 +6,21 @@
 // With none for this binding the mode is `off` with no agreement: a binding made before this project, or on a stage
 // that did not offer channels, showed nobody the text (R1). A stored agreement for an older text than AGREEMENT_NUMBER
 // is read as none (R2), and the daemon then answers `relay_off` with `not_agreed`.
+//
+// Beside it, `ASHA_HOME/cloud/channel-status.json`, written only by the daemon and read by `asha --cloud status`: the
+// website's open sessions by their callers' hashes and when each opened, and the last say, answer or stop from the
+// website (R36). It names the host id it was written for, as the others do.
 
 import { mkdir, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { byCodeUnit } from '../../shared/order.js';
+import type { Logger } from '../log.js';
 import { userIdProblem } from '../../shared/protocol.js';
 import { writePrivateFile } from '../private-file/index.js';
 import type { TranscriptFolder } from '../transcripts/index.js';
 import { OTHER_ACCOUNT_USER } from './channel-content.js';
-import { isoTime, objectOf } from './fields.js';
+import { isoTime, objectOf, shown } from './fields.js';
 import { RelayFileCorrupt } from './relay-settings.js';
 
 /** What a host lets its owner's browser do (R36). */
@@ -43,9 +48,12 @@ export interface ChannelSettings {
 
 /**
  * The agreement's number (R36): raised whenever AGREEMENT_LINES changes, which the unit test pins to the text's
- * sha256, so changing the text without it fails.
+ * sha256, so changing the text without it fails. 2 since 2026-12-02 (the owner's answer (a) to
+ * `harness-console-apps-agreement`): the `see` row names installed applications and their jobs' progress. 3 since
+ * 2026-12-02 (docs/plans/archive/host-facts.md R10, after the owner's answer (a) to `harness-host-facts-gpu-source`): it names
+ * CPU use and GPU use, the live sample's core count, CPU share and GPU figure.
  */
-export const AGREEMENT_NUMBER = 1;
+export const AGREEMENT_NUMBER = 3;
 
 /** The agreement text of R1, with `<id>` the user its messages are posted as. */
 export function agreementText(user: string): string {
@@ -54,8 +62,9 @@ export function agreementText(user: string): string {
     '',
     "  read   this server's channels: the agents on them, every message, each model's reply",
     '         and its thinking as they are written, and each tool call with its arguments',
-    "  see    this server's load while its page is open: CPU, memory, free disk, the number",
-    '         of running agents and the ids of the loaded models',
+    "  see    this server's load while its page is open: CPU use, GPU use, memory, free disk,",
+    '         the number of running agents, the ids of the loaded models, the names of',
+    '         installed applications and the progress of their jobs',
     "  write  to them: send a message to an agent, answer an agent's question, stop a channel",
     '',
     "It travels encrypted between your browser and your server, through SimplyAutonomous.AI's",
@@ -155,6 +164,126 @@ export class ChannelFiles {
     await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
     await writePrivateFile(this.file, `${JSON.stringify(settings, null, JSON_INDENT)}\n`);
   }
+
+  private get reportFile(): string {
+    return join(this.dir, 'channel-status.json');
+  }
+
+  /** What the daemon last reported of the website for this binding, or undefined: none written, or for an earlier one. */
+  async report(hostId: string): Promise<WebsiteReport | undefined> {
+    let text: string | undefined;
+    try {
+      text = await readFile(this.reportFile, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const report = text === undefined ? undefined : reportOf(this.reportFile, text);
+    return report?.hostId === hostId ? report : undefined;
+  }
+
+  async writeReport(report: WebsiteReport): Promise<void> {
+    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    await writePrivateFile(this.reportFile, `${JSON.stringify(report, null, JSON_INDENT)}\n`);
+  }
+}
+
+/** An action from the website that `--cloud status` names (R36). */
+export type WebsiteAction = 'say' | 'answer' | 'stop';
+const WEBSITE_ACTIONS: readonly WebsiteAction[] = ['say', 'answer', 'stop'];
+
+/** What the daemon's relay last told of the website, for `--cloud status` (R36). */
+export interface WebsiteReport {
+  readonly hostId: string;
+  /** When the daemon wrote it. */
+  readonly at: string;
+  /** Each open session: its caller's keyed hash, and when it opened. */
+  readonly sessions: readonly { readonly cal: string; readonly openedAt: string }[];
+  /** The last `say`, `answer` or `stop` from the website since the daemon started, or null. */
+  readonly last: { readonly at: string; readonly cal: string; readonly action: WebsiteAction } | null;
+}
+
+/** What the relay reports: a {@link WebsiteReport} before it is stamped with its host and time. */
+export type WebsiteReportBody = Pick<WebsiteReport, 'sessions' | 'last'>;
+
+const REPORT_KEYS = 'at,hostId,last,sessions';
+const SESSION_KEYS = 'cal,openedAt';
+const LAST_KEYS = 'action,at,cal';
+
+function recordOf(value: unknown, keys: string): Readonly<Record<string, unknown>> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const fields = value as Readonly<Record<string, unknown>>;
+  return Object.keys(fields).sort(byCodeUnit).join(',') === keys ? fields : undefined;
+}
+
+function sessionOf(value: unknown): WebsiteReport['sessions'][number] | undefined {
+  const fields = recordOf(value, SESSION_KEYS);
+  const cal = shown(fields?.['cal']);
+  const openedAt = isoTime(fields?.['openedAt']);
+  return cal === undefined || openedAt === undefined ? undefined : { cal, openedAt };
+}
+
+/** The last action, null for none, or undefined for a value of any other shape. */
+function lastOf(value: unknown): WebsiteReport['last'] | undefined {
+  if (value === null) return null;
+  const fields = recordOf(value, LAST_KEYS);
+  const cal = shown(fields?.['cal']);
+  const at = isoTime(fields?.['at']);
+  const action = WEBSITE_ACTIONS.find((each) => each === fields?.['action']);
+  return cal === undefined || at === undefined || action === undefined ? undefined : { at, cal, action };
+}
+
+function reportOf(file: string, text: string): WebsiteReport {
+  const fields = objectOf(text);
+  if (fields === undefined || Object.keys(fields).sort(byCodeUnit).join(',') !== REPORT_KEYS)
+    throw new RelayFileCorrupt(file);
+  const hostId = fields['hostId'];
+  const at = isoTime(fields['at']);
+  const listed = fields['sessions'];
+  const sessions = Array.isArray(listed) ? listed.map(sessionOf) : undefined;
+  const last = lastOf(fields['last']);
+  if (
+    typeof hostId !== 'string' ||
+    hostId === '' ||
+    at === undefined ||
+    sessions === undefined ||
+    last === undefined ||
+    sessions.some((each) => each === undefined)
+  )
+    throw new RelayFileCorrupt(file);
+  return { hostId, at, sessions: sessions as WebsiteReport['sessions'], last };
+}
+
+/** The relay's reports, written one after another, never throwing: a failure is logged (PRINCIPLES §11). */
+export interface ChannelReporter {
+  (report: WebsiteReportBody): void;
+  /** Resolves when every report made so far has been written or has failed. */
+  flushed(): Promise<void>;
+}
+
+/** The function the relay calls with each report, which stamps it with the bound host and the time and writes it. */
+export function channelReporter(deps: {
+  readonly files: Pick<ChannelFiles, 'writeReport'>;
+  readonly hostId: () => Promise<string | undefined>;
+  readonly logger: Logger;
+  readonly now: () => number;
+}): ChannelReporter {
+  let chain: Promise<void> = Promise.resolve();
+  const write = async (before: Promise<void>, body: WebsiteReportBody): Promise<void> => {
+    await before;
+    try {
+      const hostId = await deps.hostId();
+      if (hostId === undefined) return;
+      await deps.files.writeReport({ hostId, at: new Date(deps.now()).toISOString(), ...body });
+    } catch (error) {
+      deps.logger.error('cloud.channel_report_failed', { error });
+    }
+  };
+  return Object.assign(
+    (body: WebsiteReportBody): void => {
+      chain = write(chain, body);
+    },
+    { flushed: () => chain },
+  );
 }
 
 /** The most of one day file a subscribe reads, from its end (R10): the newest 50 messages are near it. */

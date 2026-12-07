@@ -388,6 +388,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
   const ENTRIES: Readonly<Record<string, string>> = {
     'modules/coding_team': 'director',
     'modules/model_training': 'director',
+    'modules/suite_app_stage': 'stage',
     'modules/suite_coding_team': 'director',
     'modules/suite_image_generation': 'director',
     'modules/suite_jobs': 'runner',
@@ -420,6 +421,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
     'teams/suite-files': 'a',
     'teams/suite-files-kept': 'keeper',
     'teams/suite-files-sized': 'keeper',
+    'teams/suite-files-a12': 'scribe',
     'teams/suite-guided': 'keeper',
     'teams/suite-memory-pair': 'ann',
     'teams/suite-missing-recipe': 'lead',

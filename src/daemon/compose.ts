@@ -13,7 +13,13 @@ import { availableParallelism, homedir, tmpdir, totalmem, userInfo } from 'node:
 import { join, resolve } from 'node:path';
 
 import { present } from '../shared/assert-present.js';
-import { VM_MOVED_FILE, ensureHome, insideGitTree, type HarnessPaths } from '../shared/paths.js';
+import {
+  LICENCE_AGREEMENT_FILE,
+  VM_MOVED_FILE,
+  ensureHome,
+  insideGitTree,
+  type HarnessPaths,
+} from '../shared/paths.js';
 import { loginNameToUserId, type DaemonFile } from '../shared/protocol.js';
 import { AgentSupervisor } from './agents/index.js';
 import { Channels, FileUserLedger } from './channel/index.js';
@@ -78,16 +84,22 @@ import {
   type Engine,
 } from './definitions/index.js';
 import { listDemos } from './demos/index.js';
-import { ChannelFileSpaces, type DiskReading } from './files/index.js';
+import { ChannelFileSpaces, downloadBoundMs, type DiskReading } from './files/index.js';
+import { SavedDownloads } from './files/saved.js';
 import { runInstall, stopInstall, type FetchNetworks } from './workspace/install.js';
 import { InstallRoute } from './workspace/route.js';
 import { WorkspaceVolumes } from './workspace/volumes.js';
 import { DaemonLifetime, processRunning, type LifetimeOptions, type LifetimeStop } from './lifetime.js';
 import { startCloud, type CloudCheckin } from './cloud/index.js';
+import { loadedModels } from './cloud/loaded-models.js';
+import type { OpenSocket } from './cloud/relay-socket.js';
+import { THUMBNAIL_IMAGE_NAME, thumbnailHooks } from './cloud/thumbnail-wiring.js';
+import { uploadAgents } from './cloud/upload-proxy.js';
 import type { Logger } from './log.js';
 import { LocalEngineStore, hostToolPaths, type EngineStore } from './engine-store/index.js';
 import { LlamaCppServer, realOrphanSweep, type EngineServing, type ModelServer } from './model-server/index.js';
 import { HuggingFaceModelStore, volumeFreeBytes, type ModelStore } from './model-store/index.js';
+import { StagedContexts, stageAgentImage } from './images/index.js';
 import { VENDOR_FILE_MAX_BYTES, fetchDownloader, type VendorStaging } from './images/vendor.js';
 import {
   ExecCommandRunner,
@@ -101,7 +113,7 @@ import {
 import { writePrivateFile, writePrivateFileSync } from './private-file/index.js';
 import { RefusalLog, type Schedule } from './refusal-log/index.js';
 import { PortalErrorLog, PortalFileMissing, PortalFiles, type PortalFolders } from './portal/index.js';
-import { createDaemonServer } from './server.js';
+import { createDaemonServer, streamTeamLaunch } from './server.js';
 import { Telemetry, recordAndCount } from './telemetry/index.js';
 import { installedTeamMembers, listWorkflows } from './workflows/index.js';
 import {
@@ -119,6 +131,9 @@ import { llamaServerVersionOnce, servingLlamaServerVersion } from './modules/mod
 import { installCommand, treeModuleIds } from './modules/install-command.js';
 import { interpreterPresent, packRuntime } from './modules/pack-runtime.js';
 import { loadCheckedPackRoots, packReader, withoutRefused, type PackRoot } from './definitions/packs.js';
+import { AppsServer, appsFolders } from './apps/index.js';
+import { AppRuns, rosterOf } from './apps/run.js';
+import { channelHistory } from './cloud/channel-settings.js';
 import type { InstalledModule } from './modules/images.js';
 import { FileSecretStore, SecretValuesNow } from './secrets/index.js';
 import { StateStore, identityKey, nodeStateFs, type AgentIdentity, type StateFs } from './state/index.js';
@@ -134,6 +149,7 @@ import {
   TRANSCRIPT_FIELD_CAP_BYTES,
   TRANSCRIPT_FILE_CAP_BYTES,
   TRANSCRIPT_TOTAL_CAP_BYTES,
+  TranscriptFolder,
   TranscriptWriter,
   nodeTranscriptFiles,
   transcriptsDir,
@@ -145,7 +161,7 @@ export interface DaemonDependencies {
   readonly store: ModelStore;
   readonly fetch: typeof fetch;
   /**
-   * The download cache and downloader an image's vendored files are staged with (docs/plans/coding-agent.md R5).
+   * The download cache and downloader an image's vendored files are staged with (docs/plans/archive/coding-agent.md R5).
    * Absent, an image that vendors files is refused at staging (`VendorStagingUnwired`); the composition root always
    * gives it.
    */
@@ -194,12 +210,18 @@ export interface DaemonDependencies {
    */
   readonly commandRunner: CommandRunner;
   /**
+   * asha's VM's Docker socket as `DOCKER_HOST` takes it, which throws before the VM has been readied in this daemon's
+   * life (`ColimaRuntime.dockerSocket`): what Cloud Connect 4's thumbnail container is run against (web plan
+   * cloud-connect-artifacts R42). Absent, as a test's fakes leave it, no thumbnail is ever made.
+   */
+  readonly dockerSocket?: () => string;
+  /**
    * The launcher the host environments' servers start through (3d-modeler R7): in production one made with
    * `inheritEnv: false`, which passes on none of the daemon's environment; injected, so a test launches nothing real.
    */
   readonly hostLauncher: ProcessLauncher;
   /**
-   * The daemon's own PATH and XDG_CONFIG_HOME, read once by production (docs/plans/coding-agent.md R11): the host git's
+   * The daemon's own PATH and XDG_CONFIG_HOME, read once by production (docs/plans/archive/coding-agent.md R11): the host git's
    * PATH under the invocation shape, and where the global ignore file's lookup finds the user's git settings.
    */
   readonly gitEnv: { readonly path: string; readonly xdgConfigHome: string | undefined };
@@ -227,7 +249,29 @@ export interface DaemonDependencies {
    * the agent suite's test daemon (tests/agents/disk-reading-daemon.ts), which fills the disk for fx-k.
    */
   readonly diskReading?: DiskReading;
+  /**
+   * The dataset host R20's search and stage ask (docs/plans/model-training-team.md R20; D307), its origin with no
+   * trailing `/`: `https://huggingface.co` in production, named there; required, so every composition root names its
+   * own. Only the agent suite's test daemon (tests/agents/disk-reading-daemon.ts) names another, a loopback host it
+   * starts itself (tests/helpers/dataset-host.ts). The model store's host is its own, and stays Hugging Face.
+   */
+  readonly datasetHost: string;
+  /**
+   * How the relay opens its AppSync socket (cloud/index.ts's `openRelaySocket`, Node's own WebSocket). Production gives
+   * none — `productionDependencies` leaves it out and no flag, file or environment variable sets it — so only a
+   * composition root a test writes reaches it: the relay's integration test (tests/integration/cloud-relay-paths.test.ts,
+   * the web plan stage-e2e.md R19; internal, left out of the public export with the pack it places its stub over), which
+   * opens its stand-in of the Event API on loopback.
+   */
+  readonly relaySocket?: OpenSocket;
 }
+
+/**
+ * The agent posts a conversation may hold before a message's budget or an allowance raises them (film-crew R16): the
+ * daemon's channels are given it, and the one-process twin's allowance starts each conversation at it
+ * (tests/helpers/model-training-twin-allowance.ts).
+ */
+export const MAX_AGENT_POSTS_PER_CONVERSATION = 32;
 
 export interface StartDaemonProps {
   readonly paths: HarnessPaths;
@@ -246,20 +290,20 @@ export interface StartDaemonProps {
   /** Where the portal's files are read at start (docs/plans/archive/portal.md R2): `portalFolders(root)` in production. */
   readonly portal: PortalFolders;
   /**
-   * How long the daemon and its model servers live (docs/plans/archive/idle-shutdown.md R1, R3, R4, R6): from `asha --server`'s
-   * environment in production; checked on `schedule`.
+   * How long the daemon and its model servers live (docs/plans/archive/idle-shutdown.md R1, R6; it never stops for idleness,
+   * R3 and R4 as amended 2026-12-05): from `asha --server`'s environment in production; checked on `schedule`.
    */
   readonly lifetime: LifetimeOptions;
   /**
-   * The clock the lifetime's idle bound is read on (idle-shutdown R3; host-pack-auto-install A5): `Date.now` unless a
-   * test drives it.
+   * The clock the lifetime's model check and last-activity time are read on (idle-shutdown R1; host-pack-auto-install
+   * A5): `Date.now` unless a test drives it.
    */
   readonly now?: () => number;
 }
 
 /**
  * Who began a stop (docs/plans/archive/portal.md R14): a signal to `asha --server`, the portal's `POST /v1/stop`, an in-process
- * caller, or the daemon's lifetime — idle past its bound, or the process it exits with gone (idle-shutdown R3, R6).
+ * caller, or the daemon's lifetime — the process it exits with gone (idle-shutdown R6); never idleness (R3 as amended).
  */
 type StopSource =
   | { readonly source: 'signal'; readonly signal: NodeJS.Signals }
@@ -280,7 +324,7 @@ export interface RunningDaemon {
   /** The trigger, from an in-process caller (source `call`), and the stop's outcome. */
   stop(): Promise<void>;
   /**
-   * Settles once the boot's tree-module ensure has settled, both stages, each result adopted — when the idle shutdown
+   * Settles once the boot's tree-module ensure has settled, both stages, each result adopted — when the lifetime
    * stops counting it as work (host-pack-auto-install R4). It never rejects: the ensure logs its own failures.
    */
   readonly bootEnsured: Promise<void>;
@@ -545,6 +589,8 @@ export function productionDependencies(paths: HarnessPaths, logger: Logger): Dae
       rateFile: join(paths.home, 'model-fetch-rate.json'),
     }),
     fetch: globalThis.fetch,
+    // model-training-team R20: the public datasets' host, which only a test's composition root names otherwise (D307).
+    datasetHost: 'https://huggingface.co',
     // coding-agent R5, the lead's implementation call of 2026-11-26: the cache beside the model store, under the
     // home the model store's default folder is built from; files checked and renamed into place by vendor.ts.
     vendor: {
@@ -561,6 +607,7 @@ export function productionDependencies(paths: HarnessPaths, logger: Logger): Dae
     machine: hostMachine,
     hwMemsizeBytes: () => totalmem(),
     commandRunner: runner,
+    dockerSocket: () => runtime.dockerSocket(),
     hostLauncher: new SpawnProcessLauncher({ inheritEnv: false }),
     gitEnv: { path: process.env['PATH'] ?? '', xdgConfigHome: process.env['XDG_CONFIG_HOME'] },
   };
@@ -870,7 +917,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     onDeliveryTimeout: (channel, handle) => {
       void supervisorBox.current?.stopHandle(channel, handle, 'held a delivery past its bound');
     },
-    maxAgentPostsPerConversation: 32,
+    maxAgentPostsPerConversation: MAX_AGENT_POSTS_PER_CONVERSATION,
     users: new FileUserLedger(join(paths.home, 'users.json')),
     tracer,
     transcript: transcripts,
@@ -925,7 +972,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // In two stages (host-pack-auto-install R3): every tree module but the host packs, then the host packs — a venv
   // built and models downloaded, 35 GB for image_generation — so a launch waits for the first always, and for the second
   // only when its recipe grants a host pack's tool. Each module fails on its own (R1 there): its failure is kept for
-  // the launch that is then refused (R5 there). The whole ensure is work to the idle shutdown (R4 there).
+  // the launch that is then refused (R5 there). The whole ensure is activity to the lifetime (R4 there), never a stop.
   const hostPackIds = new Set(packs.filter((pack) => isHostPack(pack.manifest)).map((pack) => pack.id));
   // docs/plans/image-generation.md R6: the memory a laddered host environment's rungs could have here beside the pack's
   // own team — what its install downloads, its currency check requires, its server is given and its launch offers.
@@ -1028,6 +1075,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
         hostMissing: (installedDir, manifest) =>
           hostPackMissing(installedDir, manifest, {
             modelsDir: paths.modelsDir,
+            root: props.root,
             home: ashaHome,
             runner: dependencies.commandRunner,
             installBudgetGiB,
@@ -1076,7 +1124,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       // Its engine tools' paths, as the install signed them (model-builds R26): they need not exist yet.
       engineTools: present(env.engineTools, `environment ${env.pack}/${env.env}'s engine tools (pythonHostEnv's)`),
     });
-  // The one resource scheduler (docs/plans/resource-scheduler.md R6, the build notes' interface): every model server,
+  // The one resource scheduler (docs/plans/archive/resource-scheduler.md R6, the build notes' interface): every model server,
   // host environment server and job admitted against the memory free now; its evictors the two servers' immediate
   // stops (R8), read only when an eviction is made, after both exist.
   const scheduler = hostScheduler({
@@ -1145,7 +1193,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // A public dataset staged into its team's data folder (model-training-team R20, R21): the folder the caller's launch
   // holds, which the supervisor names with the caller, never folders.json read again.
   const datasets = new DatasetStager({
-    baseUrl: 'https://huggingface.co',
+    baseUrl: dependencies.datasetHost,
     fetch: dependencies.fetch,
     logger,
     timeoutMs: STAGE_TIMEOUT_MS,
@@ -1182,10 +1230,15 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       const sha256 = createHash('sha256').update(lockText).digest('hex');
       // The models a `--model` names: the pack's catalogue entries whose `serve.env` is this
       // environment (docs/plans/nonneural-3d-modeler.md R7, step 8) — a laddered one's fitting rungs' only, as its
-      // install downloaded and its bundle admits (docs/plans/image-generation.md R6) — each verified into the cache first.
+      // install downloaded and its bundle admits (docs/plans/image-generation.md R6) — then those the environment
+      // declares (model-training-team Answered 93), each verified into the cache first.
       const models: { id: string; folder: string }[] = [];
-      for (const parsed of await servedHostEntries(plugin.dir, manifest, envId, () =>
-        installBudgetGiB(plugin.dir, manifest),
+      for (const parsed of await servedHostEntries(
+        plugin.dir,
+        manifest,
+        envId,
+        () => installBudgetGiB(plugin.dir, manifest),
+        props.root,
       )) {
         const cached = await dependencies.store.ensure(parsed);
         models.push({ id: parsed.id, folder: cached.dir });
@@ -1331,13 +1384,13 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // well below; the `write` closure here that reads it is only called once a stop actually begins, well after that,
   // so it reads it through this box rather than needing it before it exists.
   const stoppingFileBox: { current?: DaemonFile } = {};
-  // How long the daemon lives (docs/plans/archive/idle-shutdown.md R1, R3, R6): its checks are armed once it has started, below,
+  // How long the daemon lives (docs/plans/archive/idle-shutdown.md R1, R6): its checks are armed once it has started, below,
   // and cleared by any stop, whoever began it; its own stops go through the one trigger.
   const lifetime = new DaemonLifetime({
     options: props.lifetime,
     schedule: props.schedule,
     now: props.now ?? (() => Date.now()),
-    // A daemon with a job starting or running does not exit idle (resource-scheduler R28).
+    // A job starting or running is activity, as the agents' work is (resource-scheduler R28); the daemon has no idle stop.
     busy: () => supervisor.busy() || jobs.running(),
     unloadIdle: (idleMs) => dependencies.modelServer.unloadIdle(idleMs),
     running: processRunning,
@@ -1419,7 +1472,38 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   };
   const running = supervisor;
   const onlineChannels = channels;
+  // The applications (docs/plans/applications.md, Version 1, R56): read once, here, from this tree; one whose files do
+  // not agree is logged and not served, and a tree built without the apps step serves none. Neither stops the start.
+  const apps = await AppsServer.load({ folders: appsFolders(props.root), logger });
+  const appTeamMembers = installedTeamMembers({
+    root: props.root,
+    packs,
+    installed: (id) => moduleSources.has(id),
+    installing: () => bootEnsure.hostsRunning,
+    installFailure: (id) => bootEnsure.failed.get(id),
+    teamMembers: (team) => definitions.teamMembers(team),
+  });
+  const appTranscripts = new TranscriptFolder({ dir: transcriptsDir(paths.logsDir), files: nodeTranscriptFiles });
+  const appRuns = new AppRuns({
+    apps: () => apps.list(),
+    // Installed and not being installed: a launch now would start (R58).
+    teamInstalled: async (team) => Array.isArray(await appTeamMembers(team)),
+    roster: async (team) =>
+      rosterOf(
+        await definitions.team(team),
+        (id) => moduleSources.get(id)?.manifest ?? packs.find((pack) => pack.id === id)?.manifest,
+      ),
+    online: (channel) => running.list().filter((agent) => agent.channel === channel),
+    history: (channel) => channelHistory(appTranscripts, channel),
+    launch: async (team, channel, write) => {
+      await streamTeamLaunch({ supervisor: running, logger }, onlineChannels.get(channel), team, write, {});
+    },
+    version: props.version,
+    build: props.build,
+  });
   const server = createDaemonServer({
+    apps,
+    appRuns,
     supervisor,
     repo: repo.routes,
     install: installs,
@@ -1430,6 +1514,12 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     resources: async () => ({ ...scheduler.snapshot(), jobs: viewJobs(await jobStore.all()) }),
     channels,
     files,
+    savedFiles: new SavedDownloads({
+      state,
+      logger,
+      live: (channel) => files.exists(channel),
+      boundMs: downloadBoundMs,
+    }),
     logger,
     version: props.version,
     build: props.build,
@@ -1509,15 +1599,17 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   });
   // The boot's tree-module ensure (docs/plans/boot-module-ensure.md R1), started only now that daemon.json is
   // written: the start's own install of the repository's modules, awaited by launches (R2), never by the boot.
-  // Counted as work by the idle shutdown until both stages settle, which counts as activity (host-pack-auto-install R4).
+  // Counted as work by the lifetime until both stages settle, which counts as activity (host-pack-auto-install R4).
   const bootEnsured = startBootEnsure(lifetime.begin());
+  // The thumbnailer's staged contexts that a build holds, so a prune never removes one in use (debt D322).
+  const thumbnailContexts = new StagedContexts();
   // asha-vm R16: the VM's sizes against the rule's, at the start itself — one listing read, no VM started for it;
   // unawaited, as the ensure is, so the start's consumers keep their bounds. It rejects only on a fault that is no
   // refusal (a bug), which is logged here rather than left to end the process unseen (PRINCIPLES §11).
   void vmChecks.checkAtStart().catch((error: unknown) => {
     logger.error('vm.size_check_failed', { error });
   });
-  // Cloud Connect's check-in (docs/plans/cloud-connect-binding.md): a bound home checks in now; an unbound one never does,
+  // Cloud Connect's check-in (docs/plans/archive/cloud-connect-binding.md): a bound home checks in now; an unbound one never does,
   // and none starts once a stop has been requested.
   cloudBox.current = startCloud({
     paths,
@@ -1529,19 +1621,58 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     build: props.build,
     lastActivity: () => lifetime.lastActivity(),
     stopping: () => stopping$ !== undefined,
+    openSocket: dependencies.relaySocket,
     // Cloud Connect 2's relay (the web plan cloud-connect-wake-telemetry): an open session is the daemon's work; a
-    // sample counts the agents online and names the local models they hold by catalogue id.
+    // sample counts the agents online and names every model loaded now (R28 as amended 2026-12-06): the chat models
+    // llama.cpp has ready and each host environment's pipeline, never a model an agent names but no server holds.
     relay: {
       begin: () => lifetime.begin(),
       agents: () => supervisor.list().length,
-      models: () => [...supervisor.modelsInUse()],
+      models: () => loadedModels(dependencies.modelServer.loaded(), pythonServers.held()),
       // Cloud Connect 3: its relay is a client of this daemon's own control API, with the credential, as the portal is.
       channels: {
         port: () => port,
         credential,
         secrets: harnessSecrets,
-        consequential: (handle, tool) => supervisor.toolMayBeConsequential(handle, tool),
+        consequential: (channel, handle, tool) => supervisor.toolMayBeConsequential(channel, handle, tool),
         loginUser: loginNameToUserId(userInfo().username),
+        // The console's live fields (docs/plans/archive/console-live-fields.md R7, R8): a channel's own record of its newest
+        // message; one nothing has used yet has had none.
+        lastAt: (channel) => channels.existing(channel)?.lastMessageAt() ?? null,
+      },
+      // The console's applications (console-live-fields R1, R2, R4): the modules the daemon holds now, the boot's
+      // ensure adopted, and every change of a job's record.
+      apps: {
+        modules: () => [...moduleSources.values()].map((each) => each.manifest),
+        jobs: (listener) => jobs.observe(listener),
+      },
+      // Cloud Connect 4's uploads: through the proxy the daemon's environment names (https_proxy, no_proxy, as curl
+      // reads them), or straight to the bucket where it names none (upload-proxy.ts).
+      uploadAgent: uploadAgents(process.env),
+      // Cloud Connect 4's thumbnails: the image of the tree's images/thumbnailer by its exact digest tag, and the one
+      // container per file, both only in a home that has agreed to the thumbnailer's notice (licence-agreement R11).
+      thumbnails: thumbnailHooks({
+        agreementFile: join(ashaHome, LICENCE_AGREEMENT_FILE),
+        dockerSocket: dependencies.dockerSocket,
+        commandRunner: dependencies.commandRunner,
+        images: dependencies.runtime,
+        stage: async () =>
+          stageAgentImage({
+            root: props.root,
+            image: await definitions.image(THUMBNAIL_IMAGE_NAME),
+            stagingParent: paths.stagingDir,
+            contexts: thumbnailContexts,
+            ...(dependencies.vendor === undefined ? {} : { vendor: dependencies.vendor }),
+          }),
+        now: () => Date.now(),
+        logger,
+      }),
+      // Cloud Connect 6's remote inference: a paired connector's requests, served by this daemon's own gateway with
+      // a remote caller's bounds and a lease that never evicts (the web plan cloud-connect-inference, R40).
+      inference: {
+        call: (modelId, body, closed, onOutput, dropped) =>
+          supervisor.remoteChatCall(modelId, body, closed, onOutput, dropped),
+        bounds: (modelId) => supervisor.remoteChatBounds(modelId),
       },
     },
   });
@@ -1663,7 +1794,7 @@ export interface StopDaemonProps {
    * rejects.
    */
   readonly bootEnsure: { readonly abort: () => void; readonly settled: () => Promise<void> };
-  /** Cloud Connect's check-in, stopped first (docs/plans/cloud-connect-binding.md); absent in a stop a test builds alone. */
+  /** Cloud Connect's check-in, stopped first (docs/plans/archive/cloud-connect-binding.md); absent in a stop a test builds alone. */
   readonly cloud?: { stop(): Promise<void> };
   /** Releases daemon.lock. */
   readonly release: () => Promise<void>;

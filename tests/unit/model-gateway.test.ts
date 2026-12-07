@@ -1,3 +1,12 @@
+// `chatCompletion` and `embeddings`: the streamed request, assembling the stream, a stream short of complete, the queue
+// and idle bounds on a fake clock, thinking, and the ten paired llama-server captures (model-streaming A1, A2, A7) ; an
+// embedding kept to its bound across a garbage collection (the composite signal holds its timeout, `withTimeout`,
+// 2026-10-11); the queue bound counted from the call's start when it waited for its model's server
+// (`docs/plans/archive/idle-shutdown.md` R2); a request's images refused or embedded in the turn's last user message,
+// after a `look_at` call and its result too (`docs/plans/nonneural-3d-modeler.md` R10); `onFinishReason`, told once on
+// an ok answer alone (`openai-compatible-endpoint.md` R12).; `onStreamFinishReason` told a failed answer's finish
+// reason too (inspectable-logs R2)
+
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

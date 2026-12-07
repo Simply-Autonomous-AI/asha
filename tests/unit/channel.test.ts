@@ -1,3 +1,14 @@
+// `Channel`, user identity (a `user-` past `Number.MAX_SAFE_INTEGER` refused with `users.json` unchanged, and no number
+// issued past it: the s1 review's R1-DESIGN-026), the harness reply when no agent answers, `Channels` (and `existing`,
+// which creates none); the `asha.conversation` and `asha.delivery` spans (otel-traces A8); a pass only `pass` or `pass:
+// `, never a status like `passing it to b-1`; agents listed in the order they got the message; an agent holding two
+// deliveries working on after acking one; a refused address or post leaving inbox, log and spans as they were and using
+// no id; `publishTool` to the conversation's watchers and the channel's, no agent and no log
+// (`docs/plans/portal-agent-activity.md` A3); the transcript given every event the watchers get and the conversation
+// the harness ended (inspectable-logs R1; A1). `postResume` (film-crew R29a): the message, its one delivery, its log
+// record and watcher event, the default budget, no user claimed; the head of a held persisted member's queue;
+// `UnknownHandle`
+
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
@@ -2248,6 +2259,51 @@ describe('Channel transcript (docs/plans/archive/inspectable-logs.md R1, A1)', (
   });
 });
 
+describe("a channel's newest message time (docs/plans/archive/console-live-fields.md R7, R8, A4)", () => {
+  it('is null before any message, the second message time after two, and no join, leave or delta changes it', () => {
+    let now = '2026-12-02T15:00:00.000Z';
+    let n = 0;
+    const channel = new Channel({
+      name: 'main',
+      logger: new RecordingLogger(),
+      clock: () => new Date(now),
+      newId: () => `id${String(++n)}`,
+      onDeliveryTimeout: () => undefined,
+      maxAgentPostsPerConversation: 3,
+      users: new MemoryUserLedger(),
+      tracer: new DaemonTracer({
+        clock: () => new Date(now),
+        newSpanId: () => (++n).toString(16).padStart(16, '0'),
+        record: () => undefined,
+      }),
+    });
+    channel.claimUser();
+    const handle = channel.join('a', { deliver: () => undefined, deliveryTimeoutMs: 1_000 });
+    expect(channel.lastMessageAt()).toBeNull();
+    const input = channel.postToConversation({ from: 'user-1', kind: 'input', text: 'go' });
+    now = '2026-12-02T15:00:07.000Z';
+    channel.post({
+      from: handle,
+      kind: 'internal',
+      text: 'x',
+      conversation: input.conversation,
+      parentSpanId: POST_SPAN,
+    });
+    now = '2026-12-02T15:01:00.000Z';
+    channel.publishModel({
+      type: 'model_delta',
+      handle,
+      conversation: input.conversation,
+      call: 'c-1',
+      part: 'text',
+      seq: 0,
+      text: 'hi',
+    });
+    channel.join('b', { deliver: () => undefined, deliveryTimeoutMs: 1_000 });
+    expect(channel.lastMessageAt()).toBe('2026-12-02T15:00:07.000Z');
+  });
+});
+
 describe('Channel spans (docs/plans/archive/otel-traces.md R5, A8)', () => {
   const summary = (
     spans: readonly {
@@ -2791,5 +2847,86 @@ describe('a scripted agent hands its next unit to itself (docs/plans/film-crew.m
     expect(t.timeouts).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(t.timeouts.map((x) => x.delivery.deliveryId)).toEqual(['id4']);
+  });
+});
+
+describe('a member whose recipe names progressBound: its bound restarts at each status it posts (docs/plans/coding-team.md R27)', () => {
+  /** setup() with `lead-1`, progressBound or not, holding the user's input (delivery id2) on a 1 s bound. */
+  function withLead(progressBound: boolean) {
+    const t = setup();
+    const lead = t.channel.join('lead', {
+      deliver: () => undefined,
+      deliveryTimeoutMs: 1_000,
+      ...(progressBound ? { progressBound: true } : {}),
+    });
+    const input = t.channel.postToConversation({ from: 'user-1', kind: 'input', text: 'go', to: lead });
+    /** A status in `conversation`, the input's by default; null for a presence status, in none. */
+    const status = (text: string, conversation: string | null = input.conversation) =>
+      t.channel.post({ from: lead, kind: 'status', text, ...(conversation === null ? {} : { conversation }) });
+    return { ...t, lead, input, status };
+  }
+
+  it('a status in the conversation of the delivery it holds restarts that bound, logged channel.delivery_progress', () => {
+    const t = withLead(true);
+    vi.advanceTimersByTime(900);
+    t.status('step: consult analyst');
+    vi.advanceTimersByTime(999);
+    expect(t.timeouts).toEqual([]);
+    t.status('step: command test');
+    vi.advanceTimersByTime(999);
+    expect(t.timeouts).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.timeouts.map((x) => [x.handle, x.delivery.deliveryId])).toEqual([['lead-1', 'id2']]);
+    expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual(
+      ['step: consult analyst', 'step: command test'].map((text) => ({
+        level: 'info',
+        event: 'channel.delivery_progress',
+        fields: { channel: 'main', handle: 'lead-1', deliveryId: 'id2', conversation: 'id1', boundMs: 1_000, text },
+      })),
+    );
+  });
+
+  it('a status from a member without progressBound restarts nothing: its delivery expires at its first bound', () => {
+    const t = withLead(false);
+    vi.advanceTimersByTime(900);
+    t.status('step: consult analyst');
+    vi.advanceTimersByTime(99);
+    expect(t.timeouts).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.timeouts.map((x) => [x.handle, x.delivery.deliveryId])).toEqual([['lead-1', 'id2']]);
+    expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual([]);
+  });
+
+  it('a presence status, or a status in a conversation it holds no delivery in, restarts nothing', () => {
+    const t = withLead(true);
+    const other = t.channel.join('other', { deliver: () => undefined, deliveryTimeoutMs: 1_000 });
+    const elsewhere = t.channel.postToConversation({ from: 'user-1', kind: 'input', text: 'else', to: other });
+    vi.advanceTimersByTime(900);
+    t.status('Hi', null);
+    t.status('elsewhere', elsewhere.conversation);
+    vi.advanceTimersByTime(100);
+    expect(t.timeouts.map((x) => [x.handle, x.delivery.deliveryId])).toEqual([
+      ['lead-1', 'id2'],
+      ['other-1', 'id4'],
+    ]);
+    expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual([]);
+  });
+
+  it("a suspended member's held delivery, which has no running bound, is not given one by its status", () => {
+    const t = withLead(true);
+    t.channel.suspend(t.lead);
+    expect(vi.getTimerCount()).toBe(0);
+    t.status('step: consult analyst');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual([]);
+  });
+
+  it('an acked delivery is not restarted by a later status', () => {
+    const t = withLead(true);
+    t.channel.ack(t.lead, 'id2');
+    expect(vi.getTimerCount()).toBe(0);
+    t.status('late');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual([]);
   });
 });

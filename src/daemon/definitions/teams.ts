@@ -95,6 +95,12 @@ export interface Team {
    */
   readonly allowance?: Allowance;
   /**
+   * The team evicts its oldest files to make room (docs/plans/image-generation.md R40): `"oldest"`, the only value. An
+   * upload or a write-back that would pass the space's bytes or entries first removes the root's oldest groups of
+   * files, with their returned files (FileSpaces.evictOldest). Undefined when absent: a full space refuses, as before.
+   */
+  readonly evict?: 'oldest';
+  /**
    * The member a relaunch resumes, and the message it is sent (docs/plans/film-crew.md R29a): when the team is launched
    * onto a channel whose saved files are restored and that member last asked to be resumed, the daemon posts `text` to
    * it from the user of the conversation it was working in. Undefined when absent: nothing is resumed.
@@ -284,6 +290,7 @@ export async function loadTeam(teamsDir: string, name: string): Promise<Team> {
     persist: team.persist,
     roots: team.roots,
     ...(team.allowance === undefined ? {} : { allowance: team.allowance }),
+    ...(team.evict === undefined ? {} : { evict: team.evict }),
     ...(team.resume === undefined ? {} : { resume: team.resume }),
     spaces: team.spaces,
     ...(team.workspace === undefined ? {} : { workspace: team.workspace }),
@@ -400,6 +407,7 @@ const TEAM_KEYS: readonly string[] = [
   'persist',
   'roots',
   'allowance',
+  'evict',
   'resume',
   'spaces',
   'workspace',
@@ -418,6 +426,7 @@ export function parseTeam(
   persist: ChannelAsset[];
   roots: RootSpec[];
   allowance?: Allowance;
+  evict?: 'oldest';
   resume?: TeamResume;
   spaces: TeamSpace[];
   workspace?: TeamWorkspace;
@@ -457,6 +466,7 @@ export function parseTeam(
     persist,
     roots: o['roots'] === undefined ? [] : parseRoots(o['roots'], (rule) => bad(rule)),
     ...(o['allowance'] === undefined ? {} : { allowance: teamAllowance(o['allowance'], bad) }),
+    ...teamEvict(o['evict'], o['allowance'] !== undefined, bad),
     ...(o['resume'] === undefined ? {} : { resume: teamResume(o['resume'], { entry, persist }, bad) }),
     spaces:
       o['spaces'] === undefined
@@ -469,6 +479,21 @@ export function parseTeam(
     ...(workspace === undefined ? {} : { workspace }),
     ...dataFolder,
   };
+}
+
+/**
+ * A team's `evict` (image-generation R40): only `"oldest"`, kept; absent, nothing. Refused beside an allowance, under
+ * which no returned file is ever dropped (film-crew R32a).
+ */
+function teamEvict(
+  raw: unknown,
+  allowance: boolean,
+  bad: (rule: string) => TeamDefinitionError,
+): { readonly evict?: 'oldest' } {
+  if (raw === undefined) return {};
+  if (raw !== 'oldest') throw bad(`evict must be "oldest" when given, not ${JSON.stringify(raw)}`);
+  if (allowance) throw bad('evict and allowance are refused together: under an allowance no returned file is dropped');
+  return { evict: 'oldest' };
 }
 
 /** A team's `dataFolder` (model-training-team R21, Answered 34): only `true`, kept; absent, nothing. */

@@ -3,7 +3,7 @@
 // context and real files in a temporary folder, the run's facts, and R33's routes over a fake fetch. No container,
 // no daemon.
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { AgentContext } from '../../src/agent-sdk/index.js';
 import type { Delivery } from '../../src/shared/protocol.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { parseRunFacts, RUN_FACTS_PATH } from '../../images/model-training-director/src/facts.js';
 import type { LedgerEvent } from '../../images/model-training-director/src/ledger.js';
 import type { TurnInput, TurnPorts } from '../../images/model-training-director/src/turns.js';
@@ -238,6 +239,38 @@ describe("model training director: the turns' ports over the SDK and the spaces 
     expect(await ports.readSpace('intake', 'missing.json')).toBeNull();
   });
 
+  it("marks the channel's shared space before a consult and sweeps what is new after it, only for the same tag (R14 (2))", async () => {
+    const ports = portsWith([]);
+    await ports.writeText('ledger.jsonl', '');
+    await ports.writeText('card/prose.md', 'prose');
+    // Nothing is marked yet: no sweep, and nothing removed.
+    expect(await ports.shared.sweep('training iteration 0 eval-writer try 1')).toBeNull();
+    await ports.shared.mark('training iteration 0 eval-writer try 1');
+    expect(JSON.parse(await readFile(join(root, 'spaces/measure/consult/shared.json'), 'utf8'))).toEqual({
+      tag: 'training iteration 0 eval-writer try 1',
+      entries: ['card/', 'card/prose.md', 'ledger.jsonl'],
+    });
+    await ports.writeText('notes/left.txt', 'a note');
+    await ports.writeText('stray.txt', 'another');
+    await mkdir(join(root, 'channel/empty/inner'), { recursive: true });
+    // Another consult's tag sweeps nothing.
+    expect(await ports.shared.sweep('training iteration 0 eval-writer try 2')).toBeNull();
+    expect(await ports.readText('stray.txt')).toBe('another');
+    // Each new file is named, and a new folder only when it held none: removed whole, its folders with it.
+    expect(await ports.shared.sweep('training iteration 0 eval-writer try 1')).toEqual([
+      'empty/inner/',
+      'notes/left.txt',
+      'stray.txt',
+    ]);
+    expect((await readdir(join(root, 'channel'), { recursive: true })).toSorted(byCodeUnit)).toEqual([
+      'card',
+      'card/prose.md',
+      'ledger.jsonl',
+    ]);
+    // A second sweep of the same consult finds nothing new.
+    expect(await ports.shared.sweep('training iteration 0 eval-writer try 1')).toEqual([]);
+  });
+
   it('consults a member by its recipe on the roster, posts in the conversation and hands on with continueWith', async () => {
     const calls: string[] = [];
     const ports = portsWith(calls);
@@ -331,6 +364,23 @@ describe("model training director: the run's facts (R9, R18, R25, Answered 55 an
       chatTimeoutMs: 600_000,
     });
     expect([facts.resumable('train'), facts.resumable('score'), facts.resumable('fuse')]).toEqual([true, true, false]);
+  });
+
+  it("reads each of the pack's committed profiles as the run's facts give it (R9)", async () => {
+    // Step 6 wrote each profile's chatTemplateSha256 and servedAs (probe P1, 2026-12-01): the director, given either,
+    // starts on it; with one of the eight fields gone it fails at its start naming the field, as before they were set.
+    const bases = join(import.meta.dirname, '..', '..', 'modules', 'model_training', 'bases');
+    const files = await readdir(bases);
+    expect(files).toEqual(['ministral-3-8b-instruct-2512-bf16.json', 'qwen3-0.6b-base.json']);
+    for (const file of files) {
+      const committed = JSON.parse(await readFile(join(bases, file), 'utf8')) as { id: string; servedAs: string };
+      const facts = { ...FACTS_FILE, profile: committed, profiles: [committed.id] };
+      expect(parseRunFacts(doc(JSON.stringify(facts)), 1).profile.servedAs).toBe(committed.servedAs);
+      const unset = Object.fromEntries(Object.entries(committed).filter(([key]) => key !== 'chatTemplateSha256'));
+      expect(() => parseRunFacts(doc(JSON.stringify({ ...facts, profile: unset })), 1)).toThrow(
+        new Error('run-facts.md: profile.chatTemplateSha256 is required'),
+      );
+    }
   });
 
   it('refuses a fact out of its form, naming it', () => {

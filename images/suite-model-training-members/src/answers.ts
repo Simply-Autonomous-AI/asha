@@ -33,6 +33,8 @@ export const TABLE_FILE = '/workspace/answers.md';
 /** One answer of the table. */
 export interface Entry {
   readonly iteration: number;
+  /** The last iteration it answers, when it answers a run of them from `iteration` (A28's forty iterations). */
+  readonly through?: number;
   /** The try it answers, or null for either. */
   readonly try: 1 | 2 | null;
   /** Text the consult must contain, or null for any. */
@@ -106,13 +108,16 @@ function closed(value: unknown, where: string, keys: readonly string[]): Readonl
   return value;
 }
 
-const ENTRY_KEYS = ['iteration', 'try', 'when', 'answer', 'write', 'probe'] as const;
+const ENTRY_KEYS = ['iteration', 'try', 'when', 'answer', 'write', 'probe', 'through'] as const;
 
 function entryOf(raw: unknown, where: string): Entry {
   const o = closed(raw, where, ENTRY_KEYS);
   const iteration = o['iteration'];
   if (typeof iteration !== 'number' || !Number.isInteger(iteration) || iteration < 0)
     throw new TableRefused(`${where}.iteration must be a whole number from 0`);
+  const through = o['through'];
+  if (through !== undefined && (typeof through !== 'number' || !Number.isInteger(through) || through < iteration))
+    throw new TableRefused(`${where}.through must be a whole number from its iteration, ${String(iteration)}`);
   const attempt = o['try'];
   if (attempt !== undefined && attempt !== 1 && attempt !== 2) throw new TableRefused(`${where}.try must be 1 or 2`);
   const when = o['when'];
@@ -137,7 +142,15 @@ function entryOf(raw: unknown, where: string): Entry {
       throw new TableRefused(`${where}.probe[${String(i)}] must be an absolute path`);
     return path;
   });
-  return { iteration, try: attempt ?? null, when: when ?? null, answer, write, probe };
+  return {
+    iteration,
+    ...(through === undefined ? {} : { through }),
+    try: attempt ?? null,
+    when: when ?? null,
+    answer,
+    write,
+    probe,
+  };
 }
 
 /** A fenced block opening "```json" on its own line, up to the next "```" line. */
@@ -177,7 +190,10 @@ export function parseTable(markdown: string): Table {
   );
 }
 
-/** The entry answering `text` for `member` in `caseId`: the first whose iteration, try and `when` match. Throws. */
+/**
+ * The entry answering `text` for `member` in `caseId`: the first whose iteration (or run of them, from `iteration` to
+ * `through`), try and `when` match. Throws.
+ */
 export function entryFor(table: Table, caseId: string, member: Member, text: string): Entry {
   const tag = tagOf(text);
   if (tag === null)
@@ -190,7 +206,8 @@ export function entryFor(table: Table, caseId: string, member: Member, text: str
     throw new Error(`twin member ${member}: the table has no case "${caseId}" (the channel names the case)`);
   const found = (members.get(member) ?? []).find(
     (e) =>
-      e.iteration === tag.iteration &&
+      tag.iteration >= e.iteration &&
+      tag.iteration <= (e.through ?? e.iteration) &&
       (e.try === null || e.try === tag.attempt) &&
       (e.when === null || text.includes(e.when)),
   );

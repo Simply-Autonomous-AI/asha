@@ -1,40 +1,36 @@
 // How long a daemon and its model servers live (docs/plans/archive/idle-shutdown.md): a model server idle past its bound is
-// unloaded (R1); a daemon started to leave when it has nothing to do stops itself (R3, R4); one started for a test run
-// stops when that run's process has ended (R6). Each check is a Schedule's timer, which never keeps the process alive,
-// and every one is cleared when the daemon begins to stop, whoever began it.
+// unloaded (R1); a daemon never stops itself for idleness (R3, R4 as amended 2026-12-05: the owner, "The server should
+// never stop itself because it is idle"); one started for a test run stops when that run's process has ended (R6). Each
+// check is a Schedule's timer, which never keeps the process alive, and every one is cleared when the daemon begins to
+// stop, whoever began it.
 
 import type { Logger } from './log.js';
 import type { Schedule } from './refusal-log/index.js';
 
 /** R1's bound unless ASHA_MODEL_IDLE_MS sets one: 15 minutes, the owner's default of 2026-10-15. */
 export const MODEL_IDLE_UNLOAD_MS = 900_000;
-/** R3: the idle bound the CLI's auto-start gives the daemon it spawns: 30 minutes, the owner's default of 2026-10-15. */
-export const DAEMON_IDLE_EXIT_MS = 1_800_000;
-/** R1, R3: how often the model and idle checks run, at most (a shorter bound is checked as often as it is long). */
+/** R1: how often the model check runs, at most (a shorter bound is checked as often as it is long). */
 export const LIFETIME_CHECK_MS = 60_000;
 /** R6: how often the process a daemon exits with is checked. */
 export const PARENT_WATCH_MS = 5_000;
 
-/** The daemon's lifetime, from its environment (R1, R3, R4, R6). */
+/** The daemon's lifetime, from its environment (R1, R6); it has no idle stop (R3, R4 as amended 2026-12-05). */
 export interface LifetimeOptions {
   /** R1: a model server idle this long is unloaded. */
   readonly modelIdleMs: number;
-  /** R3: with nothing to do this long, the daemon stops itself; absent, it never stops for idleness (R4). */
-  readonly idleExitMs?: number;
   /** R6: the daemon stops once this process has ended; absent, no process is watched. */
   readonly exitWithPid?: number;
 }
 
-/** Why the lifetime stops a daemon: idle for `idleMs` (measured), or the process it exits with gone. */
-export type LifetimeStop =
-  { readonly source: 'idle'; readonly idleMs: number } | { readonly source: 'parent_exited'; readonly pid: number };
+/** Why the lifetime stops a daemon: only the process it exits with gone (R6), never idleness. */
+export type LifetimeStop = { readonly source: 'parent_exited'; readonly pid: number };
 
 export interface DaemonLifetimeProps {
   readonly options: LifetimeOptions;
   /** Its timers: `timerSchedule` in production, never keeping the process alive. */
   readonly schedule: Schedule;
   readonly now: () => number;
-  /** Whether the daemon's agents have work: any agent in any phase, a launch, restart or approved call (R3). */
+  /** Whether the daemon's agents have work: any agent in any phase, a launch, restart or approved call — activity. */
   readonly busy: () => boolean;
   /** R1: the model server's unloadIdle. */
   readonly unloadIdle: (idleMs: number) => Promise<string[]>;
@@ -47,8 +43,8 @@ export interface DaemonLifetimeProps {
 
 /**
  * The daemon's lifetime watch. Requests and streams in progress are counted by event (`begin`); the agents' work is
- * read at each check (`busy`); the idle clock starts when the last of them ends and restarts with the next, so a
- * daemon is idle only when it has had neither for the whole bound (R3).
+ * read at each model check (`busy`); together they give the last-activity time Cloud Connect's check-in reads. Neither
+ * ever stops the daemon: it has no idle stop (R3, R4 as amended 2026-12-05).
  */
 export class DaemonLifetime {
   /** Requests and streams in progress on the daemon's socket. */
@@ -77,7 +73,7 @@ export class DaemonLifetime {
     };
   }
 
-  /** When the daemon last had work, ms: read by Cloud Connect's check-in (docs/plans/cloud-connect-binding.md R22). */
+  /** When the daemon last had work, ms: read by Cloud Connect's check-in (docs/plans/archive/cloud-connect-binding.md R22). */
   lastActivity(): number {
     return this.lastActive;
   }
@@ -86,14 +82,14 @@ export class DaemonLifetime {
   start(): void {
     if (this.started) throw new Error('the daemon lifetime was started twice');
     this.started = true;
-    const { modelIdleMs, idleExitMs, exitWithPid } = this.props.options;
+    const { modelIdleMs, exitWithPid } = this.props.options;
     this.lastActive = this.props.now();
-    // The model check never stops the daemon: it runs until end().
+    // The model check never stops the daemon: it runs until end(), and notes work in progress as activity.
     this.every(Math.min(LIFETIME_CHECK_MS, modelIdleMs), () => {
+      this.noteActivity();
       this.unload(modelIdleMs);
       return true;
     });
-    if (idleExitMs !== undefined) this.every(Math.min(LIFETIME_CHECK_MS, idleExitMs), () => this.checkIdle(idleExitMs));
     if (exitWithPid !== undefined) this.every(PARENT_WATCH_MS, () => this.checkParent(exitWithPid));
   }
 
@@ -135,18 +131,9 @@ export class DaemonLifetime {
     );
   }
 
-  /** R3: false once it has begun the stop — idle for the whole bound — and true while the daemon goes on. */
-  private checkIdle(idleExitMs: number): boolean {
-    const now = this.props.now();
-    if (this.open > 0 || this.props.busy()) {
-      this.lastActive = now;
-      return true;
-    }
-    const idleMs = now - this.lastActive;
-    if (idleMs < idleExitMs) return true;
-    this.end();
-    this.props.requestStop({ source: 'idle', idleMs });
-    return false;
+  /** A request or stream open, or the agents busy, is activity now: the last-activity time moves to the clock. */
+  private noteActivity(): void {
+    if (this.open > 0 || this.props.busy()) this.lastActive = this.props.now();
   }
 
   /** R6: false once it has begun the stop — the process it exits with has ended — and true while it runs. */

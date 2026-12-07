@@ -1,0 +1,270 @@
+// Session keys exist only in the host's memory (Cloud Connect 2, the web plan's R13; A7's "a scan of both code bases finds
+// no write of a key to storage", the harness's half). Two guards: a whole session's life run with a recording logger and
+// every event it publishes, held to contain no byte of the keys it used in any encoding; and a scan of the relay's
+// source that fails when a module that handles keys gains a way to write a file or print, and when a log line of the
+// relay gains a field, until someone has read what it holds.
+
+import { createSign, generateKeyPairSync } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  directionKeys,
+  newHostSessionKey,
+  seal,
+  transcript,
+  type HostSessionKey,
+} from '../../src/daemon/cloud/relay-crypto.js';
+import { relayKeys } from '../../src/daemon/cloud/relay-notice.js';
+import { HostSessions } from '../../src/daemon/cloud/relay-sessions.js';
+import { byCodeUnit } from '../../src/shared/order.js';
+import { RecordingLogger } from '../helpers/fakes.js';
+
+const NOW = Date.parse('2026-11-28T12:00:00.000Z');
+const IDENTITY = generateKeyPairSync('ed25519');
+const RSA = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const KEYS = relayKeys([{ kid: 'k1', publicKey: RSA.publicKey.export({ type: 'spki', format: 'pem' }).toString() }]);
+const ACCT = 'a1'.repeat(20);
+const HST = '0f'.repeat(16);
+const CAL = 'ca'.repeat(20);
+const SID = '5e'.repeat(16);
+const IN = `/in/${ACCT}/${HST}/${SID}`;
+const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+function tabToken(): string {
+  const iat = NOW / 1000;
+  const input = `${b64({ alg: 'RS256', kid: 'k1', typ: 'sa-relay+jwt' })}.${b64({
+    aud: 'sa-relay',
+    rol: 'tab',
+    acct: ACCT,
+    hst: HST,
+    stg: 'beta',
+    iat,
+    exp: iat + 300,
+    sid: SID,
+    cal: CAL,
+  })}`;
+  return `${input}.${createSign('RSA-SHA256').update(input).sign(RSA.privateKey).toString('base64url')}`;
+}
+
+/**
+ * The relay's own modules: `relay.ts` and `relay-<topic>.ts`. Matches `"relay.ts"` and `"relay-socket.ts"`; rejects
+ * `"relays.ts"` and `"channel-relay.ts"`.
+ */
+const RELAY_MODULE = /^relay(?:-[a-z]+)?\.ts$/;
+/** A module that can write a file or start a process. Matches `"from 'node:fs/promises'"`; rejects `"from 'node:os'"`. */
+const WRITES = /from 'node:fs|from 'fs'|from 'node:child_process/;
+/** A module that prints. Matches `"console.log("` and `"process.stderr.write"`; rejects `"logger.info("`. */
+const PRINTS = /console\.|process\.std(?:out|err)/;
+/**
+ * A log call of the daemon's facade, with its event and its object of fields. Matches `"logger.info('a.b', { c })"`;
+ * rejects `"logger.info(message)"`.
+ */
+const LOG_CALL = /logger\.(?:info|warn|error)\(\s*'([\w.]+)',\s*\{([^}]*)\}/g;
+
+/** Every way a byte string is written down: hexadecimal, base64, base64url and Latin-1 text. */
+function spellings(bytes: Buffer): string[] {
+  return [bytes.toString('hex'), bytes.toString('base64'), bytes.toString('base64url'), bytes.toString('latin1')];
+}
+
+/**
+ * A value made plain for a text scan: a byte string becomes every spelling of it, an Error its message, stack and cause,
+ * so that neither hides behind JSON's own reading of it (a Buffer as an array of numbers, an Error as `{}`).
+ */
+function plain(value: unknown): unknown {
+  if (value instanceof Uint8Array) return spellings(Buffer.from(value));
+  if (value instanceof Error) return { message: value.message, stack: value.stack, cause: plain(value.cause) };
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, plain(each)]));
+  return value;
+}
+
+/** Everything a scan reads, as text. */
+function dump(value: unknown): string {
+  return JSON.stringify(plain(value));
+}
+
+describe('the scan of what a session wrote (R13)', () => {
+  it('sees a byte string and an Error that JSON alone would hide', () => {
+    const planted = Buffer.alloc(32, 9);
+    const hex = planted.toString('hex');
+    expect(JSON.stringify({ fields: { key: planted } })).not.toContain(hex);
+    expect(JSON.stringify({ fields: { error: new Error(hex) } })).not.toContain(hex);
+    expect(dump({ fields: { key: planted } })).toContain(hex);
+    expect(dump({ fields: { key: new Uint8Array(planted) } })).toContain(planted.toString('base64url'));
+    expect(dump({ fields: { error: new Error('outer', { cause: new Error(hex) }) } })).toContain(hex);
+  });
+});
+
+describe('a session run to its close (R13; A7)', () => {
+  it('writes no key, secret or token to the log and puts none in the clear on the channel', async () => {
+    const logger = new RecordingLogger();
+    const events: string[] = [];
+    const handlers = new Map<string, (event: unknown) => void>();
+    const unsubscribed: string[] = [];
+    const changes: number[] = [];
+    const calls: string[] = [];
+    // A host key of a known private half, so its bytes can be looked for.
+    const hostPrivate = Buffer.alloc(32, 7);
+    const host: HostSessionKey = newHostSessionKey(hostPrivate);
+    const tab = newHostSessionKey();
+    const sessions = new HostSessions({
+      clock: { now: () => NOW, elapsed: () => NOW, schedule: () => () => undefined },
+      logger,
+      identity: IDENTITY.privateKey,
+      newKey: () => host,
+      own: () => ({ stage: 'beta', acct: ACCT, hst: HST, keys: KEYS, grants: [], ocal: CAL, grantsAt: NOW }),
+      sharing: () => false,
+      hostToken: () => 'host-token',
+      subscribe: (channel, onEvent) => {
+        handlers.set(channel, onEvent);
+        return Promise.resolve({ ok: true });
+      },
+      unsubscribe: (channel) => {
+        unsubscribed.push(channel);
+      },
+      lane: () => ({
+        enqueue: (_kind, event) => {
+          events.push(event);
+          return true;
+        },
+        remove: () => undefined,
+      }),
+      renewForGrants: () => {
+        calls.push('renew');
+        return Promise.resolve(false);
+      },
+      publishCapped: () => {
+        calls.push('publishCapped');
+      },
+      telemetry: () => true,
+      caps: () => ({ memory: 'os', unified: false }),
+      sample: () => Promise.resolve(undefined),
+      changed: (count) => {
+        changes.push(count);
+      },
+    });
+    await sessions.ring({ knd: 'ring', jti: 'j1', sid: SID, cal: CAL, srol: 'owner', tpk: tab.publicKey, exp: 0 });
+    const hello = JSON.parse(events[0] ?? 'null') as { pk: string };
+    const hostKey = Buffer.from(hello.pk, 'base64url');
+    const signed = transcript({
+      stage: 'beta',
+      status: 'ok',
+      role: 'owner',
+      acct: ACCT,
+      hst: HST,
+      sid: SID,
+      cal: CAL,
+      tabKey: tab.publicKey,
+      hostKey,
+    });
+    const secret = tab.secretWith(hostKey);
+    const keys = directionKeys(secret, signed);
+    const token = tabToken();
+    // The keys the session used, none of which may be seen anywhere but in the cipher.
+    const forbidden = [hostPrivate, secret, keys.tabToHost, keys.hostToTab].flatMap(spellings).concat([token]);
+
+    const send = (frame: Record<string, unknown>, counter: number, key = keys.tabToHost): void => {
+      handlers.get(IN)?.(JSON.parse(seal(key, counter, IN, Buffer.from(JSON.stringify(frame), 'utf8'))));
+    };
+    send({ k: 'open', token }, 0);
+    send({ k: 'heartbeat', token }, 1);
+    send({ k: 'heartbeat', token }, 1);
+    send({ k: 'ping' }, 2);
+    // Two frames that fail authentication, and a third that ends the session: the log lines of a failing session.
+    [3, 4, 5].forEach((counter) => {
+      send({ k: 'heartbeat', token }, counter, Buffer.alloc(32, 1));
+    });
+    expect(sessions.size).toBe(0);
+    expect(unsubscribed).toEqual([IN]);
+    expect(changes).toEqual([1, 0]);
+    expect(calls).toEqual([]);
+    // Each drop is logged with its reason (the web plan cloud-connect-live-channels A10): the repeated counter, the unknown
+    // kind and the three that fail authentication, then the close.
+    expect(logger.entries.map((entry) => entry.event)).toEqual([
+      ...Array<string>(5).fill('cloud.frame_dropped'),
+      'cloud.session_closed',
+    ]);
+
+    const everything = dump({ log: logger.entries, published: events, counts: [...sessions.counts] });
+    expect(everything).toContain('auth-failures');
+    forbidden.forEach((spelling) => {
+      expect(everything).not.toContain(spelling);
+    });
+    // What is published in the clear besides the envelope is the hello and its public key: no private or derived half.
+    expect(events.map((event) => Object.keys(JSON.parse(event) as object).sort(byCodeUnit))).toEqual([
+      ['pk', 'sig', 'st', 'v'],
+      ['c', 'n', 'v'],
+      ['c', 'n', 'v'],
+    ]);
+  });
+});
+
+describe("the relay's source (R13; A7)", () => {
+  const CLOUD = join(import.meta.dirname, '..', '..', 'src', 'daemon', 'cloud');
+  const modules = readdirSync(CLOUD)
+    .filter((name) => RELAY_MODULE.test(name))
+    .sort(byCodeUnit);
+  const source = (name: string): string => readFileSync(join(CLOUD, name), 'utf8');
+
+  it('names the relay’s modules, so a new one is found by this scan', () => {
+    expect(modules).toEqual([
+      'relay-api.ts',
+      'relay-crypto.ts',
+      'relay-frames.ts',
+      'relay-hold.ts',
+      'relay-notice.ts',
+      'relay-sessions.ts',
+      'relay-settings.ts',
+      'relay-socket.ts',
+      'relay-state.ts',
+      'relay.ts',
+    ]);
+  });
+
+  it('lets only the settings file write to disk, and no module print', () => {
+    const writes = modules.filter((name) => WRITES.test(source(name)));
+    expect(writes).toEqual(['relay-settings.ts']);
+    const printing = modules.filter((name) => PRINTS.test(source(name)));
+    expect(printing).toEqual([]);
+  });
+
+  it('writes in its log only the lines and fields listed here, none of which is a key, a secret or a token', () => {
+    const lines = modules.flatMap((name) =>
+      [...source(name).matchAll(LOG_CALL)].map((match) => {
+        const fields = (match[2] ?? '')
+          .split(',')
+          .map((field) => field.trim().split(':')[0] ?? '')
+          .filter((field) => field !== '')
+          .sort(byCodeUnit);
+        return `${name} ${match[1] ?? ''} {${fields.join(', ')}}`;
+      }),
+    );
+    const sorted = [...lines].sort(byCodeUnit);
+    expect(sorted).toEqual([
+      'relay-sessions.ts cloud.frame_dropped {cal, kind, reason}',
+      // Review L5 of 2dde40636: acting on a held frame threw; the kind, the caller's id and the error, which the
+      // daemon's own code raised, never a frame's key or token.
+      'relay-sessions.ts cloud.frame_failed {cal, error, kind}',
+      // The web plan stage-e2e.md, R25: a telemetry, ch_list, apps or app_job frame's own fields, which carry no key.
+      'relay-sessions.ts cloud.frame_sent {frame, kind, queued}',
+      // R20 as amended 2026-12-06: a kind's name and its bound, and the caller's id, which carry no key.
+      'relay-sessions.ts cloud.frames_flooded {cal, kind, limit}',
+      'relay-sessions.ts cloud.host_bye_unsent {code, why}',
+      // Review L1 of 00b42c194: a sample the frame writer refuses, its error alone.
+      'relay-sessions.ts cloud.sample_send_failed {error}',
+      'relay-sessions.ts cloud.session_closed {open, reason}',
+      'relay.ts cloud.doorbell_refused {code}',
+      'relay.ts cloud.relay_capped {scope, until}',
+      'relay.ts cloud.relay_connect_failed {detail}',
+      'relay.ts cloud.relay_off {}',
+      'relay.ts cloud.relay_settings_unreadable {error}',
+      'relay.ts cloud.relay_status_failed {error}',
+      'relay.ts cloud.relay_token_failed {error}',
+      'relay.ts cloud.relay_unbound {reason}',
+    ]);
+  });
+});

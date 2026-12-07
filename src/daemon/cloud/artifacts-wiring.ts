@@ -1,12 +1,15 @@
 // Cloud Connect 4's uploader built from the daemon's own parts (the web plan cloud-connect-artifacts.md, Harness): the
 // bound cloud's two host routes, the HTTPS `PUT`, the record beside the binding, the five conditions read from the
 // relay token, channels.json and artifacts.json, and a returned file's bytes read through the daemon's own
-// file-serving route on loopback (`GET /v1/channel/files/<id>`, agent-files R12a), with the control credential.
+// file-serving route on loopback (`GET /v1/channel/files/<id>`, agent-files R12a), with the control credential; the
+// owner's delete of one through its delete there (docs/plans/files-delete-rename.md R11, R14), bounded at 90 s.
 //
-// The thumbnail's container runner is not built yet (debt D274): until it is, the maker is given no image, so every
-// file is uploaded without a thumbnail and the reason is logged with the code `unavailable` (R30).
+// The thumbnail maker is given the daemon's own image and runner (thumbnail-wiring.ts): where it has no image — the
+// notice not agreed, the VM not readied, the image not yet built — a file is uploaded without a thumbnail and the
+// reason is logged (R30).
 
 import { randomBytes } from 'node:crypto';
+import type { Agent } from 'node:https';
 
 import { Routes } from '../../shared/protocol.js';
 import type { Logger } from '../log.js';
@@ -14,16 +17,19 @@ import { timerSchedule, type Schedule } from '../refusal-log/index.js';
 import type { BindingStore } from './binding.js';
 import { HostSigner } from './client.js';
 import type { ChannelSettings } from './channel-settings.js';
-import { HttpsArtifactCloud, HttpsObjectPut, bucketHostPattern } from './artifacts-cloud.js';
+import { HttpsArtifactCloud, HttpsObjectPut } from './artifacts-cloud.js';
 import { ArtifactRecordFile } from './artifacts-record.js';
 import { ArtifactFiles } from './artifacts-settings.js';
 import { FileGone, Uploader } from './artifacts.js';
+import { LoopbackControl } from './channel-control.js';
 import type { Relay } from './relay.js';
 import type { RelayClock } from './relay-socket.js';
-import { makeThumbnail } from './thumbnail.js';
+import { thumbnailMaker, type ThumbnailHooks } from './thumbnail-wiring.js';
 
 /** How long the daemon's file route may take to answer its head (its body streams until done or aborted). */
 const HEAD_MS = 10_000;
+/** files-delete-rename R13: the daemon's delete of a returned file is bounded by 90 s. */
+const REMOVE_MS = 90_000;
 const OK = 200;
 const NOT_FOUND = 404;
 
@@ -59,6 +65,10 @@ export interface UploaderParts {
   readonly channels: () => Promise<ChannelSettings | undefined>;
   readonly port: () => number;
   readonly credential: string;
+  /** The thumbnail maker's image and runner. */
+  readonly thumbnails: ThumbnailHooks;
+  /** The agent an upload address is sent with: a proxy's tunnel where the environment names one (upload-proxy.ts). */
+  readonly uploadAgent: (target: URL) => Agent | undefined;
   readonly announce: (user: string, body: Readonly<Record<string, unknown>>) => void;
 }
 
@@ -83,11 +93,8 @@ export function newUploader(parts: UploaderParts): Uploader {
         };
       },
     }),
-    put: new HttpsObjectPut(),
-    bucket: () => {
-      const stage = parts.relay()?.stage;
-      return stage === undefined ? undefined : bucketHostPattern(stage);
-    },
+    put: new HttpsObjectPut({ agentFor: parts.uploadAgent }),
+    bucket: () => parts.relay()?.bucket,
     inputs: async () => {
       const relay = parts.relay();
       const id = await hostId();
@@ -100,20 +107,15 @@ export function newUploader(parts: UploaderParts): Uploader {
     },
     grants: () => parts.relay()?.grants ?? [],
     read: loopbackFile(parts.port, parts.credential, (run, ms) => parts.clock.schedule(run, ms)),
-    thumbnail: (input) =>
-      makeThumbnail(
-        {
-          image: () => Promise.resolve(null),
-          runner: {
-            run: () => Promise.reject(new Error('the thumbnail runner is not built (debt D274)')),
-          },
-          logger: parts.logger,
-          name: () => `asha-thumb-${randomBytes(8).toString('hex')}`,
-        },
-        input,
-      ),
+    thumbnail: thumbnailMaker(parts.thumbnails, parts.logger),
     records: new ArtifactRecordFile(parts.cloudDir),
     hostId,
     announce: parts.announce,
+    // files-delete-rename R11, R14: the daemon's own delete route on loopback, with the control credential.
+    remove: (fileId) =>
+      new LoopbackControl({ port: parts.port, credential: parts.credential, fetch: globalThis.fetch }).removeFile(
+        fileId,
+        REMOVE_MS,
+      ),
   });
 }

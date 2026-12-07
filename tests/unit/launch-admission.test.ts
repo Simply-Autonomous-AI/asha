@@ -1,4 +1,4 @@
-// A9 (docs/plans/resource-scheduler.md R9): a launch asks the one scheduler, after the memory rule and before anything
+// A9 (docs/plans/archive/resource-scheduler.md R9): a launch asks the one scheduler, after the memory rule and before anything
 // starts, for what it would newly hold, holding nothing; each server is then admitted by itself as it starts. The
 // supervisor's `resources` is the daemon's real Scheduler and its model server a real LlamaCppServer admitted by that
 // same scheduler (tests/helpers/admitted-supervisor.ts), over a scripted 168 GiB machine with 100 GiB free.

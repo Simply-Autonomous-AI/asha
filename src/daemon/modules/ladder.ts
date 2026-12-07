@@ -132,13 +132,27 @@ export type FreeAtLaunch =
  * that call named, at its declared peak, beside the environment's own floor (`memoryGiB`). A pipeline stays loaded in
  * its server after its call, so another environment's rung has that much less than the launch's budget says.
  */
-export interface HeldRung {
+export interface RungHolding {
   /** `<pack>/<env>`: the name the environment has as a {@link MemoryContributor}. */
   readonly env: string;
   readonly rung: string;
   readonly peakGiB: number;
   readonly floorGiB: number;
 }
+
+/**
+ * A {@link RungHolding} as the call that loaded it recorded it, with what the website's server card names it by
+ * (web plan cloud-connect-wake-telemetry R28 as amended 2026-12-06; the owner: "they're hosting multiple models, like
+ * HiDream and Qwen, but the Overview and Servers pages only show the server as hosting a single model"): the command
+ * that loaded it and the rung's name, {@link rungName} of its summary.
+ */
+export interface HeldRung extends RungHolding {
+  readonly command: string;
+  readonly name: string;
+}
+
+/** A rung's name from its summary: moved to the shared rules, which a pack's manifest is held to as well. */
+export { rungName } from '../../shared/loaded-names.js';
 
 /** Where the last rung of each host environment's running server is kept, and read (film-crew R33). */
 export interface HostHoldings {
@@ -160,7 +174,7 @@ export function budgetBesideHeld(
   env: string,
   budgetGiB: number,
   breakdown: string,
-  held: readonly HeldRung[],
+  held: readonly RungHolding[],
 ): { readonly budgetGiB: number; readonly breakdown: string } {
   let left = budgetGiB;
   const parts = [breakdown];

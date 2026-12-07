@@ -1,6 +1,6 @@
 {
   "name": "asha",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>",
@@ -24,17 +24,18 @@
     "asha": "asha"
   },
   "engines": {
-    "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
+    "node": "^24.0.0"
   },
   "scripts": {
-    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.portal.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.dom-tests.json",
+    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.portal.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.apps.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.dom-tests.json",
     "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 .",
     "lint:unused": "knip",
     "lint:fix": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 --fix .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.portal.json && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/agent-packages/build.mts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.portal.json && tsc -p tsconfig.apps.json && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/apps/bundle.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/agent-packages/build.mts",
     "test": "vitest run --config vitest.config.mts",
+    "tree-reads": "ASHA_TREE_READS=write vitest run --config vitest.config.mts --allowOnly=false --reporter=default --reporter=./tests/helpers/tree-reads.reporter.ts",
     "test:affected": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/affected/run.mts",
     "test:coverage": "vitest run --config vitest.config.mts --coverage",
     "test:integration": "vitest run --config vitest.integration.config.mts",
@@ -50,9 +51,10 @@
     "demos:reel": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/demos/reel.mts",
     "eval:routing": "npm run build && node dist/evals/routing/run.js",
     "eval:studio": "npm run build && vitest run --config vitest.studio.config.mts",
+    "test:train": "vitest run --config vitest.train.config.mts",
     "eval:routing:gate": "node dist/evals/routing/run.js --held-out --gate --out .tmp/routing-gate qwen3-8b-q4_k_m",
     "report": "npm run build && node dist/evals/report.js",
-    "docs": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/docs/render.mts",
+    "docs": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/docs/unit-table.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/docs/plans-counts.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/docs/render.mts",
   "status": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/film-crew/status.mts",
   "demo:page": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/film-crew/demo-page.mts",
   "film-crew:record": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/film-crew/record-replies.mts",
@@ -63,12 +65,14 @@
     "oss:scan-markers": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/oss/scan-markers.mts",
     "release": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/release/pack.mts",
     "engines:verify": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/engines/verify.mts",
+    "wheels:fetch": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/python-wheels/fetch.mts",
     "decisions": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/decision-queue/server.mts decisions/queue.json",
-    "portal:screenshots": "vitest run --config vitest.screenshots.config.mts"
+    "portal:screenshots": "vitest run --config vitest.screenshots.config.mts",
+    "reviews:owed": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/reviews/run.mts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "~22.13.0",
+    "@types/node": "~24.0.0",
     "@vitest/coverage-v8": "5.0.2",
     "eslint": "10.12.0",
     "eslint-plugin-sonarjs": "4.2.2",

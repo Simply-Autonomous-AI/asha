@@ -682,7 +682,7 @@ describe('model training: the intake in the director turns (A39, R35, R36, Answe
       `start validate_evals {"spec":"${SPEC_TARGET_PATH}","set":"select","version":0,"draft":"/roots/job/input/d-select.jsonl","sha256":"${sha('4')}","base":"${BASE}","dropped":"space:eval/dropped/intake-4"}`,
       `start import_rows {"rows":"/roots/job/input","place":"space:intake/places/training-rows-train.json","base":"${BASE}"}`,
       `start review_data {"set":"${jid(7)}"}`,
-      `start validate_evals {"spec":"${SPEC_TARGET_PATH}","set":"select","version":0,"draft":"/roots/job/input","place":"space:intake/places/evaluation-set-select.json","train":"${jid(7)}","base":"${BASE}","dropped":"space:eval/dropped/select.0","measure":"space:measure/select.0.jsonl"}`,
+      `start validate_evals {"spec":"${SPEC_TARGET_PATH}","set":"select","version":0,"draft":"/roots/job/input","place":"space:intake/places/evaluation-set-select.json","train":"${jid(7)}","base":"${BASE}","dropped":"space:eval/dropped/select.0","measure":"space:measure/select.0"}`,
       `collect ${jid(9)}`,
     ]);
     // Each place's files in path order (the owner's Answered 24), written to the space intake before its job.
@@ -931,7 +931,7 @@ describe('model training: the intake in the director turns (A39, R35, R36, Answe
     ];
     const { jobs } = await run(script, [...NEXTS(3), ANSWER, ...NEXTS(9)], { spec });
     expect(jobs.calls.filter((c) => c.startsWith('start export_evals'))).toEqual([
-      `start export_evals {"set":"${jid(9)}","out":"space:eval/updates/select/working.jsonl"}`,
+      `start export_evals {"set":"${jid(9)}","out":"space:eval/updates/select/working"}`,
     ]);
   });
 

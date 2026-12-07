@@ -1,4 +1,4 @@
-// The jobs routes' answers apart from the server (docs/plans/resource-scheduler.md R24, R25, R30): the caller's
+// The jobs routes' answers apart from the server (docs/plans/archive/resource-scheduler.md R24, R25, R30): the caller's
 // channel and grant, the wait's bound, the cancel's wait for the end, and an unreadable record.
 
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -13,6 +13,7 @@ import { publicJob, type JobDiscarded, type JobStart, type JobStarted } from '..
 import { JobService, boundedJobStart, type JobCaller, type PreparedJob } from '../../src/daemon/jobs/service.js';
 import { JobStore, type JobFolders } from '../../src/daemon/jobs/store.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { skipOffMacOS } from '../helpers/host-platform.js';
 
 const ID = '9f3c2a7b1d4e5f60';
 const RECORD: JobRecord = {
@@ -339,30 +340,36 @@ describe('the start, past the grant and the arguments (R15, R16)', () => {
   const refusal = (path: string) =>
     `${path} is reached through a link: a job's folder is never followed through a link (R18)`;
 
-  it('links: an in/<argument> linked to an outside folder is refused, nothing written there (R1-SECURITY-001)', async () => {
-    const runner = new FakeRunner();
-    runner.record = SUCCEEDED;
-    runner.folders = await newJob();
-    await seal(SUCCEEDED);
-    const elsewhere = await outside();
-    await symlink(elsewhere, join(runner.folders.in, 'adapter'));
-    const real = join(await realpath(runner.folders.in), 'adapter');
-    await expect(new JobService({ runner, store: STORE }).start(prepared())).rejects.toThrow(refusal(real));
-    expect(await readdir(elsewhere)).toEqual(['LaunchAgent.plist']);
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'links: an in/<argument> linked to an outside folder is refused, nothing written there (R1-SECURITY-001)',
+    async () => {
+      const runner = new FakeRunner();
+      runner.record = SUCCEEDED;
+      runner.folders = await newJob();
+      await seal(SUCCEEDED);
+      const elsewhere = await outside();
+      await symlink(elsewhere, join(runner.folders.in, 'adapter'));
+      const real = join(await realpath(runner.folders.in), 'adapter');
+      await expect(new JobService({ runner, store: STORE }).start(prepared())).rejects.toThrow(refusal(real));
+      expect(await readdir(elsewhere)).toEqual(['LaunchAgent.plist']);
+    },
+  );
 
-  it('links: an in/ swapped for a link to an outside folder is refused, nothing written there (R1-SECURITY-001)', async () => {
-    const runner = new FakeRunner();
-    runner.record = SUCCEEDED;
-    runner.folders = await newJob();
-    await seal(SUCCEEDED);
-    const elsewhere = await outside();
-    const real = await realpath(runner.folders.in);
-    await rm(runner.folders.in, { recursive: true });
-    await symlink(elsewhere, runner.folders.in);
-    await expect(new JobService({ runner, store: STORE }).start(prepared())).rejects.toThrow(refusal(real));
-    expect(await readdir(elsewhere)).toEqual(['LaunchAgent.plist']);
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'links: an in/ swapped for a link to an outside folder is refused, nothing written there (R1-SECURITY-001)',
+    async () => {
+      const runner = new FakeRunner();
+      runner.record = SUCCEEDED;
+      runner.folders = await newJob();
+      await seal(SUCCEEDED);
+      const elsewhere = await outside();
+      const real = await realpath(runner.folders.in);
+      await rm(runner.folders.in, { recursive: true });
+      await symlink(elsewhere, runner.folders.in);
+      await expect(new JobService({ runner, store: STORE }).start(prepared())).rejects.toThrow(refusal(real));
+      expect(await readdir(elsewhere)).toEqual(['LaunchAgent.plist']);
+    },
+  );
 
   it('the copy is bounded at 600,000 ms, stopped where it is when it passes, naming the argument (R15)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

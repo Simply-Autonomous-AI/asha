@@ -1,4 +1,4 @@
-// A21 (docs/plans/resource-scheduler.md R32, its build notes' "The suite, turn by turn"): the jobs routes through ./asha,
+// A21 (docs/plans/archive/resource-scheduler.md R32, its build notes' "The suite, turn by turn"): the jobs routes through ./asha,
 // the daemon, a real job process of the suite pack's signed host bundle (modules/suite_jobs), and the pack's scripted
 // member, runner, on the test-only image images/suite-jobs, which makes no model call. Two scenarios on one channel:
 //

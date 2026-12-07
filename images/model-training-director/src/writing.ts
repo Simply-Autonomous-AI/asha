@@ -74,8 +74,10 @@ export const draftName = (t: Pick<SetToWrite, 'id'>, round: Round): string =>
 export const refusalsName = (t: Pick<SetToWrite, 'id'>, round: Round): string =>
   `reviews/${writtenKey(t)}-${String(round)}.txt`;
 
-/** An update's working copy of version 0, `export-evals`'s `out` (R31). */
-export const workingName = (t: Pick<SetToWrite, 'id'>): string => `updates/${t.id}/working.jsonl`;
+/** The folder of an update's working copy of version 0, `export-evals`'s `out` (R31; a collect copies a write path only as a folder, R29). */
+export const workingName = (t: Pick<SetToWrite, 'id'>): string => `updates/${t.id}/working`;
+/** The working copy the eval-writer reads, `set.jsonl` in that folder (a frozen set's own name). */
+const workingFile = (t: Pick<SetToWrite, 'id'>): string => `${workingName(t)}/set.jsonl`;
 
 /** The step a set being written is at; null once it is frozen. */
 export type WritingStep =
@@ -226,7 +228,7 @@ export function writerAsk(t: SetToWrite, round: Round): readonly string[] {
   const what =
     t.how === 'update'
       ? [
-          `Update the set ${t.id} (${t.kind}) as ${key}, from its working copy ${inEval(workingName(t))} by the instruction, changing, adding and removing at most ${String(t.maxChangedPct)}% of its items.`,
+          `Update the set ${t.id} (${t.kind}) as ${key}, from its working copy ${inEval(workingFile(t))} by the instruction, changing, adding and removing at most ${String(t.maxChangedPct)}% of its items.`,
         ]
       : [
           `Write the set ${key}: ${String(t.items)} ${t.kind} items, at least ${String(t.minItems)}, ${mixLine(t.mix as Mix)}${t.how === 'gap' ? ', for the gap below' : ''}.`,

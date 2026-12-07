@@ -1,4 +1,4 @@
-# The suite pack's GPU job (docs/plans/resource-scheduler.md step 6, its last rule; the owner's answer (a) to
+# The suite pack's GPU job (docs/plans/archive/resource-scheduler.md step 6, its last rule; the owner's answer (a) to
 # `resource-scheduler-gpu-job-package`, 2026-11-27: MLX 0.32.5, this environment's lock's one pin of mlx and
 # mlx-metal). Its own environment, `gpu`, so the `jobs` environment's lock, which pins nothing and which the model
 # training twin's shares (model-training-team Answered 61), is unchanged. The daemon runs it as R17 says:

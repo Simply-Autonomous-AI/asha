@@ -2,9 +2,10 @@
 // wire contract the lead fixed on 2026-11-28): `POST /hosts/artifacts/upload` and `POST /hosts/artifacts/done`, signed
 // with the host token and the request signature as every host route is, each bounded at 30 s and never following a
 // redirect; and one `PUT` of a file's or a thumbnail's bytes to the address the cloud returned, with exactly the headers
-// it was signed for, over HTTPS, only to a stage bucket's own name in `us-west-2`. Every answer is data.
+// it was signed for, over HTTPS, only to the one bucket host the relay's mint named for the stage, exactly (R5, debt
+// D280). Every answer is data.
 
-import { request } from 'node:https';
+import { request, type Agent } from 'node:https';
 import type { IncomingMessage } from 'node:http';
 
 import type { Schedule } from '../refusal-log/index.js';
@@ -16,23 +17,6 @@ const DONE_PATH = '/hosts/artifacts/done';
 const REQUEST_MS = 30_000;
 const MAX_ANSWER_BYTES = 65_536;
 const HTTP = { ok: 200, badRequest: 400, forbidden: 403, notFound: 404, conflict: 409, tooMany: 429 } as const;
-
-/**
- * Each stage's bucket host-name pattern, in `us-west-2`: infra's `bucketName` is `sa-<stage>-data-<the company's AWS
- * account id>` (`lib/stage-config.ts`, read 2026-11-28), and the stage is the relay token's own `stg` claim, so no
- * answer of the cloud can name the other stage's bucket (R5). The account id is not in this source: the public export
- * holds no account id (docs/plans/oss-release.md R9, 2026-11-29), so the pin is the name's shape, 12 digits for the
- * account, until the cloud tells the host its bucket's whole name (debt D280).
- */
-const BUCKET_HOSTS: Readonly<Record<'beta' | 'prod', RegExp>> = {
-  beta: /^sa-beta-data-\d{12}\.s3\.us-west-2\.amazonaws\.com$/,
-  prod: /^sa-prod-data-\d{12}\.s3\.us-west-2\.amazonaws\.com$/,
-};
-
-/** The stage bucket's virtual-hosted name in `us-west-2`, as a pattern: the only host a `PUT` goes to (R5). */
-export function bucketHostPattern(stage: 'beta' | 'prod'): RegExp {
-  return BUCKET_HOSTS[stage];
-}
 
 /** What the upload route is asked: the contract's fields, exactly. */
 export interface UploadRequest {
@@ -282,17 +266,31 @@ export class HttpsArtifactCloud implements ArtifactCloud {
   }
 }
 
-/** Why an address is refused before a byte is sent (R5), or undefined when it is the stage bucket's over HTTPS. */
-export function addressProblem(url: string, bucket: RegExp): string | undefined {
+/** A DNS name's longest, in characters: a refused host is named in the log no longer than this. */
+const MAX_HOST_NAME = 253;
+
+/** Why an address is refused: a code, and the host it named (cut at 253 characters), or undefined when it is no address. */
+export interface AddressProblem {
+  readonly code: 'not_an_address' | 'not_https' | 'not_bucket';
+  readonly host: string | undefined;
+}
+
+/**
+ * Why an address is refused before a byte is sent (R5, debt D280), or undefined when it is on `bucket` over HTTPS: the
+ * one host name the relay's mint gave this host for the stage (`RelayGrant.bucket`), compared exactly, with no port and
+ * no credentials. The host is named in a refusal, the path and the signature never: an address holds a secret.
+ */
+export function addressProblem(url: string, bucket: string): AddressProblem | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return 'not_an_address';
+    return { code: 'not_an_address', host: undefined };
   }
-  if (parsed.protocol !== 'https:') return 'not_https';
-  if (parsed.username !== '' || parsed.password !== '' || parsed.port !== '') return 'not_bucket';
-  return bucket.test(parsed.hostname) ? undefined : 'not_bucket';
+  const host = parsed.hostname.slice(0, MAX_HOST_NAME);
+  if (parsed.protocol !== 'https:') return { code: 'not_https', host };
+  if (parsed.username !== '' || parsed.password !== '' || parsed.port !== '') return { code: 'not_bucket', host };
+  return parsed.hostname === bucket ? undefined : { code: 'not_bucket', host };
 }
 
 const HTTPS_OK_FIRST = 200;
@@ -300,7 +298,17 @@ const HTTPS_OK_LAST = 299;
 const PRECONDITION_FAILED = 412;
 
 /** The production `PUT`: node's HTTPS client, the signed headers exactly, the body streamed and counted. */
+export interface HttpsObjectPutProps {
+  /**
+   * The agent an upload address is sent with: `undefined` for Node's own, straight to the bucket; a proxy's tunnel
+   * agent where the environment names one (upload-proxy.ts).
+   */
+  readonly agentFor: (target: URL) => Agent | undefined;
+}
+
 export class HttpsObjectPut implements ObjectPut {
+  constructor(private readonly props: HttpsObjectPutProps) {}
+
   put(
     target: Presigned,
     body: () => AsyncIterable<Uint8Array>,
@@ -315,15 +323,24 @@ export class HttpsObjectPut implements ObjectPut {
         settled = true;
         resolve(outcome);
       };
-      const req = request(target.url, { method: 'PUT', headers: target.headers, signal }, (res: IncomingMessage) => {
+      const agent = this.props.agentFor(new URL(target.url));
+      const options = { method: 'PUT', headers: target.headers, signal, ...(agent === undefined ? {} : { agent }) };
+      const req = request(target.url, options, (res: IncomingMessage) => {
         const status = res.statusCode ?? 0;
         res.resume();
         if (status >= HTTPS_OK_FIRST && status <= HTTPS_OK_LAST) end({ kind: 'ok' });
         else if (status === PRECONDITION_FAILED) end({ kind: 'precondition' });
         else end({ kind: 'failed', detail: `S3 answered ${String(status)}` });
       });
+      // Lost only once the bytes can have reached the bucket: the body all written over a socket that connected. A
+      // failure before any connection (a proxy that refused or never answered the CONNECT) is a failure, not a loss.
+      let connected = false;
+      req.on('socket', (socket) => {
+        if (!socket.connecting) connected = true;
+        else socket.once('connect', () => (connected = true));
+      });
       req.on('error', (error) => {
-        end(sentAll && !signal.aborted ? { kind: 'lost' } : { kind: 'failed', detail: error.message });
+        end(sentAll && connected && !signal.aborted ? { kind: 'lost' } : { kind: 'failed', detail: error.message });
       });
       const iterator = body()[Symbol.asyncIterator]();
       const send = async (bytes: number): Promise<void> => {

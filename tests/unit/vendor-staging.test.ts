@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R5, A5: an image's vendored files are downloaded into asha's download cache, checked by
+// docs/plans/archive/coding-agent.md R5, A5: an image's vendored files are downloaded into asha's download cache, checked by
 // their pinned sha256 (and npm's sha512 for an npm package) before docker build, and staged into the build context's
 // vendor/, so each sha256 enters the image's tag. A file that fails its check stops staging, naming it; a machine that
 // is not arm64 is refused, naming its architecture; an image vendoring files staged with no cache is refused.
@@ -13,7 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { imageTag } from '../../src/daemon/container-runtime/index.js';
 import type { ImageDefinition } from '../../src/daemon/definitions/index.js';
-import { ImageSourceMissing, stageAgentImage } from '../../src/daemon/images/index.js';
+import {
+  ImageSourceMissing,
+  removeStagedTree,
+  StagedContexts,
+  stageAgentImage,
+} from '../../src/daemon/images/index.js';
 import { productionDependencies } from '../../src/daemon/compose.js';
 import {
   VendorArchitectureRefused,
@@ -106,6 +111,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
       root,
       image: image(vendor),
       stagingParent,
+      contexts: new StagedContexts(),
       ...(vendorStaging === null ? {} : { vendor: vendorStaging }),
     });
 
@@ -120,8 +126,11 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     expect(await readFile(join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file))).toEqual(ARCHIVE);
     expect(downloads).toEqual([ARCHIVE_URL, APK_URL]);
     await staged.cleanup();
+    // The digest's folder removed (as a prune does), so the second staging makes it again, from the cache.
+    await removeStagedTree(staged.spec.contextDir);
     const again = await stage([ARCHIVE_PIN, APK_PIN]);
     expect(downloads).toEqual([ARCHIVE_URL, APK_URL]);
+    expect(await readFile(join(again.spec.contextDir, 'vendor', APK_PIN.file))).toEqual(APK);
     expect(again.spec.sourceDigest).toBe(staged.spec.sourceDigest);
     await again.cleanup();
   });
@@ -135,7 +144,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     expect((error as Error).constructor).toBe(VendorFileRefused);
     expect((error as VendorFileRefused).file).toBe('opencode-linux-arm64-musl-1.19.4.tgz');
     expect((error as Error).message).toBe(
-      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the cached copy ${join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file)}: its sha256 is ${sha256(changed)}, not the pinned ${ARCHIVE_PIN.sha256}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the cached copy ${join(cacheDir, ARCHIVE_PIN.sha256, ARCHIVE_PIN.file)}: its sha256 is ${sha256(changed)}, not the pinned ${ARCHIVE_PIN.sha256}; staging stopped before docker build (docs/plans/archive/coding-agent.md R5)`,
     );
     expect(await readdir(stagingParent)).toEqual([]);
   });
@@ -147,7 +156,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     const error = await stage([APK_PIN]).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       VendorFileRefused,
-      `vendored file bash-5.3.9-r1.apk: the download from ${APK_URL}: its sha256 is ${sha256(changed)}, not the pinned ${APK_PIN.sha256}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+      `vendored file bash-5.3.9-r1.apk: the download from ${APK_URL}: its sha256 is ${sha256(changed)}, not the pinned ${APK_PIN.sha256}; staging stopped before docker build (docs/plans/archive/coding-agent.md R5)`,
     ]);
     expect(await readdir(join(cacheDir, APK_PIN.sha256))).toEqual([]);
     expect(await readdir(stagingParent)).toEqual([]);
@@ -158,7 +167,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     const error = await stage([wrong]).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       VendorFileRefused,
-      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the download from ${ARCHIVE_URL}: its sha512 is ${sha512(ARCHIVE)}, not npm's pinned ${sha512(APK)}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+      `vendored file opencode-linux-arm64-musl-1.19.4.tgz: the download from ${ARCHIVE_URL}: its sha512 is ${sha512(ARCHIVE)}, not npm's pinned ${sha512(APK)}; staging stopped before docker build (docs/plans/archive/coding-agent.md R5)`,
     ]);
   });
 
@@ -167,7 +176,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     const error = await stage([APK_PIN]).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       VendorFileRefused,
-      `vendored file bash-5.3.9-r1.apk: its download from ${APK_URL} failed: 404 for ${APK_URL}; staging stopped before docker build (docs/plans/coding-agent.md R5)`,
+      `vendored file bash-5.3.9-r1.apk: its download from ${APK_URL} failed: 404 for ${APK_URL}; staging stopped before docker build (docs/plans/archive/coding-agent.md R5)`,
     ]);
   });
 
@@ -189,7 +198,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     const error = await stage([APK_PIN], staging(arch)).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       VendorArchitectureRefused,
-      `image "coding" vendors files pinned for arm64 alone, and this machine's architecture is ${arch} (docs/plans/coding-agent.md R5)`,
+      `image "coding" vendors files pinned for arm64 alone, and this machine's architecture is ${arch} (docs/plans/archive/coding-agent.md R5)`,
     ]);
     expect(downloads).toEqual([]);
   });
@@ -204,7 +213,7 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     const error = await stage([APK_PIN], null).catch((e: unknown) => e);
     expect([(error as Error).constructor, (error as Error).message]).toEqual([
       VendorStagingUnwired,
-      'image "coding" vendors files, and its staging was given no download cache and downloader (docs/plans/coding-agent.md R5)',
+      'image "coding" vendors files, and its staging was given no download cache and downloader (docs/plans/archive/coding-agent.md R5)',
     ]);
     const plain = await stage([], null);
     expect((await readdir(plain.spec.contextDir)).includes('vendor')).toBe(false);
@@ -239,13 +248,15 @@ describe("staging an image's own loop configuration (coding-agent R8)", () => {
       repository: 'asha-image-coding',
       manifest: parseImageManifest({ tools: [], loopTools: [{ name: 'read', class: 'files' }] }, 'image.json'),
     };
-    const missing = await stageAgentImage({ root, image, stagingParent }).catch((e: unknown) => e);
+    const missing = await stageAgentImage({ root, image, stagingParent, contexts: new StagedContexts() }).catch(
+      (e: unknown) => e,
+    );
     expect([(missing as Error).constructor, (missing as Error).message]).toEqual([
       ImageSourceMissing,
       new ImageSourceMissing(join(root, 'images', 'coding', 'opencode.json')).message,
     ]);
     await write(root, 'images/coding/opencode.json', '{"autoupdate":false}\n');
-    const staged = await stageAgentImage({ root, image, stagingParent });
+    const staged = await stageAgentImage({ root, image, stagingParent, contexts: new StagedContexts() });
     expect(await readFile(join(staged.spec.contextDir, 'opencode.json'), 'utf8')).toBe('{"autoupdate":false}\n');
     await staged.cleanup();
   });

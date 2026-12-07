@@ -1,4 +1,4 @@
-// A fake of the SimplyAutonomous.AI cloud's host routes for Cloud Connect's tests (docs/plans/cloud-connect-binding.md),
+// A fake of the SimplyAutonomous.AI cloud's host routes for Cloud Connect's tests (docs/plans/archive/cloud-connect-binding.md),
 // at the CloudClient contract: each call recorded with what it was signed with, each answered from a script, else by
 // the fake's own state — a host it bound keeps its token until it is unbound, after which every signed call is refused
 // `unbound`, as the cloud's are (R13).

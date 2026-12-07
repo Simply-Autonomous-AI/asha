@@ -18,7 +18,6 @@ import {
   parseCurator,
   parseDataReviewer,
 } from '../../images/model-training-director/src/datasteps.js';
-import { parseStrategist } from '../../images/model-training-director/src/director.js';
 import { parseLab, parsePattern } from '../../images/model-training-director/src/hunt.js';
 import { judgeProposal, type ListedFile } from '../../images/model-training-director/src/intake.js';
 import { parseIntakeAnswer } from '../../images/model-training-director/src/intake-steps.js';
@@ -34,6 +33,9 @@ import {
   type SetToWrite,
 } from '../../images/model-training-director/src/writing.js';
 import { parseRecipe } from '../../src/daemon/definitions/index.js';
+import { parseTeam } from '../../src/daemon/definitions/teams.js';
+import { P4_CHAT_MS, P4_MESSAGE_MS } from '../helpers/model-training-p4.js';
+import { PACK_IN_PROGRESS_FILES } from '../helpers/module-folders.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const PACK = join(ROOT, 'modules', 'model_training');
@@ -66,7 +68,44 @@ const MODEL_MEMBERS = [
 ] as const;
 /** R12: the four file tools, and nothing that reaches another member or a shared store. */
 const FILE_TOOLS = ['list_files', 'read_file', 'write_file', 'append_file'];
-const REACHING = ['send_message', 'consult', 'list_agents', 'launch_agent', 'blackboard_read', 'blackboard_write'];
+const REACHING = ['send_message', 'consult', 'list_agents', 'launch_agent', 'blackboard_read', 'blackboard_post'];
+/** R19 and A17: the command names no pack may carry, since asha never publishes a release. */
+const PUBLISHING = ['publish', 'push', 'upload', 'sync', 'release'];
+/**
+ * A lock's pin: a distribution's name at the start of a line, `==`, its version and the continuation. Matches
+ * "torch==2.11.0 \"; not "    # via torch" or "torch>=2.6". Tester:
+ * https://regex101.com/?regex=%5E(%5Ba-z0-9%5D%5Ba-z0-9._-%5D*)%3D%3D(%5CS%2B)%20%5C%5C%24&flags=gm&testString=torch%3D%3D2.11.0%20%5C%0A%20%20%20%20%23%20via%20torch%0Atorch%3E%3D2.6
+ */
+const PINNED_LINE = /^([a-z0-9][a-z0-9._-]*)==(\S+) \\$/gmu;
+
+/** A release version's numbers, compared one by one: "2.2.6" is below "2.10.0"; a missing number reads 0. */
+function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  const differences = Array.from({ length: Math.max(x.length, y.length) }, (_, i) => (x[i] ?? 0) - (y[i] ?? 0));
+  return differences.find((d) => d !== 0) ?? 0;
+}
+const atLeast = (v: string, low: string): boolean => compareVersions(v, low) >= 0;
+const below = (v: string, high: string): boolean => compareVersions(v, high) < 0;
+/** PEP 440's `~=X.Y.Z`: at least X.Y.Z, and X.Y the same. */
+const compatible = (v: string, base: string): boolean =>
+  atLeast(v, base) && v.split('.').slice(0, -1).join('.') === base.split('.').slice(0, -1).join('.');
+
+/**
+ * Every package upstream's converter requirements name at llama.cpp v1.0.0 (commit b1b770d90d94cad9e9ea5b993bdbc383a522fb28,
+ * the pack's engine): requirements/requirements-convert_hf_to_gguf.txt and the one file it includes,
+ * requirements-convert_legacy_llama.txt, which the engine store keeps together as convert/requirements-upstream.txt
+ * (model-builds R26). Read at raw.githubusercontent.com at that commit, 2026-11-30. Each specifier as written there, for
+ * the lock's Python 3.13 where a line has a marker (numpy's `python_version < "3.14"` line).
+ */
+const CONVERTER_REQUIREMENTS: readonly (readonly [string, (version: string | undefined) => boolean])[] = [
+  ['numpy', (v) => v !== undefined && compatible(v, '2.2.6')],
+  ['sentencepiece', (v) => v !== undefined && atLeast(v, '0.1.98') && below(v, '0.3.0')],
+  ['transformers', (v) => v === '4.57.6'],
+  ['gguf', (v) => v !== undefined && atLeast(v, '0.1.0')],
+  ['protobuf', (v) => v !== undefined && atLeast(v, '4.21.0') && below(v, '5.0.0')],
+  ['torch', (v) => v === '2.11.0'],
+];
 /** The harness's bound on a recipe's full-text documents together (docs/architecture/extending.md). */
 const FULL_TEXT_BYTES = 8_192;
 
@@ -94,12 +133,12 @@ function example(member: string, label: string, at = 0): string {
 
 /**
  * The fields of each recipe the studio's probes fix, not yet written (Answered 75): the local model of probe P6 for the
- * director and the six local members; probe P4's two bounds for the five laddered and, by Answered 75's reading of
- * its rule, for the six local members; the director's chatTimeoutMs of probe P3.
+ * director and the six local members; by Answered 75's reading of probe P4's rule, its two bounds for the six local
+ * members on P6's model; the director's chatTimeoutMs of probe P3. The five laddered members' two bounds are P4's
+ * record's (below).
  */
 const HELD: Readonly<Record<string, readonly string[]>> = {
   director: ['model', 'chatTimeoutMs'],
-  ...Object.fromEntries(LADDERED.map((m) => [m, ['chatTimeoutMs', 'messageTimeoutMs']])),
   ...Object.fromEntries(LOCAL.map((m) => [m, ['model', 'chatTimeoutMs', 'messageTimeoutMs']])),
 };
 /** Stand-ins for the held fields, so the daemon's own parser reads every other field as it will at load. */
@@ -153,6 +192,14 @@ describe('the model training pack, held while its probes are owed (Answered 66 a
   });
 });
 
+describe("probe P4's bounds (Answered 75 (3); its record of 2026-12-01)", () => {
+  it('gives each of the five laddered members chatTimeoutMs 112,944 and messageTimeoutMs 512,944', () => {
+    expect(LADDERED.map((m) => [m, recipe(m)['chatTimeoutMs'], recipe(m)['messageTimeoutMs']])).toStrictEqual(
+      LADDERED.map((m) => [m, P4_CHAT_MS, P4_MESSAGE_MS]),
+    );
+  });
+});
+
 describe('the team and the turns (R12, R25)', () => {
   it("team.json is the twin's, but for its id and description (the notes: the twin keeps team.json)", () => {
     const { id, description, ...team } = read(PACK, 'team.json');
@@ -161,6 +208,13 @@ describe('the team and the turns (R12, R25)', () => {
     expect(typeof description === 'string' && description !== twinDescription).toBe(true);
     expect(team).toStrictEqual(twin);
     expect((team['members'] as { name: string }[]).map((m) => m.name)).toStrictEqual(['director', ...MODEL_MEMBERS]);
+  });
+
+  it('the director selects reply_with_files, the tool its release posts the card with (wiring.ts post), as the twin does', () => {
+    // The twin suite's studio run of 2026-11-30 ended every release with the director's container exiting: the daemon
+    // refused its post, `recipe director does not select reply_with_files`.
+    expect(recipe('director')['tools']).toStrictEqual([...FILE_TOOLS, 'reply_with_files']);
+    expect(read(TWIN, 'director.json')['tools']).toStrictEqual([...FILE_TOOLS, 'reply_with_files']);
   });
 
   it('turns: the director names selfDelivery, datasets and messageTimeoutMs 262,800,000, and bounds maxTokens at 4,096', () => {
@@ -186,12 +240,54 @@ describe('the team and the turns (R12, R25)', () => {
     ]);
   });
 
+  it("turns: team.json's allowance is R25's, as the daemon's parser reads it, and the twin's director names R25's two fields", () => {
+    const team = parseTeam(read(PACK, 'team.json'), 'team.json', 'model_training');
+    expect(team.resume).toStrictEqual({ member: 'director', text: 'continue' });
+    // R25: a base of 16 posts; `iteration` 64 posts, 268,435,456 bytes, 64 entries and 4 returned files; `evalset` 48,
+    // 16,777,216, 16 and none; `reading` 1 post and nothing else. The base's bytes, entries and returned file are the
+    // pack's reading where R25 is silent (A28's evidence).
+    expect(team.allowance).toStrictEqual({
+      base: { posts: 16, bytes: 1_000_000, entries: 16, returned: 1 },
+      units: {
+        iteration: { posts: 64, bytes: 268_435_456, entries: 64, returned: 4 },
+        evalset: { posts: 48, bytes: 16_777_216, entries: 16, returned: 0 },
+        reading: { posts: 1, bytes: 0, entries: 0, returned: 0 },
+      },
+    });
+    // The notes: the twin keeps the director, so the suite's director has R25's two fields as the pack's does.
+    const twin = read(TWIN, 'director.json');
+    expect([twin['image'], twin['selfDelivery'], twin['messageTimeoutMs']]).toStrictEqual([
+      'model-training-director',
+      true,
+      DIRECTOR_MESSAGE_MS,
+    ]);
+  });
+
   it("network: the director's modules are the pack's own twenty commands, and no model member is granted a module", () => {
     expect(recipe('director')['modules']).toStrictEqual([
       ...BLOCKS.map((b) => `model_training/${b.replaceAll('-', '_')}`),
       'model_training/lab',
     ]);
     expect(MODEL_MEMBERS.map((m) => [m, recipe(m)['modules']])).toStrictEqual(MODEL_MEMBERS.map((m) => [m, []]));
+  });
+
+  it("network (R19, A17): the twin's manifest names no host and no secret, and no command of it or of the pack is named for publishing", () => {
+    // The pack's manifest is held until probes P3, P4 and P6 (Answered 75); its commands are the director's modules.
+    const manifest = read(TWIN, 'module.json');
+    expect([manifest['hosts'], manifest['secrets']]).toStrictEqual([[], []]);
+    const twinCommands = (manifest['commands'] as { name: string }[]).map((c) => c.name);
+    const packCommands = [...BLOCKS.map((b) => b.replaceAll('-', '_')), 'lab'];
+    expect([...twinCommands, ...packCommands].filter((name) => PUBLISHING.includes(name))).toStrictEqual([]);
+  });
+
+  it("network (R19, A17): no recipe of the twin grants a module but one of the twin's own commands", () => {
+    const commands = (read(TWIN, 'module.json')['commands'] as { name: string }[]).map(
+      (c) => `suite_model_training/${c.name}`,
+    );
+    expect(read(TWIN, 'director.json')['modules']).toStrictEqual(commands);
+    expect(MODEL_MEMBERS.map((m) => [m, read(TWIN, `${m}.json`)['modules']])).toStrictEqual(
+      MODEL_MEMBERS.map((m) => [m, []]),
+    );
   });
 
   it('offers each model member the four file tools and nothing that reaches another member (R12)', () => {
@@ -203,6 +299,18 @@ describe('the team and the turns (R12, R25)', () => {
     expect(
       MODEL_MEMBERS.flatMap((m) => REACHING.filter((t) => (recipe(m)['tools'] as string[]).includes(t))),
     ).toStrictEqual([]);
+  });
+});
+
+describe('the spaces (R29, A32)', () => {
+  it("declares R29's four spaces, each with its members, bytes and entries, as the parser reads them", () => {
+    const team = parseTeam(read(PACK, 'team.json'), 'team.json', 'model_training');
+    expect(team.spaces).toStrictEqual([
+      { name: 'train', members: ['director', 'data-curator', 'data-reviewer'], bytes: 4_294_967_296, entries: 10_000 },
+      { name: 'eval', members: ['director', 'eval-writer', 'eval-reviewer'], bytes: 4_294_967_296, entries: 2_000 },
+      { name: 'measure', members: ['director'], bytes: 17_179_869_184, entries: 4_000 },
+      { name: 'intake', members: ['director', 'intake'], bytes: 268_435_456, entries: 2_000 },
+    ]);
   });
 });
 
@@ -220,6 +328,37 @@ describe('models (R22)', () => {
   });
 });
 
+describe('engine tools (R26, A29)', () => {
+  it("engine tools: the pack's engine is an upstream release whose tools are the quantiser and the converter, its record beside it", () => {
+    // Its id, not the notes' llama-cpp-tools: the engine step 6 built (mt6u). The manifest's files and quantise's two
+    // engineTool arguments wait for the manifest, held until probes P3, P4 and P6 (Answered 75).
+    const engine = read(PACK, 'engines/llama-cpp-1.0.0-train.json') as {
+      tools: string[];
+      analysis: { basis: string; record: string };
+    };
+    expect([engine.analysis.basis, engine.tools, engine.analysis.record]).toStrictEqual([
+      'upstream-release',
+      ['quantize', 'convert'],
+      'engines/analyses/llama-cpp-1.0.0-train.md',
+    ]);
+    expect(existsSync(join(PACK, engine.analysis.record))).toBe(true);
+  });
+
+  it('engine tools: no file of the pack names llama-server', () => {
+    const files = PACK_IN_PROGRESS_FILES.model_training;
+    expect(files.filter((f) => readFileSync(join(PACK, f), 'latin1').includes('llama-server'))).toStrictEqual([]);
+  });
+
+  it("engine tools: the train lock pins every package upstream's converter requirements name, at a version they allow", () => {
+    const lock = readFileSync(join(PACK, 'python', 'train', 'requirements.lock'), 'utf8');
+    expect(lock).toContain("The train environment's lock, Python 3.13");
+    const pinned = new Map([...lock.matchAll(PINNED_LINE)].map((m) => [m[1] ?? '', m[2] ?? '']));
+    expect(CONVERTER_REQUIREMENTS.map(([name, allows]) => [name, allows(pinned.get(name))])).toStrictEqual(
+      CONVERTER_REQUIREMENTS.map(([name]) => [name, true]),
+    );
+  });
+});
+
 describe("guidance: each model member's brief, read by the director's own parser", () => {
   it('gives each model member its brief in full, within the harness bound, saying that what it reads is data', () => {
     expect(MODEL_MEMBERS.map((m) => [m, recipe(m)['documents']])).toStrictEqual(
@@ -229,16 +368,20 @@ describe("guidance: each model member's brief, read by the director's own parser
     expect(MODEL_MEMBERS.filter((m) => !DATA_RULE.test(brief(m)))).toStrictEqual([]);
   });
 
-  it("the strategist's example is one change and a prediction for each objective in force", () => {
-    const read = parseStrategist(example('strategist', 'answer'), [
-      { measure: 'tool-gate.score', set: 'select' },
-      { measure: 'behaviour.pass-pct', set: 'checkout' },
+  // A worked example's change is copied, whatever it is (2026-12-01 to -02: after-3's and after-5's own answer, then
+  // `weights mlp`, `recipe dropout` and `weights attention+mlp` each came back as answers; the lead's ruling, Status
+  // mtP). The example is the form's template: its lines in order, a placeholder where every value goes, no change.
+  it("the strategist's example is the answer's template, naming no change, kind, target or value", () => {
+    const lines = example('strategist', 'answer').trimEnd().split('\n');
+    expect(lines).toStrictEqual([
+      'CAUSE <n>: "<the words of iteration n\'s cause>"; <why the change does not repeat what it blames>',
+      'CHANGE <kind> <target> ON <finding id>',
+      'PREDICT <measure>@<set> <up, down or same>',
+      'PREDICT <measure>@<set> <up, down or same>',
+      '<one line of reason>',
     ]);
-    expect(read.ok && [read.change, read.actsOn, read.predictions]).toStrictEqual([
-      { kind: 'data', target: 'remove-rows:answer-at-start' },
-      'f-2',
-      { 'tool-gate.score@select': 'up', 'behaviour.pass-pct@checkout': 'same' },
-    ]);
+    const named = /\b(data|recipe|weights|attention|mlp|add-rows|remove-rows|replace-rows|seed)\b|\d/;
+    expect(lines.filter((l) => named.test(l))).toStrictEqual([]);
   });
 
   it("the analyst's two examples read as a cause with a gap and as a confirmation", () => {

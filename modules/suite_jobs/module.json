@@ -3,21 +3,21 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "python/gpu/job.py": "2a9057f8029a087e0d5adbaf4b4a3ba51043bff9d4a60ea9bcc5f71c08d1d509",
+    "python/gpu/job.py": "cb4f1fb2f62dc20dcab3e796250dadfc381e12de5840cfafc713f70b8e1753b5",
     "python/gpu/licences.json": "9598e714c7a692561f5739aabff0cf9a4e90b22f7d862f9f44e524da97dde21c",
     "python/gpu/requirements.lock": "b968c7b1bd5980e32aeea305ca2e556e290cd2f567610960e2bc818b9f9b4ced",
-    "python/jobs/job.py": "19376c28da6e68739e4f80a8d731e7da2067085642b83e07ef94d65951972296",
+    "python/jobs/job.py": "53649af9d3552c9d3567dc98a6ca346cef623894b6fa498cbd29d0c6f2dab952",
     "python/jobs/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/jobs/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
     "python/ladder/licences.json": "9598e714c7a692561f5739aabff0cf9a4e90b22f7d862f9f44e524da97dde21c",
     "python/ladder/requirements.lock": "b968c7b1bd5980e32aeea305ca2e556e290cd2f567610960e2bc818b9f9b4ced",
-    "python/ladder/serve.py": "13fa8a9eaba555e93ffd1a2ef37906ee0a5d09c8065d7cc0590afceaa34ff77e",
-    "python/sandbox/job.py": "31b23b984637538359f55ddadca1f362fd37ec0f361899015b37da91020104df",
+    "python/ladder/serve.py": "473ce59248c8f54e8961a12bf7ea85577e440310b49bb7e3d278e8cd0b2efe99",
+    "python/sandbox/job.py": "c52926edc2498439324c861300b17ea487441d09786e62f6eb3b4376f1d05a0f",
     "python/sandbox/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/sandbox/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
-    "python/sandbox/serve.py": "2af73a5207a32f578555c47f682060e9fbf999f5ed55bb69771a6d715f56071a",
-    "runner.json": "f5c69ad7dcd41d9a1ddf7d61228b7d8c6b335ae14b9d3c4a2836044d4482782d",
-    "team.json": "bf8bf66ba8b8cc97f7080f26865f6c59f215f7299b97ca1b4e0276ca824adae3"
+    "python/sandbox/serve.py": "ff3f45fb2823880e7808c639c0593d80614aeebc8f542df1e6d3f8b2f60490d5",
+    "runner.json": "2c4f9830b5617233c5e360751744e96635084785e41d6794ea1d207b4f7a50d5",
+    "team.json": "578bdfb211090d06ebc32abbf27f63ee6e86b7e25c5b41b229e3921caad90055"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -80,7 +80,7 @@
     {
       "name": "count",
       "env": "jobs",
-      "description": "The suite's 20-second job (docs/plans/resource-scheduler.md A21): counts 20 steps, one a second, then writes count.txt into out. Not resumable.",
+      "description": "The suite's 20-second job (docs/plans/archive/resource-scheduler.md A21): counts 20 steps, one a second, then writes count.txt into out. Not resumable.",
       "classes": [],
       "timeoutMs": 120000,
       "prefix": [],
@@ -134,7 +134,7 @@
     {
       "name": "gpu",
       "env": "gpu",
-      "description": "Step 6's GPU job (docs/plans/resource-scheduler.md step 6; the owner's answer (a) to resource-scheduler-gpu-job-package): MLX matrix products on the GPU for the given seconds, each second's count of finished products and its time in result.json, so a test compares a window's rate beside a chat model with the rate alone. Not resumable.",
+      "description": "Step 6's GPU job (docs/plans/archive/resource-scheduler.md step 6; the owner's answer (a) to resource-scheduler-gpu-job-package): MLX matrix products on the GPU for the given seconds, each second's count of finished products and its time in result.json, so a test compares a window's rate beside a chat model with the rate alone. Not resumable.",
       "classes": [],
       "timeoutMs": 2100000,
       "prefix": [],
@@ -161,7 +161,7 @@
     {
       "name": "where",
       "env": "sandbox",
-      "description": "Step 6's R17 rule (docs/plans/resource-scheduler.md step 6): the sandbox environment's server answers its own APP_SANDBOX_CONTAINER_ID, HOME and pid, one JSON line; the call starts the server, which its environment's inside job then runs beside.",
+      "description": "Step 6's R17 rule (docs/plans/archive/resource-scheduler.md step 6): the sandbox environment's server answers its own APP_SANDBOX_CONTAINER_ID, HOME and pid, one JSON line; the call starts the server, which its environment's inside job then runs beside.",
       "classes": [],
       "timeoutMs": 120000,
       "prefix": [],
@@ -216,7 +216,7 @@
     {
       "name": "rung",
       "env": "ladder",
-      "description": "Step 6's laddered call (docs/plans/resource-scheduler.md step 6, its last rule; Answered 28 and 29): the ladder environment's server runs 500 MLX matrix products a step on the GPU and answers its device, pid, products, rung and steps, one JSON line, loading no model; run beside the gpu job. The daemon raises the environment's holder to the rung's peak before the call (R11).",
+      "description": "Step 6's laddered call (docs/plans/archive/resource-scheduler.md step 6, its last rule; Answered 28 and 29): the ladder environment's server runs 500 MLX matrix products a step on the GPU and answers its device, pid, products, rung and steps, one JSON line, loading no model; run beside the gpu job. The daemon raises the environment's holder to the rung's peak before the call (R11).",
       "classes": [],
       "timeoutMs": 60000,
       "prefix": [],

@@ -1,0 +1,174 @@
+/* The frame of an application's own page, /apps/<slug>/ (docs/plans/applications.md, Version 1.5, R115 to R119): the
+   website console's frame without what has no meaning on the server itself. The top bar is the console's (its
+   site/auth/auth.css .appbar and .brand and site/auth/console.css .console-bar and .console-title, as read
+   2026-12-05): 64 px, the logo and SimplyAutonomous.AI at the left, the application's name centred. The tokens are
+   the console's dark ones, the same values src/app-kit/colours.ts gives the bundle under data-asha-theme="dark"
+   (tests/unit/apps-shell-page.test.ts holds the two together). The application has everything under the bar. */
+
+:root {
+  color-scheme: dark;
+  --page: #070b18;
+  --ink: #eef3ff;
+  --line: rgb(157 185 255 / 0.16);
+  --focus: #ffc53d;
+  --solid: #2860ec;
+  --info-tint: #121d3c;
+  --bar: 64px;
+  --elev-1: 0 1px 2px rgb(0 0 0 / 0.5), 0 1px 3px 1px rgb(0 0 0 / 0.35);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+  scroll-padding-top: var(--bar);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-height: 100%;
+  background: var(--page);
+  color: var(--ink);
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* ---- The top bar ----------------------------------------------------- */
+
+.shell-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--bar);
+  padding: 0 20px;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--elev-1);
+}
+
+/* The console's hairline in its desk's colour, under the brand. */
+.shell-bar::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--solid) 0 120px, transparent 120px);
+}
+
+.shell-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.shell-brand:focus-visible {
+  border-radius: 4px;
+}
+
+.shell-brand img {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+
+/* The application's name: the page's one <h1>, centred in the bar's whole width on one line, cut with an ellipsis,
+   and kept clear of the brand by the room held at each side (the console holds 336 px a side from 900 px, for its
+   brand and its account; under that this page holds the brand's own width a side). */
+.shell-title {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  max-width: calc(100% - 144px);
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+
+@media (min-width: 900px) {
+  .shell-title {
+    max-width: calc(100% - 672px);
+  }
+}
+
+/* ---- The application ------------------------------------------------- */
+
+/* Everything under the bar, at least the window's height under it, at every width. The id outranks the bundle's own
+   sheet, linked after this one, which asks for its container's height. */
+#app {
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: calc(100vh - var(--bar));
+  min-height: calc(100dvh - var(--bar));
+}
+
+/* A sentence in the application's place (the shell's refusals): the console's notice, in the console's panel. */
+.shell-refusal {
+  max-width: 960px;
+  margin: 28px clamp(16px, 4vw, 40px) 22px;
+  padding: 13px 16px;
+  border-left: 3px solid var(--solid);
+  border-radius: 8px;
+  background: var(--info-tint);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* ---- Narrow windows --------------------------------------------------- */
+
+/* The brand's words give way to the application's name, as in the console at 640 px: kept for a screen reader, drawn
+   in no pixel (the logo has no alternative text of its own). */
+@media (max-width: 640px) {
+  .shell-brand {
+    position: relative;
+  }
+
+  .shell-brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shell-title {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .shell-bar {
+    padding: 0 14px;
+  }
+}

@@ -43,9 +43,12 @@ import { BLACKBOARD_MAX_ENTRIES } from '../../src/shared/protocol.js';
 import { PersistedChannel, fullStopDeadlines, savedBoard } from '../../src/daemon/agents/persisted.js';
 import { StateStore, StateStoreCorrupt, TAR_BLOCK, type ChannelPointer } from '../../src/daemon/state/index.js';
 import { RecordingLogger, RecordingRunModels } from '../helpers/fakes.js';
-import { KEEPER } from '../helpers/persistence.js';
+import { KEEPER, DISK_LOAD_TIMEOUT_MS } from '../helpers/persistence.js';
 import { harness, persistenceRoot, until, type Harness, type HarnessOptions } from '../helpers/persistence.js';
 import { MemoryStateFs } from '../helpers/state-fakes.js';
+
+// Real writes and fsyncs: the timeout of disk load (tests/helpers/persistence.ts).
+vi.setConfig({ testTimeout: DISK_LOAD_TIMEOUT_MS });
 
 /** The clock of the in-memory cases: every board entry they post, and every generation they promote, carries this time. */
 const NOW = '2026-10-22T12:00:00.000Z';
@@ -2324,7 +2327,7 @@ describe("R6's notice for a persisted channel's failed save: once per run, which
         signal: AbortSignal,
       ) => {
         snapshots.push([channel, signal instanceof AbortSignal, signal.aborted]);
-        const push = start({ skip: () => false, table: [] });
+        const push = start({ skip: () => false, table: [], returned: [] });
         await push(Buffer.alloc(2 * TAR_BLOCK));
         return { ok: false as const, detail: 'the checkpoint ended before the space was free' };
       },
@@ -2409,7 +2412,7 @@ describe('writeFilesAsset (agent-files R15): a snapshot that answers not ok fail
         signal: AbortSignal,
       ) => {
         snapshots.push([channel, signal instanceof AbortSignal, signal.aborted]);
-        const push = start({ skip: () => false, table: [] });
+        const push = start({ skip: () => false, table: [], returned: [] });
         await push(Buffer.alloc(2 * TAR_BLOCK));
         return { ok: false as const, detail: 'the checkpoint ended before the space was free' };
       },
@@ -2487,7 +2490,7 @@ describe('writeFilesAsset (agent-files R15): a snapshot that answers not ok fail
         signal: AbortSignal,
       ) => {
         snapshots.push([channel, signal instanceof AbortSignal, signal.aborted]);
-        const push = start({ skip: () => false, table: [] });
+        const push = start({ skip: () => false, table: [], returned: [] });
         await push(cutTar());
         return { ok: false as const, detail: 'docker cp main-files:/channel - exited 1: container gone' };
       },

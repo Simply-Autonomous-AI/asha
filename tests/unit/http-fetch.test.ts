@@ -70,6 +70,44 @@ describe('harnessFetch', () => {
     expect(seen).toEqual([['POST', '/agent/v1/x?y=1', 'Bearer t', 'application/json', '{"q":1}']]);
   });
 
+  // node:http frames a DELETE's (or a GET's, an OPTIONS') body with neither chunking nor an implicit Content-Length,
+  // so its bytes reached the server as a malformed next request and its parser answered a bare 400 — the director's
+  // `DELETE /agent/v1/run-models` in the studio gate of 2026-11-30 (served, new-set, too-easy, preparation).
+  it('frames a string body with its Content-Length in bytes on every method, a DELETE among them', async () => {
+    const seen: unknown[] = [];
+    const url = await serve((req, res, body) => {
+      seen.push([req.method, req.headers['content-length'], req.headers['transfer-encoding'], body]);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+    const body = '{"model":"qwen3-é"}';
+    const deleted = await harnessFetch(`${url}/agent/v1/run-models`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+    expect([deleted.status, await deleted.text()]).toEqual([200, '{"ok":true}']);
+    const posted = await harnessFetch(url, { method: 'POST', body });
+    expect(posted.status).toBe(200);
+    await posted.text();
+    expect(seen).toEqual([
+      ['DELETE', '20', undefined, body],
+      ['POST', '20', undefined, body],
+    ]);
+  });
+
+  it("keeps a caller's own Content-Length", async () => {
+    const seen: unknown[] = [];
+    const url = await serve((req, res, body) => {
+      seen.push([req.method, req.headers['content-length'], body]);
+      res.end();
+    });
+    const response = await harnessFetch(url, { method: 'DELETE', headers: { 'Content-Length': '3' }, body: 'abc' });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(seen).toEqual([['DELETE', '3', 'abc']]);
+  });
+
   it('a GET with no init, and a 204 with no body', async () => {
     const url = await serve((req, res) => {
       res.writeHead(req.url === '/empty' ? 204 : 200);

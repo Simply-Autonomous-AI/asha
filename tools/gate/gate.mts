@@ -66,6 +66,10 @@ interface GateFiles {
 export interface GateDeps {
   readonly argv: readonly string[];
   readonly platform: string;
+  // The running Node's `process.version`, and `.nvmrc`'s text (null when the file is missing): the gate runs only on
+  // the one major the repository pins (node-24-upgrade's completion review, F3).
+  readonly nodeVersion: string;
+  readonly nvmrc: string | null;
   readonly pid: number;
   // The repository root: every file path below is joined to it; what is printed is relative to it.
   readonly root: string;
@@ -747,6 +751,8 @@ async function gitOutput(deps: GateDeps, args: readonly string[]): Promise<strin
 async function prepare(deps: GateDeps): Promise<RunContext> {
   const args = parseArgs(deps.argv, deps.platform);
   if ('refused' in args) throw new Error(args.refused);
+  const node = nodeRefusal(deps.nodeVersion, deps.nvmrc);
+  if (node !== null) throw new Error(node);
   const startedAt = deps.now();
   const commit = (await gitOutput(deps, ['rev-parse', 'HEAD'])).trim();
   const dirty = (await gitOutput(deps, ['status', '--porcelain', '--untracked-files=no'])).trim() !== '';
@@ -759,6 +765,15 @@ async function prepare(deps: GateDeps): Promise<RunContext> {
   const id = formatRunId(startedAt, deps.pid);
   deps.files.mkdir(join(runs, id));
   return { ...args, id, startedAt, commit, dirty, last };
+}
+
+/** Why the gate must not run on this Node, or null: its major is not `.nvmrc`'s, or there is no `.nvmrc`. */
+function nodeRefusal(nodeVersion: string, nvmrc: string | null): string | null {
+  if (nvmrc === null) return '.nvmrc is missing: it names the one Node major the gate runs on';
+  const pinned = nvmrc.trim();
+  const major = /^v(\d+)\./.exec(nodeVersion)?.[1];
+  if (major === pinned) return null;
+  return `Node ${nodeVersion} is running, not .nvmrc's ${pinned}: put Node ${pinned} first on PATH`;
 }
 
 // The gate: resolves with the exit code.

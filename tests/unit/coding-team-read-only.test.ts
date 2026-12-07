@@ -87,8 +87,14 @@ describe('the read-only write script (coding-team R9, A9)', () => {
     folders.push(folder);
     const path = join(folder, 'missing', 'x');
     const out = await runScript(path);
-    // The refusal line, then absent: "write: failed: sh: can't create /t/missing/x: No such file or directory\nfile: absent\n" matches.
-    expect(out).toMatch(/^write: failed: .*\bmissing\/x\b.*No such file or directory\nfile: absent\n$/);
+    // The refusal line in the shell's own words, then absent. dash, bash and zsh say "No such file or directory";
+    // busybox's sh, the director image's, says "nonexistent directory" (D277). Matches
+    // "write: failed: sh: can't create /t/missing/x: No such file or directory\nfile: absent\n" and
+    // "write: failed: sh: can't create /t/missing/x: nonexistent directory\nfile: absent\n"; rejects a line naming
+    // another path, or another error. https://regex101.com/?regex=%5Ewrite%3A%20failed%3A%20.*%5Cbmissing%5C%2Fx%5Cb.*(%3F%3ANo%20such%20file%20or%20directory%7Cnonexistent%20directory)%5Cnfile%3A%20absent%5Cn%24
+    expect(out).toMatch(
+      /^write: failed: .*\bmissing\/x\b.*(?:No such file or directory|nonexistent directory)\nfile: absent\n$/,
+    );
     expect(existsSync(path)).toBe(false);
     const write = parseReadOnlyWrite(out);
     expect(write.wrote).toBe(false);

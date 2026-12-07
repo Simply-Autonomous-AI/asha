@@ -14,13 +14,22 @@
     "src/module-runtime/main.ts",
     // The portal's page, loaded by portal/index.html.
     "src/portal/app.ts",
+    // The applications' shell, loaded by the daemon's shell page, and each application's entry, imported by the shell
+    // or the website's console (docs/plans/applications.md, Version 1).
+    "src/app-shell/shell.ts",
+    "modules/app_*/src/app.ts",
     // The eval report, run by hand.
     "evals/report.ts",
+    // A30's combiner (coding-team, the owner's units of 2026-11-29), run by hand on the Mac.
+    "tools/coding-team/combine-a30.mts",
     // The decider, tested but wired to nothing yet (the owner's answer to `decider-release`, 2026-10-17): an entry until decider-tool's wiring imports it.
     "src/daemon/decider/index.ts",
     // The agent suite's test-only daemon (film-crew decision 63), started by tests/agents/film-crew-fixture-support.ts
     // as a process, never imported.
     "tests/agents/disk-reading-daemon.ts",
+    // The CLI as a process of its own for tests/unit/cli-prompts-process.test.ts, run by path under script(1), never
+    // imported.
+    "tests/helpers/cli-process-child.ts",
     // The coding team's fake project (docs/plans/coding-team.md R28), a package of its own that nothing here imports:
     // its source is that package's `main`, and its test file is run by its own test command, `node --test`.
     "modules/coding_team/checks/demo-repo/src/index.js",

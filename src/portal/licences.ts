@@ -6,7 +6,7 @@
 // reported to the daemon as a page failure: it is an answer, not an error. Every text is set as text (dom.ts), and a
 // source is a link only when it is an `https:` URL.
 
-import { AGREEMENT_CLOSING, LICENCES_NOT_AGREED_LINE, errorLine, type Out } from '../shared/lines.js';
+import { AGREEMENT_CLOSING, LICENCES_NOT_AGREED_LINE, errorLine, noticeOwner, type Out } from '../shared/lines.js';
 import {
   Routes,
   type AgreementLicence,
@@ -58,13 +58,18 @@ function licenceSection(doc: Document, licence: AgreementLicence): HTMLElement {
   );
 }
 
+/** `text` with its first letter in capitals. */
+function capitalised(text: string): string {
+  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+}
+
 /** One pack's notice of the dialog, its text in full. */
 function noticeSection(doc: Document, notice: AgreementNotice): HTMLElement {
   return el(
     doc,
     'section',
     { class: 'pack-notice', 'data-pack': notice.pack },
-    el(doc, 'h3', {}, `The ${notice.pack} pack's notice`),
+    el(doc, 'h3', {}, capitalised(noticeOwner(notice.pack))),
     el(doc, 'p', { class: 'notice-text' }, notice.text),
   );
 }

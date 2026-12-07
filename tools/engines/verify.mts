@@ -37,6 +37,8 @@ const {
   upstreamRecord,
   withVerified,
 } = await import('./verify-lib.mjs');
+// The harness's one AbortSignal.timeout, which rounds a bound up and refuses a bad one (src/shared/abort.ts), by its source.
+const { boundedSignal } = await import('../../src/shared/abort.js');
 
 /** The bound on each git command and API call (the build notes: 120,000 ms). */
 const BOUND_MS = 120_000;
@@ -163,7 +165,7 @@ async function api(path: string, missing: 'absent-allowed' | 'required' = 'requi
   try {
     answer = await fetch(`${API}/${path}`, {
       headers: { accept: 'application/vnd.github+json', 'user-agent': 'asha-engine-verify' },
-      signal: AbortSignal.timeout(BOUND_MS),
+      signal: boundedSignal(BOUND_MS),
     });
   } catch (error) {
     throw new VerifyFailed(`network: ${API}/${path} did not answer: ${(error as Error).message}`, { cause: error });

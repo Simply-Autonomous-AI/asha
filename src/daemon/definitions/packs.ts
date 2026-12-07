@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { MANIFEST_FILE, parseModuleManifest, type ModuleManifest } from '../../shared/modules.js';
+import { MANIFEST_FILE, parseAnyModuleManifest, type ModuleManifest } from '../../shared/modules.js';
 import type { InstalledModule } from '../modules/images.js';
 import { packEngineTools, type Engine, type PackEngineTools, type TreeReader } from './engines.js';
 import type { Logger } from '../log.js';
@@ -49,7 +49,8 @@ async function treePack(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; // a folder with no module.json is no module
     throw new Error(`${file} does not read as JSON: ${(error as Error).message}`, { cause: error });
   }
-  const manifest = parseModuleManifest(raw, file, name);
+  // Every folder parses, an Application too (docs/plans/applications.md R54), which defines no team.
+  const manifest = parseAnyModuleManifest(raw, file, name);
   return manifest.kind === 'TeamPack' ? { id: manifest.id, manifest, dir } : undefined;
 }
 

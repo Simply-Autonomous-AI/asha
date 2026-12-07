@@ -1,0 +1,5 @@
+{
+  "recipes": ["intake.json", "strategist.json", "analyst.json", "eval-writer.json", "eval-reviewer.json"],
+  "cases": 6,
+  "repeats": 3
+}

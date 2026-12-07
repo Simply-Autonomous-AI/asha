@@ -11,7 +11,7 @@ What stops a defect from reaching a commit. Human review is optional (PRINCIPLES
 
 > [!SUMMARY]
 > - `npm run check` is the gate: lint, format check, typecheck, unit, integration, demo selection, agents, eval, routing, stopping at the first failure. Nothing is done until it is green.
-> - The typecheck is strict, TypeScript is pinned at 6.0.3, and Node APIs stop at 22.13; a test proves each strict setting.
+> - The typecheck is strict, TypeScript is pinned at 6.0.3, and Node APIs stop at 24.0; a test proves each strict setting.
 > - ESLint (type-checked typescript-eslint and SonarJS, every rule on but six exemptions) and Prettier run as `npm run lint` and `npm run format:check`, the gate's first two links since 2026-10-14 (`docs/plans/lint-format.md`).
 > - A guard counts only once it has been seen to fail.
 > - Definitions are closed schemas, models are pinned by sha, every failure lands in one JSON log, and every remote call is bounded.
@@ -36,13 +36,13 @@ What stops a defect from reaching a commit. Human review is optional (PRINCIPLES
 | `allowUnreachableCode`, `allowUnusedLabels` | `false` | Unreachable code and unused labels are errors |
 | `verbatimModuleSyntax` | `true` | Type-only imports say `import type`, so emitted imports are exactly the written ones |
 | `skipLibCheck` | `true` | Dependencies' declaration files are not checked |
-| `target` / `lib` | `ES2024` / `ES2024`, `ES2025.Iterator`, `ES2025.Collection` | Stops at what Node 22 runs: ES2025's iterator helpers and Set methods are in Node 22; `Promise.try`, `Float16Array`, `RegExp.escape` are not. `dist/` was byte-identical to the `ES2022` build on 2026-09-27 |
+| `target` / `lib` | `ES2024` / `ES2024`, `ES2025.Iterator`, `ES2025.Collection` | Set while the floor was Node 22, which ran ES2025's iterator helpers and Set methods but not `Promise.try` or `RegExp.escape`; the floor is Node 24 since 2026-11-30, which runs both, and they stay out until a plan needs them (`docs/plans/node-24-upgrade.md`, out of scope). `Float16Array` is a global of Node 24 and its `@types/node`. `dist/` was byte-identical to the `ES2022` build on 2026-09-27 |
 | `module` | `nodenext` | Node ESM semantics for ES-module, CommonJS and dual packages |
 
-**The Node API floor:** `@types/node` is `~22.13.0`, the floor of `engines`, so callable Node APIs stop at 22.13; the docs guard asserts both. It is the lowest the toolchain accepts: `engines` is the intersection of the ranges Vitest 5.0.2 declares, `^22.12.0 || ^24.0.0 || >=26.0.0`, and ESLint 10.12.0, `^20.19.0 || ^22.13.0 || >=24` — `^22.13.0 || ^24.0.0 || >=26.0.0` (`docs/plans/lint-format.md` R10 (b), since 2026-10-14; before it, Vitest's range alone and a 22.12 floor) — and Vite 8.3.1 requires `@types/node` `^20.19.0 || >=22.12.0` (each from its installed `package.json`, read 2026-10-14).
+**The Node API floor:** `@types/node` is `~24.0.0`, the floor of `engines`, so callable Node APIs stop at 24.0; the docs guard asserts both, and [node-version.test.ts](../../tests/unit/node-version.test.ts) that `.nvmrc`, GitHub's job, the Homebrew formula's `node@24`, `engines` and `@types/node` name one major. `engines` is `^24.0.0` (since 2026-11-30, `docs/plans/node-24-upgrade.md` R3): the intersection of the ranges Vitest 5.0.2 declares, `^22.12.0 || ^24.0.0 || >=26.0.0`, and ESLint 10.12.0, `^20.19.0 || ^22.13.0 || >=24`, less Node 22 (the owner's answer (a) to `node24-engines-drop-22`, 2026-11-29) and Node 26 on (`--experimental-transform-types`, which 7 scripts pass, is removed in Node 26; the owner's answer (a) to `node26-transform-types`). From 2026-10-14 it was the intersection alone, `^22.13.0 || ^24.0.0 || >=26.0.0`, with a 22.13 floor (`docs/plans/lint-format.md` R10 (b)); before that, Vitest's range alone and a 22.12 floor. Vite 8.3.1 requires `@types/node` `^20.19.0 || >=22.12.0` (each from its installed `package.json`, read 2026-10-14).
 
 > [!WARNING]
-> A newer `@types/node` declares APIs this floor lacks, such as `Float16Array` (Node 24) and `registerHooks` from `node:module` (Node 22.15). Those would typecheck and then throw at run time. One already does: `@types/node` 22.13.17 declares `findPackageJSON` (its own `@since v23.2.0, v22.14.0`), which is `undefined` on Node 22.13.1 — the only declaration in the package past 22.13.0 (its `@since` tags, read 2026-10-14). Nothing here calls it.
+> A newer `@types/node` declares APIs this floor lacks, such as `crypto.argon2Sync` (Node 24.7). Those would typecheck and then throw at run time on 24.0. `@types/node` 24.0.15 declares nothing past 24.0.0 (its `@since` tags, read 2026-11-30); while the floor was 22.13, its 22.13.17 declared `findPackageJSON` (`@since v23.2.0, v22.14.0`), which nothing here called.
 
 #### Why TypeScript 6.0.3, not 7.x
 
@@ -64,7 +64,7 @@ What stops a defect from reaching a commit. Human review is optional (PRINCIPLES
 
 #### How the settings are guarded
 
-[tests/unit/tsconfig.test.ts](../../tests/unit/tsconfig.test.ts) runs real `tsc` with this `tsconfig.json`: one canary per option from `strict` (its `noImplicitAny` and `strictNullChecks`) through `verbatimModuleSyntax`, each reporting exactly one expected error; one clean canary using ES2024 and Node 22's ES2025 parts; and three pinning the API ceiling (`Promise.try` and `RegExp.escape` outside `lib`, `Float16Array` outside `@types/node`, `registerHooks` outside its floor — `findPackageJSON` until 2026-10-14, when the 22.13 floor's `@types/node` turned out to declare it, [above](#typecheck)). `target` and `skipLibCheck` are not guarded. The build ([tsconfig.build.json](../../tsconfig.build.json)) extends these settings and emits `src`, `images` and `evals` to `dist/`.
+[tests/unit/tsconfig.test.ts](../../tests/unit/tsconfig.test.ts) runs real `tsc` with this `tsconfig.json`: one canary per option from `strict` (its `noImplicitAny` and `strictNullChecks`) through `verbatimModuleSyntax`, each reporting exactly one expected error; one clean canary using ES2024, the two ES2025 parts in `lib` and Node 24's `Float16Array` global; and three pinning the API ceiling (`Promise.try` and `RegExp.escape` outside `lib`, and `crypto.argon2Sync`, added in Node 24.7, outside the 24.0 floor's `@types/node`, since 2026-11-30; on the 22.13 floor, `Float16Array` outside `@types/node` and `registerHooks` outside the floor stood in its place, `findPackageJSON` until 2026-10-14, when that floor's `@types/node` turned out to declare it, [above](#typecheck)). `target` and `skipLibCheck` are not guarded. The build ([tsconfig.build.json](../../tsconfig.build.json)) extends these settings and emits `src`, `images` and `evals` to `dist/`.
 
 ### Linter <span class="badge built">built</span> {#lint}
 
@@ -89,7 +89,7 @@ A new exemption is the owner's decision (`docs/plans/lint-format.md` R2).
 
 **Licences.** All MIT, but `eslint-plugin-sonarjs` and the `@sonarsource/analyzer-commons-configurations` it depends on, LGPL-3.0-only (their `package.json`, read 2026-10-12). They are development dependencies, run and never shipped: the `node_modules/` a release and the agent images carry comes from `npm ci --omit=dev` ([`tools/agent-packages/build.mts`](../../tools/agent-packages/build.mts)).
 
-**Node.** ESLint 10.12.0 declares Node `^20.19.0 || ^22.13.0 || >=24` (npm registry, read 2026-10-12), above the 22.12.0 floor `engines` had; since 2026-10-14 `engines` is the intersection of that and Vitest's range, and `@types/node` its floor ([the Node API floor](#typecheck), `docs/plans/lint-format.md` R10 (b)).
+**Node.** ESLint 10.12.0 declares Node `^20.19.0 || ^22.13.0 || >=24` (npm registry, read 2026-10-12), above the 22.12.0 floor `engines` had; from 2026-10-14 `engines` was the intersection of that and Vitest's range, and since 2026-11-30 that intersection less Node 22 and Node 26 on, `^24.0.0`, with `@types/node` its floor ([the Node API floor](#typecheck), `docs/plans/lint-format.md` R10 (b), `docs/plans/node-24-upgrade.md` R3).
 
 ### Unused code <span class="badge built">built</span> {#unused}
 

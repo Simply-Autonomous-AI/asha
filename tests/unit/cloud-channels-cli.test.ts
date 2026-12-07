@@ -5,15 +5,18 @@
 // allows channels; and `--cloud status`'s three channel lines. Against the fake cloud and a fake mint, typed lines and
 // a Ctrl-C the test sends, with the real binding store, relay files and channels.json in a temporary ASHA_HOME.
 
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { LINES, cloud, login, type LoginIo } from '../../src/cli/login.js';
-import { encodeQr, renderQr } from '../../src/cli/qr.js';
+import { LINES, SHARING_STATEMENTS, cloud, login, logout, type LoginIo } from '../../src/cli/login.js';
 import { AGREEMENT_NUMBER, ChannelFiles, agreementText } from '../../src/daemon/cloud/channel-settings.js';
+import { HARDWARE_NOTICE, HostFactsFile } from '../../src/daemon/cloud/host-facts.js';
+import { AppsFiles } from '../../src/daemon/cloud/apps-settings.js';
+import { InferenceFiles } from '../../src/daemon/cloud/inference-settings.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import {
   ArtifactFiles,
   FILES_AGREEMENT_NUMBER,
@@ -23,31 +26,47 @@ import type { RequestSigner } from '../../src/daemon/cloud/client.js';
 import { bindingStore } from '../../src/daemon/cloud/index.js';
 import type { RelayGrant, RelayTokenAnswer } from '../../src/daemon/cloud/relay-api.js';
 import { RelayFiles } from '../../src/daemon/cloud/relay-settings.js';
-import { LockHeld } from '../../src/daemon/process/index.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
+import { LicenceAgreementInvalid } from '../../src/daemon/licences/index.js';
+import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import { harnessPaths } from '../../src/shared/paths.js';
+import type { AgreementHow, AgreementOffer } from '../../src/shared/protocol.js';
+import {
+  FILES_NEEDING,
+  LICENCES_CHANGED_FILES_LINE,
+  LICENCES_NOT_AGREED_FILES_LINE,
+  LICENCES_NO_TERMINAL_LINE,
+  LICENCES_QUESTION_FILES,
+  EXIT,
+  agreementText as licenceText,
+} from '../../src/shared/lines.js';
 import { BOUND, FakeCloud, STARTED } from '../helpers/fake-cloud.js';
 import { NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
+import { typedLines } from '../helpers/typed-stdin.js';
 
 const START = Date.parse('2026-11-28T12:00:00.000Z');
 const AT = '2026-11-28T12:00:00.000Z';
 const HOST_ID = BOUND.hostId;
 const OTHER = `c${'0'.repeat(31)}`;
 const OTHER_WORDS = `${OTHER} has the form of another account's id on a shared server (c and 31 hexadecimal characters); choose another with user=<id>`;
-const QUESTION =
-  "Bound to testuser2. If this is your own account, press Enter to let its browser read and write this server's channels and see its load; Ctrl-C leaves them off.";
+const QUESTION = 'Bound to testuser2. If this is your own account: turn on all Cloud Connect features? [Y/n]';
+/** cloud-connect-all R8: the line after a no, or a binding whose features stay off. */
+const ALL_OFF = 'Cloud Connect features are off for this server. To turn them all on: asha --cloud all on';
 const LAST_ON = "testuser2's browser can now read and write this server's channels. asha --logout undoes the binding.";
 const LAST_OFF =
   "testuser2's browser cannot read or write this server's channels: asha --cloud channels on opens them. asha --logout undoes the binding.";
+const MODE_ON = "Channels are on for this server: its account's browser can read and write them.";
+const MODE_WATCH = "Channels are watch-only for this server: its account's browser can read them, not write to them.";
 const OFFERED = { kind: 'ok', value: { ...STARTED, relay: true, channels: true } } as const;
-const DEFAULT = 'https://api.simplyautonomous.ai';
-const BETA = 'https://api-beta.simplyautonomous.ai';
-/** The signature's timestamp at START, in seconds. */
-const STAMP = String(START / 1000);
-// A lock path built at test time, not a home folder (oss-release R11).
-const LOCK_FILE = join('asha-home', 'cloud', 'cloud.lock');
 const CLOUD_USAGE =
-  '--cloud takes status, live on|off, telemetry on|off or channels off|watch|on with user=<id> and agree\n';
+  '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>\n';
+/** The question raising the mode asks at a terminal (the security review of 2026-11-30, M1). */
+const RAISE_ON =
+  "This server is bound to testuser2. If this is your own account, press Enter to let its browser read and write this server's channels; Ctrl-C changes nothing.";
+const RAISE_WATCH =
+  "This server is bound to testuser2. If this is your own account, press Enter to let its browser read this server's channels; Ctrl-C changes nothing.";
+const RAISE_NO_NAME =
+  '✗ without a terminal, channels open only with agree=<user name>, naming the account this server is bound to, so nothing is changed\n';
 
 function grant(channels: boolean, artifacts = false): RelayGrant {
   return {
@@ -64,6 +83,7 @@ function grant(channels: boolean, artifacts = false): RelayGrant {
     },
     channels,
     artifacts,
+    bucket: undefined,
     grants: [],
   };
 }
@@ -83,6 +103,26 @@ interface WorldOptions {
   readonly clockMoves?: boolean;
   /** Cloud Connect 4's artifacts.json given to the commands (its R3). */
   readonly files?: boolean;
+  /** The thumbnail container's notice: already agreed (the default), or outstanding with `LICENCE_OFFER` to ask. */
+  readonly licence?: 'agreed' | 'outstanding' | 'changing';
+  /** `--accept-all-licenses` was given. */
+  readonly acceptAllLicenses?: boolean;
+  /** apps.json and inference.json given to the commands, as `asha --cloud all` reaches them (cloud-connect-all). */
+  readonly every?: boolean;
+  /** The catalogue's chat model ids, as `inference on` asks for them. */
+  readonly chat?: readonly string[];
+}
+
+/** What the daemon's check would offer for the thumbnail container's notice in a home with no agreement. */
+const LICENCE_OFFER: AgreementOffer = {
+  licences: [],
+  notices: [THUMBNAILER_NOTICE],
+  digest: 'f0a8b471be7a1023e81bf22d7b9f04522516dd9fee7f2c6a387f00811385357d',
+};
+
+interface AgreedCall {
+  readonly offer: AgreementOffer;
+  readonly how: AgreementHow;
 }
 
 async function world(options: WorldOptions = {}) {
@@ -106,9 +146,13 @@ async function world(options: WorldOptions = {}) {
   );
   const relay = new RelayFiles(paths.cloudDir);
   const channels = new ChannelFiles(paths.cloudDir);
+  const hostFacts = new HostFactsFile(paths.cloudDir);
   const artifacts = new ArtifactFiles(paths.cloudDir);
+  const apps = new AppsFiles(paths.cloudDir);
+  const inference = new InferenceFiles(paths.cloudDir);
   const mint: RelayTokenAnswer[] = [];
   const minted: MintCall[] = [];
+  const licence = { agreed: (options.licence ?? 'agreed') === 'agreed', calls: [] as AgreedCall[] };
   const io: LoginIo = {
     client: fake,
     store,
@@ -118,7 +162,23 @@ async function world(options: WorldOptions = {}) {
     insideGitTree: () => Promise.resolve(false),
     relay,
     channels,
-    ...(options.files === true ? { artifacts } : {}),
+    hostFacts,
+    ...(options.every === true
+      ? { apps, inference: { files: inference, chatModels: () => Promise.resolve(new Set(options.chat ?? [])) } }
+      : {}),
+    ...(options.files === true
+      ? {
+          artifacts,
+          thumbnailer: {
+            outstanding: () => Promise.resolve(licence.agreed ? undefined : LICENCE_OFFER),
+            agree: (offer: AgreementOffer, how: AgreementHow) => {
+              licence.calls.push({ offer, how });
+              licence.agreed = options.licence !== 'changing';
+              return Promise.resolve(options.licence !== 'changing');
+            },
+          },
+        }
+      : {}),
     relayToken: (cloudAt: string, hostId: string, signer: RequestSigner, hostToken: string) => {
       minted.push({
         cloud: cloudAt,
@@ -145,27 +205,15 @@ async function world(options: WorldOptions = {}) {
     },
     version: '0.2.7',
     progress: () => undefined,
+    terminal: { stdout: true, stderr: true },
+    acceptAllLicenses: options.acceptAllLicenses ?? false,
     pathExists: () => Promise.resolve(false),
     portal: NO_PORTAL.portal,
     interrupt: () => interrupted,
     loginName: () => options.loginName ?? 'olga',
     input: {
       isTerminal: options.terminal ?? true,
-      lines: {
-        [Symbol.asyncIterator]: () => ({
-          next: () => {
-            const line = typed.shift();
-            if (line === null) {
-              interrupt();
-              return new Promise<IteratorResult<string>>(() => undefined);
-            }
-            return Promise.resolve(
-              line === undefined ? { done: true as const, value: undefined } : { done: false as const, value: line },
-            );
-          },
-          return: () => Promise.resolve({ done: true as const, value: undefined }),
-        }),
-      },
+      lines: typedLines(typed, interrupt),
     },
   } as unknown as Parameters<typeof cloud>[0];
   const channelsFile = join(paths.cloudDir, 'channels.json');
@@ -184,7 +232,11 @@ async function world(options: WorldOptions = {}) {
     store,
     relay,
     channels,
+    hostFacts,
     artifacts,
+    apps,
+    inference,
+    licence,
     mint,
     minted,
     io,
@@ -192,6 +244,8 @@ async function world(options: WorldOptions = {}) {
     fileExists,
     text: () => out.join(''),
     errors: () => err.join(''),
+    /** How many typed lines no question read. */
+    typedLeft: () => typed.length,
   };
 }
 
@@ -221,6 +275,16 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     const text = w.text();
     expect(text.indexOf(agreementText('olga'))).toBeGreaterThan(text.indexOf('This server is named lab-mac'));
     expect(text.indexOf(agreementText('olga'))).toBeLessThan(text.indexOf(STARTED.userCode));
+    // host-facts R7 (A6): the hardware notice once, after the server is named and before the agreement and the code.
+    expect(text.split(HARDWARE_NOTICE)).toHaveLength(2);
+    expect(text.indexOf(HARDWARE_NOTICE)).toBeGreaterThan(text.indexOf('This server is named lab-mac'));
+    expect(text.indexOf(HARDWARE_NOTICE)).toBeLessThan(text.indexOf(agreementText('olga')));
+    expect(Object.keys(w.fake.calls[0]?.body ?? {}).sort(byCodeUnit)).toEqual([
+      'name',
+      'platform',
+      'publicKey',
+      'version',
+    ]);
     expect(text).not.toContain('Turn it off at any time on this machine:  asha --cloud telemetry off');
     expect(text).toContain(`${QUESTION}\nTelemetry is on for this server.\n${LAST_ON}\n`);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
@@ -229,7 +293,14 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
       user: 'olga',
     });
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: true });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: true,
+      sharing: false,
+    });
+    // host-facts R8, R11 (A7, A9): the notice's number, and text 3 as agreed with telemetry on.
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: 3 });
   });
 
   it('stops with nothing bound at a Ctrl-C before the code', async () => {
@@ -257,7 +328,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     w.fake.starts.push(OFFERED);
     w.fake.polls.push({ kind: 'ok', value: BOUND });
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
-    expect(w.text()).toContain(`${QUESTION}\nTelemetry is off for this server.\n${LAST_OFF}\n`);
+    expect(w.text()).toContain(`${QUESTION}\nTelemetry is off for this server.\n${LAST_OFF}\n${ALL_OFF}\n`);
     await expect(w.store.readBinding()).resolves.toMatchObject({ hostId: HOST_ID });
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
@@ -265,26 +336,118 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
       user: 'olga',
     });
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: null });
   });
 
-  it.each([[true], [false]])(
-    'with agree (terminal %s) waits for nothing and asks no second question',
-    async (terminal) => {
-      const w = await world({ terminal, typed: [] });
+  // The security review of 2026-11-30, M1: the word agree stands for the first Enter only. At a terminal the question
+  // naming the bound account is always asked; without one, only agree=<user name> naming that account opens channels.
+  it.each([['agree'], ['agree=testuser2']])(
+    'with %s at a terminal waits for no Enter at the text but still asks the second question: Enter opens them',
+    async (word) => {
+      const w = await world({ typed: [''] });
       w.fake.starts.push(OFFERED);
       w.fake.polls.push({ kind: 'ok', value: BOUND });
-      await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
+      await expect(login(w.ctx, ['no-browser', word], w.io)).resolves.toBe(0);
       expect(w.text()).toContain(agreementText('olga'));
-      expect(w.text()).not.toContain(QUESTION);
-      expect(w.text()).toContain(`Bound to testuser2.\nTelemetry is on for this server.\n${LAST_ON}\n`);
+      expect(w.text()).toContain(`${QUESTION}\nTelemetry is on for this server.\n${LAST_ON}\n`);
       await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
         hostId: HOST_ID,
         mode: 'on',
         agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
         user: 'olga',
       });
-      await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: true });
+    },
+  );
+
+  it.each([['agree'], ['agree=testuser2']])(
+    'with %s at a terminal, a Ctrl-C at the second question leaves channels and telemetry off',
+    async (word) => {
+      const w = await world({ typed: [null] });
+      w.fake.starts.push(OFFERED);
+      w.fake.polls.push({ kind: 'ok', value: BOUND });
+      await expect(login(w.ctx, ['no-browser', word], w.io)).resolves.toBe(0);
+      expect(w.text()).toContain(`${QUESTION}\nTelemetry is off for this server.\n${LAST_OFF}\n${ALL_OFF}\n`);
+      await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
+        hostId: HOST_ID,
+        mode: 'off',
+        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+        user: 'olga',
+      });
+      await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        live: true,
+        telemetry: false,
+        sharing: false,
+      });
+    },
+  );
+
+  it('without a terminal, agree=<the bound account> opens channels and telemetry, asking nothing', async () => {
+    const w = await world({ terminal: false });
+    w.fake.starts.push(OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser', 'agree=testuser2'], w.io)).resolves.toBe(0);
+    expect(w.text()).not.toContain(QUESTION);
+    expect(w.text()).toContain(`Bound to testuser2.\nTelemetry is on for this server.\n${LAST_ON}\n`);
+    await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
+      hostId: HOST_ID,
+      mode: 'on',
+      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+      user: 'olga',
+    });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: true,
+      sharing: false,
+    });
+  });
+
+  it.each([
+    [
+      'agree',
+      'Channels stay off: without a terminal they open only with agree=<user name>, naming the account just bound.',
+    ],
+    ['agree=scammer', 'Channels stay off: agree=scammer does not name the account just bound.'],
+    ['agree=TestUser2', 'Channels stay off: agree=TestUser2 does not name the account just bound.'],
+  ])('without a terminal, %s binds with channels and telemetry off and says why', async (word, why) => {
+    const w = await world({ terminal: false });
+    w.fake.starts.push(OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser', word], w.io)).resolves.toBe(0);
+    expect(w.text()).not.toContain(QUESTION);
+    expect(w.text()).toContain(
+      `Bound to testuser2.\n${why}\nTelemetry is off for this server.\n${LAST_OFF}\n${ALL_OFF}\n`,
+    );
+    await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
+      hostId: HOST_ID,
+      mode: 'off',
+      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+      user: 'olga',
+    });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
+  });
+
+  it.each([[['agree', 'agree=testuser2']], [['agree=a', 'agree=b']], [['agree=']]])(
+    'refuses %j: agree or agree=<user name>, once, with a name',
+    async (words) => {
+      const w = await world();
+      await expect(login(w.ctx, words, w.io)).resolves.toBe(2);
+      expect(w.errors()).toBe(
+        `--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: ${JSON.stringify(words.at(-1))}\n`,
+      );
+      expect(w.fake.calls).toEqual([]);
     },
   );
 
@@ -337,160 +500,66 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.fileExists()).resolves.toBe(false);
   });
 
-  describe('on a bound server, with a login name that cannot be the user (R1, R54)', () => {
-    const REFUSAL = `✗ your login name "${OTHER}" converts to "${OTHER}", which cannot be a user ID: ${OTHER_WORDS}; type user=<id> to choose one\n`;
-    const PROMPT =
-      'This server is bound to testuser2. Press Enter to unbind it and bind again, or Ctrl-C to keep it.\n';
-    const NAMED = 'This server is named lab-mac, after this computer; you can rename it on the website.\n';
-    const UNBOUND =
-      "Unbound: the SimplyAutonomous.AI cloud has removed this server.\nRemoved this server's key, token and binding from this machine.\n";
-    const TELEMETRY = [
-      "While you have this server's page open, the account you bind can also see its load:",
-      'CPU, memory, free disk, the number of running agents and the ids of the loaded models,',
-      'every 15 seconds, encrypted between your browser and your server and stored nowhere.',
-      'Turn it off at any time on this machine:  asha --cloud telemetry off\n',
-    ].join('\n');
-    const CODE = [
-      `To bind this server, open ${STARTED.verificationUri} and enter the code ${STARTED.userCode}`,
-      `Or scan this with your phone:\n${renderQr(encodeQr(STARTED.verificationUri))}`,
-      'Then approve the binding from the email SimplyAutonomous.AI sends you. Waiting…\n',
-    ].join('\n');
-    const TEXT_NOT_OFFERED = `${PROMPT}${NAMED}${UNBOUND}${TELEMETRY}${CODE}Bound to testuser2. If this is your own account, press Enter to let its browser see this server's load; Ctrl-C leaves it off.\nTelemetry is off for this server.\n`;
-    const TEXT_CAN_BE_USER = `${PROMPT}${UNBOUND}${NAMED}${agreementText('olga')}\n${CODE}Bound to testuser2.\nTelemetry is on for this server.\n${LAST_ON}\n`;
+  // R54 as the owner amended it on 2026-12-01: --login on a bound server is a plain success that asks nothing, sends
+  // nothing and changes nothing — the binding, its key and token, and its switches byte for byte, sharing included —
+  // whatever the login name; another account is bound by asha --logout, then asha --login.
+  describe('on a bound server (R54)', () => {
+    const NEW_HOST = 'BBBBBBBBBBBBBBBBBBBBBB';
+    const ALREADY = '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n';
 
-    /** What is on disk for the binding: the file, the secret store's file, and what the store reads from them. */
+    /** What is on disk for the binding: the file, the secret store's file, the relay's switches, and the store's read. */
     async function onDisk(w: World) {
       return {
         binding: await readFile(w.paths.cloudBindingFile, 'utf8'),
         secrets: await readFile(join(w.home, 'secrets', 'cloud.json'), 'utf8'),
+        relay: await readFile(join(w.paths.cloudDir, 'relay.json'), 'utf8'),
         read: await w.store.read(),
       };
     }
 
-    it('where channels is offered: refuses before anything is removed, the binding, key and token unchanged, no unbind sent', async () => {
-      const w = await world({ typed: [''], loginName: OTHER });
-      await bindFirst(w);
-      const before = await onDisk(w);
-      expect(before.read?.token).toBe('host.token.value');
-      w.fake.starts.push(OFFERED);
-      await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(1);
-      expect(w.errors()).toBe(REFUSAL);
-      expect(w.text()).toBe(`${PROMPT}${NAMED}`);
-      expect(w.fake.calls.map((call) => call.route)).toEqual(['start']);
-      await expect(onDisk(w)).resolves.toEqual(before);
-      await expect(w.fileExists()).resolves.toBe(false);
-    });
+    it.each([
+      ['a login name that can be the user', 'olga', true],
+      ['a login name that cannot be the user', OTHER, true],
+      ['no terminal', 'olga', false],
+    ])(
+      'with %s: says it is already bound, asking and sending nothing, changing nothing',
+      async (_, loginName, terminal) => {
+        const w = await world({ typed: ['', '', ''], loginName, terminal });
+        await bindFirst(w);
+        await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
+        const before = await onDisk(w);
+        w.fake.starts.push(OFFERED);
+        await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+        expect({ out: w.text(), err: w.errors(), calls: w.fake.calls, typedLeft: w.typedLeft() }).toEqual({
+          out: `${ALREADY}Off for this server: channels. To turn them all on: asha --cloud all on\n`,
+          err: '',
+          calls: [],
+          typedLeft: 3,
+        });
+        await expect(onDisk(w)).resolves.toEqual(before);
+        await expect(w.fileExists()).resolves.toBe(false);
+      },
+    );
 
-    it('where the cloud does not answer bind/start until the input ends: gives up with the binding, key and token unchanged, no unbind sent', async () => {
-      const w = await world({ typed: [''], loginName: OTHER, clockMoves: true });
-      await bindFirst(w);
-      const before = await onDisk(w);
-      // The client's own words for its bounded request timing out (client.ts), at every try for 2 minutes.
-      const noAnswer = { kind: 'unreachable', detail: 'no answer within 30 s' } as const;
-      for (let i = 0; i < 8; i += 1) w.fake.starts.push(noAnswer);
-      await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(1);
-      expect(w.clock.slept).toEqual([2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000]);
-      expect(w.text()).toBe(
-        `${PROMPT}${NAMED}${LINES.unreachable}\nStill no answer. Press Enter to keep trying, or Ctrl-C to stop.\n`,
-      );
-      expect(w.errors()).toBe('');
-      expect(w.fake.calls.map((call) => call.route)).toEqual(Array.from({ length: 8 }, () => 'start'));
-      await expect(onDisk(w)).resolves.toEqual(before);
-    });
-
-    it('where the cloud answers 404 to bind/start: nothing is removed either', async () => {
-      const w = await world({ typed: [''], loginName: OTHER });
-      await bindFirst(w);
-      const before = await onDisk(w);
-      w.fake.starts.push({ kind: 'unexpected', status: 404, detail: 'not found' });
-      await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(1);
-      expect(w.errors()).toBe(
-        '✗ https://api.simplyautonomous.ai does not offer Cloud Connect yet (it answered 404 to /hosts/bind/start); name another with cloud=<address>\n',
-      );
-      expect(w.text()).toBe(`${PROMPT}${NAMED}`);
-      expect(w.fake.calls.map((call) => call.route)).toEqual(['start']);
-      await expect(onDisk(w)).resolves.toEqual(before);
-    });
-
-    it('where channels is not offered and the old binding cannot be removed after bind/start: says the unbind is not finished, exit 1, no code shown, no poll', async () => {
-      // The clock moves, so a regression that polls on ends at the code's expiry rather than hanging the run.
-      const w = await world({ typed: [''], loginName: OTHER, clockMoves: true });
-      await bindFirst(w);
-      w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
-      const io: LoginIo = {
-        ...w.io,
-        store: {
-          read: () => w.store.read(),
-          readBinding: () => w.store.readBinding(),
-          readStatus: () => w.store.readStatus(),
-          save: (binding, key, token) => w.store.save(binding, key, token),
-          remove: () => Promise.reject(new LockHeld(LOCK_FILE, 4242)),
-        },
-      };
-      await expect(login(w.ctx, ['no-browser', 'agree'], io)).resolves.toBe(1);
-      expect(w.errors()).toBe(
-        `✗ the unbind is not finished: ${LOCK_FILE} is held by live process 4242, so the key and token may still be on this machine. Run asha --logout again.\n`,
-      );
-      expect(w.text()).toBe(`${PROMPT}${NAMED}Unbound: the SimplyAutonomous.AI cloud has removed this server.\n`);
-      expect(w.fake.calls.map((call) => call.route)).toEqual(['start', 'unbind']);
-    });
-
-    it('where channels is not offered: asks bind/start first, then unbinds at the old binding’s cloud, then binds as before (the refusal is for channels only)', async () => {
-      const w = await world({ typed: [''], loginName: OTHER });
-      await bindFirst(w);
-      const key = newHostKey();
-      const io: LoginIo = { ...w.io, newKey: () => key };
-      w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
-      w.fake.polls.push({
-        kind: 'ok',
-        value: { ...BOUND, token: 'host.token.second', hostId: 'BBBBBBBBBBBBBBBBBBBBBB' },
+    for (const how of [
+      { name: 'with the word agree', args: ['no-browser', 'agree'], typed: ['', ''] },
+      { name: 'with Enter at both questions', args: ['no-browser'], typed: ['', '', ''] },
+    ]) {
+      it(`binding again after asha --logout ${how.name} stores the new host's sharing off and never on, where channels are offered`, async () => {
+        const w = await world({ typed: how.typed });
+        await bindFirst(w);
+        await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
+        await expect(logout(w.ctx, [], w.io)).resolves.toBe(EXIT.ok);
+        w.fake.starts.push(OFFERED);
+        w.fake.polls.push({ kind: 'ok', value: { ...BOUND, token: 'host.token.second', hostId: NEW_HOST } });
+        await expect(login(w.ctx, how.args, w.io)).resolves.toBe(0);
+        const fresh = { hostId: NEW_HOST, live: true, telemetry: true, sharing: false };
+        await expect(w.relay.settings(NEW_HOST)).resolves.toEqual(fresh);
+        const raw = JSON.parse(await readFile(join(w.paths.cloudDir, 'relay.json'), 'utf8')) as unknown;
+        expect(raw).toEqual(fresh);
+        await expect(w.channels.settings(NEW_HOST, 'nobody')).resolves.toMatchObject({ mode: 'on' });
       });
-      await expect(login(w.ctx, ['no-browser', 'agree'], io)).resolves.toBe(0);
-      expect(w.errors()).toBe('');
-      expect(w.fake.calls).toEqual([
-        {
-          route: 'start',
-          cloud: DEFAULT,
-          body: { publicKey: key.publicKey, name: 'lab-mac', platform: 'linux x64', version: '0.2.7' },
-        },
-        // The fake checks a signature against the key `bind/start` was last sent, the new one: the old key's signature
-        // on an unbind is cli-login.test.ts's to check.
-        { route: 'unbind', cloud: BETA, body: null, token: 'host.token.value', timestamp: STAMP, signed: false },
-        { route: 'poll', cloud: DEFAULT, body: { deviceCode: STARTED.deviceCode }, timestamp: STAMP, signed: true },
-      ]);
-      expect(w.text()).toBe(TEXT_NOT_OFFERED);
-      const bound = await w.store.read();
-      expect(bound?.binding).toEqual({
-        cloud: DEFAULT,
-        hostId: 'BBBBBBBBBBBBBBBBBBBBBB',
-        name: 'lab-mac',
-        userName: 'testuser2',
-        tokenExpiresAt: BOUND.expiresAt,
-        boundAt: AT,
-      });
-      expect(bound?.token).toBe('host.token.second');
-      await expect(w.fileExists()).resolves.toBe(false);
-    });
-
-    it('with a login name that can be the user: unbinds first at the old binding’s cloud, as before (R54), and binds the new host', async () => {
-      const w = await world({ typed: [''] });
-      await bindFirst(w);
-      w.fake.starts.push(OFFERED);
-      w.fake.polls.push({
-        kind: 'ok',
-        value: { ...BOUND, token: 'host.token.second', hostId: 'BBBBBBBBBBBBBBBBBBBBBB' },
-      });
-      await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
-      expect(w.fake.calls.map((call) => [call.route, call.cloud, call.token])).toEqual([
-        ['unbind', BETA, 'host.token.value'],
-        ['start', DEFAULT, undefined],
-        ['poll', DEFAULT, undefined],
-      ]);
-      expect(w.errors()).toBe('');
-      expect(w.text()).toBe(TEXT_CAN_BE_USER);
-      const bound = await w.store.read();
-      expect([bound?.binding.hostId, bound?.token]).toEqual(['BBBBBBBBBBBBBBBBBBBBBB', 'host.token.second']);
-    });
+    }
   });
 
   it('treats channels without relay as no channels', async () => {
@@ -507,7 +576,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     const w = await world();
     await expect(login(w.ctx, ['user=a', 'user=b'], w.io)).resolves.toBe(2);
     expect(w.errors()).toBe(
-      '--login takes only no-browser, agree, user=<id> and cloud=<address>, each once: "user=b"\n',
+      '--login takes only no-browser, agree or agree=<user name>, user=<id> and cloud=<address>, each once: "user=b"\n',
     );
   });
 });
@@ -525,7 +594,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
   it('turning down asks nothing and asks the cloud nothing, the user and telemetry kept', async () => {
     const w = await world({ typed: [] });
     await bindFirst(w);
-    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true });
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
     const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'bob' });
     await expect(cloud(w.ctx, ['channels', 'watch'], w.io)).resolves.toBe(0);
@@ -545,23 +614,74 @@ describe('--cloud channels off|watch|on (R36)', () => {
       ].join('\n'),
     );
     expect(w.minted).toEqual([]);
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: true });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: true,
+      sharing: false,
+    });
   });
 
-  it('turning off with nothing stored stores off, no agreement and the converted login name', async () => {
-    const w = await world({ loginName: 'Olga.K' });
+  // Asked for what already holds, a plain success that asks and stores nothing (the owner, 2026-12-01).
+  it('turning off with nothing stored says channels are already off, storing nothing', async () => {
+    const w = await world({ typed: [''] });
     await bindFirst(w);
     await expect(cloud(w.ctx, ['channels', 'off'], w.io)).resolves.toBe(0);
+    expect({ out: w.text(), err: w.errors(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+      out: '✓ channels already off\n',
+      err: '',
+      minted: [],
+      typedLeft: 1,
+    });
+    await expect(w.fileExists()).resolves.toBe(false);
+  });
+
+  it.each(['watch', 'on'] as const)(
+    'asked for %s where it is stored, with the current agreement and the same user, says so and asks, mints and stores nothing',
+    async (mode) => {
+      const w = await world({ typed: ['', ''] });
+      await bindFirst(w);
+      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      await w.channels.write({ hostId: HOST_ID, mode, agreement, user: 'olga' });
+      const before = await readFile(join(w.paths.cloudDir, 'channels.json'), 'utf8');
+      await expect(cloud(w.ctx, ['channels', mode], w.io)).resolves.toBe(EXIT.ok);
+      expect({ out: w.text(), err: w.errors(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+        out: `✓ channels already ${mode}\n`,
+        err: '',
+        minted: [],
+        typedLeft: 2,
+      });
+      await expect(readFile(join(w.paths.cloudDir, 'channels.json'), 'utf8')).resolves.toBe(before);
+    },
+  );
+
+  // Text 1 is the one agreed before 2026-12-02, which did not name applications and their jobs' progress.
+  it.each([
+    ['text 1, the earlier one', 1],
+    ['text 2, before CPU use and GPU use were named', 2],
+    ['a later number', AGREEMENT_NUMBER + 1],
+  ])('asked for on where it is stored under %s, asks for the current text again (R36)', async (_name, number) => {
+    const w = await world({ typed: ['', ''] });
+    await bindFirst(w);
+    const older = { number, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: older, user: 'olga' });
+    w.mint.push({ kind: 'ok', grant: grant(true) });
+    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect({ out: w.text(), minted: w.minted.length, typedLeft: w.typedLeft() }).toEqual({
+      out: `${agreementText('olga')}\n${RAISE_ON}\n${MODE_ON}\n`,
+      minted: 1,
+      typedLeft: 0,
+    });
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
-      mode: 'off',
-      agreement: null,
-      user: 'olga-k',
+      mode: 'on',
+      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      user: 'olga',
     });
   });
 
   it('turning up past no agreement asks the mint, prints the text, and stores the agreement at Enter', async () => {
-    const w = await world({ typed: [''] });
+    const w = await world({ typed: ['', ''] });
     await bindFirst(w);
     w.mint.push({ kind: 'ok', grant: grant(true) });
     await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(0);
@@ -569,7 +689,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
       { cloud: 'https://api-beta.simplyautonomous.ai', hostId: HOST_ID, hostToken: 'host.token.value', offsetMs: 0 },
     ]);
     expect(w.text()).toBe(
-      `${agreementText('olga')}\nChannels are on for this server: its account's browser can read and write them.\n`,
+      `${agreementText('olga')}\n${RAISE_ON}\nChannels are on for this server: its account's browser can read and write them.\n`,
     );
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
@@ -577,14 +697,19 @@ describe('--cloud channels off|watch|on (R36)', () => {
       agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
       user: 'olga',
     });
-    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, live: true, telemetry: false });
+    await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: false,
+      sharing: false,
+    });
   });
 
   it('corrects the clock and asks again after a clock_skew', async () => {
     const w = await world({ terminal: false });
     await bindFirst(w);
     w.mint.push({ kind: 'clock_skew', serverTime: START + 60_000 }, { kind: 'ok', grant: grant(true) });
-    await expect(cloud(w.ctx, ['channels', 'watch', 'agree'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['channels', 'watch', 'agree=testuser2'], w.io)).resolves.toBe(0);
     expect(w.minted.map((call) => call.offsetMs)).toEqual([0, 60_000]);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({
       mode: 'watch',
@@ -616,6 +741,49 @@ describe('--cloud channels off|watch|on (R36)', () => {
     await expect(w.fileExists()).resolves.toBe(false);
   });
 
+  it('when the mint answers clock_skew twice, says the clock is off and changes nothing', async () => {
+    const w = await world({ typed: [''] });
+    await bindFirst(w);
+    w.mint.push({ kind: 'clock_skew', serverTime: START + 60_000 }, { kind: 'clock_skew', serverTime: START + 60_000 });
+    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(1);
+    expect({ err: w.errors(), out: w.text(), asked: w.minted.length }).toEqual({
+      err: "✗ cannot ask the cloud whether this stage allows channels (this machine's clock is off from the cloud's), so nothing is changed\n",
+      out: '',
+      asked: 2,
+    });
+    await expect(w.fileExists()).resolves.toBe(false);
+  });
+
+  it.each([
+    ['the binding', (w: World) => w.paths.cloudBindingFile],
+    ['channels.json', (w: World) => join(w.paths.cloudDir, 'channels.json')],
+  ])('with %s unreadable, says why, exit 1, asking and minting nothing', async (_, file) => {
+    const w = await world({ typed: ['', ''] });
+    await bindFirst(w);
+    await writeFile(file(w), 'not json');
+    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(EXIT.failed);
+    expect({ out: w.text(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+      out: '',
+      minted: [],
+      typedLeft: 2,
+    });
+    expect(w.errors()).toMatch(/^✗ .*\n$/);
+    expect(w.errors()).toContain(file(w));
+  });
+
+  it('with nothing stored and a login name that cannot be the user, refuses it, exit 1, asking and storing nothing', async () => {
+    const w = await world({ typed: ['', ''], loginName: OTHER });
+    await bindFirst(w);
+    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(EXIT.failed);
+    expect({ out: w.text(), err: w.errors(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+      out: '',
+      err: `✗ your login name "${OTHER}" converts to "${OTHER}", which cannot be a user ID: ${OTHER_WORDS}; type user=<id> to choose one\n`,
+      minted: [],
+      typedLeft: 2,
+    });
+    await expect(w.fileExists()).resolves.toBe(false);
+  });
+
   it('without a terminal or agree prints the text, stores nothing and exits with the usage code', async () => {
     const w = await world({ terminal: false });
     await bindFirst(w);
@@ -633,18 +801,97 @@ describe('--cloud channels off|watch|on (R36)', () => {
     await expect(w.fileExists()).resolves.toBe(false);
   });
 
-  it('turning up within the stored agreement asks nothing', async () => {
-    const w = await world({ typed: [] });
+  // The security review of 2026-11-30, M1: an agreement stored with channels left off (a Ctrl-C at --login's second
+  // question, or agree without the account's name) is not enough to open them; raising names the account again.
+  it.each([
+    ['on', RAISE_ON],
+    ['watch', RAISE_WATCH],
+  ] as const)(
+    'turning up to %s within the stored agreement asks the mint nothing, names the account and takes Enter',
+    async (mode, question) => {
+      const w = await world({ typed: [''] });
+      await bindFirst(w);
+      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      await w.channels.write({ hostId: HOST_ID, mode: 'off', agreement, user: 'olga' });
+      await expect(cloud(w.ctx, ['channels', mode], w.io)).resolves.toBe(0);
+      expect(w.minted).toEqual([]);
+      expect(w.text()).toBe(`${question}\n${mode === 'on' ? MODE_ON : MODE_WATCH}\n`);
+      await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
+        hostId: HOST_ID,
+        mode,
+        agreement,
+        user: 'olga',
+      });
+    },
+  );
+
+  it.each([
+    [[null], 130],
+    [[], 1],
+  ] as const)(
+    'turning up within the stored agreement changes nothing at %j at the account question',
+    async (typed, exit) => {
+      const w = await world({ typed: [...typed] });
+      await bindFirst(w);
+      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      const stored = { hostId: HOST_ID, mode: 'watch', agreement, user: 'olga' } as const;
+      await w.channels.write(stored);
+      await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(exit);
+      expect(w.text()).toBe(`${RAISE_ON}\n`);
+      await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual(stored);
+    },
+  );
+
+  it.each([
+    [[], RAISE_NO_NAME],
+    [['agree'], RAISE_NO_NAME],
+    [['agree=scammer'], '✗ agree=scammer does not name the account this server is bound to, so nothing is changed\n'],
+  ])(
+    'without a terminal, turning up within the stored agreement with %j changes nothing and says why',
+    async (extra, why) => {
+      const w = await world({ terminal: false });
+      await bindFirst(w);
+      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+      const stored = { hostId: HOST_ID, mode: 'off', agreement, user: 'olga' } as const;
+      await w.channels.write(stored);
+      await expect(cloud(w.ctx, ['channels', 'on', ...extra], w.io)).resolves.toBe(2);
+      expect(w.errors()).toBe(why);
+      expect(w.text()).toBe('');
+      await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual(stored);
+    },
+  );
+
+  it('without a terminal, agree=<the bound account> turns up within the stored agreement', async () => {
+    const w = await world({ terminal: false });
     await bindFirst(w);
-    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
-    await w.channels.write({ hostId: HOST_ID, mode: 'off', agreement, user: 'olga' });
-    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(0);
-    expect(w.minted).toEqual([]);
+    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'watch', agreement, user: 'olga' });
+    await expect(cloud(w.ctx, ['channels', 'on', 'agree=testuser2'], w.io)).resolves.toBe(0);
+    expect(w.text()).toBe(`${MODE_ON}\n`);
+    await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({ mode: 'on', agreement });
+  });
+
+  it('without a terminal, plain agree past no agreement prints the text, then refuses for want of the name, storing nothing', async () => {
+    const w = await world({ terminal: false });
+    await bindFirst(w);
+    w.mint.push({ kind: 'ok', grant: grant(true) });
+    await expect(cloud(w.ctx, ['channels', 'on', 'agree'], w.io)).resolves.toBe(2);
+    expect(w.text()).toBe(`${agreementText('olga')}\n`);
+    expect(w.errors()).toBe(RAISE_NO_NAME);
+    await expect(w.fileExists()).resolves.toBe(false);
+  });
+
+  it('keeping the same mode asks nothing, a user=<id> change included', async () => {
+    const w = await world({ terminal: false });
+    await bindFirst(w);
+    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
+    await expect(cloud(w.ctx, ['channels', 'on', 'user=bob'], w.io)).resolves.toBe(0);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'on',
       agreement,
-      user: 'olga',
+      user: 'bob',
     });
   });
 
@@ -652,15 +899,15 @@ describe('--cloud channels off|watch|on (R36)', () => {
     const w = await world({ terminal: false });
     await bindFirst(w);
     w.mint.push({ kind: 'ok', grant: grant(true) });
-    await expect(cloud(w.ctx, ['channels', 'on', 'user=bob', 'agree'], w.io)).resolves.toBe(0);
+    await expect(cloud(w.ctx, ['channels', 'on', 'user=bob', 'agree=testuser2'], w.io)).resolves.toBe(0);
     expect(w.text()).toContain(agreementText('bob'));
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({ user: 'bob' });
   });
 
-  it("refuses a user=<id> of another account's form", async () => {
+  it.each(['off', 'watch', 'on'])("refuses a user=<id> of another account's form on channels %s", async (mode) => {
     const w = await world();
     await bindFirst(w);
-    await expect(cloud(w.ctx, ['channels', 'off', `user=${OTHER}`], w.io)).resolves.toBe(2);
+    await expect(cloud(w.ctx, ['channels', mode, `user=${OTHER}`], w.io)).resolves.toBe(2);
     expect(w.errors()).toBe(`✗ user=: ${OTHER_WORDS}\n`);
     await expect(w.fileExists()).resolves.toBe(false);
   });
@@ -670,6 +917,8 @@ describe('--cloud channels off|watch|on (R36)', () => {
     [['channels', 'maybe']],
     [['channels', 'on', 'now']],
     [['channels', 'on', 'agree', 'agree']],
+    [['channels', 'on', 'agree', 'agree=testuser2']],
+    [['channels', 'on', 'agree=']],
   ])('refuses %j', async (args) => {
     const w = await world();
     await expect(cloud(w.ctx, args, w.io)).resolves.toBe(2);
@@ -748,14 +997,17 @@ describe("--login's files agreement where bind/start offers artifacts (files pla
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({ mode: 'on' });
   });
 
-  it('with the word agree off a terminal, stores the agreement given by the flag', async () => {
+  it.each([
+    ['agree=testuser2, naming the bound account, stores it on', 'agree=testuser2', true],
+    ['the bare word agree stores it off: nothing is turned on for an account nobody named', 'agree', false],
+  ])('off a terminal, the agreement is given by the flag and %s', async (_, word, on) => {
     const w = await world({ terminal: false, files: true });
     w.fake.starts.push(FILES_OFFERED);
     w.fake.polls.push({ kind: 'ok', value: BOUND });
-    await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
+    await expect(login(w.ctx, ['no-browser', word], w.io)).resolves.toBe(0);
     await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({
       hostId: HOST_ID,
-      on: true,
+      on,
       agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'flag' },
     });
   });
@@ -774,10 +1026,51 @@ describe('--cloud artifacts on|off (files plan R3)', () => {
   it('off asks nothing and asks the cloud nothing', async () => {
     const w = await world({ files: true });
     await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement });
     await expect(cloud(w.ctx, ['artifacts', 'off'], w.io)).resolves.toBe(0);
     expect(w.minted).toEqual([]);
     expect(w.text()).toBe('File storage is off for this server: no new file is copied to the website.\n');
-    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false, agreement: null });
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false, agreement });
+  });
+
+  // Asked for what already holds, a plain success that asks and stores nothing (the owner, 2026-12-01).
+  it('off with nothing stored says file storage is already off, storing nothing', async () => {
+    const w = await world({ files: true });
+    await bindFirst(w);
+    await expect(cloud(w.ctx, ['artifacts', 'off'], w.io)).resolves.toBe(0);
+    expect({ out: w.text(), minted: w.minted }).toEqual({ out: '✓ file storage already off\n', minted: [] });
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toBeUndefined();
+  });
+
+  it('on where it is on with the current agreement and the notice agreed says so, asking, minting and storing nothing', async () => {
+    const w = await world({ files: true, typed: ['', 'yes'] });
+    await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement });
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(0);
+    expect({ out: w.text(), err: w.errors(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+      out: '✓ file storage already on\n',
+      err: '',
+      minted: [],
+      typedLeft: 2,
+    });
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: true, agreement });
+  });
+
+  it('on where it is on under another files text asks for the current one again', async () => {
+    const w = await world({ files: true, typed: [''] });
+    await bindFirst(w);
+    const older = { number: FILES_AGREEMENT_NUMBER + 1, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: older });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(0);
+    expect(w.text()).toBe(`${filesAgreementText()}\n${FILES_ON}`);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      on: true,
+      agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+    });
   });
 
   it('on without the agreement asks the mint, prints the text and stores it at Enter', async () => {
@@ -830,7 +1123,7 @@ describe('--cloud artifacts on|off (files plan R3)', () => {
     await bindFirst(w);
     await expect(cloud(w.ctx, ['artifacts', 'maybe'], w.io)).resolves.toBe(2);
     expect(w.errors()).toBe(
-      '--cloud takes status, live on|off, telemetry on|off, channels off|watch|on with user=<id> and agree, or artifacts on [agree]|off\n',
+      '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off\n',
     );
   });
 });
@@ -863,5 +1156,531 @@ describe("--cloud status's file-storage lines (files plan R3)", () => {
       });
     await expect(cloud(w.ctx, ['status'], w.io)).resolves.toBe(0);
     expect(w.text()).toContain(`${lines.join('\n')}\n`);
+  });
+});
+
+// The thumbnail container's notice at the one act that makes thumbnails run (licence-agreement R11, A11): switching
+// Cloud Connect 4's file storage on, by `--cloud artifacts on` or at `--login`, is refused until the notice at its
+// fingerprint is agreed — through the daemon's own check (R3's lists), shown on stderr, `yes` at a terminal or
+// `--accept-all-licenses` (R6) — and nothing is stored while it is not.
+describe("the thumbnail container's notice at --cloud artifacts on (licence-agreement R11; A11)", () => {
+  const MINTED = { kind: 'ok', grant: grant(true, true) } as const;
+  const SHOWN = licenceText(LICENCE_OFFER, FILES_NEEDING);
+
+  it('on with the notice outstanding shows it after the files text, asks for yes, agrees it and stores the switch on', async () => {
+    const w = await world({ typed: ['', 'yes'], files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(0);
+    expect(w.text()).toBe(`${filesAgreementText()}\n${FILES_ON}`);
+    expect(w.errors()).toBe(`${SHOWN}${LICENCES_QUESTION_FILES}`);
+    expect(w.licence.calls).toEqual([{ offer: LICENCE_OFFER, how: 'terminal' }]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      on: true,
+      agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+    });
+  });
+
+  it('any answer but yes agrees nothing and stores nothing, not even the files agreement', async () => {
+    const w = await world({ typed: ['', 'maybe'], files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(1);
+    expect(w.errors()).toBe(`${SHOWN}${LICENCES_QUESTION_FILES}${LICENCES_NOT_AGREED_FILES_LINE}`);
+    expect(w.licence.calls).toEqual([]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toBeUndefined();
+  });
+
+  it('with --accept-all-licenses and the word agree, off a terminal, agrees by the flag without asking', async () => {
+    const w = await world({ terminal: false, files: true, licence: 'outstanding', acceptAllLicenses: true });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on', 'agree'], w.io)).resolves.toBe(0);
+    expect(w.errors()).toBe(SHOWN);
+    expect(w.licence.calls).toEqual([{ offer: LICENCE_OFFER, how: 'flag' }]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toMatchObject({ on: true });
+  });
+
+  it("off a terminal and without the flag is refused with R6's line, and nothing is stored", async () => {
+    const w = await world({ terminal: false, files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on', 'agree'], w.io)).resolves.toBe(1);
+    expect(w.errors()).toBe(LICENCES_NO_TERMINAL_LINE);
+    expect(w.licence.calls).toEqual([]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toBeUndefined();
+  });
+
+  it('a notice that changed while it was shown is not agreed: said, and nothing is stored', async () => {
+    const w = await world({ typed: ['', 'yes'], files: true, licence: 'changing' });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(1);
+    expect(w.errors()).toBe(`${SHOWN}${LICENCES_QUESTION_FILES}${LICENCES_CHANGED_FILES_LINE}`);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toBeUndefined();
+  });
+
+  it('with the files agreement current it asks the notice alone, and not the mint', async () => {
+    const w = await world({ typed: ['yes'], files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: false, agreement });
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(0);
+    expect(w.minted).toEqual([]);
+    expect(w.text()).toBe(FILES_ON);
+    expect(w.errors()).toBe(`${SHOWN}${LICENCES_QUESTION_FILES}`);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: true, agreement });
+  });
+
+  // Already on holds only with no notice outstanding (the owner, 2026-12-01): an outstanding notice is asked.
+  it('on where it is on with the current agreement but the notice outstanding asks the notice, not "already on"', async () => {
+    const w = await world({ typed: ['yes'], files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement });
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(0);
+    expect({ out: w.text(), err: w.errors(), minted: w.minted }).toEqual({
+      out: FILES_ON,
+      err: `${SHOWN}${LICENCES_QUESTION_FILES}`,
+      minted: [],
+    });
+    expect(w.licence.calls).toEqual([{ offer: LICENCE_OFFER, how: 'terminal' }]);
+  });
+
+  it('on where it is on with a notice file that cannot be read is not "already on": the refusal is said, nothing stored', async () => {
+    const w = await world({ typed: ['yes'], files: true });
+    await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement });
+    const invalid = new LicenceAgreementInvalid('/home/licences.json', 'not JSON');
+    const io: LoginIo = {
+      ...w.io,
+      thumbnailer: { outstanding: () => Promise.reject(invalid), agree: () => Promise.resolve(false) },
+    };
+    await expect(cloud(w.ctx, ['artifacts', 'on'], io)).resolves.toBe(EXIT.failed);
+    expect({ out: w.text(), err: w.errors(), typedLeft: w.typedLeft() }).toEqual({
+      out: '',
+      err: `✗ ${invalid.message}\n`,
+      typedLeft: 1,
+    });
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: true, agreement });
+  });
+
+  it('on where it is on rethrows any other failure reading the notice', async () => {
+    const w = await world({ files: true });
+    await bindFirst(w);
+    const agreement = { number: FILES_AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' as const };
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement });
+    const failure = new Error('EIO: i/o error, read');
+    const io: LoginIo = {
+      ...w.io,
+      thumbnailer: { outstanding: () => Promise.reject(failure), agree: () => Promise.resolve(false) },
+    };
+    await expect(cloud(w.ctx, ['artifacts', 'on'], io)).rejects.toBe(failure);
+  });
+
+  it('off asks nothing of the notice', async () => {
+    const w = await world({ files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    await expect(cloud(w.ctx, ['artifacts', 'off'], w.io)).resolves.toBe(0);
+    expect(w.errors()).toBe('');
+    expect(w.licence.calls).toEqual([]);
+  });
+
+  it('a Ctrl-C while the question waits ends the command interrupted, with nothing stored', async () => {
+    const w = await world({ typed: ['', null], files: true, licence: 'outstanding' });
+    await bindFirst(w);
+    w.mint.push(MINTED);
+    await expect(cloud(w.ctx, ['artifacts', 'on'], w.io)).resolves.toBe(EXIT.interrupted);
+    expect(w.licence.calls).toEqual([]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toBeUndefined();
+  });
+});
+
+describe("the thumbnail container's notice at --login's files agreement (licence-agreement R11; A11)", () => {
+  it('asks for it after the files text and stores the switch on once it is agreed', async () => {
+    const w = await world({ typed: ['', '', 'yes', ''], files: true, licence: 'outstanding' });
+    w.fake.starts.push(FILES_OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    expect(w.errors()).toBe(`${licenceText(LICENCE_OFFER, FILES_NEEDING)}${LICENCES_QUESTION_FILES}`);
+    expect(w.licence.calls).toEqual([{ offer: LICENCE_OFFER, how: 'terminal' }]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toMatchObject({ on: true });
+  });
+
+  it('declined, the binding goes on with file storage off, and says how to switch it on', async () => {
+    const w = await world({ typed: ['', '', 'no', ''], files: true, licence: 'outstanding' });
+    w.fake.starts.push(FILES_OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    expect(w.text()).toContain(LINES.filesStayOff);
+    expect(w.licence.calls).toEqual([]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false, agreement: null });
+  });
+
+  it("off a terminal with the word agree but without the flag, file storage stays off with R6's line", async () => {
+    const w = await world({ terminal: false, files: true, licence: 'outstanding' });
+    w.fake.starts.push(FILES_OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
+    expect(w.errors()).toBe(LICENCES_NO_TERMINAL_LINE);
+    expect(w.text()).toContain(LINES.filesStayOff);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false, agreement: null });
+  });
+
+  it('off a terminal with agree=<the bound account> and --accept-all-licenses, agrees by the flag and stores the switch on', async () => {
+    const w = await world({ terminal: false, files: true, licence: 'outstanding', acceptAllLicenses: true });
+    w.fake.starts.push(FILES_OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser', 'agree=testuser2'], w.io)).resolves.toBe(0);
+    expect(w.licence.calls).toEqual([{ offer: LICENCE_OFFER, how: 'flag' }]);
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toMatchObject({ on: true });
+  });
+
+  it('asks nothing of the notice when the files text was declined', async () => {
+    const w = await world({ typed: ['', 'no', ''], files: true, licence: 'outstanding' });
+    w.fake.starts.push(FILES_OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    expect(w.errors()).toBe('');
+    expect(w.licence.calls).toEqual([]);
+  });
+});
+
+// docs/plans/cloud-connect-all.md: `asha --cloud all on|off`, and the question `--login` ends with.
+describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
+  const EVERY_ON = '✓ Every Cloud Connect feature is on for this server.\n';
+  const SHARING_ON = `${SHARING_STATEMENTS.join('\n\n')}\n\nSharing is on for this server.\n`;
+  const INFERENCE_LEFT =
+    'Remote inference is left off, since it needs its models named: asha --cloud all on models=<id>[,<id>…] turns it on too.\n';
+  const USAGE =
+    '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, apps on|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n';
+
+  /** A bound home with live on and everything else as a binding that agreed to nothing leaves it. */
+  async function boundOff(options: WorldOptions = {}): Promise<World> {
+    const w = await world({ files: true, every: true, ...options });
+    await bindFirst(w);
+    await w.relay.writeSettings({ hostId: HOST_ID, live: false, telemetry: false, sharing: false });
+    return w;
+  }
+
+  async function stored(w: World) {
+    return {
+      relay: await w.relay.settings(HOST_ID),
+      channels: await w.channels.stored(HOST_ID),
+      artifacts: await w.artifacts.stored(HOST_ID),
+      apps: await w.apps.stored(HOST_ID),
+      inference: await w.inference.stored(HOST_ID),
+    };
+  }
+
+  it('on, at a terminal with nothing agreed: each text by its own step, each agreement stored as its command stores it, sharing last after its six statements', async () => {
+    const w = await boundOff({ typed: ['', '', ''] });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      [
+        'Live is on for this server.',
+        agreementText('olga'),
+        RAISE_ON,
+        MODE_ON,
+        'Telemetry is on for this server.',
+        filesAgreementText(),
+        'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
+        'Applications you open in the website may now start their own teams on this server.',
+        `${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`,
+      ].join('\n'),
+    );
+    expect(w.errors()).toBe('');
+    expect(w.typedLeft()).toBe(0);
+    await expect(stored(w)).resolves.toEqual({
+      relay: { hostId: HOST_ID, live: true, telemetry: true, sharing: true },
+      channels: {
+        hostId: HOST_ID,
+        mode: 'on',
+        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+        user: 'olga',
+      },
+      artifacts: { hostId: HOST_ID, on: true, agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'terminal' } },
+      apps: { hostId: HOST_ID, on: true },
+      inference: undefined,
+    });
+  });
+
+  it('on, with everything agreed and on already: asks nothing, reads no line and asks no mint', async () => {
+    const w = await boundOff({ typed: ['unread'] });
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
+    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
+    await w.apps.write({ hostId: HOST_ID, on: true });
+    await w.inference.write({ hostId: HOST_ID, on: true, models: ['m'], max: 1 });
+    const before = await stored(w);
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      `✓ live already on\n✓ channels already on\n✓ telemetry already on\n✓ file storage already on\nApplications you open in the website may now start their own teams on this server.\n✓ sharing already on\n${EVERY_ON}`,
+    );
+    expect({ typedLeft: w.typedLeft(), minted: w.minted, err: w.errors() }).toEqual({
+      typedLeft: 1,
+      minted: [],
+      err: '',
+    });
+    await expect(stored(w)).resolves.toEqual(before);
+  });
+
+  it('on, off a terminal with agree=<the bound account>: every agreement by the flag, nothing asked', async () => {
+    const w = await boundOff({ terminal: false });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on', 'agree=testuser2', 'user=ana'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text().endsWith(`${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`)).toBe(true);
+    await expect(stored(w)).resolves.toMatchObject({
+      relay: { live: true, telemetry: true, sharing: true },
+      channels: { mode: 'on', agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' }, user: 'ana' },
+      artifacts: { on: true, agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'flag' } },
+      apps: { on: true },
+    });
+  });
+
+  it('on, where the stage refuses channels: channels, telemetry and file storage stay off, the rest are on, exit 1', async () => {
+    const w = await boundOff({ typed: ['unread'] });
+    w.mint.push({ kind: 'ok', grant: grant(false) }, { kind: 'ok', grant: grant(false) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.failed);
+    expect(w.text()).toBe(
+      [
+        'Live is on for this server.',
+        'Applications you open in the website may now start their own teams on this server.',
+        `${SHARING_ON}${INFERENCE_LEFT}Still off: channels, telemetry, file storage. Each has its own command; asha --cloud status shows them.\n`,
+      ].join('\n'),
+    );
+    expect(w.errors()).toBe(
+      "✗ this stage does not allow channels for this server's account, so nothing is changed\n" +
+        '✗ telemetry is not turned on: the text that names it, the channels agreement, is not agreed to\n' +
+        "✗ this stage does not allow channels for this server's account, so nothing is changed\n",
+    );
+    expect(w.typedLeft()).toBe(1);
+    await expect(stored(w)).resolves.toEqual({
+      relay: { hostId: HOST_ID, live: true, telemetry: false, sharing: true },
+      channels: undefined,
+      artifacts: undefined,
+      apps: { hostId: HOST_ID, on: true },
+      inference: undefined,
+    });
+  });
+
+  it('on, off a terminal without agree: the texts are shown, nothing they cover is turned on, exit 2', async () => {
+    const w = await boundOff({ terminal: false });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.usage);
+    expect(w.text()).toContain(agreementText('olga'));
+    expect(w.text()).toContain(filesAgreementText());
+    expect(
+      w
+        .text()
+        .endsWith(
+          'Still off: channels, telemetry, file storage. Each has its own command; asha --cloud status shows them.\n',
+        ),
+    ).toBe(true);
+    await expect(stored(w)).resolves.toMatchObject({
+      relay: { live: true, telemetry: false },
+      channels: undefined,
+      artifacts: undefined,
+      apps: { on: true },
+    });
+  });
+
+  it('on, interrupted at the first question: exit 130, no step after it runs and no last line is printed', async () => {
+    const w = await boundOff({ typed: [null] });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.interrupted);
+    expect(w.text()).toBe(`Live is on for this server.\n${agreementText('olga')}\n`);
+    await expect(stored(w)).resolves.toEqual({
+      relay: { hostId: HOST_ID, live: true, telemetry: false, sharing: false },
+      channels: undefined,
+      artifacts: undefined,
+      apps: undefined,
+      inference: undefined,
+    });
+  });
+
+  it('off: all seven stored off, nothing asked, no mint asked', async () => {
+    const w = await boundOff({ typed: ['unread'] });
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
+    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
+    await w.apps.write({ hostId: HOST_ID, on: true });
+    await w.inference.write({ hostId: HOST_ID, on: true, models: ['m'], max: 1 });
+    await expect(cloud(w.ctx, ['all', 'off'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text().endsWith('✓ Every Cloud Connect feature is off for this server.\n')).toBe(true);
+    expect({ typedLeft: w.typedLeft(), minted: w.minted, err: w.errors() }).toEqual({
+      typedLeft: 1,
+      minted: [],
+      err: '',
+    });
+    await expect(stored(w)).resolves.toEqual({
+      relay: { hostId: HOST_ID, live: false, telemetry: false, sharing: false },
+      channels: { hostId: HOST_ID, mode: 'off', agreement, user: 'olga' },
+      artifacts: { hostId: HOST_ID, on: false, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } },
+      apps: { hostId: HOST_ID, on: false },
+      inference: { hostId: HOST_ID, on: false, models: [], max: 0 },
+    });
+  });
+
+  it.each([
+    [['all']],
+    [['all', 'maybe']],
+    [['all', 'off', 'agree']],
+    [['all', 'on', 'agree', 'agree=x']],
+    [['all', 'on', 'now']],
+    [['all', 'on', 'max=2']],
+    [['all', 'on', 'models=a', 'models=b']],
+  ])('%j is a usage error that changes nothing', async (args) => {
+    const w = await boundOff();
+    const before = await stored(w);
+    await expect(cloud(w.ctx, args, w.io)).resolves.toBe(EXIT.usage);
+    expect({ out: w.text(), err: w.errors() }).toEqual({ out: '', err: USAGE });
+    await expect(stored(w)).resolves.toEqual(before);
+  });
+
+  it('on with models= and max=: inference is turned on last by its own command, and no line says it is left off', async () => {
+    const w = await boundOff({ terminal: false, chat: ['m1', 'm2'] });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    const args = ['all', 'on', 'agree=testuser2', 'models=m1,m2', 'max=2'];
+    await expect(cloud(w.ctx, args, w.io)).resolves.toBe(EXIT.ok);
+    expect(
+      w
+        .text()
+        .endsWith(
+          `${SHARING_ON}Remote inference is on for this server: m1, m2, at most 2 requests at once.\nThe daemon reads it within 2 seconds.\n${EVERY_ON}`,
+        ),
+    ).toBe(true);
+    await expect(w.inference.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      on: true,
+      models: ['m1', 'm2'],
+      max: 2,
+    });
+  });
+
+  it('on with a model the catalogue does not hold: inference says so and stays off, the rest are on, exit 2', async () => {
+    const w = await boundOff({ terminal: false, chat: ['m1'] });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on', 'agree=testuser2', 'models=nope'], w.io)).resolves.toBe(EXIT.usage);
+    expect(w.errors()).toBe('✗ not a chat model in the catalogue: nope (see the catalogue folder of the harness)\n');
+    expect(w.text().endsWith('Still off: inference. Each has its own command; asha --cloud status shows them.\n')).toBe(
+      true,
+    );
+    await expect(stored(w)).resolves.toMatchObject({
+      relay: { live: true, telemetry: true, sharing: true },
+      inference: undefined,
+    });
+  });
+
+  it.each([['on'], ['off']])('%s on a server that is not bound: says so, exit 1', async (word) => {
+    const w = await world({ files: true, every: true });
+    await expect(cloud(w.ctx, ['all', word], w.io)).resolves.toBe(EXIT.failed);
+    expect({ out: w.text(), err: w.errors() }).toEqual({
+      out: '',
+      err: 'This server is not bound to a SimplyAutonomous.AI account. Run asha --login to bind it.\n',
+    });
+  });
+});
+
+describe("--login's last question (cloud-connect-all R6 to R10)", () => {
+  const FILES_AND_CHANNELS = {
+    kind: 'ok',
+    value: { ...STARTED, relay: true, channels: true, artifacts: true },
+  } as const;
+
+  async function answered(last: string | null) {
+    const w = await world({ typed: ['', '', last], files: true, every: true });
+    w.fake.starts.push(FILES_AND_CHANNELS);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    return w;
+  }
+
+  it.each([[''], ['y'], ['YES'], [' Yes ']])(
+    '%j is a yes: channels, telemetry, file storage and apps on',
+    async (line) => {
+      const w = await answered(line);
+      expect(w.text()).toContain(`${QUESTION}\nTelemetry is on for this server.\n${LAST_ON}\n`);
+      expect(w.text()).not.toContain(ALL_OFF);
+      await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        live: true,
+        telemetry: true,
+        sharing: false,
+      });
+      await expect(w.channels.stored(HOST_ID)).resolves.toMatchObject({ mode: 'on' });
+      await expect(w.artifacts.stored(HOST_ID)).resolves.toMatchObject({ on: true });
+      await expect(w.apps.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: true });
+    },
+  );
+
+  it.each([['n'], ['no'], ['maybe'], [null]])(
+    '%j is a no: they are stored off with each agreement kept, live stays on, and the one command is printed last',
+    async (line) => {
+      const w = await answered(line);
+      expect(w.text().endsWith(`${QUESTION}\nTelemetry is off for this server.\n${LAST_OFF}\n${ALL_OFF}\n`)).toBe(true);
+      await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        live: true,
+        telemetry: false,
+        sharing: false,
+      });
+      await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        mode: 'off',
+        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+        user: 'olga',
+      });
+      await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        on: false,
+        agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      });
+      await expect(w.apps.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false });
+    },
+  );
+
+  it('a yes turns file storage on only where its text was agreed: declined, it stays off', async () => {
+    const w = await world({ typed: ['', 'no', ''], files: true, every: true });
+    w.fake.starts.push(FILES_AND_CHANNELS);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    await expect(w.channels.stored(HOST_ID)).resolves.toMatchObject({ mode: 'on' });
+    await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, on: false, agreement: null });
+  });
+
+  it('off a terminal with neither word: nothing is bound, exit 2, and stderr names the command that binds', async () => {
+    const w = await world({ terminal: false, files: true, every: true });
+    w.fake.starts.push(FILES_AND_CHANNELS);
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.usage);
+    expect(w.errors()).toBe(
+      'Nothing is bound: the text above cannot be agreed to without a terminal. To agree, bind and turn on all Cloud Connect features: asha --login agree=<user name>, naming your account.\n',
+    );
+    await expect(w.store.read()).resolves.toBeUndefined();
+    await expect(w.fileExists()).resolves.toBe(false);
+  });
+
+  it('on a server already bound, names the features that are off and the one command; with none off, adds nothing', async () => {
+    const w = await world({ files: true, every: true });
+    await bindFirst(w);
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: false, sharing: false });
+    await w.apps.write({ hostId: HOST_ID, on: true });
+    const already = '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n';
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      `${already}Off for this server: telemetry, channels, file storage. To turn them all on: asha --cloud all on\n`,
+    );
+    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
+    w.out.length = 0;
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(already);
   });
 });

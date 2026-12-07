@@ -38,7 +38,7 @@ import {
   type Block,
   type BlockResult,
 } from './blocks.js';
-import { checkSetFile, collectChunk, parseFrozenSet, reentry, transcriptsText } from './collect.js';
+import { checkSetFile, collectChunk, parseFrozenSet, reentry, servedKind, transcriptsText } from './collect.js';
 import { consultStep, type ConsultStep, type ConsultTry, type FormRead } from './consults.js';
 import {
   directorBoundMs,
@@ -68,8 +68,8 @@ import {
   resultLineFault,
 } from './ledger.js';
 import { inJob, keyOf, PARITY_READINGS, parityInForce, preludeJobs, preludeStep, type PreludeStep } from './prelude.js';
-import type { Profile } from './profile.js';
-import { baselineEvents } from './baseline.js';
+import { noProfileRefusal, type Profile } from './profile.js';
+import { baselineEvents, tooEasy } from './baseline.js';
 import { readingJob, readingStep, transcriptsName, type ReadingStep } from './readings.js';
 import { importedLine, type FileClass } from './intake.js';
 import {
@@ -253,7 +253,28 @@ export interface TurnPorts {
   readonly readText: (name: string) => Promise<string>;
   /** An output in the run's conversation with files of the channel's space (the card's, R18). */
   readonly post: (text: string, files: readonly string[]) => Promise<void>;
+  /**
+   * R14 (2): the channel's shared space around a consult of a member of a space. `mark` records its files, under the
+   * consult's tag line, where no member can write (the space `measure`); `sweep`, for the gather of that same tag,
+   * removes every file not in that record and names them, in path order; null when no record is of that tag.
+   */
+  readonly shared: {
+    readonly mark: (tag: string) => Promise<void>;
+    readonly sweep: (tag: string) => Promise<readonly string[] | null>;
+  };
 }
+
+/**
+ * The members of a space but the director (R29: this pack's `train`, `eval` and `intake`), after whose every consult
+ * the director sweeps the channel's shared space (R14 (2)).
+ */
+const SPACE_MEMBERS: ReadonlySet<string> = new Set([
+  'data-curator',
+  'data-reviewer',
+  'eval-writer',
+  'eval-reviewer',
+  'intake',
+]);
 
 /** What a run is, fixed at its launch: the pack, its base and its profile, and the commands' resumability. */
 export interface RunFacts {
@@ -332,7 +353,7 @@ const LAB_REASON_CHARS = 200;
 const BUILDER = 'eval-builder';
 
 /** A consult's try: its first, or the one more R3 allows. */
-type Attempt = 1 | 2;
+export type Attempt = 1 | 2;
 const FIRST: Attempt = 1;
 const SECOND: Attempt = 2;
 const MS_PER_HOUR = 3_600_000;
@@ -514,27 +535,134 @@ const PAST_NOTES_BOUND = 'past-the-notes-bound';
  * for the line breaks that end it.
  */
 const notesLines = (notes: readonly GivenNotes[]): readonly string[] =>
-  notes.flatMap((n) => [`notes ${n.path}, screened against every held-out set:`, n.text.trimEnd()]);
+  notes.flatMap((n) => [
+    `notes ${n.path}, screened against every held-out set; ${INFLUENCE_UNITS}:`,
+    shapeNamed(n.text),
+  ]);
 
-/** The strategist's ask (the notes' team table): the ledger's numbers, findings and causes, the objectives and the notes. */
-function strategistAsk(
+/**
+ * The strategist's answer forms, every one, as a re-ask gives them (Status mtF: run 10's seed sweep was written out of
+ * its form twice, the re-ask having named the fault and not the form); each `<…>` a placeholder, never a value.
+ */
+const CAUSE_FORM = 'CAUSE <n>: "<the words of iteration n\'s cause>"; <why the change does not repeat what it blames>';
+const ANSWER_FORMS: readonly string[] = [
+  'CHANGE <kind> <target> [= <value>, for a recipe field] [ON <finding id>]',
+  "or, in that line's place and on a line of its own: SWEEP seed <number of arms> [ON <finding id>], or SWEEP " +
+    '<recipe field> <v1>,<v2>,… [ON <finding id>]',
+  'PREDICT <measure>@<set> <up, down or same>, one line for each objective above',
+  '<one line of reason>',
+];
+
+/**
+ * A row-influence figure's units, the `influence` block's and the Pico V3 tool's it is made from (blocks/influence.py):
+ * the blind review of after-6 (2026-12-02, Status mtB) read +10.25 and +0.59 as of one scale with no unit given.
+ */
+const INFLUENCE_UNITS =
+  "a row-influence figure in it is first order, -(grad loss(row) · grad metric) over the adapter's weights, the " +
+  'metric a mean log probability, so a change per unit step, scaled by no learning rate';
+
+/**
+ * A note's words for a shape of row, each followed by the vocabulary's name for it (Status mtB). Text and no call is
+ * the influence block's `text` group, which pools both answer shapes (blocks/influence.py `target_shape`), so its
+ * figure is given as theirs together and never as one shape's (Status mtF: run 10's two `answer-at-start` misses each
+ * took the pooled stop figure as that shape's). The note's own words are kept.
+ */
+const SHAPE_WORDS: readonly (readonly [RegExp, string])[] = [
+  [/\btext then a call\b/g, '`text-and-call`'],
+  [/\bcall alone\b/g, '`call`'],
+  [
+    /\btext alone\b/g,
+    'rows of both shapes together, `answer-at-start` and `answer-after-result`; not measured per shape',
+  ],
+];
+
+function shapeNamed(text: string): string {
+  return SHAPE_WORDS.reduce((t, [words, name]) => t.replace(words, (m) => `${m} (${name})`), text.trimEnd());
+}
+
+/**
+ * What a loop-gate objective's share and mean-gap are, as blocks/measure.py takes them: its TOLERANCE and its MEASURE's
+ * signs, which the director's tests read from it (Status mtB).
+ */
+const LOOP_GATE_MEANING =
+  "a loop-gate group's share is the percent of its positions in the bar, a position in it when its sign times the " +
+  "model's reading less the base's is at least -0.02 (stop: P(stop), +1; call: P(call), +1; v2text: P(call), -1); its " +
+  'mean-gap is the mean of that signed difference';
+
+/** A train job's steps as the ask gives them, marked when stopAfter bound them: epochs then changes nothing. */
+function trainedSteps(job: JobEvent): string {
+  const bound = job.stopAfterBound === true ? ' (stopAfter bound; epochs inert)' : '';
+  return `, ${String(job.steps)} steps${bound}`;
+}
+
+/** A pre-registration as the strategist's ask gives it: its change or sweep, its parent, and what it trained. */
+function registeredLine(pre: PreregistrationEvent): string {
+  const value = pre.value === null ? '' : ` = ${String(pre.value)}`;
+  let change = `change ${pre.kind} ${pre.target}${value}`;
+  if (pre.sweep !== null) {
+    const arms = pre.sweep.over === 'seed' ? String(pre.sweep.arms) : pre.sweep.values.join(',');
+    change = `SWEEP ${pre.sweep.over} ${arms}`;
+  }
+  const { recipe, weights, seed } = pre.trained;
+  const seeded = seed === undefined ? '' : ` seed ${String(seed)}`;
+  return `${change} on ${String(pre.parent)}; trained ${JSON.stringify(recipe)} weights ${weights}${seeded}`;
+}
+
+/**
+ * The strategist's ask (the notes' team table): each iteration's change, parent and training, numbers, finding and
+ * cause, the objectives and the notes. The reasoning eval's strategy cases ask through it, so a rung is judged on the
+ * director's own ask (R23).
+ */
+export function strategistAsk(
   events: readonly LedgerEvent[],
   n: number,
   attempt: Attempt,
   why: string | null,
   notes: readonly GivenNotes[],
 ): string {
-  const objectives = objectivesInForce(events).map(
-    (o) => `objective ${o.measure}@${o.set} ${o.compare} ${String(o.value)}`,
+  // A `within` objective's tolerance is the bar a gap is read against (P4, 2026-12-01: the asks gave `within 0` alone).
+  const objectives = objectivesInForce(events).map((o) => {
+    const tolerance = o.tolerance === null ? '' : ' ± ' + String(o.tolerance);
+    return `objective ${o.measure}@${o.set} ${o.compare} ${String(o.value)}${tolerance}, threshold ${String(o.threshold)}`;
+  });
+  const loopGate = objectivesInForce(events).some((o) => /^loop-gate\.[^.]+\.(share|mean-gap)$/.test(o.measure));
+  if (loopGate) objectives.push(LOOP_GATE_MEANING);
+  // Each iteration's change, parent and what it trained, from its pre-registration, its prose left out (the strategy
+  // cases' fifth run, 2026-12-02: with none, the strategist could not see the recipe it changed).
+  const registered = new Map(events.flatMap((e) => (e.event === 'preregistration' ? [[e.iteration, e] as const] : [])));
+  // And the steps it trained, from its train job's result, never the recipe (the sixth run, 2026-12-02: the replies
+  // read an epochs change as more training when stopAfter bound every iteration).
+  const stepped = new Map(
+    events.flatMap((e) =>
+      e.event === 'job' && e.block === 'train' && e.steps !== undefined
+        ? [[e.iteration, trainedSteps(e)] as const]
+        : [],
+    ),
   );
   const ledger = events.flatMap((e) => {
     if (e.event === 'verdict') {
       const finding = e.finding === null ? 'no finding' : `finding ${e.finding.id} ${e.finding.key}`;
-      return [`iteration ${String(e.iteration)}: ${JSON.stringify(e.numbers)}; ${finding}; cause: ${e.cause}`];
+      const pre = registered.get(e.iteration);
+      const made = pre === undefined ? '' : `${registeredLine(pre)}${stepped.get(e.iteration) ?? ''}; `;
+      const better = e.better ? 'better' : 'not better';
+      return [
+        `iteration ${String(e.iteration)}: ${made}${JSON.stringify(e.numbers)}; ${better}; ${finding}; cause: ${e.cause}`,
+      ];
     }
     return e.event === 'imported' ? [importedLine(e.finding)] : [];
   });
-  const again = why === null ? [] : [`Your last answer was refused: ${why}. Answer again in your forms.`];
+  // R3a's best, by the function `parentOf` reads it with, so the ask and the director cannot disagree (the blind review
+  // of after-6, 2026-12-02, Status mtN: a change without ON trained from an iteration the ask did not name).
+  ledger.push(`best so far: ${String(bestIteration(events))} (the parent of a change without ON)`);
+  const again =
+    why === null
+      ? []
+      : [
+          `Your last answer was refused: ${why}. Answer again in your forms; your last lines are exactly these, each <…> ` +
+            'yours to fill:',
+          ...(events.some((e) => e.event === 'verdict') ? [CAUSE_FORM] : []),
+          ...ANSWER_FORMS,
+        ];
   return [
     tagOf(n, 'strategist', attempt),
     `Pre-register iteration ${String(n)}: one change and its predictions.`,
@@ -546,7 +674,7 @@ function strategistAsk(
 }
 
 /** What a job event records beyond its job: what it was of, its reading, its numbers, its hours, its files listed. */
-type JobExtra = Pick<JobEvent, 'of' | 'reading' | 'numbers' | 'hours' | 'files' | 'arm'>;
+type JobExtra = Pick<JobEvent, 'of' | 'reading' | 'numbers' | 'hours' | 'files' | 'arm' | 'steps' | 'stopAfterBound'>;
 
 /** Which reading of which set, at which iteration. */
 interface ReadingOf {
@@ -600,9 +728,15 @@ function setMismatch(
   return same ? null : `its set is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`;
 }
 
-/** Why the launch refuses a specification (R1), naming the field; null when it is accepted for this team's base. */
-function refusalOf(parsed: ReturnType<typeof parseSpec>, base: string): string | null {
+/**
+ * Why the launch refuses a specification (R1), naming the field; a base no profile names, listing the profiles there
+ * are (R9); a profiled base other than this run's, naming it. Null when it is accepted for this run's base.
+ */
+function refusalOf(parsed: ReturnType<typeof parseSpec>, facts: RunFacts): string | null {
   if (!parsed.ok) return `${parsed.field}: ${parsed.message}`;
+  const base = facts.profile.id;
+  const unprofiled = noProfileRefusal(parsed.spec.base, facts.profiles);
+  if (unprofiled !== null) return unprofiled;
   return parsed.spec.base === base ? null : `base: ${parsed.spec.base} is not the base this team trains, ${base}`;
 }
 
@@ -616,8 +750,13 @@ function launchLine(spec: Spec): string {
   return spec.ceiling === null ? `${NO_CEILING}\n${line}` : line;
 }
 
-/** The space `measure`'s copy of a frozen set, `validate-evals`' `measure` path: `<key>.jsonl` (Answered 52). */
-const measureCopy = (key: string): string => `space:measure/${key}.jsonl`;
+/**
+ * The space `measure`'s copy of a frozen set, `validate-evals`' `measure` path: the folder `<key>` (Answered 52), since a
+ * collect copies a write path only as a folder (resource-scheduler R29), holding `set.jsonl` as the frozen job does.
+ */
+const measureCopy = (key: string): string => `space:measure/${key}`;
+/** The copy's file, as the director reads it in the space `measure`: `<key>/set.jsonl`. */
+const measureCopyFile = (key: string): string => `${key}/set.jsonl`;
 
 /** A cause that matched a held-out item, withheld whole (R14 (4)). */
 const WITHHELD = 'withheld: matches-a-held-out-item';
@@ -668,14 +807,35 @@ export class Turns {
   readonly #facts: RunFacts;
 
   constructor(ports: TurnPorts, facts: RunFacts) {
-    this.#ports = ports;
+    // R14 (2): before each consult of a member of a space, the channel's shared space as it stands, under its tag line.
+    this.#ports = {
+      ...ports,
+      consult: async (member, text) => {
+        if (SPACE_MEMBERS.has(member)) await ports.shared.mark(text.split('\n', 1)[0] ?? '');
+        return ports.consult(member, text);
+      },
+    };
     this.#facts = facts;
   }
 
+  /**
+   * R14 (2): a gather of a member of a space, once the director has removed from the channel's shared space every file
+   * it did not put there; an answer after which it removed any is malformed (`left`), whatever it says.
+   */
+  async #swept(input: TurnInput): Promise<TurnInput> {
+    if (input.kind !== 'gather') return input;
+    const member = TAG.exec(input.tag)?.[2];
+    if (member === undefined || !SPACE_MEMBERS.has(member)) return input;
+    const left = await this.#ports.shared.sweep(input.tag);
+    if (left === null || left.length === 0 || input.tried.kind !== 'answer') return input;
+    return { ...input, tried: { kind: 'left', files: left } };
+  }
+
   /** One delivery: the step the ledger is at, or the step a gather answers; a gather for another step changes nothing. */
-  async turn(input: TurnInput): Promise<void> {
+  async turn(given: TurnInput): Promise<void> {
     const events = await this.#ports.events();
     if (endedWith(events) !== null) throw new Error('the run has its result: no step follows it');
+    const input = await this.#swept(given);
     // No step before the iterations consults a member yet, so a gather there answers nothing the ledger waits for.
     if (!events.some((e) => e.event === 'launch')) {
       if (input.kind === 'next') await this.#launch();
@@ -1134,7 +1294,7 @@ export class Turns {
     const sealed = ran.view.outputs?.find((o) => o.path === 'spec.json');
     if (sealed === undefined) throw new Error(`inspect job ${ran.view.id} sealed no spec.json`);
     const parsed = parseSpec(await this.#ports.readSpec(ran.view.id));
-    const refused = refusalOf(parsed, this.#facts.profile.id);
+    const refused = refusalOf(parsed, this.#facts);
     if (refused !== null || !parsed.ok) {
       await this.#ports.say(`the specification is refused (${refused ?? ''})`);
       return;
@@ -1178,8 +1338,7 @@ export class Turns {
       case 'reading':
         return this.#reading(0, events, step);
       case 'baseline':
-        for (const e of baselineEvents(this.#at(), spec, events)) await this.#ports.append(e);
-        return this.#ports.continueWith(NEXT);
+        return this.#baseline(spec, events);
       case 'intake':
         return step.at === 'ask' ? this.#askIntake(events, spec, FIRST, null) : this.#judge(events, spec);
       case 'unfilled':
@@ -1189,6 +1348,24 @@ export class Turns {
       case 'public':
         return this.#public(spec, events);
     }
+  }
+
+  /**
+   * `parity`'s end (R10, R28): the base's medians, each objective placed and the thresholds; or, when a written set is
+   * too easy for the base (`tooEasy`), its medians alone and the run's end, so no objective is placed and no `train`
+   * runs.
+   */
+  async #baseline(spec: Spec, events: readonly LedgerEvent[]): Promise<void> {
+    const baseline = baselineEvents(this.#at(), spec, events);
+    const [reading] = baseline;
+    if (reading?.event !== 'reading') throw new Error('the baseline begins with no reading of the base');
+    const easy = tooEasy(spec, reading.numbers);
+    if (easy !== null) {
+      await this.#ports.append(reading);
+      return this.end(`stopped: preparation (${easy} is too easy for the base)`);
+    }
+    for (const e of baseline) await this.#ports.append(e);
+    return this.#ports.continueWith(NEXT);
   }
 
   /** One block's job of iteration `n`, recorded with `extra`, and the next step handed on; or the run's end. */
@@ -2530,7 +2707,7 @@ export class Turns {
       return;
     }
     const name = transcriptsName(of);
-    const bytes = await this.#ports.measure.read(`${of.set}.jsonl`);
+    const bytes = await this.#ports.measure.read(measureCopyFile(of.set));
     const checked = checkSetFile(bytes, frozen.sha256);
     if (!checked.ok) {
       await this.end(checked.result);
@@ -2546,7 +2723,7 @@ export class Turns {
       collectedTo: at.collectedTo,
       transcripts: at.collectedTo === 0 ? '' : await this.#ports.measure.readText(name),
     });
-    const items = parseFrozenSet(new TextDecoder().decode(bytes));
+    const items = parseFrozenSet(new TextDecoder().decode(bytes), servedKind(frozen.kind));
     const outcome = await collectChunk({
       gateway: this.#ports.gateway,
       clock: this.#ports.clock,
@@ -2682,7 +2859,7 @@ export class Turns {
   ): Promise<void> {
     const objectives = objectivesInForce(events).map((o) => ({ measure: o.measure, set: o.set }));
     const step: ConsultStep<PreregistrationEvent> = consultStep('strategist', attempt, tried, (text) => {
-      const answer = parseStrategist(text, objectives);
+      const answer = parseStrategist(text, objectives, events);
       if (!answer.ok) return answer;
       const parent = parentOf(events, answer.actsOn);
       const was = trainedOf(events, parent, this.#facts);
@@ -2814,9 +2991,12 @@ export class Turns {
       : this.#ports.writeRecipe(n, trained, arm));
     const ran = await this.#block('train', { base: this.#facts.profile.id, set, recipe }, bound);
     if (ran === null) return;
+    const { steps, stopAfterBound } = ran.result as Extract<BlockResult, { block: 'train' }>;
     await this.#job(n, 'train', ran.view, {
       hours: msOf(ran.view) / MS_PER_HOUR,
       ...(arm === undefined ? {} : { arm }),
+      ...(steps === undefined ? {} : { steps }),
+      ...(stopAfterBound === undefined ? {} : { stopAfterBound }),
     });
     await this.#ports.continueWith(NEXT);
   }

@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R1, A1: each chat entry records the window its GGUF states, `serve.trainedContext`, and
+// docs/plans/archive/coding-agent.md R1, A1: each chat entry records the window its GGUF states, `serve.trainedContext`, and
 // serves at it or says why not in `serve.contextReason`. The parser refuses an entry over its trained window, and one
 // below it with no reason; the shipped catalogue carries the trained window on every chat entry, and each entry still
 // at 8,192 names the owner's record that set it, `model-server-memory`.
@@ -42,13 +42,13 @@ function refusal(raw: unknown): string {
 describe('a chat entry against its trained window (coding-agent R1, A1)', () => {
   it('refuses a contextSize above trainedContext, naming the entry', () => {
     expect(refusal(entry({ contextSize: 40_961, trainedContext: 40_960, contextReason: 'r' }))).toBe(
-      'catalogue/m-1.json: serve.contextSize 40961 is over serve.trainedContext 40960, the window its GGUF states (docs/plans/coding-agent.md R1)',
+      'catalogue/m-1.json: serve.contextSize 40961 is over serve.trainedContext 40960, the window its GGUF states (docs/plans/archive/coding-agent.md R1)',
     );
   });
 
   it('refuses a contextSize below trainedContext with no contextReason, naming the entry', () => {
     expect(refusal(entry({ contextSize: 8192, trainedContext: 40_960 }))).toBe(
-      'catalogue/m-1.json: serve.contextSize 8192 is below serve.trainedContext 40960 and gives no serve.contextReason (docs/plans/coding-agent.md R1)',
+      'catalogue/m-1.json: serve.contextSize 8192 is below serve.trainedContext 40960 and gives no serve.contextReason (docs/plans/archive/coding-agent.md R1)',
     );
   });
 

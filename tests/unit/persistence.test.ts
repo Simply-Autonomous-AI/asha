@@ -34,8 +34,18 @@ import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RETRY_LINE, type ConversationMessage, type Delivery } from '../../src/shared/protocol.js';
 import { describeMessage } from '../../src/agent-sdk/channel.js';
-import { KEEPER, assetTar, harness, persistenceRoot, type Harness } from '../helpers/persistence.js';
+import {
+  KEEPER,
+  assetTar,
+  harness,
+  persistenceRoot,
+  type Harness,
+  DISK_LOAD_TIMEOUT_MS,
+} from '../helpers/persistence.js';
 import { InjectedFault, MemoryStateFs, SpyFs } from '../helpers/state-fakes.js';
+
+// Real writes and fsyncs: the timeout of disk load (tests/helpers/persistence.ts).
+vi.setConfig({ testTimeout: DISK_LOAD_TIMEOUT_MS });
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const IDENTITY = { channel: 'main', team: null, name: 'keeper' };

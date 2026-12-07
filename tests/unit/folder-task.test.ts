@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R14, R16's agent records, R21, R25 (the agent's half): the task loop, the build notes'
+// docs/plans/archive/coding-agent.md R14, R16's agent records, R21, R25 (the agent's half): the task loop, the build notes'
 // nine steps, with injected processes, a fake harness and the shim's task, on real folders standing in for /work,
 // /result and /tmp/opencode-task (A14, A16, A21, A25).
 
@@ -1056,7 +1056,7 @@ describe('processesOf (coding-agent R14)', () => {
   });
 });
 
-// docs/plans/coding-agent.md R26, A26: a stop during a model call. A loop image's call has no whole-call bound, so the
+// docs/plans/archive/coding-agent.md R26, A26: a stop during a model call. A loop image's call has no whole-call bound, so the
 // agent's drain does not wait for one: an agent sent SIGTERM while its task's model call keeps sending, a chunk every
 // 30,000 ms through the real shim, is still running 2,224,999 ms later and exits at AGENT_DRAIN_MS, 2,225,000, having
 // logged the delivery unfinished at error; the three stop figures stay as they were.

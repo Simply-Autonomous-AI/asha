@@ -854,8 +854,22 @@ async function close(server: Server): Promise<void> {
 }
 
 describe("what a server holds of its last call's rung (docs/plans/film-crew.md R33)", () => {
-  const EDIT = { env: 'modeler_3d/mesh', rung: 'joyai-image-edit', peakGiB: 95.9, floorGiB: 27 };
-  const FAST = { env: 'modeler_3d/mesh', rung: 'lightning', peakGiB: 82.6, floorGiB: 27 };
+  const EDIT = {
+    env: 'modeler_3d/mesh',
+    rung: 'joyai-image-edit',
+    peakGiB: 95.9,
+    floorGiB: 27,
+    command: 'edit',
+    name: 'JoyAI-Image-Edit',
+  };
+  const FAST = {
+    env: 'modeler_3d/mesh',
+    rung: 'lightning',
+    peakGiB: 82.6,
+    floorGiB: 27,
+    command: 'edit',
+    name: 'Lightning',
+  };
 
   it('is recorded only while the server runs, replaced by its next call, and cleared when its process exits', async () => {
     const home = await freshHome();

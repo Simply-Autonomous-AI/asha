@@ -1,4 +1,4 @@
-// Step 6's GPU half, its judgement (docs/plans/resource-scheduler.md step 6's last rule): tests/agents/jobs-sandbox-gpu.ts
+// Step 6's GPU half, its judgement (docs/plans/archive/resource-scheduler.md step 6's last rule): tests/agents/jobs-sandbox-gpu.ts
 // on fixed logs, so what the studio run decides about R12 is pinned here before it runs.
 
 import { describe, expect, it } from 'vitest';

@@ -27,6 +27,7 @@ import {
 } from '../container-runtime/list-space.js';
 import type { Logger } from '../log.js';
 import {
+  RETURNED_FILE_ID,
   STATE_OWNER,
   TarParser,
   padOf,
@@ -149,6 +150,8 @@ interface Measured {
   readonly bytes: number;
   readonly top: ReadonlySet<string>;
   readonly kinds: ReadonlyMap<string, ListedKind>;
+  /** Each regular file at the space's root, by name, with its size and the listing's mtime: what an eviction picks from. */
+  readonly rootFiles: ReadonlyMap<string, { readonly size: number; readonly mtimeMs: number }>;
   /** Free bytes and size of colima's one data disk, as the listing's last walk read them. */
   readonly free: number;
   readonly volumeBytes: number;
@@ -173,6 +176,25 @@ export const RETURN_LOCK_WAIT_MS = 10_000;
 export const DRAIN_MAX_BYTES = MANIFEST_MAX_BYTES + MAX_FILES_PER_MESSAGE * MAX_ATTACHMENT_BYTES;
 /** The longest a refused upload's drain runs (R8b): ten times what P5 took for 25 MB, and more. */
 const DRAIN_MAX_MS = 60_000;
+
+/**
+ * A download's copy out of the space is paced by its reader: the cloud upload's `PUT`, at 10 Mbit/s through the A12
+ * proxy. Measured 2026-11-30 on the studio (A12 step 1's throttle log, 30-second samples while the 150 MB file was
+ * read): 0.6 to 1.23 MB/s, about 1.1 MB/s in a try. The bound assumes half a megabyte a second, a little over twice
+ * slower than that, and a minute's floor for docker's own start; docker's fixed 60 s (DOCKER_TIMEOUT_MS) ended every
+ * try of that file. It is capped at four hours, inside which the largest file an allowance can raise a space to,
+ * 5 GiB (5,368,709,120 bytes: 10,797,419 ms), fits.
+ */
+const DOWNLOAD_FLOOR_MS = 60_000;
+const DOWNLOAD_MIN_BYTES_PER_S = 500_000;
+export const DOWNLOAD_BOUND_CAP_MS = 4 * 60 * 60 * 1000;
+
+/** How long a download's copy of a file of `bytes` may run: the floor plus its bytes at the slowest rate, capped. */
+export function downloadBoundMs(bytes: number): number {
+  if (!Number.isSafeInteger(bytes) || bytes < 0)
+    throw new Error(`downloadBoundMs: ${String(bytes)} is not a file size`);
+  return Math.min(DOWNLOAD_BOUND_CAP_MS, DOWNLOAD_FLOOR_MS + Math.ceil((bytes * 1000) / DOWNLOAD_MIN_BYTES_PER_S));
+}
 
 /** One of asha's own secrets an upload must not hold (R8b): which it is, as the refusal names it, and its value. */
 export interface OwnSecret {
@@ -210,6 +232,11 @@ export interface SpaceFill {
   readonly returned?: readonly SavedReturnedFile[];
   /** Told as each archive begins: the 1-based `i` of `n`, for the launch's `restoring <i>/<n>` phase. */
   readonly onArchive?: (i: number, n: number) => void;
+  /**
+   * Places of returned files deleted from the saved state (docs/plans/files-delete-rename.md R17), each removed once
+   * the archives are copied in — a root file only while it is listed at `size`, as R16 keeps a file written again.
+   */
+  readonly deleted?: readonly { readonly path: string; readonly size: number }[];
 }
 
 /**
@@ -234,6 +261,11 @@ export interface SnapshotPlan {
   readonly skip: (name: string) => boolean;
   /** The file table without the unused uploads' records. */
   readonly table: readonly FileTableRecord[];
+  /**
+   * The returned files, each by its id (agent-files R15, as amended by image-generation R39 on 2026-12-06): saved with
+   * the files whole as in increments, so a download by a reply's id answers across a restart, the channel up or down.
+   */
+  readonly returned: readonly SavedReturnedFile[];
 }
 
 /** A fill given for a space that already holds an entry: the saved files would mix with this run's (R15). */
@@ -346,6 +378,24 @@ export interface DownloadSink {
 export type DownloadResult =
   { readonly ok: true } | { readonly ok: false; readonly reason: 'unknown' | 'refused'; readonly rule: string };
 
+/**
+ * A returned file deleted (docs/plans/files-delete-rename.md R14 to R16): every returned id of the same file that went
+ * with it, its place in the space relative to `/channel`, the deleted record's size and sha256, and whether its bytes
+ * were `removed`, or `kept` because the file was written again since. `unknown` for an id no space knows, `busy` when
+ * the channel's lock stayed held, `failed` when the removal failed: nothing was dropped then.
+ */
+export type DeleteReturnedResult =
+  | {
+      readonly ok: true;
+      readonly channel: string;
+      readonly ids: readonly string[];
+      readonly path: string;
+      readonly size: number;
+      readonly sha256: string;
+      readonly bytes: 'removed' | 'kept';
+    }
+  | { readonly ok: false; readonly reason: 'unknown' | 'busy' | 'failed'; readonly rule: string };
+
 /** The channel file spaces, as the server and the supervisor use them. */
 export interface FileSpaces {
   /** Whether the channel has a space in this daemon run. */
@@ -400,6 +450,13 @@ export interface FileSpaces {
   /** The channel is under no allowance any more (R32a): a team launch that failed takes its own back. */
   disallow(channel: string): void;
   /**
+   * The channel's team evicts its oldest files (docs/plans/image-generation.md R40, `"evict": "oldest"` in its
+   * `team.json`): from a whole launch until the space is removed, an upload or a write-back that would pass the space's
+   * bytes or entries first removes the root's oldest groups of files — a group the root's regular files that share a
+   * stem — with every returned file and file-table record of them, so the newest is kept ({@link evictionPlan}).
+   */
+  evictOldest(channel: string): void;
+  /**
    * Fills an existing, empty space from a persisted channel's saved files (R15); false, filling nothing, when it holds
    * any entry. With `space`, that team space of the channel's (model-training-team R29), which keeps its own bounds.
    */
@@ -429,6 +486,15 @@ export interface FileSpaces {
    * reader's: its abort ends the copy, refused 'the reader ended the download'.
    */
   download(id: string, sink: DownloadSink, signal?: AbortSignal): Promise<DownloadResult>;
+  /**
+   * Deletes the returned file `id` (docs/plans/files-delete-rename.md R15, R16): under the channel's lock, waiting
+   * RETURN_LOCK_WAIT_MS, the record's own place in its own channel's space — a root file, or an attachment in its
+   * upload's folder — is removed by one root `rm -f` when every returned record of that place has the record's sha256
+   * and, for a root file, the listing gives it the record's size; those records all go, an attachment's file-table
+   * record with them. Otherwise the file was written again since: it is kept, and only the records of the deleted
+   * sha256 go. Logged `files.deleted`, or `files.delete_failed` when the removal fails, which drops nothing.
+   */
+  deleteReturned(id: string, signal?: AbortSignal): Promise<DeleteReturnedResult>;
   /** The channel's file table (R6). */
   table(channel: string): readonly FileTableRecord[];
   /**
@@ -494,6 +560,11 @@ export interface FileSpaces {
     signal: AbortSignal,
     /** A private space of the channel's (model-training-team R29), written by the same rules within its own bounds. */
     space?: string,
+    /**
+     * The root names the write's call read in that space (image-generation R40, the round-2 short review's low 11): an
+     * eviction never takes their builds, so an edit's write-back keeps its source. None when absent.
+     */
+    keep?: readonly string[],
   ): Promise<WriteBackResult>;
   /** The daemon is stopping (R3a): refuse new uploads and returns, abort those in flight, cancel expiries, kill rollbacks. */
   stop(): void;
@@ -624,6 +695,120 @@ interface UploadFailure {
   readonly reason: 'body_short' | 'body_long' | 'body_stalled' | 'sha256_mismatch' | 'holds_asha_secret';
   readonly detail: string;
   readonly name?: string;
+}
+
+/**
+ * One listed entry counted into a measurement (helper of `measure`): its kind kept by name, and a regular file at the
+ * root kept with its size and mtime (image-generation R40). Its bytes: a regular file's size, else 0.
+ */
+function tally(
+  entry: ListedEntry,
+  kinds: Map<string, ListedKind>,
+  rootFiles: Map<string, { readonly size: number; readonly mtimeMs: number }>,
+): number {
+  kinds.set(entry.name, entry.kind);
+  if (entry.kind !== 'file') return 0;
+  if (!entry.name.includes('/')) rootFiles.set(entry.name, { size: entry.size, mtimeMs: entry.mtimeMs });
+  return entry.size;
+}
+
+/**
+ * A root file's stem (image-generation R40): its name before its first `.` or `-` — `b12` of `b12.png`,
+ * `b12-preview.png` and `b12.json`, `b12e` of `b12e.png`; a name that begins with either (`.asha-….tmp`, `-x`) has
+ * none and is never evicted. Tester: https://regex101.com/?regex=%5E%5B%5E.-%5D%2B&testString=b12-preview.png%0A.hidden
+ */
+const STEM = /^[^.-]+/;
+
+/**
+ * A run of digits, captured so `split` keeps it: `b10e` splits to `b`, `10`, `e`; `png` holds none.
+ * Tester: https://regex101.com/?regex=(%5Cd%2B)&testString=b10e%0Apng
+ */
+const DIGIT_RUN = /(\d+)/;
+/** A digit run's leading zeros: `007` matches `00`; `70` matches nothing. Tester: https://regex101.com/?regex=%5E0%2B&testString=007%0A70 */
+const LEADING_ZEROS = /^0+/;
+
+/**
+ * Stems in build order (image-generation R40; the round-2 short review's low 6): each run of digits compared by its
+ * value, so `b9` comes before `b10`, every other run by code unit; equal values (`b07`, `b7`) by code unit. A
+ * write-back's mtime is a whole second, and a restore keeps only that second, so two builds of one second are
+ * ordinary.
+ */
+function byBuildOrder(a: string, b: string): number {
+  const x = a.split(DIGIT_RUN);
+  const y = b.split(DIGIT_RUN);
+  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
+    const p = present(x[i], `run ${String(i)} of ${a}`);
+    const q = present(y[i], `run ${String(i)} of ${b}`);
+    if (p === q) continue;
+    // split with one capturing group puts the digit runs at the odd places.
+    if (i % 2 === 0) return byCodeUnit(p, q);
+    const [s, t] = [p.replace(LEADING_ZEROS, ''), q.replace(LEADING_ZEROS, '')];
+    return s.length === t.length && s !== t ? byCodeUnit(s, t) : s.length - t.length || byCodeUnit(p, q);
+  }
+  return x.length - y.length;
+}
+
+/** No eviction: nothing to remove. */
+const NO_EVICTION: Eviction = { names: [], bytes: 0 };
+
+/** readOut's rule when docker finds no file at the returned file's place (R12). */
+const NO_SUCH_FILE = 'no such file in the space';
+
+/** What an eviction removes: the root's names, in code-unit order, and their bytes together. */
+interface Eviction {
+  readonly names: readonly string[];
+  readonly bytes: number;
+}
+
+/**
+ * What an eviction removes (image-generation R40): the root's regular files grouped by stem, each group as old as its
+ * newest file's mtime, the oldest group first (equal ages in build order, {@link byBuildOrder}), taken whole until
+ * removing them brings `over` — what the space would hold past its entries and bytes — to nothing or below on both. A
+ * group whose stem is in `keep` — the build a write-back's call read, an edit's source (low 11) — is never taken.
+ * Undefined when nothing is over, or when every group would not be enough: nothing is evicted then.
+ */
+function evictionPlan(
+  rootFiles: ReadonlyMap<string, { readonly size: number; readonly mtimeMs: number }>,
+  over: { readonly entries: number; readonly bytes: number },
+  keep: ReadonlySet<string>,
+): Eviction | undefined {
+  if (over.entries <= 0 && over.bytes <= 0) return undefined;
+  const groups = new Map<string, { names: string[]; bytes: number; newest: number }>();
+  for (const [name, file] of rootFiles) {
+    const stem = STEM.exec(name)?.[0];
+    if (stem === undefined || keep.has(stem)) continue;
+    const group = groups.get(stem) ?? { names: [], bytes: 0, newest: -Infinity };
+    group.names.push(name);
+    group.bytes += file.size;
+    group.newest = Math.max(group.newest, file.mtimeMs);
+    groups.set(stem, group);
+  }
+  const oldestFirst = [...groups].sort(([a, x], [b, y]) => x.newest - y.newest || byBuildOrder(a, b));
+  const names: string[] = [];
+  let bytes = 0;
+  for (const [, group] of oldestFirst) {
+    names.push(...group.names);
+    bytes += group.bytes;
+    if (names.length >= over.entries && bytes >= over.bytes) return { names: names.toSorted(byCodeUnit), bytes };
+  }
+  return undefined;
+}
+
+/**
+ * A space's returned files as a save keeps them (R32a, R34; R15 as amended 2026-12-06), without any in a folder the
+ * save leaves out (an unused upload's: none is returned, so none is dropped in practice).
+ */
+function savedReturnedOf(space: Space, out: ReadonlySet<string>): SavedReturnedFile[] {
+  return space.returned
+    .filter((r) => r.source.folder === undefined || !out.has(r.source.folder))
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      size: r.size,
+      sha256: r.sha256,
+      conversation: r.conversation,
+      ...(r.source.folder === undefined ? {} : { folder: r.source.folder }),
+    }));
 }
 
 /** Where a returned file lies: top level, or an attachment in its upload's folder (R12). */
@@ -792,6 +977,10 @@ export class ChannelFileSpaces implements FileSpaces {
   private readonly random: (bytes: number) => string;
   /** The channels under an allowance (film-crew R32a): their returned files and file-table records are never dropped. */
   private readonly allowed = new Set<string>();
+  /** The channels whose team evicts its oldest files to make room (image-generation R40). */
+  private readonly evicting = new Set<string>();
+  /** The returned files whose root file an eviction is removing now: a download that finds one gone answers unknown. */
+  private readonly evictingIds = new Set<string>();
 
   constructor(private readonly props: ChannelFileSpacesProps) {
     if (!/^[0-9a-f]{8}$/.test(props.homeId))
@@ -869,6 +1058,8 @@ export class ChannelFileSpaces implements FileSpaces {
         closing: new AbortController(),
       };
       this.restoreReturned(space, fill?.returned ?? []);
+      const removing = await this.removeDeleted(space, fill?.deleted ?? [], this.stopping.signal);
+      if (removing !== undefined) throw new FileSpaceUnavailable(channel, 'fill', removing);
       this.spaces.set(channel, space);
       logger.info('files.space_created', { channel, volume });
       return space;
@@ -1135,6 +1326,115 @@ export class ChannelFileSpaces implements FileSpaces {
     this.allowed.delete(channel);
   }
 
+  evictOldest(channel: string): void {
+    this.evicting.add(channel);
+  }
+
+  /**
+   * What a write of `adds` beside what `measured` found must evict first (image-generation R40; helper of uploadLocked
+   * and writeLocked, under the lock): nothing ({@link NO_EVICTION}) when the channel's team does not evict, when the space is one of its
+   * team spaces — only the channel's own space evicts (the round-2 short review's low 2) — when `adds` fits already, or
+   * when evicting every build would not make it fit: the caller then refuses as before, and nothing is removed for
+   * nothing. `keep` names the root files the write's call read, whose builds are never taken (low 11). Only planned
+   * here: the files are removed by {@link evict} once the write has been copied in whole (low 3).
+   */
+  private evictionFor(
+    space: Space,
+    measured: Measured,
+    adds: { readonly entries: number; readonly bytes: number },
+    keep: readonly string[],
+  ): Eviction {
+    if (!this.evicting.has(space.channel) || this.spaces.get(space.channel) !== space) return NO_EVICTION;
+    const over = {
+      entries: measured.entries + adds.entries - space.bounds.entries,
+      bytes: measured.bytes + adds.bytes - space.bounds.bytes,
+    };
+    const stems = keep.flatMap((name) => STEM.exec(name)?.[0] ?? []);
+    return evictionPlan(measured.rootFiles, over, new Set(stems)) ?? NO_EVICTION;
+  }
+
+  /**
+   * Removes an eviction's files (image-generation R40), once the write that needs the room has been copied in whole: one
+   * root `rm -f` (ContainerRuntime.removeFiles), the returned files of them dropped — never an upload's attachment,
+   * which is in a folder; a file-table record always names one, so none is dropped — and `files.evicted` logged.
+   * Undefined once removed, or when there is nothing to remove. A removal that fails, or whose client fails, answers why, logged `files.evict_failed`: the
+   * space is listed again and the returned files of whichever of the names are gone all the same are dropped, the rest
+   * kept (low 5). While the removal runs, a download of a file being evicted that finds it gone answers unknown (low 4).
+   */
+  private async evict(space: Space, plan: Eviction, end: AbortSignal): Promise<string | undefined> {
+    if (plan.names.length === 0) return undefined;
+    const { logger, runtime } = this.props;
+    const names = new Set(plan.names);
+    const ids = space.returned
+      .filter((r) => r.source.folder === undefined && names.has(r.source.name))
+      .map((r) => r.id);
+    for (const id of ids) this.evictingIds.add(id);
+    try {
+      let why: string | undefined;
+      try {
+        const outcome = await runtime.removeFiles({ volume: space.volume, image: space.image, names: plan.names }, end);
+        if (outcome.kind === 'timeout') why = 'timed out';
+        else if (outcome.code !== 0) why = `exit ${String(outcome.code)}: ${outcome.stderr}`;
+      } catch (error) {
+        why = messageOf(error);
+      }
+      if (why === undefined) {
+        const returned = this.dropReturned(space, names);
+        logger.info('files.evicted', { channel: space.channel, names: plan.names, bytes: plan.bytes, returned });
+        return undefined;
+      }
+      const detail = `evicting ${String(plan.names.length)} files failed: ${why}`;
+      const removed = await this.goneOf(space, plan.names, end);
+      const returned = this.dropReturned(space, new Set(removed));
+      logger.error('files.evict_failed', {
+        channel: space.channel,
+        names: plan.names,
+        removed,
+        returned,
+        error: new Error(detail),
+      });
+      return detail;
+    } finally {
+      for (const id of ids) this.evictingIds.delete(id);
+    }
+  }
+
+  /** Drops the returned files of root files `names` (helper of {@link evict}): their ids, in the order returned. */
+  private dropReturned(space: Space, names: ReadonlySet<string>): string[] {
+    const dropped = space.returned.filter((r) => r.source.folder === undefined && names.has(r.source.name));
+    for (const record of dropped) this.returnedById.delete(record.id);
+    space.returned.splice(0, space.returned.length, ...space.returned.filter((r) => !dropped.includes(r)));
+    return dropped.map((r) => r.id);
+  }
+
+  /**
+   * Which of `names` a removal that failed removed all the same (helper of {@link evict}): those the space, listed
+   * again, no longer holds. None when that listing fails too or `end` ends it: every record is kept then, and a
+   * download of a file that is gone answers as R12a's does.
+   */
+  private async goneOf(space: Space, names: readonly string[], end: AbortSignal): Promise<string[]> {
+    let listed;
+    try {
+      listed = await this.measure(space, end);
+    } catch (error) {
+      this.props.logger.error('files.evict_failed', {
+        channel: space.channel,
+        step: 'list',
+        error: error instanceof Error ? error : new Error(messageOf(error)),
+      });
+      return [];
+    }
+    if (!listed.ok) {
+      this.props.logger.error('files.evict_failed', {
+        channel: space.channel,
+        step: 'list',
+        error: new Error(listed.detail),
+      });
+      return [];
+    }
+    return names.filter((name) => !listed.rootFiles.has(name));
+  }
+
   /**
    * Why `adding` more records would take a channel under an allowance past its `returned` figure (R32a), or undefined:
    * when it has none, or they fit. `held` is what it keeps of that kind now.
@@ -1169,17 +1469,15 @@ export class ChannelFileSpaces implements FileSpaces {
    */
   private async measure(space: Space, signal?: AbortSignal): Promise<Measured | { ok: false; detail: string }> {
     const kinds = new Map<string, ListedKind>();
+    const rootFiles = new Map<string, { readonly size: number; readonly mtimeMs: number }>();
     const sum = { bytes: 0, vanished: 0 };
     let after = '';
     for (let pages = 1; pages <= MAX_LISTING_PAGES; pages += 1) {
       const page = await this.listPage(space, after, signal);
       if ('detail' in page) return { ok: false, detail: page.detail };
-      for (const entry of page.entries) {
-        kinds.set(entry.name, entry.kind);
-        if (entry.kind === 'file') sum.bytes += entry.size;
-      }
+      for (const entry of page.entries) sum.bytes += tally(entry, kinds, rootFiles);
       sum.vanished += page.vanished;
-      if (!page.more) return this.measured(space, kinds, sum, page);
+      if (!page.more) return this.measured(space, { kinds, rootFiles }, sum, page);
       const last = page.entries.at(-1);
       if (last === undefined) return { ok: false, detail: 'a page of the listing said more follow and listed nothing' };
       after = last.name;
@@ -1193,7 +1491,7 @@ export class ChannelFileSpaces implements FileSpaces {
    */
   private measured(
     space: Space,
-    kinds: ReadonlyMap<string, ListedKind>,
+    { kinds, rootFiles }: Pick<Measured, 'kinds' | 'rootFiles'>,
     sum: { readonly bytes: number; readonly vanished: number },
     last: ListingPage,
   ): Measured {
@@ -1212,6 +1510,7 @@ export class ChannelFileSpaces implements FileSpaces {
       bytes: sum.bytes + last.unnamedBytes,
       top: new Set([...kinds.keys()].filter((name) => !name.includes('/'))),
       kinds,
+      rootFiles,
       free: last.free,
       volumeBytes: last.volumeBytes,
     };
@@ -1262,7 +1561,9 @@ export class ChannelFileSpaces implements FileSpaces {
       let failed: string | undefined;
       let cause: unknown;
       try {
-        failed = await this.copyArchives(space.holder, fill, this.endOf(space));
+        failed =
+          (await this.copyArchives(space.holder, fill, this.endOf(space))) ??
+          (await this.removeDeleted(space, fill.deleted ?? [], this.endOf(space)));
       } catch (error) {
         failed = messageOf(error);
         cause = error;
@@ -1299,6 +1600,33 @@ export class ChannelFileSpaces implements FileSpaces {
       if (copied.kind === 'timeout') return 'docker cp did not finish within its bound';
       if (copied.code !== 0) return `docker cp exited ${String(copied.code)}: ${copied.stderr}`;
     }
+    return undefined;
+  }
+
+  /**
+   * A fill's deleted returned files removed once its archives are in (docs/plans/files-delete-rename.md R17): an
+   * attachment's place always (its file-table record is left out of the fill by `savedFiles`), a root file's only while
+   * the listing gives it the entry's size, by one root `rm -f`, logged `files.fill_deleted`. Undefined when done or there is nothing to remove; else why not, which fails the fill.
+   */
+  private async removeDeleted(
+    space: Space,
+    deleted: readonly { readonly path: string; readonly size: number }[],
+    end: AbortSignal,
+  ): Promise<string | undefined> {
+    if (deleted.length === 0) return undefined;
+    let names = deleted.map((each) => each.path);
+    if (deleted.some((each) => !each.path.includes('/'))) {
+      const listed = await this.measure(space, end);
+      if (!listed.ok) return `the space could not be listed to remove its deleted files: ${listed.detail}`;
+      names = deleted
+        .filter((each) => each.path.includes('/') || listed.rootFiles.get(each.path)?.size === each.size)
+        .map((each) => each.path);
+    }
+    if (names.length === 0) return undefined;
+    const outcome = await this.props.runtime.removeFiles({ volume: space.volume, image: space.image, names }, end);
+    if (outcome.kind === 'timeout') return 'removing its deleted files timed out';
+    if (outcome.code !== 0) return `removing its deleted files exited ${String(outcome.code)}: ${outcome.stderr}`;
+    this.props.logger.info('files.fill_deleted', { channel: space.channel, names });
     return undefined;
   }
 
@@ -1446,14 +1774,18 @@ export class ChannelFileSpaces implements FileSpaces {
       throw error;
     }
     if (!measured.ok) return refuse('measure_failed', `measuring the space failed: ${measured.detail}`);
+    // A channel whose team evicts its oldest files makes room (image-generation R40) for the folder and its files: the
+    // oldest builds are counted out now and removed once the copy has exited 0 (the round-2 short review's low 3).
+    const adding = files.reduce((n, f) => n + f.size, 0);
+    const plan = this.evictionFor(space, measured, { entries: 1 + files.length, bytes: adding }, []);
     // The upload's folder counts as one entry beside its files (R11).
-    const entries = measured.entries + 1 + files.length;
+    const entries = measured.entries - plan.names.length + 1 + files.length;
     if (entries > space.bounds.entries)
       return refuse(
         'space_entries',
         `the space would hold ${String(entries)} entries, over its bound of ${String(space.bounds.entries)}`,
       );
-    const bytes = measured.bytes + files.reduce((n, f) => n + f.size, 0);
+    const bytes = measured.bytes - plan.bytes + adding;
     if (bytes > space.bounds.bytes)
       return refuse(
         'space_bytes',
@@ -1476,7 +1808,9 @@ export class ChannelFileSpaces implements FileSpaces {
       return await this.copyRejected(space, folder, error, stop, refuse);
     }
     if (box.failure === undefined && copied.kind === 'exited' && copied.code === 0) {
-      return { ok: true, answer: this.record(space, user, folder, files, names) };
+      const failed = await this.evict(space, plan, stop);
+      if (failed === undefined) return { ok: true, answer: this.record(space, user, folder, files, names) };
+      return this.unmade(space, folder, failed, refuse);
     }
     space.unusedFolders.add(folder);
     // Computed whether or not the rollback below succeeds, so files.copy_failed is logged either way, exactly as
@@ -1486,6 +1820,22 @@ export class ChannelFileSpaces implements FileSpaces {
     return rolledBack
       ? refuse(...answer)
       : refuse('rollback_failed', `the failed copy's folder ${folder} could not be removed`);
+  }
+
+  /**
+   * uploadLocked's answer when the room its copy needs could not be made (image-generation R40): the copied folder
+   * undone, as a failed copy's is, and the eviction's failure answered `measure_failed`.
+   */
+  private async unmade(
+    space: Space,
+    folder: string,
+    failed: string,
+    refuse: (reason: UploadRefusal, detail: string, name?: string) => UploadResult,
+  ): Promise<UploadResult> {
+    space.unusedFolders.add(folder);
+    return (await this.rollback(space, folder))
+      ? refuse('measure_failed', failed)
+      : refuse('rollback_failed', `the copied folder ${folder} could not be removed after ${failed}`);
   }
 
   /**
@@ -1799,7 +2149,7 @@ export class ChannelFileSpaces implements FileSpaces {
   }
 
   async download(id: string, sink: DownloadSink, signal?: AbortSignal): Promise<DownloadResult> {
-    const record = /^[0-9a-f]{32}$/.test(id) ? this.returnedById.get(id) : undefined;
+    const record = RETURNED_FILE_ID.test(id) ? this.returnedById.get(id) : undefined;
     if (record === undefined) return { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
     const space = this.spaces.get(record.channel);
     if (space === undefined) return { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
@@ -1844,12 +2194,116 @@ export class ChannelFileSpaces implements FileSpaces {
         },
         expectSize: record.size,
       },
+      // Paced by the reader, so bounded by the file's size (A12, 2026-11-30), never docker's fixed minute.
+      downloadBoundMs(record.size),
     );
+    // A file an eviction removed while this read it is gone, not refused: unknown, as once its record is dropped
+    // (image-generation R40; the round-2 short review's low 4). docker found no such file, so nothing of it was sent.
+    const evicted = this.evictingIds.has(id) || this.returnedById.get(id) !== record;
+    if (!read.ok && read.rule === NO_SUCH_FILE && evicted)
+      return { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
     if (!read.ok) return refuse(read.rule);
     if (read.size !== record.size || read.sha256 !== record.sha256)
       return refuse(`the file changed since the reply: ${String(read.size)} bytes, sha256 ${read.sha256}`);
     if (held !== undefined) await sink.write(held);
     return { ok: true };
+  }
+
+  async deleteReturned(id: string, signal?: AbortSignal): Promise<DeleteReturnedResult> {
+    const unknown: DeleteReturnedResult = { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
+    const record = RETURNED_FILE_ID.test(id) ? this.returnedById.get(id) : undefined;
+    const space = record === undefined ? undefined : this.spaces.get(record.channel);
+    if (record === undefined || space === undefined) return unknown;
+    const end = AbortSignal.any([this.endOf(space), ...(signal === undefined ? [] : [signal])]);
+    const lock = await this.lockOf(space.channel).acquire(RETURN_LOCK_WAIT_MS, end);
+    if (!lock.ok)
+      return lock.why === 'timeout'
+        ? { ok: false, reason: 'busy', rule: `the space was busy for ${String(RETURN_LOCK_WAIT_MS)} ms` }
+        : { ok: false, reason: 'failed', rule: 'the delete ended before the space was free' };
+    try {
+      // An eviction or the space's removal may have dropped it while this waited.
+      if (this.returnedById.get(id) !== record || this.spaces.get(space.channel) !== space) return unknown;
+      return await this.deleteLocked(space, record, end);
+    } finally {
+      lock.release();
+    }
+  }
+
+  /** {@link deleteReturned} under the channel's lock: R16's rule, the removal, the records dropped, the log. */
+  private async deleteLocked(space: Space, record: ReturnedRecord, end: AbortSignal): Promise<DeleteReturnedResult> {
+    const { source } = record;
+    const path = source.folder === undefined ? source.name : `${source.folder}/${source.name}`;
+    const records = space.returned.filter((r) => r.source.name === source.name && r.source.folder === source.folder);
+    const failed = (why: string, ids: readonly string[]): DeleteReturnedResult => {
+      const rule = `the removal of ${path} failed: ${why}`;
+      this.props.logger.error('files.delete_failed', {
+        channel: space.channel,
+        name: source.name,
+        ids,
+        error: new Error(rule),
+      });
+      return { ok: false, reason: 'failed', rule };
+    };
+    const remove = await this.removable(space, record, records, end);
+    if (typeof remove === 'string') return failed(remove, [record.id]);
+    const dropped = remove ? records : records.filter((r) => r.sha256 === record.sha256);
+    const ids = dropped.map((r) => r.id);
+    if (remove) {
+      const why = await this.removeOne(space, path, ids, end);
+      if (why !== undefined) return failed(why, ids);
+    }
+    for (const each of ids) this.returnedById.delete(each);
+    space.returned.splice(0, space.returned.length, ...space.returned.filter((r) => !dropped.includes(r)));
+    const bytes = remove ? 'removed' : 'kept';
+    this.props.logger.info('files.deleted', { channel: space.channel, name: source.name, ids, bytes });
+    return { ok: true, channel: space.channel, ids, path, size: record.size, sha256: record.sha256, bytes };
+  }
+
+  /**
+   * R16: whether the deleted record's file is still the one every returned record of its place names — each of the
+   * record's sha256 and, for a root file, listed at the record's size — or why the space could not be listed.
+   */
+  private async removable(
+    space: Space,
+    record: ReturnedRecord,
+    records: readonly ReturnedRecord[],
+    end: AbortSignal,
+  ): Promise<boolean | string> {
+    if (!records.every((r) => r.sha256 === record.sha256)) return false;
+    if (record.source.folder !== undefined) return true;
+    const listed = await this.measure(space, end);
+    if (!listed.ok) return `the space could not be listed: ${listed.detail}`;
+    return listed.rootFiles.get(record.source.name)?.size === record.size;
+  }
+
+  /**
+   * One file removed by a root `rm -f` (helper of {@link deleteLocked}), and an attachment's file-table record with it;
+   * why not, or undefined. While it runs, a download of one of `ids` that finds the file gone answers unknown.
+   */
+  private async removeOne(
+    space: Space,
+    path: string,
+    ids: readonly string[],
+    end: AbortSignal,
+  ): Promise<string | undefined> {
+    for (const each of ids) this.evictingIds.add(each);
+    try {
+      const outcome = await this.props.runtime.removeFiles(
+        { volume: space.volume, image: space.image, names: [path] },
+        end,
+      );
+      if (outcome.kind === 'timeout') return 'timed out';
+      if (outcome.code !== 0) return `exit ${String(outcome.code)}: ${outcome.stderr}`;
+    } catch (error) {
+      return messageOf(error);
+    } finally {
+      for (const each of ids) this.evictingIds.delete(each);
+    }
+    if (path.includes('/')) {
+      const tablePath = `/channel/${path}`;
+      space.table.splice(0, space.table.length, ...space.table.filter((r) => r.path !== tablePath));
+    }
+    return undefined;
   }
 
   /**
@@ -1867,6 +2321,7 @@ export class ChannelFileSpaces implements FileSpaces {
     signal: AbortSignal,
     abortRule: string,
     rules: ReturnRules,
+    timeoutMs?: number,
   ): Promise<{ ok: true; size: number; sha256: string } | { ok: false; rule: string }> {
     const reader = new ReturnReader(source, onData, rules);
     const parser = new TarParser(reader);
@@ -1881,6 +2336,7 @@ export class ChannelFileSpaces implements FileSpaces {
           return failure === undefined ? 'more' : 'stop';
         },
         signal,
+        timeoutMs,
       );
     } catch (error) {
       if (signal.aborted)
@@ -1892,7 +2348,7 @@ export class ChannelFileSpaces implements FileSpaces {
       return {
         ok: false,
         rule: /No such container|Could not find the file|no such file/i.test(copied.detail)
-          ? 'no such file in the space'
+          ? NO_SUCH_FILE
           : copied.detail,
       };
     const end = parser.finish();
@@ -1926,7 +2382,7 @@ export class ChannelFileSpaces implements FileSpaces {
         return parts.length >= 2 && unused.has(present(parts[1], 'parts[1], since parts.length >= 2'));
       };
       const table = space.table.filter((r) => !unused.has(r.path.split('/')[2] ?? ''));
-      const push = start({ skip, table });
+      const push = start({ skip, table, returned: savedReturnedOf(space, unused) });
       const copied = await this.props.runtime.copyOut(space.holder, '/channel', push, signal);
       return copied.ok ? { ok: true } : { ok: false, detail: copied.detail };
     } finally {
@@ -1995,14 +2451,7 @@ export class ChannelFileSpaces implements FileSpaces {
       entries: entries.filter((entry) => !out.has(top(entry.name))),
       unnamed,
       table: space.table.filter((r) => !out.has(r.path.split('/')[2] ?? '')),
-      returned: space.returned.map((r) => ({
-        id: r.id,
-        name: r.name,
-        size: r.size,
-        sha256: r.sha256,
-        conversation: r.conversation,
-        ...(r.source.folder === undefined ? {} : { folder: r.source.folder }),
-      })),
+      returned: savedReturnedOf(space, out),
       bounds: space.bounds,
     };
   }
@@ -2059,6 +2508,7 @@ export class ChannelFileSpaces implements FileSpaces {
     archive: () => AsyncIterable<Uint8Array>,
     signal: AbortSignal,
     name?: string,
+    keep: readonly string[] = [],
   ): Promise<WriteBackResult> {
     const space = this.pluginSpace(channel, name);
     if (typeof space === 'string') return { ok: false, reason: 'failed', detail: space };
@@ -2075,7 +2525,7 @@ export class ChannelFileSpaces implements FileSpaces {
             : 'the call ended before the space was free',
       };
     try {
-      return await this.writeLocked(space, adds, archive, end);
+      return await this.writeLocked(space, adds, archive, end, keep);
     } finally {
       lock.release();
     }
@@ -2090,8 +2540,10 @@ export class ChannelFileSpaces implements FileSpaces {
    * far ended by the call's end. Only once that copy has exited 0, the call has not
    * ended (the deadline check) and no place of the write is held as the other kind — a folder where it puts a file, a
    * non-folder where it puts a folder or below which it puts anything, each of which docker refuses part-way through
-   * a move — is anything moved into place (moveIntoPlace). Any failure or end before that rolls the folder back: the
-   * held names are exactly as they were. The rollback, or the move and the removal, are the write-back's finish:
+   * a move — is anything moved into place (moveIntoPlace). On a channel whose team evicts (image-generation R40) the
+   * bound is checked with the planned eviction counted out, and the eviction runs in the finish, just before the move:
+   * a removal that fails rolls the folder back. Any failure or end before that rolls the folder back: the held names
+   * are exactly as they were. The rollback, or the move and the removal, are the write-back's finish:
    * bounded by WRITE_BACK_FINISH_MS, never by the call's end.
    */
   private async writeLocked(
@@ -2099,6 +2551,7 @@ export class ChannelFileSpaces implements FileSpaces {
     adds: { readonly entries: number; readonly bytes: number },
     archive: () => AsyncIterable<Uint8Array>,
     end: AbortSignal,
+    keep: readonly string[],
   ): Promise<WriteBackResult> {
     await this.retryStaging(space, end);
     end.throwIfAborted();
@@ -2111,14 +2564,18 @@ export class ChannelFileSpaces implements FileSpaces {
       };
     const measured = await this.measure(space, end);
     if (!measured.ok) return { ok: false, reason: 'failed', detail: `measuring the space failed: ${measured.detail}` };
-    const entries = measured.entries + 1 + adds.entries;
+    // A channel whose team evicts its oldest files makes room (image-generation R40) for the staging folder and the
+    // write: the oldest builds — never one the call read — are counted out now, and removed only once the write is
+    // staged whole and checked, just before it is moved into place (the round-2 short review's lows 3 and 11).
+    const plan = this.evictionFor(space, measured, { entries: 1 + adds.entries, bytes: adds.bytes }, keep);
+    const entries = measured.entries - plan.names.length + 1 + adds.entries;
     if (entries > space.bounds.entries)
       return {
         ok: false,
         reason: 'space_full',
         detail: `the space would hold ${String(entries)} entries, over its bound of ${String(space.bounds.entries)}`,
       };
-    const bytes = measured.bytes + adds.bytes;
+    const bytes = measured.bytes - plan.bytes + adds.bytes;
     if (bytes > space.bounds.bytes)
       return {
         ok: false,
@@ -2148,7 +2605,12 @@ export class ChannelFileSpaces implements FileSpaces {
       const removal = await this.finishing(space, (finish) => this.removeStaging(space, folder, 'staged', finish));
       return { ok: false, reason: 'failed', detail: removal === undefined ? failure : `${failure}; ${removal}` };
     }
-    return this.finishing(space, (finish) => this.moveIntoPlace(space, folder, staged, finish));
+    return this.finishing(space, async (finish) => {
+      const failed = await this.evict(space, plan, finish);
+      if (failed === undefined) return this.moveIntoPlace(space, folder, staged, finish);
+      const removal = await this.removeStaging(space, folder, 'staged', finish);
+      return { ok: false, reason: 'failed', detail: removal === undefined ? failed : `${failed}; ${removal}` };
+    });
   }
 
   /**
@@ -2269,6 +2731,7 @@ export class ChannelFileSpaces implements FileSpaces {
       for (const upload of space.unused.values()) clearTimeout(upload.timer);
       this.spaces.delete(channel);
       this.allowed.delete(channel);
+      this.evicting.delete(channel);
       for (const [id, record] of this.returnedById) if (record.channel === channel) this.returnedById.delete(id);
       await runtime.removeContainer(space.holder);
       await runtime.removeVolume(space.volume);
@@ -2414,6 +2877,16 @@ function returnSourceOutcome(path: string): ReturnSourceOutcome {
     return problem === undefined ? { ok: true, value: { name, folder } } : { ok: false, rule: problem };
   }
   return { ok: false, rule: 'a path more than one folder deep' };
+}
+
+/**
+ * The rule a reply's returned path breaks (agent-files R12), or undefined when it is `/channel/<name>` or an upload's
+ * `/channel/upload-<16 hex>/<name>`: {@link returnSource}'s own check, exported so that a one-process runner standing in
+ * for the daemon (tests/helpers/model-training-twin-run.ts) refuses exactly what the daemon refuses.
+ */
+export function returnPathRule(path: string): string | undefined {
+  const outcome = returnSourceOutcome(path);
+  return outcome.ok ? undefined : outcome.rule;
 }
 
 /** Where a returned path lies (R12), or the rule it breaks. */

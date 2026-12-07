@@ -1,3 +1,15 @@
+// `LlamaCppServer`; `stopIdle` (`docs/plans/archive/portal-demo-stop.md` R3): an unused server stopped and started
+// again on demand, one still starting awaited and its use read again, a successor under the same id kept, and none held
+// by a call; `lease`, `holdServer` and `unloadIdle` (`docs/plans/archive/idle-shutdown.md` R1, R2, R5): unloaded at
+// exactly 900,000 idle ms and not 1 ms before, never while held, started again by the next lease
+// (`model_server.reloaded` with the wait), a hold refused for a server gone or still starting, `stopAll` waiting for an
+// unload under way; every server run under the watch, and not ready until the watch names its pid; the key written once
+// to the key file, and a write that fails failing the start and forgetting the key; the idle time measured logged, not
+// the bound; a lease's hold counted in the turn it is asked for; every deadline, poll and request bound on fake timers,
+// still pending 1 ms before it; a remote caller's lease, `evict: false`, passed to the start's admission, a model
+// already serving leased with none, and the two orders of a remote and an agent's start racing
+// (`cloud-connect-inference` R40)
+
 import { mkdir, mkdtemp, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +44,7 @@ import { sseResponse } from '../helpers/llama-stream.js';
 import { writePrivateFile } from '../../src/daemon/private-file/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { machineScheduler, type RealScheduler } from '../helpers/scheduler.js';
+import { skipOffMacOS } from '../helpers/host-platform.js';
 
 // Every rm through node:fs/promises, recorded as it is called and then done for real: the moment stopAll removes the
 // key file is then seen without waiting on the filesystem (the unit-tests review R2-SEM-087).
@@ -76,9 +89,12 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** A scheduler that admits, or refuses with `refusal`, recording each request and each call on a holder (R6). */
 class FakeAdmission {
   readonly calls: string[] = [];
+  /** Each request as it was asked, whole (cloud-connect-inference R40's `evict`). */
+  readonly requests: Parameters<ModelAdmission['admit']>[0][] = [];
   refusal: string | undefined;
   readonly scheduler: Pick<ModelAdmission, 'admit'> = {
     admit: (request) => {
+      this.requests.push(request);
       this.calls.push(`admit ${request.kind} ${request.name} ${String(request.needGiB)}`);
       if (this.refusal !== undefined)
         return Promise.resolve({ ok: false, reason: 'insufficient_resources', detail: this.refusal });
@@ -1388,6 +1404,26 @@ describe('LlamaCppServer', () => {
       });
     });
 
+    // The web plan cloud-connect-wake-telemetry R28 as amended 2026-12-06: the sample names what is loaded, so a model
+    // is listed from its readiness until its unload, and never while it is still starting.
+    it('lists a model as loaded only from its readiness until it is unloaded', async () => {
+      const clock = { now: 1_000_000 };
+      const s = server(llamaInstalled(), healthy(), 5_000, () => clock.now);
+      const launched = nextLaunch(() => undefined);
+      const serving = s.ensureServing(ENTRY, CACHED);
+      const p = await launched;
+      expect(s.loaded()).toEqual([]);
+      p.emit(LISTENING);
+      await serving;
+      expect(s.loaded()).toEqual([ENTRY]);
+      clock.now += 900_000;
+      const unloading = s.unloadIdle(900_000);
+      await settle();
+      p.exit(143, null);
+      await expect(unloading).resolves.toEqual(['demo-model']);
+      expect(s.loaded()).toEqual([]);
+    });
+
     it("counts a lease's hold in the turn it is asked for, before any await: an unload or idle stop begun in that turn leaves its server running (R1)", async () => {
       const { s, clock, runner, fake, first } = await served();
       clock.now += 900_000;
@@ -2367,6 +2403,98 @@ describe('LlamaCppServer', () => {
       expect(launcher.launched).toHaveLength(1);
     });
 
+    describe("a remote caller's lease, evict: false (cloud-connect-inference R40, A19)", () => {
+      it('asks the start with evict: false; refused, it launches nothing and throws ModelServerRefused', async () => {
+        admitting.refusal = 'insufficient resources: demo-model needs 41 GiB and 10.0 GiB is free (…)';
+        const s = server(llamaInstalled(), healthy());
+        const refused = await s.lease(PEAKED, CACHED, { evict: false }).catch((e: unknown) => e);
+        expect(refused).toBeInstanceOf(ModelServerRefused);
+        expect((refused as ModelServerRefused).detail).toBe(admitting.refusal);
+        expect(admitting.requests).toEqual([{ kind: 'model', name: 'demo-model', needGiB: 41, evict: false }]);
+        expect(launcher.launched).toEqual([]);
+      });
+
+      it("an agent's lease asks with no evict field at all, as before", async () => {
+        announceOnLaunch();
+        const s = server(llamaInstalled(), healthy());
+        (await s.lease(PEAKED, CACHED)).release();
+        expect(admitting.requests).toEqual([{ kind: 'model', name: 'demo-model', needGiB: 41 }]);
+      });
+
+      it('leases a model already serving with no admission, as any call does', async () => {
+        announceOnLaunch();
+        const s = server(llamaInstalled(), healthy());
+        await s.ensureServing(PEAKED, CACHED);
+        await settle();
+        const asked = admitting.requests.length;
+        const lease = await s.lease(PEAKED, CACHED, { evict: false });
+        expect(lease.endpoint).toEqual(await endpointOf());
+        lease.release();
+        expect(admitting.requests).toHaveLength(asked);
+        expect(launcher.launched).toHaveLength(1);
+      });
+
+      /** A scheduler whose answers wait on `grant`, refusing a request with `evict: false`. */
+      function gated(s: LlamaCppServer): { readonly grants: (() => void)[]; readonly asked: unknown[] } {
+        const grants: (() => void)[] = [];
+        const asked: unknown[] = [];
+        s.admitWith({
+          admit: async (request) => {
+            asked.push(request);
+            await new Promise<void>((resolve) => grants.push(resolve));
+            if (request.evict === false)
+              return { ok: false, reason: 'insufficient_resources', detail: 'insufficient resources: remote' };
+            return admitting.scheduler.admit(request);
+          },
+          startedAtOf: () => Promise.resolve('Wed Nov 25 17:06:02 2026'),
+        });
+        return { grants, asked };
+      }
+
+      it("an agent joining a remote caller's start that is refused asks again, evictions allowed, and is served", async () => {
+        announceOnLaunch();
+        const s = server(llamaInstalled(), healthy());
+        const gate = gated(s);
+        const remote = s.lease(PEAKED, CACHED, { evict: false }).catch((e: unknown) => e);
+        await vi.waitFor(() => {
+          expect(gate.grants).toHaveLength(1);
+        });
+        const agent = s.lease(PEAKED, CACHED);
+        await settle();
+        present(gate.grants[0], 'the remote admission')();
+        expect(await remote).toBeInstanceOf(ModelServerRefused);
+        await vi.waitFor(() => {
+          expect(gate.grants).toHaveLength(2);
+        });
+        present(gate.grants[1], "the agent's admission")();
+        (await agent).release();
+        expect(gate.asked).toEqual([
+          { kind: 'model', name: 'demo-model', needGiB: 41, evict: false },
+          { kind: 'model', name: 'demo-model', needGiB: 41 },
+        ]);
+        expect(launcher.launched).toHaveLength(1);
+      });
+
+      it("a remote caller joining an agent's start shares it: one admission, the agent's, and one server", async () => {
+        announceOnLaunch();
+        const s = server(llamaInstalled(), healthy());
+        const gate = gated(s);
+        const agent = s.lease(PEAKED, CACHED);
+        await vi.waitFor(() => {
+          expect(gate.grants).toHaveLength(1);
+        });
+        const remote = s.lease(PEAKED, CACHED, { evict: false });
+        await settle();
+        present(gate.grants[0], "the agent's admission")();
+        const [a, r] = await Promise.all([agent, remote]);
+        expect(r.server).toBe(a.server);
+        a.release();
+        r.release();
+        expect(gate.asked).toEqual([{ kind: 'model', name: 'demo-model', needGiB: 41 }]);
+        expect(launcher.launched).toHaveLength(1);
+      });
+    });
+
     it('admit: a server given no scheduler refuses every start, launching nothing', async () => {
       const bare = new LlamaCppServer({
         now: () => Date.now(),
@@ -2718,6 +2846,15 @@ describe('LlamaCppServer', () => {
       ]);
     });
 
+    // The web plan cloud-connect-wake-telemetry R28 as amended 2026-12-06 (review UT-M2 of 00b42c194): a run file is
+    // named `job <id>/<path>`, a path the sample never carries, so `loaded()` leaves it out while it is served.
+    it('leaves a served run file out of the loaded models', async () => {
+      announceOnLaunch();
+      const s = server(llamaInstalled(), healthy());
+      await s.ensureServingRunFile(request());
+      expect([s.servedRunFile(JOB), s.loaded()]).toEqual([NAME, []]);
+    });
+
     it("is started with the harness's own arguments, then R37's list alone, and no LLAMA_ARG_ variable (model-training-team R37; A40)", async () => {
       announceOnLaunch();
       const s = server(llamaInstalled(), healthy());
@@ -2969,7 +3106,7 @@ describe('LlamaCppServer', () => {
       expect([launcher.launched, admitting.calls]).toEqual([[], []]);
     });
 
-    it('refuses a file reached through a link, and starts nothing', async () => {
+    it.skipIf(skipOffMacOS('noFollowAny'))('refuses a file reached through a link, and starts nothing', async () => {
       await rename(join(sealed, 'model-q8_0.gguf'), join(sealed, 'real.gguf'));
       await symlink(join(sealed, 'real.gguf'), join(sealed, 'model-q8_0.gguf'));
       const s = server(llamaInstalled(), healthy());

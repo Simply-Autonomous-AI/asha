@@ -141,7 +141,7 @@ class CallFailed extends Error {
 
 /**
  * Finds any of `secrets` in a stream of chunks, across chunk boundaries (R32's content check); the coding agent's copy-in
- * scans every object of the branch with it (docs/plans/coding-agent.md R12).
+ * scans every object of the branch with it (docs/plans/archive/coding-agent.md R12).
  */
 export class SecretScanner {
   private tail = Buffer.alloc(0);
@@ -864,7 +864,7 @@ export class PluginRunner {
         throw new CallFailed('timeout', `the command passed its bound of ${String(command.timeoutMs)} ms`);
       for (const w of writes) {
         pathsBack.push(w.container);
-        await this.writeBack(request.channel, w, container, signal, started, command.timeoutMs);
+        await this.writeBack(request.channel, w, container, signal, started, command.timeoutMs, readRootsOf(reads, w));
       }
       const stdout = captureText(run.stdout, run.stdoutBytes, redactValues);
       const stderr = captureText(run.stderr, run.stderrBytes, redactValues);
@@ -1032,6 +1032,7 @@ export class PluginRunner {
           signal,
           started,
           request.command.timeoutMs,
+          readRootsOf(sets.reads, w),
         );
       }
       return {
@@ -1082,7 +1083,7 @@ export class PluginRunner {
   }
 
   /**
-   * A job's arguments at its start (docs/plans/resource-scheduler.md R15–R17), checked as a host call's are before
+   * A job's arguments at its start (docs/plans/archive/resource-scheduler.md R15–R17), checked as a host call's are before
    * anything is created: built (each `job` argument kept apart as a job id), the engine tools checked, the read set
    * checked file by file. `fill`, called once the job's folders exist, unpacks the read set into its `in/`, stopping where it is at the job's stop, and answers
    * every argument mapped into its folder. A refusal is `invalid_arguments`, its detail led by the host call's own
@@ -1180,6 +1181,12 @@ export class PluginRunner {
         if ('problem' in r) throw new CallFailed(r.reason ?? 'path_refused', `argument ${path.name}: ${r.problem}`);
         writes.push(r);
       }
+      // The job's reads, as at its start, for what each write-back's eviction keeps (image-generation R40, low 11): one
+      // that no longer resolves is in no space now, so it has nothing there to keep.
+      const reads = built.paths
+        .filter((p) => p.mode === 'read')
+        .map((p) => resolvePluginPath(p, request.roots, this.props.ashaHome, request.spaces ?? []))
+        .filter((r): r is ResolvedPath => !('problem' in r));
       const under = writes.map((w) => relative(request.sealedOut, this.hostPathOf(w, request.sealedOut)));
       const total = request.outputs
         .filter((o) => under.some((u) => o.path === u || o.path.startsWith(`${u}/`)))
@@ -1198,6 +1205,7 @@ export class PluginRunner {
           signal,
           started,
           COLLECT_TIMEOUT_MS,
+          readRootsOf(reads, w),
         );
       }
       return { ok: true, paths: writes.map((w) => w.container) };
@@ -1504,8 +1512,8 @@ export class PluginRunner {
     try {
       handle = await open(at, constants.O_RDONLY | O_NOFOLLOW_ANY | constants.O_NONBLOCK);
     } catch (error) {
-      // A link at any component (ELOOP), or a socket swapped in (EOPNOTSUPP on macOS), since lstat saw a file.
-      if (hasErrno(error, 'ELOOP', 'EOPNOTSUPP')) throw changed;
+      // A link at any component (ELOOP), or a socket swapped in (EOPNOTSUPP on macOS, ENXIO on Linux), since lstat saw a file.
+      if (hasErrno(error, 'ELOOP', 'ENXIO', 'EOPNOTSUPP')) throw changed;
       throw error;
     }
     let opened: Stats;
@@ -2170,6 +2178,7 @@ export class PluginRunner {
     staged: readonly { readonly name: string; readonly file: string; readonly size: number }[],
     bytes: number,
     signal: AbortSignal,
+    keep: readonly string[],
   ): Promise<void> {
     const mtime = Math.floor(this.props.now() / 1_000);
     const dirs = new Set<string>();
@@ -2203,6 +2212,7 @@ export class PluginRunner {
       archive,
       signal,
       spaceOf(w),
+      keep,
     );
     if (!written.ok)
       throw new CallFailed(
@@ -2224,6 +2234,8 @@ export class PluginRunner {
     signal: AbortSignal,
     started: number,
     timeoutMs: number,
+    /** The root names the call read in the space it writes to: an eviction keeps their builds (image-generation R40). */
+    keep: readonly string[],
   ): Promise<void> {
     const top = present(w.container.split('/').at(-1), `${w.container}'s last path segment`);
     const temps: { temp: string; target: string }[] = [];
@@ -2310,7 +2322,7 @@ export class PluginRunner {
       // Awaited here, not returned bare: the `finally` below must run only once this has (the rename, or the
       // archive and its write) has actually finished, not merely been scheduled.
       if (w.kind === 'root') await this.finishRootWrite(w, temps);
-      else await this.finishSpaceWrite(channel, w, staged, bytes, signal);
+      else await this.finishSpaceWrite(channel, w, staged, bytes, signal, keep);
       failed = false;
     } finally {
       // An entry still open is a write-back that failed (its tar ended inside it, or a refusal or a write failed).
@@ -2383,6 +2395,18 @@ function placeIn(r: ResolvedPath): string {
 /** The team space a path lies in (model-training-team R29); undefined for the channel's space or a root. */
 function spaceOf(r: ResolvedPath): string | undefined {
   return r.kind === 'space' ? r.space : undefined;
+}
+
+/**
+ * The root names a call read in the file space `w` writes to (image-generation R40, the round-2 short review's low 11):
+ * each such read's first segment there — `b3.png` of an edit's `/channel/b3.png` — so the write-back's eviction never
+ * takes the build it read. None for a write into a named root, and none for a read of the whole space.
+ */
+function readRootsOf(reads: readonly ResolvedPath[], w: ResolvedPath): string[] {
+  if (w.kind === 'root') return [];
+  return reads
+    .filter((r) => r.kind !== 'root' && spaceOf(r) === spaceOf(w) && r.rel !== '')
+    .map((r) => present(r.rel.split('/')[0], `${r.container}'s first segment`));
 }
 
 /** A write entry's name in its space's holder, whose mount is `/channel` for a team space too (model-training-team R29). */

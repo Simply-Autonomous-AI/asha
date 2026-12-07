@@ -123,7 +123,13 @@ export class FakeDaemonClient {
     (file: { readonly id: string; readonly size: number; readonly sha256: string }) => Promise<DownloadAnswer>
   >(() => Promise.reject(new Error('no download scripted')));
   readonly upload = vi.fn<
-    (channel: string, user: string, manifestLine: string, files: readonly Blob[]) => Promise<UploadAnswer>
+    (
+      channel: string,
+      user: string,
+      manifestLine: string,
+      files: readonly Blob[],
+      cancel?: AbortSignal,
+    ) => Promise<UploadAnswer>
   >(() => Promise.reject(new Error('no upload scripted')));
   /** The stop view's polls of the daemon's health (R14): each answer the test queues with mockResolvedValueOnce. */
   readonly health = vi.fn<() => Promise<HealthState>>(() => Promise.reject(new Error('no health scripted')));

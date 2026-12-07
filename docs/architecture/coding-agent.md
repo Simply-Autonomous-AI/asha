@@ -5,7 +5,7 @@ description: How the coding agent works on one git repository of yours — its t
 
 # The coding agent
 
-The coding agent runs opencode, an open-source coding agent, on a model of the `coding` ladder that asha serves. It works in its own container on a clone of one git repository you name on this machine, and its commits come home only as a checked fast-forward of your branch. This page describes the system as built; its requirements (R1–R26) and their history are in `docs/plans/coding-agent.md`.
+The coding agent runs opencode, an open-source coding agent, on a model of the `coding` ladder that asha serves. It works in its own container on a clone of one git repository you name on this machine, and its commits come home only as a checked fast-forward of your branch. This page describes the system as built; its requirements (R1–R26) and their history are in `docs/plans/archive/coding-agent.md`.
 
 <div class="facts"><span>verified 2026-11-28</span><span>code: <a href="../../src/daemon/repo/">src/daemon/repo/</a>, <a href="../../src/agent-sdk/folder-task.ts">src/agent-sdk/folder-task.ts</a>, <a href="../../src/agent-sdk/loop-shim.ts">src/agent-sdk/loop-shim.ts</a>, <a href="../../src/cli/folders.ts">src/cli/folders.ts</a>, <a href="../../images/coding/">images/coding/</a>, <a href="../../recipes/coding.json">recipes/coding.json</a></span></div>
 
@@ -38,7 +38,7 @@ The coding agent runs opencode, an open-source coding agent, on a model of the `
 
 ## The image and its vendored files {#image}
 
-[`images/coding/`](../../images/coding/) builds on `node:22-alpine`, pinned by digest. Its `image.json` says `"folder": true`, declares seven `loopTools` and lists 18 `vendor` records:
+[`images/coding/`](../../images/coding/) builds on `node:24-alpine` (since node-24-upgrade's step 6, `dc1084f56`, 2026-12-01), pinned by digest. Its `image.json` says `"folder": true`, declares seven `loopTools` and lists 18 `vendor` records:
 - opencode 1.19.4, the musl linux-arm64 npm package, licence MIT;
 - the 17 Alpine 3.24 packages that git 2.54.1, ripgrep 15.1.0 and GNU bash 5.3.9 need.
 

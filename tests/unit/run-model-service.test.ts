@@ -27,6 +27,7 @@ import { RecordingLogger } from '../helpers/fakes.js';
 import { ggufBytes, qwenPairs } from '../helpers/gguf.js';
 import { serverHarness, type ServerHarness } from '../helpers/server-harness.js';
 import { until } from '../helpers/until.js';
+import { skipOffMacOS } from '../helpers/host-platform.js';
 
 const JOB = '9f3c2a7b1d4e5f60';
 const LAB_JOB = '0a1b2c3d4e5f6071';
@@ -637,20 +638,23 @@ describe("the daemon's wiring of the service (runModelServiceProps)", () => {
     expect(await props.checks.size(weights)).toBe(ggufBytes(qwenPairs(TEMPLATE)).length + 100);
   });
 
-  it('a sealed file reached through a link is refused as a header R33 cannot read, naming the link', async () => {
-    const { props, root } = await wired();
-    const out = join(root, 'jobs', 'main', JOB, 'out');
-    await mkdir(out, { recursive: true });
-    await writeFile(join(root, 'elsewhere.gguf'), ggufBytes(qwenPairs(TEMPLATE)));
-    await symlink(join(root, 'elsewhere.gguf'), join(out, 'model-q8_0.gguf'));
-    const file = props.checks.outputFile(record(), 'model-q8_0.gguf');
-    const refused = await props.checks.header(file).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(GgufHeaderInvalid);
-    expect(refused).toMatchObject({
-      path: file,
-      reason: `${file} is reached through a link: a job's folder is never followed through a link (R18)`,
-    });
-  });
+  it.skipIf(skipOffMacOS('noFollowAny'))(
+    'a sealed file reached through a link is refused as a header R33 cannot read, naming the link',
+    async () => {
+      const { props, root } = await wired();
+      const out = join(root, 'jobs', 'main', JOB, 'out');
+      await mkdir(out, { recursive: true });
+      await writeFile(join(root, 'elsewhere.gguf'), ggufBytes(qwenPairs(TEMPLATE)));
+      await symlink(join(root, 'elsewhere.gguf'), join(out, 'model-q8_0.gguf'));
+      const file = props.checks.outputFile(record(), 'model-q8_0.gguf');
+      const refused = await props.checks.header(file).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(GgufHeaderInvalid);
+      expect(refused).toMatchObject({
+        path: file,
+        reason: `${file} is reached through a link: a job's folder is never followed through a link (R18)`,
+      });
+    },
+  );
 
   it("bounds a sealed file's header read at 5,000 ms (R33 (4)), and logs a failure that settles after it", async () => {
     const failures: ((error: Error) => void)[] = [];

@@ -12,6 +12,7 @@ import { RefusalLog } from '../../src/daemon/refusal-log/index.js';
 import { createDaemonServer, type DaemonServerProps } from '../../src/daemon/server.js';
 import { DaemonTracer, type TraceFileWriter } from '../../src/daemon/traces/index.js';
 import { PortalErrorLog, PortalFiles } from '../../src/daemon/portal/index.js';
+import { AppsServer } from '../../src/daemon/apps/index.js';
 import { portalStub } from './portal-folders.js';
 import { FakeRuntime } from './daemon-fakes.js';
 import { ManualSchedule, MemoryUserLedger, RecordingLogger, type LogEntry } from './fakes.js';
@@ -121,6 +122,12 @@ export async function serverHarness(
     supervisor: supervisor as AgentSupervisor,
     channels,
     files,
+    // No saved state behind this server: an id no space knows is unknown (files/saved.ts).
+    savedFiles: {
+      download: (id) => Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
+      delete: (id) => Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
+      recordLive: () => Promise.resolve(false),
+    },
     logger,
     version: 't',
     build: 't',
@@ -136,6 +143,14 @@ export async function serverHarness(
     stopping: () => false,
     portal: await PortalFiles.load(await portalStub()),
     portalErrors: new PortalErrorLog({ logger, schedule: new ManualSchedule().schedule }),
+    // No application: a test of the applications overrides both (tests/unit/apps-serve.test.ts, apps-run.test.ts).
+    apps: AppsServer.none(),
+    appRuns: {
+      list: () => Promise.reject(new Error('this harness serves no applications')),
+      run: () => Promise.reject(new Error('this harness serves no applications')),
+      check: () => Promise.reject(new Error('this harness serves no applications')),
+      start: () => Promise.reject(new Error('this harness serves no applications')),
+    },
     telemetry: () => {
       throw new Error('this harness serves no telemetry');
     },

@@ -1,11 +1,11 @@
 {
   "id": "director",
   "image": "image-generation-director",
-  "description": "The suite's director (docs/plans/archive/text-to-image.md R9): the same image as image_generation's, its two commands the fixture's \u2014 one build per message, the analyst's reading, the writer's caption, generate, the critic's look, at most one edit, the reply with the files. messageTimeoutMs 5,465,000 = generate 60,000 + edit 60,000 + the analyst's 300,000 + the writer's 300,000 + the critic's 300,000 + the 4,445,000 margin (R6).",
-  "prompt": "you run your one step of the image build exactly as your image's script does (docs/plans/archive/text-to-image.md R7) \u2014 no model call.",
+  "description": "The suite's director (docs/plans/archive/text-to-image.md R9; docs/plans/image-generation.md R37): the same image as image_generation's — one build per message, directing alone: the analyst's reading, the writer's caption, the artist's image, the critic's look, the artist's finish (at most one edit), the reply with the files. It runs no command. messageTimeoutMs 600,000: its slowest turn lists the channel, reads at most eight records and its uploads' folders and posts, each request bounded at 10,000 ms, or replies with files (30,000 ms).",
+  "prompt": "you run your one step of the image build exactly as your image's script does (docs/plans/archive/text-to-image.md R7) — no model call.",
   "model": "qwen3-vl-8b-instruct-q4_k_m",
   "startupTimeoutMs": 60000,
-  "messageTimeoutMs": 5465000,
+  "messageTimeoutMs": 600000,
   "chat": {
     "temperature": 0
   },
@@ -14,9 +14,6 @@
     "list_files",
     "reply_with_files"
   ],
-  "modules": [
-    "suite_image_generation/generate",
-    "suite_image_generation/edit"
-  ],
+  "modules": [],
   "singleConsult": true
 }

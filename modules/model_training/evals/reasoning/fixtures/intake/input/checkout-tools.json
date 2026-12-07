@@ -1,0 +1,73 @@
+[
+  {
+    "name": "lookup_order",
+    "description": "Look up an order by its number: its status, items and address.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId"
+      ]
+    }
+  },
+  {
+    "name": "cancel_order",
+    "description": "Cancel an order that has not shipped.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId"
+      ]
+    }
+  },
+  {
+    "name": "start_return",
+    "description": "Start a return of one item of a delivered order.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string"
+        },
+        "itemSku": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "itemSku"
+      ]
+    }
+  },
+  {
+    "name": "update_address",
+    "description": "Change the delivery address of an order that has not shipped.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "address"
+      ]
+    }
+  }
+]

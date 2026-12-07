@@ -10,6 +10,10 @@
 //   fail <text…>           throws new Error(<text…>) from the handler: the agent fails, and exits 1 (debt-paydown R17, D25)
 //   wait <n>               waits n seconds (an integer 1 to 30), then replies "waited <n>"; anything else is answered
 //                          "refused wait <arg>" (debt-paydown R17: a turn in progress while the daemon stops, A13)
+//   grow <path> <bytes>    grows /channel/<path> to exactly <bytes> by one MP4 `free` box (grow.ts): "grown <bytes>", or
+//                          "refused <reason>" (the web plan cloud-connect-artifacts A12's 150 MB and 5 GiB videos)
+//   size <unit> <count>    sizes the channel by its team's allowance, context.size({units: {<unit>: <count>}}):
+//                          "sized <bytes> <fileBytes>", or "refused size <reason>" (A12's suite-files-a12 team)
 //   anything else          "noted"
 // It runs the real agent SDK in the real container: /channel is the harness's volume, checked at its start (R10).
 
@@ -29,6 +33,23 @@ import {
   type DeliveryHandler,
 } from '../../../src/agent-sdk/index.js';
 import { AGENT_CHAT_TIMEOUT_MS, AGENT_DRAIN_MS } from '../../../src/shared/protocol.js';
+import { growWithFreeBox } from './grow.js';
+
+/** `grow <path> <bytes>`'s answer (grow.ts). */
+async function grow(args: readonly string[]): Promise<string> {
+  const grown = await growWithFreeBox('/channel', args[0] ?? '', Number(args[1]));
+  return grown.ok ? `grown ${String(grown.bytes)}` : `refused ${grown.reason}`;
+}
+
+/** `size <unit> <count>`'s answer: the channel's bytes and largest file once sized, or why it was refused. */
+async function size(context: Parameters<DeliveryHandler>[1], args: readonly string[]): Promise<string> {
+  try {
+    const sized = await context.size({ units: { [args[0] ?? '']: Number(args[1]) } });
+    return `sized ${String(sized.bytes)} ${String(sized.fileBytes)}`;
+  } catch (error: unknown) {
+    return `refused size ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
 
 const handler: DeliveryHandler = async (delivery, context) => {
   const { message } = delivery;
@@ -52,6 +73,14 @@ const handler: DeliveryHandler = async (delivery, context) => {
   if (command === 'return') {
     const result = await context.replyWithFiles({ conversation, text: 'returned', files: rest });
     if (!result.ok) await reply(`refused ${result.reason}`);
+    return;
+  }
+  if (command === 'grow') {
+    await reply(await grow(rest));
+    return;
+  }
+  if (command === 'size') {
+    await reply(await size(context, rest));
     return;
   }
   if (command === 'fail') throw new Error(rest.join(' '));

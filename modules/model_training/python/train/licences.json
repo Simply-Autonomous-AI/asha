@@ -1,1 +1,226 @@
-[]
+[
+  {
+    "distribution": "certifi",
+    "version": "2026.11.20",
+    "licence": "MPL-2.0",
+    "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "charset-normalizer",
+    "version": "3.5.3",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/75/59/47eca4000f8367014c2e1be786aa82bd8702120f24749853e6297eb8217b/charset_normalizer-3.5.3-cp313-cp313-macosx_10_13_universal2.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "filelock",
+    "version": "4.3.2",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/d7/4f/6429bb372197194e65bb33885cd112c7008c2b9cf7496285874aa274e506/filelock-4.3.2-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "fsspec",
+    "version": "2026.9.0",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "gguf",
+    "version": "0.19.0",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "hf-xet",
+    "version": "1.8.0",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/d4/f2/ef25e2085e92dcaeaa675331e443923aed2006f6fe2d984e15d8b8d40766/hf_xet-1.8.0-cp38-abi3-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "huggingface-hub",
+    "version": "0.36.2",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "idna",
+    "version": "3.20",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "jinja2",
+    "version": "3.1.6",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "markupsafe",
+    "version": "3.0.4",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/ca/e0/4030bea613677e333c8a2c901fd405055f657f9d06acba5b7357984b6ef7/markupsafe-3.0.4-cp313-cp313-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "mlx",
+    "version": "0.32.0",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/4c/a8/7bc999ce5d09dfac8961dcda4ed47e173fca2857492f34599b237380f20d/mlx-0.32.0-cp313-cp313-macosx_26_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "mlx-lm",
+    "version": "0.29.1",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/e5/53/913099c91d384e115ea078325efd9a0bc1ea3eb3458c694b4596cbd267f2/mlx_lm-0.29.1-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "mlx-metal",
+    "version": "0.32.0",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/dc/59/65d32520175379df33f107749193aa94ea9db069167a36a1a100ff689f62/mlx_metal-0.32.0-py3-none-macosx_26_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "mpmath",
+    "version": "1.3.0",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "networkx",
+    "version": "3.7",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/7e/cd/fe58041e9011f307c490e3e17dd48cc516448f7c698a3f2d9d9d65d7e6a8/networkx-3.7-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "numpy",
+    "version": "2.2.6",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/4f/06/7e96c57d90bebdce9918412087fc22ca9851cceaf5567a45c1f404480e9e/numpy-2.2.6-cp313-cp313-macosx_14_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "packaging",
+    "version": "26.4",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "protobuf",
+    "version": "4.25.9",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/56/5b/0074a0a9eb01f3d1c4648ca5e81b22090c811b210b61df9018ac6d6c5cda/protobuf-4.25.9-cp37-abi3-macosx_10_9_universal2.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "pyarrow",
+    "version": "26.0.1",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/15/b8/c31c51fbe7df901817d88c73eeec25079d0da5f7c7b67fc0bf071f6a2df5/pyarrow-26.0.1-cp313-cp313-macosx_12_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "pyyaml",
+    "version": "6.0.3",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/b1/16/95309993f1d3748cd644e02e38b75d50cbc0d9561d21f390a76242ce073f/pyyaml-6.0.3-cp313-cp313-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "regex",
+    "version": "2026.11.25",
+    "licence": "Apache-2.0 AND CNRI-Python",
+    "url": "https://files.pythonhosted.org/packages/37/39/ae48fae5f7a2576b829dee35e231c9d48e51357f37780989b02601a0174e/regex-2026.11.25-cp313-cp313-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "requests",
+    "version": "2.34.2",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "safetensors",
+    "version": "0.8.0",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/f5/b1/fa7c600e7dceae12e9606c7578cbc9ff1e1ed55844883ee5c92205e86226/safetensors-0.8.0-cp310-abi3-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "sentencepiece",
+    "version": "0.2.3",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/4e/86/7ccc32fa2059e6d9217e31fe6d502dcb24a5760013f850292f59b85dc115/sentencepiece-0.2.3-cp313-cp313-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "setuptools",
+    "version": "81.0.0",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "sympy",
+    "version": "1.14.0",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "tokenizers",
+    "version": "0.22.2",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/2e/47/174dca0502ef88b28f1c9e06b73ce33500eedfac7a7692108aec220464e7/tokenizers-0.22.2-cp39-abi3-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "torch",
+    "version": "2.11.0",
+    "licence": "BSD-3-Clause",
+    "url": "https://files.pythonhosted.org/packages/87/89/5ea6722763acee56b045435fb84258db7375c48165ec8be7880ab2b281c5/torch-2.11.0-cp313-cp313-macosx_11_0_arm64.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "tqdm",
+    "version": "4.70.1",
+    "licence": "MPL-2.0 AND MIT",
+    "url": "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "transformers",
+    "version": "4.57.6",
+    "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "typing-extensions",
+    "version": "4.16.0",
+    "licence": "PSF-2.0",
+    "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  },
+  {
+    "distribution": "urllib3",
+    "version": "2.8.0",
+    "licence": "MIT",
+    "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+    "read": "2026-11-29"
+  }
+]

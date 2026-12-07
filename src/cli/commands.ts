@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DaemonDependencies, RunningDaemon, StartDaemonProps } from '../daemon/compose.js';
-import { DAEMON_IDLE_EXIT_MS, MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../daemon/lifetime.js';
+import { MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../daemon/lifetime.js';
 import type { Logger } from '../daemon/log.js';
 import { portalFolders } from '../daemon/portal/index.js';
 import { timerSchedule } from '../daemon/refusal-log/index.js';
@@ -34,6 +34,7 @@ import { cancelJobCommand, resourcesCommand } from './jobs.js';
 import { setTenantCommand, unsetTenantCommand } from './tenants.js';
 import { createVmCommand, resizeVmCommand } from './vm.js';
 import { cloudCommand, loginCommand, logoutCommand } from './login.js';
+import { connectorCommand } from './connector.js';
 import {
   approveCommand,
   enableCommand,
@@ -72,7 +73,9 @@ import {
   type WatchEvent,
   rungsProblem,
   type LaunchRungs,
+  type AppsResponse,
 } from '../shared/protocol.js';
+import { APP_SLUG_PATTERN } from '../shared/modules.js';
 import { defaultRecipient, EVERYONE, type RecipientCandidate } from '../shared/recipient.js';
 import { SSE_CONTENT_TYPE, sseEvents } from '../shared/sse.js';
 import {
@@ -253,6 +256,13 @@ usage:
                    open the portal, asha's web page, in your browser: every
                    command here, a live picture of a channel's agents, and
                    their telemetry; user= says who you are there
+  asha --app <application> [user=<id>]
+                   open an application, a page of its own for one team (e.g.
+                   image-generation), in your browser; user= says who you are
+                   there
+  asha --start     start the daemon in the background if it is not running,
+                   and print its pid and version; opens nothing (after an
+                   update: asha --stop, update, then asha --start)
   asha --server    run the harness daemon in the foreground
   asha --status    report whether the daemon is running, and its agents
   asha --stop      stop the daemon and every agent it runs
@@ -336,7 +346,7 @@ usage:
                    is, holds or lies in a coding folder
   asha --unset-data-folder team=<id>
                    forget the data folder set with --set-data-folder
-  asha --login [no-browser] [agree] [user=<id>] [cloud=<address>]
+  asha --login [no-browser] [agree[=<user name>]] [user=<id>] [cloud=<address>]
                    bind this server to your SimplyAutonomous.AI account: it
                    is named after this computer, you confirm its code on the
                    website (a browser opens, or scan the code shown) and
@@ -344,24 +354,52 @@ usage:
                    in about once an hour. Run it as the user the daemon runs as.
                    Where the cloud offers it, it first shows what the
                    account's browser may read and write, and asks you to
-                   agree; agree: agree without being asked. user=<id>: the
-                   user the website's messages are posted as (your login
-                   name by default)
+                   agree, then names the account bound and asks once more;
+                   agree: agree to the text without being asked. Off a
+                   terminal only agree=<user name>, naming the account bound,
+                   opens the channels. user=<id>: the user the website's
+                   messages are posted as (your login name by default)
+                   Once bound it asks whether to turn on all Cloud Connect
+                   features, yes by default; a no leaves them off, and
+                   asha --cloud all on turns them on later
   asha --logout    unbind this server and remove its key from this machine
   asha --cloud status
                    whether this server is bound, to whom, its last and next
-                   check-in, its live connection, telemetry, channels and
-                   file storage
+                   check-in, its live connection, telemetry, this machine's
+                   memory and the models its agents use, channels, file
+                   storage and remote inference
+  asha --cloud all on [user=<id>] [agree[=<user name>]] [models=<id>[,<id>…] [max=<1-4>]]|off
+                   on: turn on live, channels, telemetry, file storage, apps
+                   and sharing, each as its own command below does, showing
+                   every text not yet agreed to, and remote inference where
+                   models= names its models. off: turn all seven off, asking
+                   nothing
   asha --cloud live on|off
                    let the website open live sessions with this server, or not
   asha --cloud telemetry on|off
                    let a live session see this server's load, or not
-  asha --cloud channels off|watch|on [user=<id>] [agree]
+  asha --cloud channels off|watch|on [user=<id>] [agree[=<user name>]]
                    let the account's browser read and write this server's
-                   channels (on), only read them (watch), or neither (off)
+                   channels (on), only read them (watch), or neither (off);
+                   raising them names the account bound and takes Enter, or
+                   off a terminal agree=<user name> naming it
   asha --cloud artifacts on [agree]|off
                    copy files agents return in relayed conversations to the
                    website for 7 days (on, after its agreement), or stop (off)
+  asha --cloud inference on models=<id>[,<id>…] [max=<1-4>]|off
+                   let your own paired connector (asha --connector) use these
+                   chat models of this server, at most max requests at once
+                   (2 by default), or stop (off)
+  asha --cloud apps on|off
+                   let applications you open in the website start their own
+                   teams on this server (on), or stop that (off)
+  asha --connector pair [cloud=<address>] [no-browser]|serve [port=<n>]|key|status|forget
+                   on your own computer, the connector to your paired ASHA
+                   server: pair it with one of your servers (pair), serve
+                   that server's models to your tools on 127.0.0.1 (serve),
+                   a new local key for your tools (key), what it is paired
+                   with (status), or unpair it here and in the cloud
+                   (forget). It never starts the daemon
   asha --help      this text
 
   --verbose        with any command: also print progress on stderr (the
@@ -436,7 +474,9 @@ const MODES = [
   '--launch',
   '--watch',
   '--portal',
+  '--app',
   '--server',
+  '--start',
   '--status',
   '--stop',
   '--help',
@@ -462,6 +502,7 @@ const MODES = [
   '--login',
   '--logout',
   '--cloud',
+  '--connector',
 ] as const;
 
 /**
@@ -509,9 +550,11 @@ export async function runCli(rawArgv: readonly string[], cliContext: CliContext)
   const simple = SIMPLE_COMMANDS[argv[0] ?? ''];
   if (simple !== undefined) return simple(ctx, argv.slice(1));
   if (argv[0] === '--portal') return runPortal(ctx, argv.slice(1));
+  if (argv[0] === '--app') return runApp(ctx, argv.slice(1));
   // docs/plans/archive/portal-demo-stop.md R4: one channel's agents, the daemon left running; --stop alone is unchanged.
   if (argv[0] === '--stop' && argv.length > 1) return runStopChannel(ctx, argv.slice(1));
   if (argv[0] === '--watch') return runWatch(ctx, argv.slice(1));
+  if (argv[0] === '--start') return runStart(ctx, argv.slice(1));
   if (argv.length === 1) {
     switch (argv[0]) {
       case '--server':
@@ -559,6 +602,7 @@ const SIMPLE_COMMANDS: Readonly<Record<string, (ctx: Ctx, args: readonly string[
   '--login': loginCommand,
   '--logout': logoutCommand,
   '--cloud': cloudCommand,
+  '--connector': connectorCommand,
 };
 
 /** runCli's --interactive: a session's user=, else the login name's default (cli-interactive R16). */
@@ -742,6 +786,27 @@ async function runPortal(ctx: Ctx, argv: readonly string[]): Promise<number> {
   }
   const user = defaultUser(ctx);
   return user === undefined ? EXIT.failed : portal(ctx, user);
+}
+
+/** runCli's --app <slug> [user=<id>] (docs/plans/applications.md R57): the slug and user= checked, as --portal's. */
+async function runApp(ctx: Ctx, argv: readonly string[]): Promise<number> {
+  const [slug, ...rest] = argv;
+  const values = parseKeyValues(rest, ['user']);
+  if (slug === undefined || !APP_SLUG_PATTERN.test(slug) || typeof values === 'string') {
+    ctx.stderr(`--app takes an application's name (${String(APP_SLUG_PATTERN)}), then only user=<id>\n\n${USAGE}`);
+    return EXIT.usage;
+  }
+  const given = values.get('user');
+  if (given !== undefined) {
+    const problem = userIdProblem(given, { isDefault: false });
+    if (problem !== undefined) {
+      ctx.stderr(`✗ ${problem}\n`);
+      return EXIT.usage;
+    }
+    return openApp(ctx, slug, given);
+  }
+  const user = defaultUser(ctx);
+  return user === undefined ? EXIT.failed : openApp(ctx, slug, user);
 }
 
 /** runCli's --stop channel=<name> (portal-demo-stop R4): one channel's agents, the daemon left running. */
@@ -1065,12 +1130,17 @@ function parseArgs(argv: readonly string[], keys: readonly string[], repeatable:
   return parsedArgsOk(values, repeated);
 }
 
-/** The environment variables that set a daemon's lifetime (docs/plans/archive/idle-shutdown.md R1, R3, R4, R6). */
+/** The environment variables that set a daemon's lifetime (docs/plans/archive/idle-shutdown.md R1, R4, R6). */
 const LifetimeEnv = {
-  idleExitMs: 'ASHA_IDLE_EXIT_MS',
   modelIdleMs: 'ASHA_MODEL_IDLE_MS',
   exitWithPid: 'ASHA_EXIT_WITH_PID',
 } as const;
+
+/**
+ * The daemon's idle stop's variable, removed with the stop (idle-shutdown R3, R4 as amended 2026-12-05: the owner, "The
+ * server should never stop itself because it is idle"): set at all, it fails the start, never silently ignored.
+ */
+const REMOVED_IDLE_EXIT_ENV = 'ASHA_IDLE_EXIT_MS';
 
 /** A positive whole number, no sign, no leading zero, within Number's exact integers: a duration or a pid. */
 const POSITIVE_WHOLE = /^[1-9]\d{0,14}$/;
@@ -1093,12 +1163,16 @@ function wholeFrom(env: NodeJS.ProcessEnv, name: string): number | undefined {
 }
 
 /**
- * The daemon's lifetime from its environment: ASHA_IDLE_EXIT_MS (absent: no idle stop, R4) and ASHA_MODEL_IDLE_MS
- * (absent: MODEL_IDLE_UNLOAD_MS), each a positive whole number of milliseconds; ASHA_EXIT_WITH_PID, a positive whole
- * number naming a process of this user running now (R6). Throws LifetimeEnvInvalid for any of them it cannot use.
+ * The daemon's lifetime from its environment: ASHA_MODEL_IDLE_MS (absent: MODEL_IDLE_UNLOAD_MS), a positive whole
+ * number of milliseconds; ASHA_EXIT_WITH_PID, a positive whole number naming a process of this user running now (R6).
+ * ASHA_IDLE_EXIT_MS, removed, is refused whatever its value: the daemon never stops for idleness (R4 as amended
+ * 2026-12-05). Throws LifetimeEnvInvalid for any of them it cannot use.
  */
 export function lifetimeFrom(env: NodeJS.ProcessEnv, running: (pid: number) => boolean): LifetimeOptions {
-  const idleExitMs = wholeFrom(env, LifetimeEnv.idleExitMs);
+  if (env[REMOVED_IDLE_EXIT_ENV] !== undefined)
+    throw new LifetimeEnvInvalid(
+      `${REMOVED_IDLE_EXIT_ENV} is removed: the daemon never stops itself for idleness; unset it (it is set to ${JSON.stringify(env[REMOVED_IDLE_EXIT_ENV])})`,
+    );
   const modelIdleMs = wholeFrom(env, LifetimeEnv.modelIdleMs);
   const exitWithPid = wholeFrom(env, LifetimeEnv.exitWithPid);
   if (exitWithPid !== undefined && !running(exitWithPid))
@@ -1107,7 +1181,6 @@ export function lifetimeFrom(env: NodeJS.ProcessEnv, running: (pid: number) => b
     );
   return {
     modelIdleMs: modelIdleMs ?? MODEL_IDLE_UNLOAD_MS,
-    ...(idleExitMs === undefined ? {} : { idleExitMs }),
     ...(exitWithPid === undefined ? {} : { exitWithPid }),
   };
 }
@@ -1163,12 +1236,67 @@ async function server(ctx: Ctx): Promise<number> {
 async function portal(ctx: Ctx, user: string): Promise<number> {
   const daemon = await runningDaemon(ctx);
   if (daemon === undefined) return EXIT.failed;
+  return openForwarded(ctx, daemon, { path: '/', user, title: 'asha portal', label: 'portal' });
+}
+
+/**
+ * `asha --app <slug>` (docs/plans/applications.md R57): the daemon found or started as --portal finds it, its
+ * applications read from `GET /v1/apps` (bounded as the workflows listing is), a slug it does not serve refused naming
+ * those it does; then opened as the portal is, at `/apps/<slug>/`, through the same forwarding file.
+ */
+async function openApp(ctx: Ctx, slug: string, user: string): Promise<number> {
+  const daemon = await runningDaemon(ctx);
+  if (daemon === undefined) return EXIT.failed;
+  const listing = await appsListing(ctx, daemon);
+  if (typeof listing === 'number') return listing;
+  if (!listing.apps.some((a) => a.slug === slug)) {
+    const known = listing.apps.map((a) => a.slug).join(', ');
+    ctx.stderr(`✗ no application named ${slug}: the daemon serves ${known === '' ? 'none' : known}\n`);
+    return EXIT.failed;
+  }
+  return openForwarded(ctx, daemon, { path: `/apps/${slug}/`, user, title: 'asha app', label: 'app' });
+}
+
+/** The daemon's applications (R58), bounded by the stream idle bound; or the exit code once a failure is printed. */
+async function appsListing(ctx: Ctx, daemon: FoundDaemon): Promise<AppsResponse | number> {
+  const signal = withTimeout(ctx.timing.streamIdleMs, ctx.signal);
+  try {
+    const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.apps}`, {
+      headers: { authorization: `Bearer ${daemon.credential}` },
+      signal,
+    });
+    if (!response.ok) {
+      ctx.stderr(daemonRefusedLine('refused the applications listing', response.status, await response.text()));
+      return EXIT.failed;
+    }
+    return (await response.json()) as AppsResponse;
+  } catch (error) {
+    if (ctx.signal.aborted) return EXIT.interrupted;
+    if (signal.aborted) {
+      ctx.stderr(`✗ the applications listing: no answer in ${String(ctx.timing.streamIdleMs)} ms\n`);
+      return EXIT.failed;
+    }
+    throw error;
+  }
+}
+
+/**
+ * The forwarding page written to ASHA_HOME/portal.html, `0600`, sending the browser to `page.path` on the daemon with
+ * the credential and the user ID in the fragment; then `open` on it, bounded by PORTAL_OPEN_MS; `<label>: <address>`
+ * printed once it opened, else the ✗ line naming the file.
+ */
+async function openForwarded(
+  ctx: Ctx,
+  daemon: FoundDaemon,
+  page: { readonly path: string; readonly user: string; readonly title: string; readonly label: string },
+): Promise<number> {
   const { portalFile } = harnessPaths(ctx.env);
-  const fragment = new URLSearchParams({ c: daemon.credential, u: user }).toString();
-  const target = JSON.stringify(`http://127.0.0.1:${String(daemon.port)}/#${fragment}`);
+  const fragment = new URLSearchParams({ c: daemon.credential, u: page.user }).toString();
+  const address = `http://127.0.0.1:${String(daemon.port)}${page.path}`;
+  const target = JSON.stringify(`${address}#${fragment}`);
   await ctx.portal.writeFile(
     portalFile,
-    `<!doctype html>\n<meta charset="utf-8">\n<title>asha portal</title>\n<script>location.replace(${target});</script>\n`,
+    `<!doctype html>\n<meta charset="utf-8">\n<title>${page.title}</title>\n<script>location.replace(${target});</script>\n`,
   );
   let reason: string;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1181,7 +1309,7 @@ async function portal(ctx: Ctx, user: string): Promise<number> {
     });
     const exited = await Promise.race([opened.exited, bound]);
     if (exited === 0) {
-      ctx.stdout(`portal: http://127.0.0.1:${String(daemon.port)}/\n`);
+      ctx.stdout(`${page.label}: ${address}\n`);
       return EXIT.ok;
     }
     if (exited === 'timeout') {
@@ -1196,6 +1324,28 @@ async function portal(ctx: Ctx, user: string): Promise<number> {
   }
   ctx.stderr(`✗ could not open a browser (${reason}); open ${portalFile} in one\n`);
   return EXIT.failed;
+}
+
+/** runCli's --start (idle-shutdown R8): any argument is a usage error, exit 2, with nothing read or started. */
+async function runStart(ctx: Ctx, args: readonly string[]): Promise<number> {
+  if (args.length > 0) {
+    ctx.stderr(`--start takes nothing\n\n${USAGE}`);
+    return EXIT.usage;
+  }
+  return start(ctx);
+}
+
+/**
+ * `asha --start` (docs/plans/archive/idle-shutdown.md R8): the daemon found, or started in the background as a
+ * message's auto-start starts it and waited for within serverStartMs; then one line naming it, and nothing opened, so
+ * a terminal with no browser (SSH, a headless server) ends an update on success. A failure is the auto-start's own
+ * line, naming the log, and exit 1.
+ */
+async function start(ctx: Ctx): Promise<number> {
+  const daemon = await runningDaemon(ctx);
+  if (daemon === undefined) return EXIT.failed;
+  ctx.stdout(`asha is running (pid ${String(daemon.health.pid)}, version ${daemon.health.version})\n`);
+  return EXIT.ok;
 }
 
 async function status(ctx: Ctx): Promise<number> {
@@ -2040,9 +2190,10 @@ async function healthLookup(
 /**
  * The running daemon, found through daemon.json and authenticated with its
  * credential; see DaemonLookup. With `warnStale`, says so when it runs a
- * different build than this CLI.
+ * different build than this CLI. Exported for `asha --cloud status`, which reports a daemon that is stopping rather
+ * than waiting for it (findDaemonAfterStop).
  */
-async function findDaemon(ctx: Ctx, options: FindOptions): Promise<DaemonLookup> {
+export async function findDaemon(ctx: Ctx, options: FindOptions): Promise<DaemonLookup> {
   const paths = harnessPaths(ctx.env);
   let text: string;
   try {
@@ -2153,22 +2304,15 @@ async function pollForServer(ctx: Ctx, pid: number, paths: HarnessPaths): Promis
   return undefined;
 }
 
-/**
- * The environment the CLI's auto-start gives the daemon it spawns (docs/plans/archive/idle-shutdown.md R3): this command's, with
- * ASHA_IDLE_EXIT_MS at DAEMON_IDLE_EXIT_MS unless it is already set — a daemon nobody asked for leaves after 30 idle
- * minutes; one set, even to something invalid, is passed on for the daemon to judge.
- */
-export function autoStartEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...env, [LifetimeEnv.idleExitMs]: env[LifetimeEnv.idleExitMs] ?? String(DAEMON_IDLE_EXIT_MS) };
-}
-
 /** Starts a background daemon and waits, bounded, for it to answer. */
 async function startServer(ctx: Ctx): Promise<FoundDaemon | undefined> {
   // The repository's own modules, installed before the daemon starts (extension-modules R4 as amended; the owner's
   // direction of 2026-10-28: running asha is simple) — inside this command's output, not the boot's silent log.
   await ensureTreeModulesBeforeStart(ctx);
   const paths = harnessPaths(ctx.env);
-  const pid = await ctx.spawnServer(paths, autoStartEnv(ctx.env));
+  // This command's environment as it is: the daemon it spawns never stops for idleness (idle-shutdown R3 as amended
+  // 2026-12-05).
+  const pid = await ctx.spawnServer(paths, ctx.env);
   ctx.progress(`› started the asha daemon (pid ${String(pid)}); log: ${paths.serverLog}\n`);
   const deadline = ctx.now() + ctx.timing.serverStartMs;
   while (ctx.now() < deadline) {

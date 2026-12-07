@@ -141,7 +141,7 @@ const WRITE_REQUIRED = 7;
 const MAX_PUBLIC_SETS = 4;
 /**
  * The most sets a run may freeze (Answered 49): `leak`, `screen` and `validate-evals` are given every frozen set as one
- * `jobs` argument, of at most 64 jobs (docs/plans/resource-scheduler.md R15a).
+ * `jobs` argument, of at most 64 jobs (docs/plans/archive/resource-scheduler.md R15a).
  */
 const MAX_FROZEN_SETS = 64;
 

@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { byCodeUnit } from '../../src/shared/order.js';
-import { HOST_PYTHONS } from '../../src/daemon/python/venv.js';
+import { hostPython314 } from '../helpers/host-platform.js';
 
 const exec = promisify(execFile);
 const JOB_PY = join(import.meta.dirname, '..', '..', 'modules', 'model_training', 'python', 'lab', 'job.py');
@@ -72,7 +72,7 @@ async function job(
 
 async function run(dir: string, argv?: readonly string[]): Promise<Ran> {
   const given = argv ?? ['--job', JOB, '--command', 'lab', '--dir', dir, '--attempt', '1'];
-  const outcome = await exec(HOST_PYTHONS['3.14'], ['-I', '-B', JOB_PY, ...given], { timeout: RUN_BOUND_MS }).then(
+  const outcome = await exec(hostPython314(), ['-I', '-B', JOB_PY, ...given], { timeout: RUN_BOUND_MS }).then(
     (r) => ({ code: 0, stderr: r.stderr }),
     (error: unknown) => {
       // An exit of its own is the entry's answer; a signal or the bound is the test's failure, thrown as it came.

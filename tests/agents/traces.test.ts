@@ -10,12 +10,13 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { stageAgentImage } from '../../src/daemon/images/index.js';
+import { StagedContexts, stageAgentImage } from '../../src/daemon/images/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { traceIdFor } from '../../src/shared/trace-id.js';
 import { REPO, agentSuite, type AgentSuite } from './support.js';
 import { ashaDockerHost } from '../helpers/asha-vm.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 const CHANNEL = 'traces';
 let suite: AgentSuite;
@@ -170,7 +171,7 @@ describe('traces with a real agent', () => {
   it.each(['default-image', 'memory'])(
     'builds the %s image from its staged context with no network (A6)',
     async (name) => {
-      const base = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
+      const base = pinnedBase(name);
       const inspected = await docker(['image', 'inspect', '--format', '{{.Id}}', base], 60_000);
       expect(inspected.code, inspected.out).toBe(0);
       const staged = await stageAgentImage({
@@ -182,6 +183,7 @@ describe('traces with a real agent', () => {
           manifest: { tools: [], answerTools: [], keepsMemory: false, eraseUser: false, stateSchema: null },
         },
         stagingParent: join(suite.home, 'staging'),
+        contexts: new StagedContexts(),
       });
       const tag = `asha-a6-${name}-${String(process.pid)}`;
       try {

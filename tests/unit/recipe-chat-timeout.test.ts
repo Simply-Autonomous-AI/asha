@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R4, A4: a recipe's own bound on one model call, `chatTimeoutMs`, from 60,000 to 2,220,000 ms;
+// docs/plans/archive/coding-agent.md R4, A4: a recipe's own bound on one model call, `chatTimeoutMs`, from 60,000 to 2,220,000 ms;
 // the welcome's `chatTimeoutMs` (when the recipe names it), `contextSize` (the chat model's window, for every agent
 // on a catalogue model) and, for a loop image's agent, `firstChunkBoundMs` and `idleBoundMs`, its model's two silence
 // bounds (R4 as amended 2026-11-26); and the SDK bounding each chat call by the welcome's value, else by its own prop.
@@ -367,7 +367,7 @@ describe("the SDK's bound on a model call (coding-agent R4, A4)", () => {
   });
 });
 
-// docs/plans/coding-agent.md R14, A14's parser and launch cases: a recipe's folderTask {callLimit, opencodeBoundMs,
+// docs/plans/archive/coding-agent.md R14, A14's parser and launch cases: a recipe's folderTask {callLimit, opencodeBoundMs,
 // memoryGiB, cpus}, each in its range; messageTimeoutMs at least opencodeBoundMs + 1,890,000; refused in a recipe
 // whose image is not a folder image with loopTools, and required in one whose image is; and fitted to the VM.
 describe("a recipe's folderTask (coding-agent R14, A14)", () => {
@@ -420,7 +420,7 @@ describe("a recipe's folderTask (coding-agent R14, A14)", () => {
 
   it('refuses a messageTimeoutMs one under opencodeBoundMs + 1,890,000, naming both; loads it at the sum', () => {
     expect(refused({ ...CODER, messageTimeoutMs: 1_949_999 })).toBe(
-      "recipes/coder.json: messageTimeoutMs 1949999 is under folderTask.opencodeBoundMs 60000 + 1890000, the agent's own waits around one opencode session (docs/plans/coding-agent.md R14)",
+      "recipes/coder.json: messageTimeoutMs 1949999 is under folderTask.opencodeBoundMs 60000 + 1890000, the agent's own waits around one opencode session (docs/plans/archive/coding-agent.md R14)",
     );
     expect(parseRecipe({ ...CODER, messageTimeoutMs: 1_950_000 }, 'recipes/coder.json').messageTimeoutMs).toBe(
       1_950_000,
@@ -442,16 +442,16 @@ describe("a recipe's folderTask (coding-agent R14, A14)", () => {
 
   it('is refused in an image without "folder": true, and in a folder image with no loopTools, naming the image', () => {
     expect(imageRefusal({ folderTask: TASK }, image('plain', { loopTools: LOOP }))).toBe(
-      'recipes/coder.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "plain" does not (docs/plans/coding-agent.md R14)',
+      'recipes/coder.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "plain" does not (docs/plans/archive/coding-agent.md R14)',
     );
     expect(imageRefusal({ folderTask: TASK }, image('director', { folder: true }))).toBe(
-      'recipes/coder.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "director" does not (docs/plans/coding-agent.md R14)',
+      'recipes/coder.json: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "director" does not (docs/plans/archive/coding-agent.md R14)',
     );
   });
 
   it('is required in a folder image with loopTools; the director and a plain image need none', () => {
     expect(imageRefusal({}, image('coding', { folder: true, loopTools: LOOP }))).toBe(
-      'recipes/coder.json: names no folderTask: its image "coding" says "folder": true and declares loopTools (docs/plans/coding-agent.md R14)',
+      'recipes/coder.json: names no folderTask: its image "coding" says "folder": true and declares loopTools (docs/plans/archive/coding-agent.md R14)',
     );
     for (const [recipe, img] of [
       [{ folderTask: TASK }, image('coding', { folder: true, loopTools: LOOP })],
@@ -475,11 +475,11 @@ describe("a recipe's folderTask (coding-agent R14, A14)", () => {
     expect(thrownBy(() => fits({ ...TASK, memoryGiB: 9 }, { memoryGiB: 8, cpus: 4 }))).toStrictEqual(
       new DefinitionError(
         'recipes/coder.json',
-        "folderTask asks for memoryGiB 9 and cpus 1, over the colima VM's 8 GiB and 4 CPUs (docs/plans/coding-agent.md R14)",
+        "folderTask asks for memoryGiB 9 and cpus 1, over the colima VM's 8 GiB and 4 CPUs (docs/plans/archive/coding-agent.md R14)",
       ),
     );
     expect((thrownBy(() => fits({ ...TASK, cpus: 4 }, { memoryGiB: 8, cpus: 3 })) as Error).message).toBe(
-      "recipes/coder.json: folderTask asks for memoryGiB 2 and cpus 4, over the colima VM's 8 GiB and 3 CPUs (docs/plans/coding-agent.md R14)",
+      "recipes/coder.json: folderTask asks for memoryGiB 2 and cpus 4, over the colima VM's 8 GiB and 3 CPUs (docs/plans/archive/coding-agent.md R14)",
     );
     expect(() => fits({ ...TASK, memoryGiB: 8, cpus: 4 }, { memoryGiB: 8, cpus: 4 })).not.toThrow();
     expect(() => fits(undefined, { memoryGiB: 1, cpus: 1 })).not.toThrow();

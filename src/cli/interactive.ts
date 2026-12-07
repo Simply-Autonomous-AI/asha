@@ -433,11 +433,13 @@ async function readLineUnlessAborted(lines: AsyncIterator<string>, signal: Abort
 }
 
 /**
- * A command's one question (`--approve`'s yes, `--reset-state`'s reset, a module's or a licence's yes): the next line
- * of `input`, or undefined at the end of input or once `signal` aborts — the input closed after it, whatever the
- * answer (CliInput's `return()`). A read left open holds a terminal's stdin, so the command would not exit after its
- * answer until the end of input (licence-agreement R6, found 2026-11-04; the round-1 code review of 2026-11-05,
- * R1-RELIABILITY-001 and -002). Every such question reads through this, never a bare `next()`.
+ * A command's question (`--approve`'s yes, `--reset-state`'s reset, a module's or a licence's yes, `--login`'s and
+ * `--cloud`'s Enter): the next line of `input`, or undefined at the end of input or once `signal` aborts — the read
+ * ended after it, whatever the answer (CliInput's `return()`). A read left open holds a terminal's stdin, so the
+ * command would not exit after its answer until the end of input (licence-agreement R6, found 2026-11-04; the round-1
+ * code review of 2026-11-05, R1-RELIABILITY-001 and -002); the input stays readable, so a command's next question
+ * reads its own answer (the owner's `--cloud channels on`, 2026-12-01). Every such question reads through this, never
+ * a bare `next()`.
  */
 export async function readAnswer(input: CliInput, signal: AbortSignal): Promise<string | undefined> {
   const lines = input.lines[Symbol.asyncIterator]();
@@ -453,53 +455,70 @@ const HELD_LINES = 64;
 
 /**
  * The lines of a byte stream (stdin), decoded as UTF-8 across chunk boundaries, each without its `\n` or `\r\n`;
- * a last line without a line ending is a line too. Keeps CliInput's contract: `return()` ends a pending read.
+ * a last line without a line ending is a line too. Keeps CliInput's contract: `return()` ends a pending read. One
+ * reader at a time: each iterator reads on from where the last one's `return()` left the stream, a line it received
+ * but never handed out included, so two questions in a row each read their own answer.
  */
-export function readLines(stream: NodeJS.ReadableStream & { destroy?: () => void }): AsyncIterable<string> {
-  return { [Symbol.asyncIterator]: () => new LineIterator(stream) };
+export function readLines(stream: NodeJS.ReadableStream): AsyncIterable<string> {
+  const source = new LineSource(stream);
+  return { [Symbol.asyncIterator]: () => source.reader() };
 }
 
-class LineIterator implements AsyncIterator<string> {
+/** What a reader takes from its source: a line or the end, the input's failure, or nothing yet. */
+type Taken =
+  | { readonly kind: 'read'; readonly result: IteratorResult<string> }
+  | { readonly kind: 'failed'; readonly error: Error }
+  | { readonly kind: 'wait' };
+
+/** What a stream's readers share: the lines received and not yet read, and how the input ended. */
+class LineSource {
   private readonly decoder = new TextDecoder();
   private partial = '';
   private readonly held: string[] = [];
   private ended = false;
   private failure: Error | undefined;
-  private waiting: { resolve: (result: IteratorResult<string>) => void; reject: (error: Error) => void } | undefined;
+  private current: LineIterator | undefined;
 
-  constructor(private readonly stream: NodeJS.ReadableStream & { destroy?: () => void }) {
-    stream.on('data', this.onData);
-    stream.on('end', this.onEnd);
-    stream.on('error', this.onError);
+  constructor(private readonly stream: NodeJS.ReadableStream) {}
+
+  /** A new reader, listening from now on; refused while another still reads, which would split the lines between them. */
+  reader(): LineIterator {
+    if (this.current !== undefined)
+      throw new Error('standard input already has a reader; a second would split its lines between them');
+    const reader = new LineIterator(this);
+    this.current = reader;
+    this.stream.on('data', this.onData);
+    this.stream.on('end', this.onEnd);
+    this.stream.on('error', this.onError);
+    // A stream paused by the last reader's release stays paused when a data listener is added, so it is resumed here.
+    if (!this.ended && this.held.length < HELD_LINES) this.stream.resume();
+    return reader;
   }
 
-  next(): Promise<IteratorResult<string>> {
+  /** The next line held, else the end, else the failure, else nothing yet: wait for more. */
+  take(): Taken {
     const line = this.held.shift();
     if (line !== undefined) {
       if (this.stream.isPaused() && !this.ended && this.held.length <= HELD_LINES / 2) this.stream.resume();
-      return Promise.resolve({ done: false, value: line });
+      return { kind: 'read', result: { done: false, value: line } };
     }
-    if (this.failure !== undefined) return Promise.reject(this.failure);
-    if (this.ended) return Promise.resolve({ done: true, value: undefined });
-    return new Promise((resolve, reject) => {
-      this.waiting = { resolve, reject };
-    });
+    if (this.failure !== undefined) return { kind: 'failed', error: this.failure };
+    if (this.ended) return { kind: 'read', result: { done: true, value: undefined } };
+    return { kind: 'wait' };
   }
 
   /**
-   * Ends the reading whatever came before — a line, the end of input, a failure: nothing more is read, even a line held
-   * unread, and the stream is left with no listener of this reader's, destroyed, so a terminal's stdin holds the
-   * process no longer (the round-1 code review of 2026-11-05, R1-RELIABILITY-001 and -002).
+   * `reader` is done: the stream is left with no listener of this source's, paused, so a terminal's stdin holds the
+   * process no longer (the round-1 code review of 2026-11-05, R1-RELIABILITY-001 and -002) — never destroyed, so the
+   * next reader still reads it. Lines already received stay held for that reader.
    */
-  return(): Promise<IteratorResult<string>> {
-    this.ended = true;
-    this.held.length = 0;
+  release(reader: LineIterator): void {
+    if (this.current !== reader) return;
+    this.current = undefined;
     this.stream.off('data', this.onData);
     this.stream.off('end', this.onEnd);
     this.stream.off('error', this.onError);
-    this.stream.destroy?.();
-    this.wake();
-    return Promise.resolve({ done: true, value: undefined });
+    this.stream.pause();
   }
 
   private readonly onData = (chunk: Buffer | string): void => {
@@ -511,7 +530,7 @@ class LineIterator implements AsyncIterator<string> {
       newline = this.partial.indexOf('\n');
     }
     if (this.held.length >= HELD_LINES) this.stream.pause();
-    this.wake();
+    this.current?.wake();
   };
 
   private readonly onEnd = (): void => {
@@ -519,22 +538,54 @@ class LineIterator implements AsyncIterator<string> {
     if (this.partial !== '') this.held.push(this.partial.replace(/\r$/, ''));
     this.partial = '';
     this.ended = true;
-    this.wake();
+    this.current?.wake();
   };
 
   private readonly onError = (error: Error): void => {
     this.failure = error;
-    this.wake();
+    this.current?.wake();
   };
+}
 
-  private wake(): void {
+class LineIterator implements AsyncIterator<string> {
+  private done = false;
+  private waiting: { resolve: (result: IteratorResult<string>) => void; reject: (error: Error) => void } | undefined;
+
+  constructor(private readonly source: LineSource) {}
+
+  next(): Promise<IteratorResult<string>> {
+    if (this.done) return Promise.resolve({ done: true, value: undefined });
+    const taken = this.source.take();
+    if (taken.kind === 'failed') return Promise.reject(taken.error);
+    if (taken.kind === 'read') return Promise.resolve(taken.result);
+    return new Promise((resolve, reject) => {
+      this.waiting = { resolve, reject };
+    });
+  }
+
+  /**
+   * Ends this reading whatever came before — a line, the end of input, a failure: this reader reads nothing more, and
+   * a pending read ends as done; the stream is released for the next reader (LineSource.release).
+   */
+  return(): Promise<IteratorResult<string>> {
+    this.done = true;
+    this.source.release(this);
+    this.wake();
+    return Promise.resolve({ done: true, value: undefined });
+  }
+
+  /** Hands a waiting read what the source now holds, or ends it once this reader is done. */
+  wake(): void {
     const waiting = this.waiting;
     if (waiting === undefined) return;
     this.waiting = undefined;
-    const line = this.held.shift();
-    if (line !== undefined) waiting.resolve({ done: false, value: line });
-    else if (this.failure !== undefined) waiting.reject(this.failure);
-    else if (this.ended) waiting.resolve({ done: true, value: undefined });
-    else this.waiting = waiting;
+    if (this.done) {
+      waiting.resolve({ done: true, value: undefined });
+      return;
+    }
+    const taken = this.source.take();
+    if (taken.kind === 'failed') waiting.reject(taken.error);
+    else if (taken.kind === 'wait') this.waiting = waiting;
+    else waiting.resolve(taken.result);
   }
 }

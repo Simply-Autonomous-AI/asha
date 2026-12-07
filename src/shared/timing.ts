@@ -12,7 +12,7 @@ export const DOWNLOAD_IDLE_MS = 30_000;
 /**
  * How long a stop may take before the client says the daemon is still running: a daemon's slowest clean stop is an
  * agent's stop grace (AGENT_STOP_GRACE_MS, 2,230 s, one model call at its bound and the drain's margins; a loop image's
- * call, which has no bound, is cut at the drain's end, docs/plans/coding-agent.md R26), a persisted
+ * call, which has no bound, is cut at the drain's end, docs/plans/archive/coding-agent.md R26), a persisted
  * channel's final checkpoint after it (5 s), the isolation reclaim (about 1 s), then a model server's 10 s SIGTERM grace
  * (docs/plans/archive/agent-persistence.md R10): 2,245 s, inside the grace and 20 s. (90,000 until film-crew decision 86, 2026-11-18, raised the model-call bound.)
  */

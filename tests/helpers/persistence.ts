@@ -256,9 +256,9 @@ export interface HarnessOptions {
   readonly runModels?: AgentSupervisorProps['runModels'];
   /** A team's workspace volumes (docs/plans/coding-team.md R8): none wired by default, as before the team. */
   readonly workspaces?: (runtime: FakeRuntime, logger: RecordingLogger) => AgentSupervisorProps['workspaces'];
-  /** The colima VM's memory and CPUs a launch's task is fitted to (docs/plans/coding-agent.md R14); 8 GiB and 4 CPUs by default, the most a task may ask. */
+  /** The colima VM's memory and CPUs a launch's task is fitted to (docs/plans/archive/coding-agent.md R14); 8 GiB and 4 CPUs by default, the most a task may ask. */
   readonly vm?: { readonly memoryGiB: number; readonly cpus: number };
-  /** The folder gate a folder member's launch passes (docs/plans/coding-agent.md R10, R11): none by default. */
+  /** The folder gate a folder member's launch passes (docs/plans/archive/coding-agent.md R10, R11): none by default. */
   readonly folders?: NonNullable<AgentSupervisorProps['folders']>;
   /** The packs the definitions resolve from (3d-modeler R1; coding-team R35's hosts); none unless given. */
   readonly packs?: readonly PackRoot[];
@@ -407,6 +407,16 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
 
 /** Waits until a check passes, bounded in real time: here for a real filesystem's writes (until.ts). */
 export { until } from './until.js';
+
+/**
+ * The test timeout of the persistence files that keep vitest's 5 s otherwise (persistence, -channel, -erase, -kept and
+ * -stop; persistence-files names its own): their writes and fsyncs are real, so a case's time is the disk's and the
+ * CPU's under load, not its own. Measured 2026-11-30 with three or four copies of the persistence files, cli-folders and
+ * the audio probe run at once (load 12 to 43): no case hung, and the slowest, persistence-kept's settle while stopping,
+ * took 7,204 ms (0.9 s alone); whole-suite runs had failed such cases at 5 s. 15 s is 2.1 times that slowest, and
+ * until()'s default bound follows it (14 s).
+ */
+export const DISK_LOAD_TIMEOUT_MS = 15_000;
 
 /**
  * Lets the work in flight finish: a real filesystem's writes and fsyncs, a fake agent's connect. Waits `ms` of real

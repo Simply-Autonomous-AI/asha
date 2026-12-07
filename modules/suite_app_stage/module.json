@@ -1,0 +1,72 @@
+{
+  "id": "suite_app_stage",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "files": {
+    "python/jobs/job.py": "bf7f88dc8d7f4601ef5a09d64f220d68d0f2f6aa6d5d48530166627132f81fa4",
+    "python/jobs/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "python/jobs/requirements.lock": "12b74df0919cfca423958778e02e50b8a034e071b470c04a152ae11f6f3c6358",
+    "stage.json": "742514ef2d9e89f3a9e0d1aed062dfc5389aefc6aeaf88a7e7ee77170a31c8d1",
+    "team.json": "b70c626502cf4dd96f6cee20163bf07d109e2d667419113c29b3ce29728fef16"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-11-03"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [
+    {
+      "id": "jobs",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/jobs/requirements.lock",
+      "licences": "python/jobs/licences.json",
+      "job": {
+        "entry": "python/jobs/job.py"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "ok",
+      "env": "jobs",
+      "description": "TEST-ONLY. The stage stub's job that succeeds (the web plan stage-e2e.md, S10): counts three steps, one a second, writes out/result.json and exits 0. Not resumable.",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {},
+      "required": []
+    },
+    {
+      "name": "fail",
+      "env": "jobs",
+      "description": "TEST-ONLY. The stage stub's job that fails (the web plan stage-e2e.md, S10): counts three steps, one a second, then exits 1, so the job ends failed at step 3. Not resumable.",
+      "classes": [],
+      "timeoutMs": 60000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 0,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {},
+      "required": []
+    }
+  ]
+}

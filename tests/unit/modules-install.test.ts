@@ -182,6 +182,7 @@ import {
   toolModuleManifest,
   writeModuleDir,
 } from '../helpers/modules.js';
+import { pinnedBase } from '../helpers/base-images.js';
 
 beforeEach(() => {
   seam.dir = undefined;
@@ -1478,8 +1479,8 @@ describe('a command plugin and its archive (R26, R28; A23, A26, A34)', () => {
     ['a FROM without a digest', 'FROM debian\nUSER 1000:1000\n', ANOTHER_IMAGE('FROM debian')],
     [
       'a FROM naming another digest-pinned image',
-      'FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32\nUSER 1000:1000\n',
-      ANOTHER_IMAGE('FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32'),
+      `FROM ${pinnedBase('default-image')}\nUSER 1000:1000\n`,
+      ANOTHER_IMAGE(`FROM ${pinnedBase('default-image')}`),
     ],
     [
       'a last instruction that is not USER 1000:1000',

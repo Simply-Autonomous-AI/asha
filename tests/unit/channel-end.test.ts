@@ -435,7 +435,7 @@ describe("a conversation's posts budget (R15, R16, A10)", () => {
   });
 });
 
-// docs/plans/coding-agent.md known gap 15: the deliveries a member holds, by id and traceparent, which a repository
+// docs/plans/archive/coding-agent.md known gap 15: the deliveries a member holds, by id and traceparent, which a repository
 // route's request is matched against; an acked one is no longer held.
 describe('heldDeliveries: the deliveries a member holds, by id and traceparent (coding-agent known gap 15)', () => {
   it('lists each delivery held in the order made, and drops one once acked', () => {

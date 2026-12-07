@@ -585,6 +585,22 @@ describe('the release tarball and the demo suite pack (3d-modeler R19, A17; imag
     );
   });
 
+  it("a listing holding the stage suite's stub team, modules/suite_app_stage/ or images/suite-app-stage/, is refused (the web plan stage-e2e.md, R12)", () => {
+    const problem = tarballProblem(
+      [
+        `${NAME}/modules/image_generation/module.json`,
+        `${NAME}/modules/suite_app_stage/module.json`,
+        `${NAME}/modules/suite_app_stage/python/jobs/job.py`,
+        `${NAME}/images/suite-app-stage/Dockerfile`,
+        `${NAME}/dist/images/suite-app-stage/src/stage.js`,
+      ],
+      NAME,
+    );
+    expect(problem).toBe(
+      `holds the agent suite's test-only files: ${NAME}/modules/suite_app_stage/module.json, ${NAME}/modules/suite_app_stage/python/jobs/job.py, ${NAME}/images/suite-app-stage/Dockerfile, ${NAME}/dist/images/suite-app-stage/src/stage.js`,
+    );
+  });
+
   it('a listing holding the reference pack modules/image_generation/ but no suite pack is fine', () => {
     expect(
       tarballProblem(

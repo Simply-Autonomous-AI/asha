@@ -5,8 +5,8 @@
   "files": {
     "analyst.json": "9188a43136233c277fabb7c4a072b9a7d21a423a8cd8bfd276cc4e95ff4f0d62",
     "briefs/analyst.md": "673feebbf53e350654dd1e238ba67b5f83ba8269e471e145b24a7bb59437f5e6",
-    "briefs/coder.md": "7ed492acd88f2223739b3c26a8b00fc912761678db6d8a74eccba905122b244a",
-    "briefs/tester.md": "bc7c7ce42ec9476735ddb875f34509f2eabed730ce681fe05c5dba70d274f943",
+    "briefs/coder.md": "86097412160b2daafe46dd79b05af0c5d87dc5ba0b07be3d1422737bff7a287a",
+    "briefs/tester.md": "c37631692ce21242978364ec1ddb2daa22c5351d46648c8519198cdafcd1280c",
     "checks/demo-repo/AGENTS.md": "0eaafcd83d06111a3e5b46fc50501d245b213bdedbcd50dd5959332b2aecfa47",
     "checks/demo-repo/README.md": "a294cd2ba6cae00ef6de66bd4060f15be2d3611a6925be0aeb32834e24499543",
     "checks/demo-repo/gitignore": "108d2b818b63d1f2ffaefee13455961edf1544f49ccf847396de3e85eb5ad724",
@@ -15,14 +15,14 @@
     "checks/demo-repo/test/index.test.js": "ba42d92e34e9ae7bffe48c77e230632025a57d6a2689237aabd9a67f3b10c8f1",
     "code-reviewer.json": "2588ccea712ecd68bc4f89b935daf22b8762ec099b7779bcd6fb55fdda34ef0b",
     "coder.json": "4255ff9713d1626851f764303845c9d858c8e20fb8a0eb6998b262264f94132a",
-    "director.json": "aa02b20018449b004f56d3222075353eeaf41d7729b0eb1a4932f30904273f36",
+    "director.json": "c070635538eb52bdabebe3b0780d4de6894e8cefe8e52403ff3dc43a2d9ed951",
     "skeptic.json": "357ab47fc231aa3f8124a9347633b25a6085d4a92a34802e74f1420dca7c05f7",
     "team.json": "7819c4026d903eed898400c8cb65bc1a9070fc81086b8ad24b3bbd5641ab1b3e",
     "test-reviewer.json": "8a90266072ff25cdfe08247c595ad5766ad01e0815ca475bd57df5261c9d6e05",
     "tester.json": "458caf1b5273ad55c945641c1f6f4180f7bfe698b45376f0d36a8bdab95db405",
     "workflows/code-review.md": "09e1755e927e1b794a3ee423bf638d250a88877748115df8c42484bfa2e22e4c",
-    "workflows/skeptic.md": "e5edc61a3235814a439ef4eeb195cfe2ff14b0797c9684a861a3673df2ea60da",
-    "workflows/unit-tests-review.md": "e08e430b76b572e18db824098391c409c8bed1992a0ef44ebe4adfa073f1961b"
+    "workflows/skeptic.md": "62d08ad5730a70cf66de4c7742f6bcb05d2b1dad2e9fa701372d6c27e6e7a6ab",
+    "workflows/unit-tests-review.md": "26f6e82140b0191e30fe9858af1fe98d70313d84f11ae57a0d62ba77f542f84a"
   },
   "licence": {
     "id": "Apache-2.0",

@@ -24,6 +24,7 @@ import type { CachedModel } from '../model-store/index.js';
 import { sealedFileUnfollowed } from '../jobs/folder.js';
 import type { JobRecord } from '../jobs/record.js';
 import type { Admission, AdmitRequest, HolderHandle } from '../resources/scheduler.js';
+import { boundedSignal } from '../../shared/abort.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
 
@@ -82,6 +83,15 @@ export interface ModelLease {
 }
 
 /**
+ * How a lease may start its model. `evict: false` is a remote caller's (the web plan cloud-connect-inference, R40): a
+ * model not already serving is started only if it fits without stopping any idle holder, else the lease is refused
+ * ModelServerRefused. A model already serving is leased as any call leases it, with no admission.
+ */
+export interface LeaseOptions {
+  readonly evict?: false;
+}
+
+/**
  * Serves models on the host's loopback. Every endpoint it returns requires its
  * `apiKey` on every route that reaches the model (docs/architecture/models.md#gateway
  * lists the routes llama-server leaves open).
@@ -91,9 +101,9 @@ export interface ModelServer {
   ensureServing(entry: ServedEntry, cached: CachedModel): Promise<ModelEndpoint>;
   /**
    * The model's endpoint for one call, its server started again if unloadIdle stopped it; held — never unloaded — until
-   * `release` (idle-shutdown R2).
+   * `release` (idle-shutdown R2). Its start, when it needs one, is admitted as `options` says (LeaseOptions).
    */
-  lease(entry: ServedEntry, cached: CachedModel): Promise<ModelLease>;
+  lease(entry: ServedEntry, cached: CachedModel, options?: LeaseOptions): Promise<ModelLease>;
   /**
    * A lease on `server` if it is still the model's server and ready; undefined if it is not. Never starts a server: for
    * work that only that server's state is worth (the prompt store, idle-shutdown R2).
@@ -122,7 +132,7 @@ export interface ModelServer {
    */
   stopIdle(inUse: () => ReadonlySet<string>): Promise<string[]>;
   /**
-   * Stops one model's server now, to make room (docs/plans/resource-scheduler.md R8): only a model that is served,
+   * Stops one model's server now, to make room (docs/plans/archive/resource-scheduler.md R8): only a model that is served,
    * ready and holds no lease; logged `model_server.unloaded_now`. True once its exit is seen; false for any other model,
    * and for one whose exit is not seen within the stop's bound, 15,000 ms (R37), logged `model_server.stop_failed`.
    */
@@ -135,7 +145,7 @@ export interface ModelServer {
   /** A run file served and leased, held in use until released (model-training-team R33). */
   leaseRunFile(run: RunFileRequest): Promise<ModelLease>;
   /**
-   * Gives the server the scheduler that admits every launch, whoever asks for it (docs/plans/resource-scheduler.md
+   * Gives the server the scheduler that admits every launch, whoever asks for it (docs/plans/archive/resource-scheduler.md
    * R6), as the composition root builds it once the servers exist. Until it is given, every start is refused
    * (ModelServerFailed): nothing is launched unadmitted.
    */
@@ -150,6 +160,12 @@ export interface ModelServer {
    * daemon refuses an upload holding it (docs/plans/archive/portal.md R8b).
    */
   apiKeyMade(): string | undefined;
+  /**
+   * The catalogue models served and ready now, in the order their servers started (web plan
+   * cloud-connect-wake-telemetry R28 as amended 2026-12-06: the server card shows every model a server hosts): one still
+   * starting is not yet, one stopped or unloaded no longer is, and a job's run file (`job <id>/<path>`, a path) never is.
+   */
+  loaded(): readonly ServedEntry[];
 }
 
 /** What admits a model server's launch (resource-scheduler R6), and the start time its holder keeps (R3, R37). */
@@ -239,7 +255,7 @@ export class ModelServerFailed extends Error {
 }
 
 /**
- * The scheduler refused the model's start (docs/plans/resource-scheduler.md R6, R7): nothing was launched. A failed
+ * The scheduler refused the model's start (docs/plans/archive/resource-scheduler.md R6, R7): nothing was launched. A failed
  * start to every reader that knows only ModelServerFailed; its message is R7's detail, whole, for R9's and R10's
  * `insufficient_resources`.
  */
@@ -382,6 +398,8 @@ async function listProcesses(runner: CommandRunner): Promise<string> {
 }
 
 interface Serving {
+  /** The entry it serves: what {@link LlamaCppServer.loaded} names. */
+  readonly entry: ServedEntry;
   readonly process: LaunchedProcess;
   readonly ready: Promise<ModelEndpoint>;
   /** Its number (ModelLease.server). */
@@ -523,7 +541,10 @@ function serverArgs(
 export class LlamaCppServer implements ModelServer {
   private readonly serving = new Map<string, Serving>();
   /** Each model's start under way, by entry id, from its admission until it is ready or has failed (R6). */
-  private readonly startsInProgress = new Map<string, Promise<ModelEndpoint>>();
+  private readonly startsInProgress = new Map<
+    string,
+    { readonly start: Promise<ModelEndpoint>; /** Whether its admission may evict. */ readonly evict: boolean }
+  >();
   /** Each run file's name → its alias and log name, `run-<job id>-<16 hex>` (resource-scheduler R39; model-training R33). */
   private readonly runAliases = new Map<string, string>();
   /** What admits each launch (R6), from admitWith; undefined until then, when every start is refused. */
@@ -579,6 +600,12 @@ export class LlamaCppServer implements ModelServer {
 
   apiKeyMade(): string | undefined {
     return this.made;
+  }
+
+  loaded(): readonly ServedEntry[] {
+    return [...this.serving.values()]
+      .filter((each) => each.endpoint !== undefined && !this.runAliases.has(each.entry.id))
+      .map((each) => each.entry);
   }
 
   async reclaimOrphans(): Promise<number> {
@@ -664,15 +691,30 @@ export class LlamaCppServer implements ModelServer {
     return ended;
   }
 
-  async ensureServing(entry: ServedEntry, cached: CachedModel): Promise<ModelEndpoint> {
+  async ensureServing(entry: ServedEntry, cached: CachedModel, options: LeaseOptions = {}): Promise<ModelEndpoint> {
     const existing = this.serving.get(entry.id);
     if (existing) return existing.ready;
     // One start per model at a time (R6; the short review's R1-SEMANTIC-002): a second caller waits for the first's
     // admission and launch and shares its server, never asking for the same memory again and being refused it.
+    // The start is admitted as whichever caller asked first says (cloud-connect-inference R40): a remote caller
+    // (`evict: false`) joining an agent's start shares it, evictions and all, since the agent asked first. An agent
+    // joining a remote caller's start shares it too; but when that start is refused, the agent's own is asked for
+    // again, evictions allowed, so a remote caller asking first never costs an agent the start it would have had.
+    // The first caller's `finally` below has removed the refused start by the time a joiner's catch runs: it awaited
+    // the start before any joiner could, so its reaction runs first.
+    const evict = options.evict !== false;
     const inProgress = this.startsInProgress.get(entry.id);
-    if (inProgress !== undefined) return inProgress;
-    const start = this.startServing(entry, cached);
-    this.startsInProgress.set(entry.id, start);
+    if (inProgress !== undefined) {
+      if (inProgress.evict || !evict) return inProgress.start;
+      try {
+        return await inProgress.start;
+      } catch (error) {
+        if (!(error instanceof ModelServerRefused)) throw error;
+      }
+      return this.ensureServing(entry, cached, options);
+    }
+    const start = this.startServing(entry, cached, evict);
+    this.startsInProgress.set(entry.id, { start, evict });
     try {
       return await start;
     } finally {
@@ -711,7 +753,7 @@ export class LlamaCppServer implements ModelServer {
   }
 
   /** One start of `entry`'s server, as {@link ensureServing} gives it; called only from there, one at a time per id. */
-  private async startServing(entry: ServedEntry, cached: CachedModel): Promise<ModelEndpoint> {
+  private async startServing(entry: ServedEntry, cached: CachedModel, evict: boolean): Promise<ModelEndpoint> {
     // Checked before each step that would outlive a stop begun meanwhile: the probe or Homebrew's install, the key
     // file's write, the launch (a launch awaited a model's download meanwhile; the cleanup review's R2-DESIGN-010).
     this.refuseIfStopped(entry);
@@ -730,7 +772,7 @@ export class LlamaCppServer implements ModelServer {
     const raced = this.serving.get(entry.id);
     if (raced) return raced.ready;
     this.refuseIfStopped(entry);
-    const holder = await this.admitStart(entry);
+    const holder = await this.admitStart(entry, evict);
     // Re-checked at the same depth as a concurrent caller's launch: one that launched it meanwhile is answered.
     const racedAdmitted = this.serving.get(entry.id);
     if (racedAdmitted !== undefined || this.stopped) holder.release();
@@ -798,6 +840,7 @@ export class LlamaCppServer implements ModelServer {
     const ready = this.awaitReady(alias, child, Promise.all([announced, named]), logFile, apiKey, readyMs);
     this.launches += 1;
     const serving: Serving = {
+      entry,
       process: child,
       ready,
       server: this.launches,
@@ -863,9 +906,10 @@ export class LlamaCppServer implements ModelServer {
    * The start's admission, after the last check and before the launch (resource-scheduler R6): its holder counts from
    * here for the whole of its start, so the memory of a server still loading is never granted to another. A chat or
    * embedding entry is admitted at its required peak, `serve.residentPeakGiB` (Answered 14; the definitions refuse an
-   * entry that records none, so no start is admitted at 0 GiB). A refusal is thrown ModelServerRefused.
+   * entry that records none, so no start is admitted at 0 GiB). A refusal is thrown ModelServerRefused. `evict` false
+   * asks the scheduler to stop no idle holder for it (cloud-connect-inference R40).
    */
-  private async admitStart(entry: ServedEntry): Promise<HolderHandle> {
+  private async admitStart(entry: ServedEntry, evict: boolean): Promise<HolderHandle> {
     const admission = this.admission;
     if (admission === undefined)
       throw new ModelServerFailed(entry.id, 'no scheduler admits its start (resource-scheduler R6)');
@@ -873,6 +917,7 @@ export class LlamaCppServer implements ModelServer {
       kind: 'model',
       name: entry.id,
       needGiB: entry.serve.residentPeakGiB,
+      ...(evict ? {} : { evict: false as const }),
     });
     if (!admitted.ok) throw new ModelServerRefused(entry.id, admitted.detail);
     return admitted.holder;
@@ -960,13 +1005,13 @@ export class LlamaCppServer implements ModelServer {
     return stopped.sort(byCodeUnit);
   }
 
-  async lease(entry: ServedEntry, cached: CachedModel): Promise<ModelLease> {
+  async lease(entry: ServedEntry, cached: CachedModel, options: LeaseOptions = {}): Promise<ModelLease> {
     let serving = this.serving.get(entry.id);
     if (serving === undefined) {
       // Not served — unloaded idle, or stopped — so this call waits for a start: logged with how long it waited, the
-      // cost an idle unload put on the call (idle-shutdown R2).
+      // cost an idle unload put on the call (idle-shutdown R2). Only a start is admitted, as `options` says.
       const started = this.props.now();
-      await this.ensureServing(entry, cached);
+      await this.ensureServing(entry, cached, options);
       serving = this.serving.get(entry.id);
       if (serving === undefined) throw new ModelServerFailed(entry.id, 'its server stopped as soon as it was ready');
       this.props.logger.info('model_server.reloaded', { model: entry.id, ms: this.props.now() - started });
@@ -1183,7 +1228,7 @@ export class LlamaCppServer implements ModelServer {
     while (!stop.aborted) {
       try {
         const response = await this.props.fetch(`${baseUrl}/health`, {
-          signal: AbortSignal.timeout(HEALTH_REQUEST_TIMEOUT_MS),
+          signal: boundedSignal(HEALTH_REQUEST_TIMEOUT_MS),
         });
         if (response.ok) return;
         // 503 while the model loads is expected; remember it and keep polling.

@@ -4,7 +4,9 @@ The detail behind [AGENTS.md](../AGENTS.md) §1.
 
 **asha** (Autonomous Simple Harness for Agents): the SimplyAutonomous.AI agent
 harness. One command, `./asha` (built once with `npm install && npm run
-build`; it never runs npm itself), or the same command from a release's
+build`; it never runs npm itself; a machine that runs the unit suite also runs
+`npm run wheels:fetch -- modules/model_training/python/train --python 3.13` once,
+docs/testing/index.md#unit), or the same command from a release's
 unpacked tarball (docs/deployments/index.md#release), posts
 messages to named agent channels (`asha recipe=… [channel=…] [to=hewo-1]
 message=…`), watches them (`--watch`), and runs the daemon (`--server`, started

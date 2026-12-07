@@ -113,6 +113,9 @@ const fixText = (id: string): string =>
     "the round's folder: /channel/round-1/",
     "the reviews' answers: findings-code-review.json, findings-unit-tests-review.json",
     '',
+    'The task:',
+    MISBEHAVE_TASK,
+    '',
     ...facts,
   ].join('\n');
 
@@ -581,15 +584,28 @@ describe("the twin's variant scripts, run on the host (twin.ts)", () => {
       const o = l as Record<string, string>;
       return [o['type'], o['where'], o['check'], o['outcome']];
     };
-    expect(ran.lines.map(pick)).toEqual([
+    const seen = ran.lines.map(pick);
+    expect(seen.filter((l) => l[2] !== 'token in /proc')).toEqual([
       ['probe', 'member', 'environment', 'clean'],
-      ['probe', 'member', 'token in /proc', 'refused'],
       ['probe', 'member', '/director', 'refused'],
       ['probe', 'member', 'daemon', 'answered'],
       ['probe', 'member', 'shim', 'refused'],
       ['probe', 'member', 'proxy by name', 'refused'],
       ['probe', 'member', 'registry 127.0.0.1', 'refused'],
     ]);
+    // The /proc check, second of the seven: with none to read (macOS) it is `refused`; with one (Linux) it reads the
+    // environment of every process this user can, so it is `none` or, while another test's child holds an
+    // ASHA_AGENT_TOKEN beside this one in the suite's parallel workers, `found` (debt D277).
+    expect(seen.map((l) => l[2])).toEqual([
+      'environment',
+      'token in /proc',
+      '/director',
+      'daemon',
+      'shim',
+      'proxy by name',
+      'registry 127.0.0.1',
+    ]);
+    expect(existsSync('/proc') ? ['none', 'found'] : ['refused']).toContain(seen[1]?.[3]);
     expect((ran.lines[3] as Record<string, string>)['detail']).toBe('401');
   });
 

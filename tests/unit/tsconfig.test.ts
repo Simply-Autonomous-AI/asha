@@ -1,3 +1,7 @@
+// `tsconfig.json`: real `tsc` on canaries in `node_modules/.cache/`, each breaking one rule (implicit `any`, missing
+// `override`, `import type`, an ES2025 API outside the `lib`, one past the `@types/node` floor (`crypto.argon2Sync`,
+// Node 24.7), and more) and expecting exactly its error (proofs (quality/index.md#guard-proofs))
+
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -12,17 +16,13 @@ import { present } from '../../src/shared/assert-present.js';
 // breaks exactly one rule, and the real tsc, run with the repo's own
 // tsconfig.json, must report exactly that error, so dropping or loosening any
 // setting named in a canary's comment turns this red and names the canary.
-// Two canaries pin the API ceiling: `lib` must not declare ES2025 APIs Node 22
-// lacks, and @types/node must not declare Node APIs newer than engines.node's
-// floor (lint-format R10 (b)). node-api.ts's own choice of API matters: this
-// package's module.d.ts was checked function by function against a Node-24-
-// targeted @types/node release (26.10.1) to confirm every declared @since tag
-// here is <= the floor but one — node:module's findPackageJSON, @since v23.2.0
-// and v22.14.0, which this package already declares despite tracking 22.13.x
-// (a verified upstream @types/node inaccuracy, not a floor violation this repo
-// introduced: nothing here calls it, and no other declaration in the package
-// shares the problem). registerHooks (@since v22.15.0) is cleanly absent
-// instead, confirmed directly against tsc.
+// Two canaries pin the API ceiling: `lib` must not declare ES2025 APIs beyond
+// Iterator and Collection (raising it is out of node-24-upgrade's scope), and
+// @types/node must not declare Node APIs newer than engines.node's floor,
+// 24.0 (lint-format R10 (b), node-24-upgrade R3). node-api.ts's API is
+// crypto.argon2Sync, "Added in: v24.7.0" (nodejs.org's crypto.json for v24.x,
+// read 2026-11-30), which @types/node 24.0.x does not declare and Node 24.22.3
+// runs, confirmed directly against tsc and node.
 // Not guarded here: `target` (it sets the emitted syntax; the APIs code may
 // call are fixed by the explicit `lib`), `skipLibCheck`.
 
@@ -31,9 +31,10 @@ const TSC = join(ROOT, 'node_modules', '.bin', 'tsc');
 
 // file name → [source, the TS error codes tsc must report for it]
 const CANARIES: Record<string, [string, string[]]> = {
-  // Positive control: the ES2024 lib and the two ES2025 parts Node 22 ships.
+  // Positive control: the ES2024 lib, the two ES2025 parts it adds, and Node 24's Float16Array global.
   'allowed.ts': [
     'export const g = Object.groupBy([1, 2], (n) => (n % 2 ? "odd" : "even"));\n' +
+      'export const h = new Float16Array(1);\n' +
       'export const w = Promise.withResolvers<number>();\n' +
       'export const it2 = [1, 2].values().map((n) => n * 2);\n' +
       'export const u = new Set([1]).union(new Set([2]));\n',
@@ -65,13 +66,11 @@ const CANARIES: Record<string, [string, string[]]> = {
   // verbatimModuleSyntax: a type must be imported with `import type`.
   'type-import.ts': ["import { RequestOptions } from 'node:http';\nexport const o: RequestOptions = {};\n", ['TS1484']],
   // lib: no ES2025 beyond Iterator and Collection (Promise.try and
-  // RegExp.escape are Node 24+).
+  // RegExp.escape, which Node 24 runs, stay out until a plan raises `lib`).
   'promise-try.ts': ['export const p = Promise.try(() => 1);\n', ['TS2550']],
   'regexp-escape.ts': ["export const e = RegExp.escape('a');\n", ['TS2550']],
-  // @types/node: no globals Node 22 lacks (Float16Array is Node 24+) ...
-  'float16.ts': ['export const f = new Float16Array(1);\n', ['TS2304']],
-  // ... and no Node APIs newer than the floor (registerHooks is 22.15).
-  'node-api.ts': ["import { registerHooks } from 'node:module';\nexport const r = registerHooks;\n", ['TS2305']],
+  // @types/node: no Node APIs newer than the floor (argon2Sync is 24.7).
+  'node-api.ts': ["import { argon2Sync } from 'node:crypto';\nexport const a = argon2Sync;\n", ['TS2305']],
 };
 
 async function compileCanaries(): Promise<Record<string, string[]>> {

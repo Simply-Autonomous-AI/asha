@@ -1,5 +1,5 @@
 // `asha --set-folder recipe=<id>|team=<id> path=<path>` and `asha --unset-folder recipe=<id>|team=<id>`
-// (docs/plans/coding-agent.md R10): the one git repository a folder member works on. The CLI alone writes
+// (docs/plans/archive/coding-agent.md R10): the one git repository a folder member works on. The CLI alone writes
 // ASHA_HOME/folders.json, never through the daemon (the lead's call of 2026-11-26, following --set-secret's precedent);
 // a launch reads it. The target is read from the tree's definitions, the places from this CLI's home, ASHA_HOME and
 // root, and R11's checks 1 and 2a run by the host's git, as the daemon would run them.
@@ -116,7 +116,7 @@ async function orFoldersFileLine(ctx: Ctx, command: () => Promise<number>): Prom
 }
 
 /** The tree's definitions with its packs, as the daemon resolves them (compose.ts loadModulesAndPacks). */
-async function treeDefinitions(root: string, paths: HarnessPaths, logger: Logger): Promise<Definitions> {
+export async function treeDefinitions(root: string, paths: HarnessPaths, logger: Logger): Promise<Definitions> {
   const treeIds = await treeModuleIds(root);
   const installed = await loadInstalledModules(paths.modulesDir, logger, (id) => installCommand(id, treeIds), treeIds);
   return new Definitions(root, (await loadCheckedPackRoots(root, installed, logger)).packs);

@@ -1,0 +1,27 @@
+The model_training pack trains, measures and releases a base model's LoRA fine-tune
+(docs/plans/model-training-team.md).
+
+- The function-calling measure's checker (python/train/scorer/ast_checker.py): ported from the Berkeley Function
+  Calling Leaderboard's AST checker, berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py
+  of ShishirPatil/gorilla at commit f7cf7359b7ac615a0b294831c5ba2bc95ee4a000 (sha256
+  2aae7a68461a8f76c0be3894c8901b66b56967a1989d3ab066051e3fb97f1538, read 2026-11-29), Copyright the Gorilla authors,
+  under the Apache License, Version 2.0, as that repository's LICENSE at the commit states (read 2026-11-29). The file's
+  header says what was changed: the Java and JavaScript checkers and the function-name mapping removed, the arithmetic
+  and the messages unchanged.
+- The blocks made from the Pico V3 tools say so in their headers, with the commit each was read at; those tools are
+  under the Apache License, Version 2.0.
+
+The train environment (python/train/requirements.lock, Python 3.13) installs 32 distributions, each under the licence
+python/train/licences.json records for its pinned version, as the owner approved on 2026-11-29 (record
+model-training-train-licences, choice a). Three of them bundle components under licences off the harness's allow-list,
+found on 2026-11-29 by reading each wheel; the inventory of every component compiled into the 32 is not finished
+(docs/plans/debt.md D291):
+
+- setuptools 81.0.0 vendors autocommand 2.2.2, under the GNU Lesser General Public License, version 3
+  (setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE), and carries code and schemas of validate-pyproject under
+  the Mozilla Public License 2.0 (setuptools/config/NOTICE, setuptools/config/_validate_pyproject/NOTICE).
+- torch 2.11.0 ships LLVM's OpenMP runtime, torch/lib/libomp.dylib, under the Apache License 2.0 with LLVM Exceptions.
+- hf-xet 1.8.0 links Rust crates into hf_xet.abi3.so, among them colored 3.1.1, icu_normalizer 2.1.1 and aws-lc-rs
+  1.18.1, whose licences are not yet read for those versions.
+
+The Apache License, Version 2.0, is in LICENSE-APACHE-2.0 beside this NOTICE.

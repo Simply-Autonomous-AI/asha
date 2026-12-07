@@ -1,4 +1,4 @@
-// The folder setting (docs/plans/coding-agent.md R10): the one git repository a folder member works on, set on the
+// The folder setting (docs/plans/archive/coding-agent.md R10): the one git repository a folder member works on, set on the
 // machine with `asha --set-folder recipe=<id>|team=<id> path=<path>`, never in the prompt, and stored in
 // ASHA_HOME/folders.json, mode 0600. A path is refused, naming the rule, unless its real path lies inside the user's
 // home folder (or is a test folder `asha-coding-test-*` directly inside the real os.tmpdir()) and is none of the places

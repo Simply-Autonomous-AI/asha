@@ -1,4 +1,4 @@
-// The copy-out's checks (docs/plans/coding-agent.md R20) and the flagged paths (R23). The result comes out of the
+// The copy-out's checks (docs/plans/archive/coding-agent.md R20) and the flagged paths (R23). The result comes out of the
 // agent's container as a tar stream (the runtime's copyOut), refused unless it is exactly one regular file named
 // result.bundle of at most 1 GiB, counted while it streams, and written into the task's folder with exclusive create
 // and no link followed. It is then checked in a temporary bare repository under ASHA_HOME, never the user's: base.bundle

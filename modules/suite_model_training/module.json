@@ -3,24 +3,24 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "analyst.json": "8fbab76b897ec646c0af2987ed5b3689cfd79875a2e0fdd3b856afeb2c91a92e",
-    "answers.md": "7b2053a36fb8d02209beff1310bd88b2c7f6004657c604cc27353a52acad3534",
-    "data-curator.json": "2f9634339b42fccdfc1f6f7003cf419cec366ffde0cfbe73b61d383b8f4620c8",
-    "data-reviewer.json": "d0ea49aad136b341cd75cfd22f910e27afd8c8709ff15fcf543edb9053bd9685",
-    "defect-hunter.json": "076ef641592d420d8c58ad8ee986064d337903dc7329a0d9a113835ba67a12d1",
-    "director.json": "c1004d0aa2e1ec3c5669336df55dcb577d734122d80f04d4d43702010b182ffb",
-    "eval-builder.json": "951e012138315d49584caf1e653a9c9a962c1938e420936f7b00db3c101ca880",
-    "eval-reviewer.json": "b1b3c1cd6efba870a97e24e4043d7785a933b947a75d15c24bc3705e8d0f0b33",
-    "eval-writer.json": "bc7466b2b2ab96fec4ca599f8edb2855d7d6e0ebf0b26862c3de43838185984e",
-    "intake.json": "6a0e6eeb75a1a6d06859d195da88d8a7d86c72534d174284494d0001553c9dad",
-    "python/twin/blocks.json": "90a22b4c5d2e73601345b955c374cc5e4a507308a0bc150b80bd7cbad088e749",
-    "python/twin/blocks.py": "1199249731e155ab707580d1133dd222730eba4b9bc3ce3546c8bb666e02c842",
+    "analyst.json": "11d33f859d50e5ccc638160016df065a472381852aa61f5c227a8672d84ff5b3",
+    "answers.md": "b4876a39bf244cbc4df88bf027a779047a89d76a318f877b96157bf097458f92",
+    "data-curator.json": "34fe28dacc390cb9ad7949b3c5d1394fe2c40578ac8242648f762d4cd433405f",
+    "data-reviewer.json": "4e1e5932dd0f557b6db97e38a706b969cd767c6dd3e157678a3d3e852f701857",
+    "defect-hunter.json": "2ecce2182b108d2ebba7960a367fd5212612913c09f39f2b3d5414453234e2d9",
+    "director.json": "7bf9cf491726c1a5fa0188d95aa86004621ed1ffedd15f644994f0d57ed9d9ac",
+    "eval-builder.json": "18e85d454c234e93140f64d0e9f7a0370d02793e4c8d47449ce761147d2d2dca",
+    "eval-reviewer.json": "4cab0def5cb4c605149eb4f2d8c6865e4c4b5745dd210661597e4950231006d7",
+    "eval-writer.json": "064859de184458143f59e5d375c87e65916f0feba50041d4de4dcc07dcaececf",
+    "intake.json": "8b3b45ee6d253140f8913d669be206efa438c209c2aa77db69d338ce4996f11b",
+    "python/twin/blocks.json": "129803193f4cf5f3cf3a60d5eddfb7e6af2671f2e0a8958c55fcff6c21b8061d",
+    "python/twin/blocks.py": "1bd06001e1a8888ea3f7dd2af1d5b4fe7422b1343e2af4a28e9357ade09ce025",
     "python/twin/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/twin/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
-    "release-engineer.json": "6af108ed0f488e6055aa7f4ea30eda03db62e4908f803647de06cf1e77b48304",
-    "reporter.json": "6f6eca7d1fd376cbc1325314c82768971936660e111ddc1e180a62f3abd9112a",
+    "release-engineer.json": "3c43af66d5c0b0759d457fdaae0b993b2f67553d2223dd108307a9ca934be854",
+    "reporter.json": "58c47ce30e0e5b16825da9cba4e2fa87891f36fe0db7ab5a179dfa63244bcf46",
     "run-facts.md": "1e85b804b3faa49ded56fd67ae73302915bd56628ab5eeed622194825b2e8c5b",
-    "strategist.json": "c9c1d3a63c9143aedd43399bec12a0cfa9ab450af6a2e9d33b77366e9360e283",
+    "strategist.json": "36b5ffa38610901a7fc1a42632120b716fefe44ea2346ad0edda164eb03ccbe6",
     "team.json": "9b91a7d9f824617079579a8d93d0b56c563dca8558b8d6222357cedfec852f63"
   },
   "licence": {
@@ -42,7 +42,10 @@
       "licences": "python/twin/licences.json",
       "job": {
         "entry": "python/twin/blocks.py"
-      }
+      },
+      "models": [
+        "qwen3-8b-q4_k_m"
+      ]
     }
   ],
   "commands": [
@@ -580,7 +583,7 @@
       "job": {
         "gpu": false,
         "resumable": false,
-        "diskGiB": 0,
+        "diskGiB": 5,
         "floorGiB": 1,
         "peakGiB": 0.5
       },
@@ -731,6 +734,13 @@
         "peakGiB": 0.5
       },
       "arguments": {
+        "base": {
+          "type": "enum",
+          "values": [
+            "twin-base"
+          ],
+          "description": "influence's base (the plan's Answered 50)"
+        },
         "adapter": {
           "type": "job",
           "command": "train",
@@ -748,6 +758,7 @@
         }
       },
       "required": [
+        "base",
         "adapter",
         "set",
         "positions"
@@ -834,6 +845,24 @@
           "mode": "read",
           "recursive": true,
           "description": "card's place (the plan's Answered 50)"
+        },
+        "base": {
+          "type": "enum",
+          "values": [
+            "twin-base"
+          ],
+          "description": "card's base (the plan's Answered 50)"
+        },
+        "spec": {
+          "type": "path",
+          "mode": "read",
+          "recursive": true,
+          "description": "card's spec (the plan's Answered 50)"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "description": "card's out (the plan's Answered 50)"
         }
       },
       "required": [
@@ -841,7 +870,10 @@
         "prose",
         "notice",
         "fused",
-        "quantised"
+        "quantised",
+        "base",
+        "spec",
+        "out"
       ]
     }
   ],

@@ -132,6 +132,24 @@ describe('DaemonTracer', () => {
     ).toThrow('only asha.conversation');
   });
 
+  it("starts a remote caller's asha.chat with no parent, in no channel, its handle remote, and nothing else so (cloud-connect-inference R40)", () => {
+    const { t, records } = tracer();
+    const remote = { name: 'asha.chat', traceId: T1, parentSpanId: null, channel: '', handle: 'remote' } as const;
+    t.start({ ...remote, caller: 'remote' }).end({ status: 'ok' });
+    expect(records.map((r) => [r.name, r.parentSpanId, r.channel, r.handle, r.kind])).toEqual([
+      ['asha.chat', null, '', 'remote', 'model_call'],
+    ]);
+    expect(Object.keys(present(records[0], 'records[0]'))).toEqual(R4_KEYS);
+    const refused = "asha.chat: a remote caller's span is an asha.chat with no parent, in no channel, handle remote";
+    expect(() => t.start({ ...remote, caller: 'remote', parentSpanId: '00000000000000bb' })).toThrow(refused);
+    expect(() => t.start({ ...remote, caller: 'remote', channel: 'main' })).toThrow(refused);
+    expect(() => t.start({ ...remote, caller: 'remote', handle: 'hewo-1' })).toThrow(refused);
+    expect(() => t.start({ ...remote, caller: 'remote', name: 'asha.embed' })).toThrow(
+      "asha.embed: a remote caller's span is an asha.chat",
+    );
+    expect(() => t.start(remote)).toThrow('only asha.conversation has no parent span');
+  });
+
   it('names each kind from the span name', () => {
     const base = {
       traceId: T1,

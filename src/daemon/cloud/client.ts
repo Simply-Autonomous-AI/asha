@@ -1,10 +1,11 @@
-// The HTTPS client for the SimplyAutonomous.AI cloud's host routes (Cloud Connect 1, docs/plans/cloud-connect-binding.md;
+// The HTTPS client for the SimplyAutonomous.AI cloud's host routes (Cloud Connect 1, docs/plans/archive/cloud-connect-binding.md;
 // the web plan's "API contract"): `bind/start`, `bind/poll`, `checkin` and `unbind`, the four places the harness reaches
 // the company's cloud, each bounded at 30 s (the web plan's R20) and none following a redirect. Every answer is data
 // (PRINCIPLES §11): the contract's success, its named refusal, the clock skew, an answer outside the contract, or no
 // answer at all. Callers depend on `CloudClient`; tests give a fake (PRINCIPLES §10).
 
 import type { Schedule } from '../refusal-log/index.js';
+import type { HostHardware } from './host-facts.js';
 import { MS_PER_SECOND, accountName, hostToken, isoTime, objectOf, shown } from './fields.js';
 import { signRequest } from './signature.js';
 import type { KeyObject } from 'node:crypto';
@@ -96,6 +97,8 @@ export interface BindStartRequest {
   readonly name: string;
   readonly platform: string;
   readonly version: string;
+  /** Cloud Connect 6's R26: `connector` for `asha --connector pair`; absent, a host (the default). */
+  readonly kind?: 'connector';
 }
 
 /** `bind/start`'s answer. */
@@ -129,7 +132,10 @@ export type PollAnswer =
       readonly userName: string;
     };
 
-/** What a check-in sends: exactly these six fields (R22). */
+/**
+ * What a check-in sends: exactly these six fields (R22), Cloud Connect 5's `sharing` where a relay runs (its R27), and
+ * the machine's description for a binding made after the hardware notice (docs/plans/archive/host-facts.md R5).
+ */
 export interface CheckinReport {
   readonly version: string;
   readonly build: string;
@@ -138,6 +144,8 @@ export interface CheckinReport {
   /** `idle` without a relay (Cloud Connect 1); the relay's `listening` or `off` (Cloud Connect 2's R22). */
   readonly state: 'idle' | 'listening' | 'off';
   readonly usedInLast24h: boolean;
+  readonly sharing?: boolean;
+  readonly hardware?: HostHardware;
 }
 
 /** `checkin`'s answer: the next interval in seconds and, when renewed, the new token. */
@@ -341,6 +349,57 @@ const POLL_ANSWERS: Readonly<Record<string, (body: Json) => PollAnswer | undefin
   },
 };
 
+/** What `bind/poll` gives a connector once approved (Cloud Connect 6's R29). */
+interface ConnectorPaired {
+  readonly status: 'bound';
+  readonly connectorToken: string;
+  readonly connectorId: string;
+  readonly hostId: string;
+  readonly hostName: string;
+  /** The server's Ed25519 identity key, base64url of 32 bytes. */
+  readonly hostPublicKey: string;
+  readonly expiresAt: string;
+}
+
+/** `bind/poll`'s answers to a connector: a host's, but for what `bound` carries. */
+export type ConnectorPollAnswer = Exclude<PollAnswer, { readonly status: 'bound' }> | ConnectorPaired;
+
+/**
+ * 32 lower-case hex characters, a connector id. Matches `"0123456789abcdef0123456789abcdef"`; rejects upper case.
+ * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B32%7D%24&testString=0123456789abcdef0123456789abcdef
+ */
+const CONNECTOR_ID = /^[0-9a-f]{32}$/;
+/**
+ * base64url of 32 bytes, unpadded: an Ed25519 public key. Matches 43 `"A"`s; rejects 42 and `"="`.
+ * https://regex101.com/?regex=%5E%5BA-Za-z0-9_-%5D%7B43%7D%24&testString=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+ */
+const ED25519_PUBLIC = /^[A-Za-z0-9_-]{43}$/;
+
+function parseConnectorPoll(body: Json): ConnectorPollAnswer | undefined {
+  if (body['status'] !== 'bound') {
+    const answer = parsePoll(body);
+    return answer?.status === 'bound' ? undefined : answer;
+  }
+  const connectorToken = hostToken(body['connectorToken']);
+  const connectorId = body['connectorId'];
+  const hostId = shown(body['hostId']);
+  const hostName = shown(body['hostName']);
+  const hostPublicKey = body['hostPublicKey'];
+  const expiresAt = isoTime(body['expiresAt']);
+  if (
+    connectorToken === undefined ||
+    typeof connectorId !== 'string' ||
+    !CONNECTOR_ID.test(connectorId) ||
+    hostId === undefined ||
+    hostName === undefined ||
+    typeof hostPublicKey !== 'string' ||
+    !ED25519_PUBLIC.test(hostPublicKey) ||
+    expiresAt === undefined
+  )
+    return undefined;
+  return { status: 'bound', connectorToken, connectorId, hostId, hostName, hostPublicKey, expiresAt };
+}
+
 function parsePoll(body: Json): PollAnswer | undefined {
   const status = body['status'];
   const parse = typeof status === 'string' && Object.hasOwn(POLL_ANSWERS, status) ? POLL_ANSWERS[status] : undefined;
@@ -470,6 +529,21 @@ export class HttpsCloudClient implements CloudClient {
     });
     if ('kind' in ready) return ready;
     return this.answer(this.props.fetch(`${cloud}${POLL_PATH}`, ready.init), ready, { parse: parsePoll });
+  }
+
+  /** `bind/poll` for a connector's code (Cloud Connect 6's R26, R29): the host's answers, but for `bound`'s fields. */
+  async bindPollConnector(
+    cloud: string,
+    signer: RequestSigner,
+    deviceCode: string,
+  ): Promise<CloudAnswer<ConnectorPollAnswer>> {
+    const body = JSON.stringify({ deviceCode });
+    const ready = this.prepare(body, {
+      'content-type': 'application/json',
+      ...signer.headers('POST', POLL_PATH, body),
+    });
+    if ('kind' in ready) return ready;
+    return this.answer(this.props.fetch(`${cloud}${POLL_PATH}`, ready.init), ready, { parse: parseConnectorPoll });
   }
 
   async checkin(

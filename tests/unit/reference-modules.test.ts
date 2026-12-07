@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { Definitions, UnknownImage } from '../../src/daemon/definitions/index.js';
-import { licencesOffAllowlist, parseModuleManifest } from '../../src/shared/modules.js';
+import { licencesOffAllowlist, parseAnyModuleManifest, parseModuleManifest } from '../../src/shared/modules.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import {
   CHECKER_ONLY_ENTRIES,
@@ -61,14 +61,16 @@ function filesUnder(dir: string, prefix = ''): string[] {
 const ids = referenceModuleIds(MODULES);
 
 describe('the reference modules in modules/ (A37)', () => {
-  it('are exactly tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
+  it('are exactly the Image Generation application, tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
     // The packs it leaves out, image_generation and video_generation, and the film crew's suite variant
     // suite_video_generation, are tests/unit/reference-modules-tree.test.ts's (docs/plans/oss-release.md R12; the
     // owner's answer to oss-0-2-8-film-crew).
     expect(ids.filter((id) => shipsPublicly(`modules/${id}/`))).toEqual([
+      'app_image_generation',
       'aws_cli',
       'bedrock',
       'coding_team',
+      'suite_app_stage',
       'suite_coding_team',
       'suite_image_generation',
       'suite_jobs',
@@ -90,7 +92,16 @@ describe('the reference modules in modules/ (A37)', () => {
       const dir = join(MODULES, id);
       const raw = JSON.parse(readFileSync(join(dir, 'module.json'), 'utf8')) as Record<string, unknown>;
 
-      it("parses with the installer's parser, its id the directory's, every licence on the allowlist", () => {
+      // An Application parses by the tree's parse, which the installer's refuses (docs/plans/applications.md R54).
+      const application = raw['kind'] === 'Application';
+
+      it("parses with the installer's parser (an Application with the tree's), its id the directory's, every licence on the allowlist", () => {
+        if (application) {
+          const manifest = parseAnyModuleManifest(raw, `modules/${id}/module.json`, id);
+          expect(manifest.id).toBe(id);
+          expect(manifest.licence.id).toBe('Apache-2.0');
+          return;
+        }
         const manifest = parseModuleManifest(raw, `modules/${id}/module.json`, id);
         expect(manifest.id).toBe(id);
         expect(licencesOffAllowlist(manifest)).toEqual([]);
@@ -112,7 +123,9 @@ describe('the reference modules in modules/ (A37)', () => {
       it('holds no node_modules and no build output', () => {
         expect(existsSync(join(dir, 'node_modules'))).toBe(false);
         expect(existsSync(join(dir, 'dist'))).toBe(false);
-        expect(filesUnder(dir).filter((f) => /\.(ts|mts|cts|map)$/.test(f))).toEqual([]);
+        // An Application's page is TypeScript under src/, compiled by the build into dist/apps/ (R55), never here.
+        const source = (f: string): boolean => application && f.startsWith('src/') && f.endsWith('.ts');
+        expect(filesUnder(dir).filter((f) => /\.(ts|mts|cts|map)$/.test(f) && !source(f))).toEqual([]);
       });
 
       if (id === 'tavily' || id === 'bedrock') {

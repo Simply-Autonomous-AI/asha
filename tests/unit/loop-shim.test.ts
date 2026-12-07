@@ -1,4 +1,4 @@
-// docs/plans/coding-agent.md R6, A6: the coding image's SDK serves POST /v1/chat/completions on 127.0.0.1 for its own
+// docs/plans/archive/coding-agent.md R6, A6: the coding image's SDK serves POST /v1/chat/completions on 127.0.0.1 for its own
 // agent loop and forwards each request, unchanged, to the harness's /agent/v1/chat/completions with only content-type,
 // the run's token and the delivery's traceparent, bounded by silence alone: R8's headerTimeout before the answer's
 // head and its chunkTimeout after any byte, never by a clock on the whole call. It refuses outside a task,
@@ -184,7 +184,7 @@ describe('the loop shim (coding-agent R6, A6)', () => {
     const { url } = await started(streamed.fetch);
     shim?.startTask(TASK);
     expect(await (await post(url, STREAMED)).text()).toBe(
-      `data: ${CHUNK}\n\ndata: {"error":{"message":"the model's answer carried no usage, so the agent's loop would run on a guessed context (docs/plans/coding-agent.md R6)","type":"server_error","param":null,"code":"usage_missing"}}\n\n`,
+      `data: ${CHUNK}\n\ndata: {"error":{"message":"the model's answer carried no usage, so the agent's loop would run on a guessed context (docs/plans/archive/coding-agent.md R6)","type":"server_error","param":null,"code":"usage_missing"}}\n\n`,
     );
     await shim?.close();
     const plain = harness(() => Response.json({ id: 'c-1', choices: [] }));
@@ -273,7 +273,7 @@ describe('the loop shim (coding-agent R6, A6)', () => {
   }
 
   const timedOut = (bound: string, ms: number) =>
-    `no byte from the harness within the call's ${bound} of ${String(ms)} ms (docs/plans/coding-agent.md R6)`;
+    `no byte from the harness within the call's ${bound} of ${String(ms)} ms (docs/plans/archive/coding-agent.md R6)`;
 
   it('answers 504 when no byte comes for headerTimeout before the head, not 1 ms earlier, logged shim.call_timed_out', async () => {
     const clock = manualClock();

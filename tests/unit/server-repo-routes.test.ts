@@ -1,4 +1,4 @@
-// The two repository routes, and a workspace team's install route (docs/plans/coding-team.md R36), on the real server (tests/helpers/server-harness.ts; docs/plans/coding-agent.md R12, R20):
+// The two repository routes, and a workspace team's install route (docs/plans/coding-team.md R36), on the real server (tests/helpers/server-harness.ts; docs/plans/archive/coding-agent.md R12, R20):
 // each POST names its delivery by its traceparent, which must parse (400 naming the rule, the work not asked for); the
 // copy-in has no body and the copy-out's JSON is handed on as it parsed; each answers the work's answer, a refusal
 // too, at 200, as JSON; and a request that closes before its answer aborts the signal the work was given.
