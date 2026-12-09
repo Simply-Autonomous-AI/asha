@@ -68,6 +68,12 @@ export interface SavedDownloadsProps {
   readonly boundMs: (bytes: number) => number;
 }
 /** A saved returned file: the channel and generation it was found in, and its record. */
+/** One scan of the saved files: the ids found, and the channels whose saved state did not read. */
+interface SavedIds {
+  readonly ids: ReadonlySet<string>;
+  readonly unreadable: readonly string[];
+}
+
 interface Found {
   readonly channel: string;
   readonly dir: string;
@@ -78,6 +84,50 @@ interface Found {
 /** The download of a returned file from the saved files of a channel with no space in this run. */
 export class SavedDownloads {
   constructor(private readonly props: SavedDownloadsProps) {}
+
+  /** The scan of the saved files under way, which every `knows` asked meanwhile shares (review C5). */
+  private scanning: Promise<SavedIds> | undefined;
+
+  /**
+   * Whether a channel with no space now saved the returned file `id`, not deleted since: what `download` answers
+   * `unknown` for when false (files-tab-redesign R4, Q8). No byte is read. The ids asked at once share one scan of the
+   * saved state (review C5). A channel whose saved state does not read makes an id found nowhere else a failure, never
+   * a false: the caller's `gone` is for good (review C4).
+   */
+  async knows(id: string): Promise<boolean> {
+    if (!RETURNED_FILE_ID.test(id) || !(await this.props.state.exists())) return false;
+    this.scanning ??= this.scan().finally(() => {
+      this.scanning = undefined;
+    });
+    const { ids, unreadable } = await this.scanning;
+    if (ids.has(id)) return true;
+    if (unreadable.length > 0)
+      throw new Error(
+        `the saved files of ${unreadable.join(', ')} did not read, so whether they hold ${id} is not known`,
+      );
+    return false;
+  }
+
+  /** Every returned file id the channels with no space now saved and have not deleted, and the channels that did not read. */
+  private async scan(): Promise<SavedIds> {
+    const { state, logger, live } = this.props;
+    const ids = new Set<string>();
+    const unreadable: string[] = [];
+    for (const channel of await state.savedChannels()) {
+      if (live(channel)) continue;
+      try {
+        const pointer = await state.readChannelPointer(channel);
+        if (pointer?.assets.files === undefined) continue;
+        const records = await state.readFilesReturned(state.channelDir(channel), pointer);
+        const deleted = new Set((await state.readFilesDeleted(channel)).flatMap((entry) => entry.ids));
+        records.filter((record) => !deleted.has(record.id)).forEach((record) => ids.add(record.id));
+      } catch (error) {
+        logger.error('files.saved_unreadable', { channel, error });
+        unreadable.push(channel);
+      }
+    }
+    return { ids, unreadable };
+  }
 
   /**
    * Streams the returned file `id` from the saved files of a channel that has no space now: `unknown` when no such

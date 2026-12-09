@@ -325,6 +325,7 @@ async function start(existingHome?: string): Promise<Harness> {
         throw new Error('not used');
       },
       shutdownSignals: () => () => undefined,
+      exitWhenHeld: () => undefined,
       spawnServer: () => Promise.reject(new Error('the daemon is already running; the CLI must not spawn another')),
       kill: () => undefined,
       isAlive: () => true,
@@ -1706,7 +1707,7 @@ describe('the daemon over HTTP', () => {
       // them, portal-scene-chat's two read routes (R13, R16), portal-demo-stop's channel stop (R1), and the workflows
       // listing (docs/plans/archive/workflows.md R2), and `asha --cloud status`'s models in use (the web plan
       // cloud-connect-wake-telemetry R28), and the applications' listing and run (docs/plans/applications.md R58 to R60:
-      // the run's launch, POST, the one sent).
+      // the run's launch, POST, the one sent), and a team's notes (docs/plans/archive/team-notes.md R17).
       expect(CONTROL).toEqual([
         '/v1/health',
         '/v1/conversations',
@@ -1722,6 +1723,7 @@ describe('the daemon over HTTP', () => {
         '/v1/agents',
         '/v1/state',
         '/v1/state/reset',
+        '/v1/notes',
         '/v1/stop',
         '/v1/channel/stop',
         '/v1/portal/errors',

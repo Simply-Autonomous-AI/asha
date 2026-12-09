@@ -490,7 +490,7 @@ describe('the Running view’s rules in the stylesheet (low-text-round R1, R14, 
   };
   const running = css.slice(css.indexOf('/* region: running '), css.indexOf('/* region: results '));
 
-  it('holds no rule of the board that is gone, and still the plan’s own', () => {
+  it('holds no rule of the board that is gone, nor of the plan’s, gone since 2026-12-07', () => {
     const gone = [
       '.col-meter',
       '.u-bar',
@@ -502,14 +502,14 @@ describe('the Running view’s rules in the stylesheet (low-text-round R1, R14, 
       '.unit.waiting',
       '.board:not(.plan)',
       '.col > h3',
+      // The plan's own board: its steps are a list of "How it was made"'s heads now.
+      '.asha-app .board',
+      '.asha-app .unit',
+      '.col-head',
+      '.u-top',
     ];
     expect(gone.filter((selector) => css.includes(selector))).toEqual([]);
-    expect(rule('.asha-app .board.plan')).toBe(
-      'display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 8px;',
-    );
-    const kept = ['.asha-app .board', '.asha-app .unit', '.asha-app .unit .u-top', '.asha-app .unit.todo'];
-    expect(kept.filter((selector) => rule(selector) === '')).toEqual([]);
-    expect(rule('.asha-app .col > .col-head')).toContain('white-space: nowrap;');
+    expect(rule('.asha-app .made-head, .asha-app .made-step summary')).toContain('min-height: 44px;');
   });
 
   it('places a bar in its lane by the page’s own properties, 44 px tall, the track as wide as its lane and the narrowest bar inside it', () => {
@@ -532,25 +532,16 @@ describe('the Running view’s rules in the stylesheet (low-text-round R1, R14, 
     );
   });
 
-  it('keeps Stop in the bar’s row on a phone: closer marks, narrower tabs, every target still 44 px', () => {
-    // The walkthrough of 2026-12-07 at 390 px: the dot, the pill, three tabs and Stop were 26 px wider than the bar.
-    expect(css).toContain(
-      [
-        '@container asha (max-width: 420px) {',
-        '  .asha-app .bar { column-gap: 6px; }',
-        '  .asha-app .bar > .pill { padding: 1px 8px; }',
-        '  .asha-app .tabs { gap: 0; margin-left: -4px; }',
-        '  .asha-app .tab { justify-content: center; min-width: 44px; padding: 0 7px; }',
-        '  .asha-app .btn.quiet.bar-stop { min-width: 44px; padding: 0 6px; }',
-        '}',
-      ].join('\n'),
-    );
-    // After the page-width rule it narrows further, and before the round's marks.
-    const at = css.indexOf('@container asha (max-width: 420px) {');
-    expect(css.indexOf('@media (max-width: 640px) {')).toBeLessThan(at);
-    expect(at).toBeLessThan(css.indexOf('/* region: running '));
+  it('keeps Stop in the bar’s row at every width: the bar cannot wrap, and no rule narrows it at one width', () => {
+    // The walkthrough of 2026-12-07 at 390 px: the dot, the pill, three tabs and Stop were 26 px wider than the bar,
+    // and a rule under 421 px drew them closer. The owner the same day, at a narrower phone: "Those elements should
+    // never exceed 1 vertical row". So the bar is a row that never wraps (tests/unit/app-image-bar.dom.test.ts holds
+    // its rules whole), and the rule under a width is gone.
+    expect(css.includes('@container asha (max-width: 420px)')).toBe(false);
+    expect(rule('.asha-app .bar')).toContain('display: flex; flex-wrap: nowrap;');
     expect(rule('.asha-app .bar-stop')).toBe('margin-left: auto;');
-    expect(rule('.asha-app .tab')).toContain('min-height: 44px;');
+    expect(rule('.asha-app .btn.quiet.bar-stop')).toContain('min-width: 44px; height: 44px;');
+    expect(rule('.asha-app .tab')).toContain('min-width: 44px; min-height: 44px;');
   });
 
   it('says each state without motion too, shows the keyboard’s focus, and marks the bar pressed', () => {

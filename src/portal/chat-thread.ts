@@ -150,6 +150,7 @@ const CONSULT_REFUSED: Partial<Readonly<Record<CallRefusalReason, string>>> = {
   pending_full: "an agent's record of unsaved messages is full",
   conversation_ended: 'the harness has already ended this conversation',
   ask_open: 'a question to the user is already waiting',
+  consult_cap: 'it has asked that agent as many times as its recipe allows in this conversation',
 };
 
 /** The words for a `consult refused: <reason>` status, or undefined for any other status (or a reason with no words). */

@@ -1,0 +1,105 @@
+{
+  "note": "Test key and values for direct uploads (web docs/plans/direct-uploads.md, Encryption of the object; A6). Written by web tools/upload-vectors.ts with node:crypto; never a real key.",
+  "key": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo=",
+  "uid": "u7Kq2Zr9",
+  "partBytes": 32,
+  "size": 74,
+  "plaintext": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546474849",
+  "plaintextSha256": "2087ebd358ae3ea2a092fc19c2dfee57c5f0860296bc7b057c14e1227c5cb9d1",
+  "parts": [
+    {
+      "n": 1,
+      "last": false,
+      "nonce": "000000000000000000000001",
+      "aad": "73612d75706c6f61642d7631000875374b71325a72390000000100",
+      "ciphertext": "7d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2f",
+      "bytes": 48,
+      "sha256": "f27ef5c73b88b692c67223fe095b99966706a3d95834c33c1bc04b759a640ef1",
+      "sha256Base64": "8n71xzuItpLGciP+CVuZlmcGo9lYNMM8G8BLdZpkDvE="
+    },
+    {
+      "n": 2,
+      "last": false,
+      "nonce": "000000000000000000000002",
+      "aad": "73612d75706c6f61642d7631000875374b71325a72390000000200",
+      "ciphertext": "f0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab1",
+      "bytes": 48,
+      "sha256": "ffa096a7489a940822ae2444f3d4d8312d5737b497851d5bc2706d108a4d11c4",
+      "sha256Base64": "/6CWp0ialAgiriRE89TYMS1XN7SXhR1bwnBtEIpNEcQ="
+    },
+    {
+      "n": 3,
+      "last": true,
+      "nonce": "000000000000000000000003",
+      "aad": "73612d75706c6f61642d7631000875374b71325a72390000000301",
+      "ciphertext": "5d6ee806a5678c259357ef340538c7818129db220b966d33fb0c",
+      "bytes": 26,
+      "sha256": "cdae5bcefb82268f1488e8c79f7e2ff696981afe9e768cf80feab1ac1420997c",
+      "sha256Base64": "za5bzvuCJo8UiOjHn34v9paYGv6edoz4D+qxrBQgmXw="
+    }
+  ],
+  "object": "7d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2ff0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab15d6ee806a5678c259357ef340538c7818129db220b966d33fb0c",
+  "bytes": 122,
+  "tampered": {
+    "partsSwapped": "f0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab17d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2f5d6ee806a5678c259357ef340538c7818129db220b966d33fb0c",
+    "truncated": "7d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2ff0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab1",
+    "lastNotMarked": "7d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2ff0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab15d6ee806a5678c25935727211da33f2d20f9ee9fef952789d779",
+    "tagChanged": "7d55ca56c0602c0e3b15f65a125f2f05f8737f298af93404f8f10ff0566fcebaab3d66c1997ce972ee57821fc605bb2ff0b542cd43d585036067f8226e78004ad2785d322b9b82199b16d2e57bb8b002eea2a807d01a1efe334fc85c02c40ab15d6ee806a5678c259357ef340538c7818129db220b966d33fb0d"
+  },
+  "partRule": [
+    {
+      "size": 1,
+      "partBytes": 8388608,
+      "parts": 1,
+      "bytes": 17
+    },
+    {
+      "size": 8388608,
+      "partBytes": 8388608,
+      "parts": 1,
+      "bytes": 8388624
+    },
+    {
+      "size": 8388609,
+      "partBytes": 8388608,
+      "parts": 2,
+      "bytes": 8388641
+    },
+    {
+      "size": 50000000,
+      "partBytes": 8388608,
+      "parts": 6,
+      "bytes": 50000096
+    },
+    {
+      "size": 200000000,
+      "partBytes": 8388608,
+      "parts": 24,
+      "bytes": 200000384
+    },
+    {
+      "size": 83886080000,
+      "partBytes": 8388608,
+      "parts": 10000,
+      "bytes": 83886240000
+    },
+    {
+      "size": 83886080001,
+      "partBytes": 9437184,
+      "parts": 8889,
+      "bytes": 83886222225
+    },
+    {
+      "size": 53676605440000,
+      "partBytes": 5367660544,
+      "parts": 10000,
+      "bytes": 53676605600000
+    }
+  ],
+  "partRuleRefused": [
+    0,
+    -1,
+    1.5,
+    53676605440001
+  ]
+}

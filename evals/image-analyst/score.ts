@@ -6,9 +6,12 @@
 // (the image's kind; a b<n>e the history does not hold, while it holds b<n>, taken as b<n>); CASE exactly, IMAGE as the
 // director's `/channel` path and BASE as its build's name; CHANGE, the user's words in the analyst's, by whether it is
 // `none`; a redo's MODEL by whether it is `other` (R32); an answer's REASON and FACT_ lines (R33, R34) ignored, as the director ignores
-// it. The file holds A26's thirty cases and, as a family of their own, R32's cases of "another model", at least six, four
-// of them ambiguous or near misses; the bar is every one of them, every parameter right (R33, the owner, 2026-11-05: "The
-// bar should be 100% pass rate"; A26's nine in ten withdrawn). Pure: tests/studio/image-analyst.studio.test.ts runs the
+// it. The file holds A26's thirty cases and, as families of their own, R32's cases of "another model", at least six, four
+// of them ambiguous or near misses, and R28's placement cases (as amended 2026-12-07, the owner's answer to
+// image-team-correction-loop), at least three requests of several parts with where things go, each scored also by its
+// items: every word group in one of the analyst's ITEM lines, so no part — above all no placement — is dropped. The bar
+// is every one of them, every parameter right (R33, the owner, 2026-11-05: "The bar should be 100% pass rate"; A26's
+// nine in ten withdrawn). Pure: tests/studio/image-analyst.studio.test.ts runs the
 // real analyst on the studio, and tests/unit/image-analyst-eval.test.ts holds the cases and the scoring here.
 
 import {
@@ -18,6 +21,7 @@ import {
   buildNameOf,
   attachedEdit,
   correctedEdit,
+  uploadNamedBuild,
   correctedRedo,
   imagePathOf,
   recordLine,
@@ -42,9 +46,18 @@ export interface AnalystCase {
   readonly expect: Analysis;
   /** For an ambiguous case, the owner's most likely reading and why. */
   readonly ambiguous?: string;
-  /** R32's family: a case of "another model", counted apart from A26's thirty. */
-  readonly family?: 'another-model';
+  /** A family counted apart from A26's thirty: R32's "another model", or R28's placement (as amended 2026-12-07). */
+  readonly family?: Family;
+  /**
+   * What the analyst's ITEM lines must hold (R28 as amended 2026-12-07): each group's words — each `a|b` any one of its
+   * alternatives — all in one item, any case; undefined where the case scores no items.
+   */
+  readonly items?: readonly (readonly string[])[];
 }
+
+/** The families counted apart from A26's thirty. */
+const FAMILIES = ['another-model', 'placement'] as const;
+type Family = (typeof FAMILIES)[number];
 
 /** The five cases, in R28's order. */
 const CASES = ['new', 'edit-build', 'edit-upload', 'redo-generate', 'redo-edit'] as const;
@@ -54,6 +67,8 @@ const AMBIGUOUS = 10;
 /** R32's family: at least this many cases of "another model", and of them at least this many ambiguous or near misses. */
 const ANOTHER_MODEL_MIN = 6;
 const ANOTHER_MODEL_AMBIGUOUS_MIN = 4;
+/** R28's placement family (as amended 2026-12-07): at least this many requests of several parts, each with its items. */
+const PLACEMENT_MIN = 3;
 /** A string array, or the problem. */
 function strings(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string'))
@@ -83,6 +98,30 @@ function historyOf(value: unknown, id: string): CaseBuild[] {
   return value.map((entry, i) => caseBuildOf(entry, `${id}'s history entry ${String(i + 1)}`));
 }
 
+/** Whether one item holds every word of a group, each by any of its `|` alternatives, any case. */
+const holds = (item: string, group: readonly string[]): boolean =>
+  group.every((word) => word.split('|').some((alternative) => item.toLowerCase().includes(alternative.toLowerCase())));
+
+/** A case's item groups, read strictly: a list of word groups, each held by the case's own expected items; a
+ * placement case must name them. */
+function itemGroupsOf(
+  items: unknown,
+  id: string,
+  family: unknown,
+  expected: readonly string[] | undefined,
+): string[][] | undefined {
+  if (items === undefined) {
+    if (family === 'placement') throw new Error(`${id}: a placement case names no items`);
+    return undefined;
+  }
+  if (!Array.isArray(items) || items.length === 0) throw new Error(`${id}: its items are not a list of word groups`);
+  const groups = items.map((g, i) => strings(g, `${id}'s item group ${String(i + 1)}`));
+  if (groups.some((g) => g.length === 0)) throw new Error(`${id}: an item group of no words`);
+  if (!groups.every((g) => (expected ?? []).some((item) => holds(item, g))))
+    throw new Error(`${id}: its expected items do not hold its word groups`);
+  return groups;
+}
+
 /** One case of the file, read strictly: its fields, its expected lines a reading the director accepts. */
 function caseOf(value: unknown, at: number): AnalystCase {
   if (typeof value !== 'object' || value === null) throw new Error(`case ${String(at + 1)} is not an object`);
@@ -99,7 +138,9 @@ function caseOf(value: unknown, at: number): AnalystCase {
   if (ambiguous !== undefined && (typeof ambiguous !== 'string' || ambiguous === ''))
     throw new Error(`${id}: its ambiguous reading names no reason`);
   const family = c['family'];
-  if (family !== undefined && family !== 'another-model') throw new Error(`${id}: its family is not another-model`);
+  if (family !== undefined && !(FAMILIES as readonly unknown[]).includes(family))
+    throw new Error(`${id}: its family is none of ${FAMILIES.join(', ')}`);
+  const groups = itemGroupsOf(c['items'], id, family, read.analysis.items);
   return {
     id,
     attached: strings(c['attached'], `${id}'s attached`),
@@ -108,7 +149,8 @@ function caseOf(value: unknown, at: number): AnalystCase {
     message,
     expect: read.analysis,
     ...(ambiguous === undefined ? {} : { ambiguous }),
-    ...(family === undefined ? {} : { family }),
+    ...(family === undefined ? {} : { family: family as Family }),
+    ...(groups === undefined ? {} : { items: groups }),
   };
 }
 
@@ -140,6 +182,9 @@ function countProblem(cases: readonly AnalystCase[]): string | undefined {
   const near = another.filter((c) => c.ambiguous !== undefined).length;
   if (near < ANOTHER_MODEL_AMBIGUOUS_MIN)
     return `the file holds ${String(near)} ambiguous cases of another model, fewer than ${String(ANOTHER_MODEL_AMBIGUOUS_MIN)}`;
+  const placement = cases.filter((c) => c.family === 'placement').length;
+  if (placement < PLACEMENT_MIN)
+    return `the file holds ${String(placement)} placement cases, fewer than ${String(PLACEMENT_MIN)}`;
   return undefined;
 }
 
@@ -176,6 +221,14 @@ export interface Score {
   readonly change?: boolean;
   /** A redo's MODEL line: whether it is `other` exactly when the case expects it (R32). */
   readonly model?: boolean;
+  /** The ITEM lines: whether every word group of the case is in one of them (R28 as amended 2026-12-07). */
+  readonly items?: boolean;
+}
+
+/** Whether the items hold every group of the case, each group in some one item; undefined for a case with none. */
+export function itemsScore(c: AnalystCase, items: readonly string[] | undefined): boolean | undefined {
+  if (c.items === undefined) return undefined;
+  return c.items.every((group) => (items ?? []).some((item) => holds(item, group)));
 }
 
 /** Whether a CHANGE is `none`, in any case. */
@@ -183,7 +236,9 @@ const isNone = (change: string): boolean => change.trim().toLowerCase() === 'non
 
 /**
  * The analyst's reading as the director takes it for the case, with the events the director logs: an edit corrected
- * from the case's attachment (attachedEdit, R35), then from its image and the history's builds' images (correctedEdit, the channel's root holding each build's image); a
+ * from the case's attachment (attachedEdit, R35), then an upload named as a build's picture no upload holds as that
+ * build's (uploadNamedBuild), then from its image and the history's builds' images (correctedEdit, the channel's root
+ * holding each build's image); a
  * redo whose BASE names a build of the case's history, by its name, corrected from the history's records
  * (correctedRedo); anything else as read — the director refuses a BASE it does not hold, which the expected base never
  * is.
@@ -192,8 +247,13 @@ function takenOf(c: AnalystCase, analysis: Analysis): { readonly analysis: Analy
   if (analysis.case === 'new') return { analysis, events: [] };
   if ('image' in analysis) {
     const attached = attachedEdit(analysis, c.attached, c.message);
-    const edit = correctedEdit(attached.analysis, new Set(c.history.map((b) => `${b.build}.png`)));
-    return { analysis: edit.analysis, events: [...attached.corrections, ...edit.corrections].map((k) => k.event) };
+    const held = new Set(c.history.map((b) => `${b.build}.png`));
+    const named = uploadNamedBuild(attached.analysis, held, new Set(c.uploads));
+    const edit = correctedEdit(named.analysis, held);
+    return {
+      analysis: edit.analysis,
+      events: [...attached.corrections, ...named.corrections, ...edit.corrections].map((k) => k.event),
+    };
   }
   const name = buildNameOf(analysis.base);
   const commands = new Map(c.history.map((b) => [b.build, b.command]));
@@ -212,10 +272,12 @@ export function scoreOf(c: AnalystCase, answer: string): Score {
   const head = { id: c.id, answer, parsed: true, ...(taken.events.length === 0 ? {} : { corrected: taken.events }) };
   const expected = c.expect;
   if (got.case !== expected.case) return { ...head, case: false };
-  if (got.case === 'new') return { ...head, case: true };
+  const scored = itemsScore(c, got.items);
+  const items = scored === undefined ? {} : { items: scored };
+  if (got.case === 'new') return { ...head, case: true, ...items };
   const change = isNone(got.change) === isNone('change' in expected ? expected.change : '');
   if ('image' in got && 'image' in expected)
-    return { ...head, case: true, image: imagePathOf(got.image) === imagePathOf(expected.image), change };
+    return { ...head, case: true, image: imagePathOf(got.image) === imagePathOf(expected.image), change, ...items };
   if ('base' in got && 'base' in expected)
     return {
       ...head,
@@ -223,6 +285,7 @@ export function scoreOf(c: AnalystCase, answer: string): Score {
       base: got.base === expected.base,
       change,
       model: (got.model ?? 'none') === (expected.model ?? 'none'),
+      ...items,
     };
   throw new Error(`${c.id}: the case ${got.case} carries neither IMAGE nor BASE`);
 }
@@ -242,7 +305,7 @@ export interface Totals {
 export function totalsOf(scores: readonly Score[]): Totals {
   const caseRight = scores.filter((s) => s.case).length;
   const paramsWrong = scores.flatMap((s) =>
-    (['image', 'base', 'change', 'model'] as const)
+    (['image', 'base', 'change', 'model', 'items'] as const)
       .filter((k) => s[k] === false)
       .map((k) => `${s.id} ${k.toUpperCase()}`),
   );

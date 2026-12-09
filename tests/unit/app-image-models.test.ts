@@ -11,7 +11,7 @@ import { RUN_UP } from '../fixtures/apps/generation.js';
 const TOOLS = RUN_UP.tools;
 const BENCH = (seconds: number): string => `not yet run here (${String(seconds)} s on the M3 Ultra studio benchmark)`;
 
-/** The studio's reply of A5: made with hidream-i1-fast in 89 s, the eight others not yet run there. */
+/** The studio's reply of A5: made with hidream-i1-fast in 89 s, the seven others not yet run there. */
 const STUDIO_REPLY = [
   'Read as: a new picture.',
   'SEEN: a blue ceramic mug on a plain table, one handle.',
@@ -20,7 +20,6 @@ const STUDIO_REPLY = [
   'Also here, faster to better:',
   `- flux-2-klein-4b: 4 steps, about 15.1 GiB, ${BENCH(9)} — available`,
   `- z-image-turbo: 8 steps, about 30.2 GiB, ${BENCH(25)} — available`,
-  `- ovis-image-7b: 50 steps, about 24.6 GiB, ${BENCH(228)} — available`,
   `- z-image: 50 steps, about 30.2 GiB, ${BENCH(318)} — available`,
   `- chroma1-hd: 40 steps, about 26.9 GiB, ${BENCH(322)} — available`,
   `- qwen-image-2512: 50 steps, about 57.7 GiB, ${BENCH(635)} — available`,
@@ -38,7 +37,6 @@ const EDIT_REPLY = [
   `- longcat-image-edit: 50 steps, about 42.4 GiB, ${BENCH(415)} — available`,
   `- joyai-image-edit: 40 steps, about 95.9 GiB, ${BENCH(921)} — available`,
   `- firered-image-edit-1-1: 40 steps, about 81.4 GiB, ${BENCH(646)} — available`,
-  `- hidream-e1-1: 28 steps, about 76.1 GiB, ${BENCH(433)} — available`,
   `- qwen-image-edit-2511-lightning: 4 steps, about 82.6 GiB, about 62 s here (3 runs; 55 s on the M3 Ultra studio benchmark) — available`,
   `- qwen-image-edit-2511: 50 steps, about 81.1 GiB, ${BENCH(869)} — available`,
   'Say "higher quality" or "faster", or name one, to use another.',
@@ -83,12 +81,11 @@ describe('the bar’s width (low-text-round R4 (e))', () => {
 });
 
 describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
-  it('holds the generate ladder’s nine in the tool’s order, each with its seconds, words and width', () => {
+  it('holds the generate ladder’s eight in the tool’s order, each with its seconds, words and width', () => {
     expect(sheet(STUDIO_REPLY).map((m) => [m.id, m.current, m.seconds, m.words, m.width, m.fits])).toEqual([
       ['flux-2-klein-4b', false, 9, '9 s', 34, true],
       ['z-image-turbo', false, 25, '25 s', 50, true],
       ['hidream-i1-fast', true, 89, '1 min', 70, true],
-      ['ovis-image-7b', false, 228, '4 min', 84, true],
       ['z-image', false, 318, '5 min', 89, true],
       ['chroma1-hd', false, 322, '5 min', 89, true],
       ['qwen-image-2512', false, 635, '11 min', 100, true],
@@ -99,7 +96,7 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
 
   it('gives each other rung its line’s words after the id, and the rung that made the picture its own sentence', () => {
     const models = sheet(STUDIO_REPLY);
-    expect([models[0]?.detail, models[2]?.detail, models[8]?.detail]).toEqual([
+    expect([models[0]?.detail, models[2]?.detail, models[7]?.detail]).toEqual([
       `4 steps, about 15.1 GiB, ${BENCH(9)} — available`,
       'Made with hidream-i1-fast, 16 steps, 89 seconds, about 75.2 GiB of memory',
       `50 steps, about 33.4 GiB, ${BENCH(478)} — available`,
@@ -115,7 +112,7 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
     );
     expect([here[1]?.id, here[1]?.seconds, here[1]?.words, here[1]?.width]).toEqual(['z-image-turbo', 41, '41 s', 58]);
     const none = sheet(withLine('z-image', '- z-image: 50 steps, about 30.2 GiB — available'));
-    expect([none[4]?.id, none[4]?.seconds, none[4]?.words, none[4]?.width, none[4]?.fits]).toEqual([
+    expect([none[3]?.id, none[3]?.seconds, none[3]?.words, none[3]?.width, none[3]?.fits]).toEqual([
       'z-image',
       null,
       null,
@@ -123,7 +120,7 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
       true,
     ]);
     // The others' bars are still shares of the largest seconds the sheet holds.
-    expect(none.map((m) => m.width)).toEqual([34, 50, 70, 84, null, 89, 100, 91, 96]);
+    expect(none.map((m) => m.width)).toEqual([34, 50, 70, null, 89, 100, 91, 96]);
     // A fraction of a second is read whole: "about 0.8 s here".
     const quick = sheet(
       withLine('flux-2-klein-4b', '- flux-2-klein-4b: 4 steps, about 15.1 GiB, about 0.8 s here (1 run) — available'),
@@ -138,8 +135,8 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
         `- qwen-image-2512: 50 steps, about 57.7 GiB, ${BENCH(635)} — needs 60.1 GiB, this machine has 48 GiB`,
       ),
     );
-    expect(models.map((m) => m.fits)).toEqual([true, true, true, true, true, true, false, true, true]);
-    expect(models[6]?.seconds).toBe(635);
+    expect(models.map((m) => m.fits)).toEqual([true, true, true, true, true, false, true, true]);
+    expect(models[5]?.seconds).toBe(635);
   });
 
   it('gives an edit’s reply the edit tool’s rungs in its order, never the generate ladder’s (hidream-o1 is in both)', () => {
@@ -149,7 +146,6 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
       ['hidream-o1', true, 797],
       ['joyai-image-edit', false, 921],
       ['firered-image-edit-1-1', false, 646],
-      ['hidream-e1-1', false, 433],
       ['qwen-image-edit-2511-lightning', false, 62],
       ['qwen-image-edit-2511', false, 869],
     ]);
@@ -162,7 +158,6 @@ describe('the sheet’s models (low-text-round R4 (a) to (c))', () => {
     expect(sheet(few).map((m) => m.id)).toEqual([
       'flux-2-klein-4b',
       'hidream-i1-fast',
-      'ovis-image-7b',
       'chroma1-hd',
       'qwen-image-2512',
       'hidream-i1-full',

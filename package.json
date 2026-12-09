@@ -1,6 +1,6 @@
 {
   "name": "asha",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>",
@@ -63,7 +63,7 @@
     "oss:check": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/oss/check-cli.mts",
     "oss:export": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/oss/export-cli.mts",
     "oss:scan-markers": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/oss/scan-markers.mts",
-    "release": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/release/pack.mts",
+    "release": "node --experimental-transform-types --disable-warning=ExperimentalWarning tools/release/pack.mts",
     "engines:verify": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/engines/verify.mts",
     "wheels:fetch": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/python-wheels/fetch.mts",
     "decisions": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/decision-queue/server.mts decisions/queue.json",

@@ -37,6 +37,9 @@ async function context(over: Partial<CliContext> = {}) {
     createLogger: () => new RecordingLogger(),
     dependencies: unexpected('dependencies'),
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: unexpected('spawnServer'),
     kill: () => undefined,
     isAlive: () => false,

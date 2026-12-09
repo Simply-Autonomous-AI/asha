@@ -485,6 +485,37 @@ describe('POST /v1/stop (portal R14)', () => {
 // ------------------------------------------------------------------ GET /v1/channel (the watch)
 
 describe('GET /v1/channel?name=: everything on one channel, streamed (docs/architecture/index.md)', () => {
+  it('sends a watcher that comes while a tool call runs its start and newest progress right after watching (live-reconnect R7)', async () => {
+    h = await serverHarness({});
+    const lab = h.channels.get('lab');
+    const ids = { handle: 'hewo-1', conversation: 'id1', module: 'image', tool: 'generate' };
+    const start = { type: 'tool_start', ...ids, call: 'c1', summary: 'a cat', at: NOW } as const;
+    const progress = {
+      type: 'tool_progress',
+      ...ids,
+      call: 'c1',
+      step: 3,
+      total: 9,
+      elapsedMs: 3_000,
+      at: NOW,
+    } as const;
+    lab.publishTool(start);
+    lab.publishTool(progress);
+    lab.publishTool({ ...start, call: 'c0' });
+    lab.publishTool({ type: 'tool_done', ...ids, call: 'c0', at: NOW, durationMs: 9, outcome: 'ok' });
+    const response = await h.request(`${Routes.channel}?name=lab`);
+    const stream = reading(response);
+    expect(await stream.until('tool_progress')).toEqual([
+      { type: 'watching', channel: 'lab', agents: [] },
+      start,
+      progress,
+    ]);
+    lab.publishTool({ type: 'tool_done', ...ids, call: 'c1', at: NOW, durationMs: 9, outcome: 'ok' });
+    expect(await stream.until('tool_done')).toEqual([
+      { type: 'tool_done', ...ids, call: 'c1', at: NOW, durationMs: 9, outcome: 'ok' },
+    ]);
+  });
+
   it('streams watching with the agents on it, then each event on the channel in order, until the watcher hangs up', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
     h = await serverHarness({});

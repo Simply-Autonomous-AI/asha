@@ -44,3 +44,5 @@ Two of its proposals were dispositioned against it, with reasons, in the non-neu
 ## How a draft is retired {#retire}
 
 A draft is **folded** into a tracked plan, **rejected** with the reason and the evidence here, or **handed off** in a tracked note — never copied over a page that has moved on. Overwriting destroys the record of what was tried and why it changed; a diff that finds nothing but superseded statements is the evidence that folding is complete.
+
+No planning artefact lives outside the repository (the owner, 2026-11-08): a plan, a checklist, a status page or a progress report is a file in this checkout, under `docs/`, or it is not part of the project. `~/.opencode/plan/` is empty and its four drafts are retirement records only, so a working file written there has no status and is neither read nor continued.

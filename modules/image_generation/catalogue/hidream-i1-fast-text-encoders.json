@@ -1,0 +1,122 @@
+{
+  "kind": "hosted",
+  "id": "hidream-i1-fast-text-encoders",
+  "repo": "HiDream-ai/HiDream-I1-Fast",
+  "revision": "4856a5d8cd6fbd194780ed9f289bdf696d3afc10",
+  "weights": "text_encoder/model.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 7308,
+      "sha256": "932bb20b16ae7c11001fed2858fb46bfd0a5a017338896b964d315c1f3677873"
+    },
+    {
+      "path": "text_encoder/config.json",
+      "size": 580,
+      "sha256": "65295d66c6ec90847bfb701c99bcb5c888d709ef3a400c49633e691690c93904"
+    },
+    {
+      "path": "text_encoder/model.safetensors",
+      "size": 495149872,
+      "sha256": "b70c11ad5d7e9abf6109348908f599ea382f8019e1f36910bbc8ebecde936633"
+    },
+    {
+      "path": "text_encoder_2/config.json",
+      "size": 576,
+      "sha256": "c0efd277569d6f63b752b632b208ed5eddb00cb3ec69a615dcd76e967f5078ea"
+    },
+    {
+      "path": "text_encoder_2/model.safetensors",
+      "size": 2779424184,
+      "sha256": "4d6effa7a5e600cabf7528ed7234146a13ead1b2c151211d706b293a060b112a"
+    },
+    {
+      "path": "text_encoder_3/config.json",
+      "size": 741,
+      "sha256": "eb1bbf7f5b360baf88505d979fc02b47f7e82603639eb1835cdd2447b784cfb3"
+    },
+    {
+      "path": "text_encoder_3/model-00001-of-00002.safetensors",
+      "size": 4994582224,
+      "sha256": "ec87bffd1923e8b2774a6d240c922a41f6143081d52cf83b8fe39e9d838c893e"
+    },
+    {
+      "path": "text_encoder_3/model-00002-of-00002.safetensors",
+      "size": 4530066360,
+      "sha256": "a5640855b301fcdbceddfa90ae8066cd9414aff020552a201a255ecf2059da00"
+    },
+    {
+      "path": "text_encoder_3/model.safetensors.index.json",
+      "size": 19885,
+      "sha256": "3bacec0f0cf392399d4a385908f67dd73df99c9e9cfee669f148858ba9fbdb0a"
+    },
+    {
+      "path": "tokenizer/merges.txt",
+      "size": 524619,
+      "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+    },
+    {
+      "path": "tokenizer/special_tokens_map.json",
+      "size": 472,
+      "sha256": "c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac"
+    },
+    {
+      "path": "tokenizer/tokenizer_config.json",
+      "size": 737,
+      "sha256": "19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563"
+    },
+    {
+      "path": "tokenizer/vocab.json",
+      "size": 1059962,
+      "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+    },
+    {
+      "path": "tokenizer_2/merges.txt",
+      "size": 524619,
+      "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+    },
+    {
+      "path": "tokenizer_2/special_tokens_map.json",
+      "size": 460,
+      "sha256": "f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6"
+    },
+    {
+      "path": "tokenizer_2/tokenizer_config.json",
+      "size": 725,
+      "sha256": "c9d23941f76a41cbd50eda9290f57be7828f0a7a677939e9ef181f7e12bd1bdf"
+    },
+    {
+      "path": "tokenizer_2/vocab.json",
+      "size": 1059962,
+      "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+    },
+    {
+      "path": "tokenizer_3/special_tokens_map.json",
+      "size": 2543,
+      "sha256": "7a1985a994c41886db38c719d2a3d2f40606663cc19d7c5d6a85d349320e06d2"
+    },
+    {
+      "path": "tokenizer_3/spiece.model",
+      "size": 791656,
+      "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+    },
+    {
+      "path": "tokenizer_3/tokenizer.json",
+      "size": 2424235,
+      "sha256": "f5dfec163765e18e270537fe896c49f5fad74db1525641d9b255a3008b999596"
+    },
+    {
+      "path": "tokenizer_3/tokenizer_config.json",
+      "size": 20817,
+      "sha256": "1a3d2db64215ed77854dd4208aac5f8361c1b5471cabd19c0ef1472d1a895eb0"
+    }
+  ],
+  "license": {
+    "id": "mit",
+    "source": "https://huggingface.co/HiDream-ai/HiDream-I1-Fast/blob/4856a5d8cd6fbd194780ed9f289bdf696d3afc10/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

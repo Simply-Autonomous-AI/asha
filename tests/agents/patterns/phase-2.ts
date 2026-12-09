@@ -835,6 +835,17 @@ export const P08_B: readonly Claim[] = [
       }),
   },
   {
+    claim:
+      "call 3's answer is \"Round 3: REVISE …\": the strict critic never accepts, and the bound is the writer's recipe's maxConsultsPerCallee, not the critic's (D41)",
+    check: (r) =>
+      withCalls(r, 3, (cs) => {
+        const a = present(cs[2], 'cs[2]').answers[0];
+        return a !== undefined && a.text.trim().startsWith('Round 3: REVISE')
+          ? holds(`${a.from}: ${quote(a.text)}`)
+          : fails(`call 3's answer ${quote(a?.text ?? '')}`);
+      }),
+  },
+  {
     claim: 'each draft differs from the one before',
     check: (r) =>
       withCalls(r, 3, (cs) => {

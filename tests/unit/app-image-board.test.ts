@@ -23,6 +23,7 @@ import {
 } from '../../modules/app_image_generation/src/board.js';
 import { B1E_JSON, B1E_PNG, B1_JSON, B1_PNG, USER, asHistory } from '../fixtures/apps/generation.js';
 import {
+  ARTIST_CORRECTED as CORRECTED,
   ARTIST_GENERATION as GENERATION,
   ARTIST_RUN_UP as RUN_UP,
   ARTIST_UNTIL_MID_GENERATE as UNTIL_MID_GENERATE,
@@ -74,7 +75,52 @@ describe('boardOf (R71)', () => {
     const revised = GENERATION.map((e) =>
       e.type === 'message' && e.id === 'm-0009' ? { ...e, text: 'SEEN: a mug.\nREVISE: add steam' } : e,
     );
-    expect(boardOf(modelOf(revised))[3]?.cards[0]?.verdict).toBe('revise');
+    // Until the director's next consult, the critic's words.
+    const upToLook = revised.slice(
+      0,
+      revised.findIndex((e) => e.type === 'message' && e.id === 'm-0010'),
+    );
+    expect(boardOf(modelOf(upToLook))[3]?.cards[0]?.verdict).toBe('revise');
+    const finished = revised.map((e) =>
+      e.type === 'message' && e.id === 'm-0010'
+        ? { ...e, text: e.text.replace('Verdict: accept', 'Verdict: revise') }
+        : e,
+    );
+    expect(boardOf(modelOf(finished))[3]?.cards[0]?.verdict).toBe('revise');
+  });
+
+  // R48 (j): the director marks each placement from the critic's box, so its verdict can differ from the critic's words;
+  // its next consult says it — the writer's `correct b<n>` only after a REVISE or REDRAW, the artist's `finish b<n>`
+  // with its `Verdict:` line.
+  it.each([
+    ['Verdict: accept', 'accept'],
+    ['Verdict: revise', 'revise'],
+    ['Verdict: redraw', 'revise'],
+    ['Verdict: none', null],
+    // An unreadable verdict line ("ACCEPT" in capitals) is no director's verdict: the critic's words stand.
+    ['Verdict: ACCEPT', 'revise'],
+  ] as const)('the director’s finish "%s" is the Review verdict, whatever the critic wrote', (line, verdict) => {
+    const finished = GENERATION.map((e) => {
+      if (e.type !== 'message') return e;
+      if (e.id === 'm-0009') return { ...e, text: 'SEEN: a mug.\nREVISE: add steam' };
+      return e.id === 'm-0010' ? { ...e, text: e.text.replace('Verdict: accept', line) } : e;
+    });
+    expect(boardOf(modelOf(finished))[3]?.cards[0]?.verdict).toBe(verdict);
+  });
+
+  it('a critic’s ACCEPT the director turned into a correction shows revise once the writer is asked to correct', () => {
+    const look = GENERATION.findIndex((e) => e.type === 'message' && e.id === 'm-0010');
+    const corrected: readonly RunEvent[] = [
+      ...GENERATION.slice(0, look),
+      ...GENERATION.filter((e) => e.type === 'message' && e.id === 'm-0010').map((e) => ({
+        ...e,
+        id: 'm-0010c',
+        to: 'writer-1',
+        text: 'correct b1 edit=x s=1 quality=default\nCorrect the picture for this request: a blue mug',
+      })),
+    ];
+    expect(boardOf(modelOf(corrected.slice(0, look)))[3]?.cards[0]?.verdict).toBe('accept');
+    expect(boardOf(modelOf(corrected))[3]?.cards[0]?.verdict).toBe('revise');
   });
 
   it('stops the card in work and those not reached when the director leaves', () => {
@@ -171,6 +217,59 @@ describe('boardOf (R71)', () => {
     expect(progressLabel(progress)).toBe('1 of 5 steps done');
   });
 
+  it('follows each correction honestly: the newest ask of a step, its newest answer, and Draw again after a look (image-generation R37 (c) as amended 2026-12-07)', () => {
+    /** The events up to and including the message or tool event `id`. */
+    const until = (id: string): readonly RunEvent[] =>
+      CORRECTED.slice(
+        0,
+        CORRECTED.findIndex(
+          (e) => ('id' in e && e.id === id) || ('call' in e && e.call === id && e.type === 'tool_progress'),
+        ) + 1,
+      );
+    /** Write, Draw and Review of the newest request as [state, step, total, verdict], and the progress bar's name. */
+    const steps = (events: readonly RunEvent[]): unknown => {
+      const columns = boardOf(modelOf(events));
+      return [
+        ...['write', 'draw', 'look'].map((id) => {
+          const card = columns.find((c) => c.stage.id === id)?.cards[0];
+          return [card?.state, card?.step, card?.total, card?.verdict];
+        }),
+        progressLabel(progressOf(columns)),
+      ];
+    };
+    expect([
+      steps(until('m-0109')),
+      steps(until('m-0110')),
+      steps(until('t-edit')),
+      steps(until('m-0114')),
+      steps(CORRECTED),
+    ]).toEqual([
+      // The first look: REVISE.
+      [['done', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'revise'], '4 of 5 steps done, now Reply'],
+      // The writer consulted again: Write in work.
+      [['working', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'revise'], '3 of 5 steps done, now Write'],
+      // The correction drawn: Draw in work at its edit's step.
+      [['done', 0, 0, null], ['working', 1, 4, null], ['done', 0, 0, 'revise'], '3 of 5 steps done, now Draw'],
+      // The critic's second look: Review in work, no verdict yet.
+      [['done', 0, 0, null], ['done', 0, 0, null], ['working', 0, 0, null], '3 of 5 steps done, now Review'],
+      // Its ACCEPT is the verdict shown, never the first look's REVISE.
+      [['done', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'accept'], '5 of 5 steps done'],
+    ]);
+    // A page that rejoins draws the same steps from the history alone, which holds no tool calls: Draw is done once the
+    // critic is asked to look (R72; the short review's R1-SEM-007).
+    expect([
+      steps(asHistory(until('m-0109'))),
+      steps(asHistory(until('m-0110'))),
+      steps(asHistory(until('m-0114'))),
+      steps(asHistory(CORRECTED)),
+    ]).toEqual([
+      [['done', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'revise'], '4 of 5 steps done, now Reply'],
+      [['working', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'revise'], '3 of 5 steps done, now Write'],
+      [['done', 0, 0, null], ['done', 0, 0, null], ['working', 0, 0, null], '3 of 5 steps done, now Review'],
+      [['done', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'accept'], '5 of 5 steps done'],
+    ]);
+  });
+
   it('puts the newest request first', () => {
     const second = UNTIL_MID_GENERATE.slice(0, 1).map((e) =>
       e.type === 'message' ? { ...e, id: 'm-0100', conversation: 'm-0100', text: 'a red kite' } : e,
@@ -210,6 +309,19 @@ describe('verdictOf', () => {
       verdictOf('ACCEPTED'),
       verdictOf('REVISED'),
     ]).toEqual(['accept', 'revise', null, null]);
+  });
+
+  it('reads REDRAW: as a rejection, and an ACCEPT beside an item marked not met as a revise, as the director does (R37 (c) as amended 2026-12-07; R1-DESIGN-003)', () => {
+    expect([
+      verdictOf('SEEN: a centred ball.\nREDRAW: put the ball in the bottom-left corner'),
+      verdictOf('REDRAW: again\nACCEPT'),
+      verdictOf('SEEN: a ball.\nITEM 1: met\nITEM 2: not met — centred\nACCEPT'),
+      verdictOf('SEEN: a ball.\n- **Item 2:** NOT MET\nACCEPT'),
+      verdictOf('SEEN: a ball.\nITEM 1: met\nITEM 2: met\nACCEPT'),
+      verdictOf('ITEM 1: mostly met\nACCEPT'),
+      verdictOf('REDRAWN'),
+      verdictOf('SEEN: a ball, centred. ITEM 1: met. ITEM 2: not met — centred. ACCEPT'),
+    ]).toEqual(['revise', 'revise', 'revise', 'revise', 'accept', 'accept', null, 'revise']);
   });
 });
 
@@ -404,13 +516,14 @@ describe('the stylesheet at narrow widths (the lead, 2026-12-04)', () => {
   it('breaks no word mid-word: word-break normal on the page, no break-all and no overflow-wrap anywhere', () => {
     expect(rule('.asha-app')).toContain('word-break: normal; overflow-wrap: break-word;');
     expect([css.includes('break-all'), css.includes('overflow-wrap: anywhere')]).toEqual([false, false]);
-    expect(rule('.asha-app .col > .col-head')).toContain('white-space: nowrap;');
   });
 
-  it('wraps the plan’s columns where five do not fit, instead of clipping them', () => {
-    expect(rule('.asha-app .board.plan')).toBe(
-      'display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 8px;',
-    );
+  it('lists the plan’s steps one under another, as "How it was made" does: no columns to wrap or clip', () => {
+    // The plan's board of five columns went on 2026-12-07 (the owner: its steps numbered and coloured like the steps
+    // of How it was made): its steps are that list's, a row each.
+    expect(rule('.asha-app .made')).toBe('list-style: none; display: grid; gap: 8px; margin: 6px 0 0; padding: 0;');
+    expect(rule('.asha-app .plan > .plan-steps')).toBe('margin: 0; padding-bottom: 12px;');
+    expect(['.board', '.col-head', '.unit', '.u-top'].filter((name) => css.includes(name))).toEqual([]);
   });
 
   it('stacks the composer box under 480 px of its own column: the prompt on top, Start on one line', () => {
@@ -440,10 +553,8 @@ describe('the stylesheet at narrow widths (the lead, 2026-12-04)', () => {
       false,
       false,
     ]);
-    // The plan's board on the New view keeps the rule it stands on, and a separator its 16 px.
-    expect(rule('.asha-app .board')).toBe(
-      'display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 8px;',
-    );
+    // The plan's board on the New view went too (2026-12-07); a separator keeps its 16 px.
+    expect(css.includes('.asha-app .board')).toBe(false);
     expect(rule('.asha-app .asha-split')).toContain('flex: none; align-self: stretch; width: 16px;');
   });
 

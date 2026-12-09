@@ -99,6 +99,9 @@ async function world(options: Options = {}) {
       throw new Error('dependencies not expected');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: () => Promise.reject(new Error('spawnServer not expected')),
     kill: () => undefined,
     isAlive: () => false,

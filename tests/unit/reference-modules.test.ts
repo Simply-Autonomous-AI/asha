@@ -61,8 +61,9 @@ function filesUnder(dir: string, prefix = ''): string[] {
 const ids = referenceModuleIds(MODULES);
 
 describe('the reference modules in modules/ (A37)', () => {
-  it('are exactly the Image Generation application, tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
-    // The packs it leaves out, image_generation and video_generation, and the film crew's suite variant
+  it('are exactly the Image Generation application and team pack, tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
+    // The image team pack ships from 0.2.11 (its notice shown by the licence agreement). The pack it leaves out,
+    // video_generation, and the film crew's suite variant
     // suite_video_generation, are tests/unit/reference-modules-tree.test.ts's (docs/plans/oss-release.md R12; the
     // owner's answer to oss-0-2-8-film-crew).
     expect(ids.filter((id) => shipsPublicly(`modules/${id}/`))).toEqual([
@@ -70,6 +71,7 @@ describe('the reference modules in modules/ (A37)', () => {
       'aws_cli',
       'bedrock',
       'coding_team',
+      'image_generation',
       'suite_app_stage',
       'suite_coding_team',
       'suite_image_generation',

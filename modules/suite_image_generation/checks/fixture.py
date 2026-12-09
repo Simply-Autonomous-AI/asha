@@ -46,6 +46,7 @@ import re
 import shutil
 import struct
 import sys
+from typing import Any
 
 CHECKS = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(CHECKS, "fixture.png")
@@ -68,7 +69,8 @@ FIGURE = re.compile(r"^(person|animal) f01 (\d{1,4}) (\d{1,4}) (\d{1,4}) (\d{1,4
 JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 #: The record's optional fields, each from its option, in the schema's order and the engine's (image-generation R29).
-OPTIONS = {"--aspect": "aspect", "--request": "request", "--case": "case", "--base": "base"}
+OPTIONS = {"--aspect": "aspect", "--request": "request", "--case": "case", "--base": "base",
+           "--correction": "correction"}
 #: A JPEG's start: the SOI marker and the first segment's marker byte (ITU T.81, B.1.1.3).
 JPEG_START = b"\xff\xd8\xff"
 
@@ -189,7 +191,7 @@ def check_input(path: str, verb: str = "edit") -> None:
     raise Refused(f"{path} is not a readable image: {verb} reads a PNG or a JPEG")
 
 
-def options(argv: list[str]) -> dict[str, str]:
+def options(argv: list[str]) -> dict[str, Any]:
     """The optional arguments after the seven positional ones: ``--<option> <value>`` pairs, each option at most once
     and in the schema's order, else Refused."""
     if len(argv) % 2 != 0:
@@ -202,7 +204,16 @@ def options(argv: list[str]) -> dict[str, str]:
     ranks = [order.index(option) for option, _ in pairs]
     if ranks != sorted(set(ranks)):
         raise Refused(f"the options are out of the schema's order or given twice: {', '.join(o for o, _ in pairs)}")
-    return {OPTIONS[option]: value for option, value in pairs}
+    given: dict[str, Any] = {OPTIONS[option]: value for option, value in pairs}
+    if "correction" in given:
+        # A correction's facts are written as the object they are, as the engine writes them (R37 (c)).
+        try:
+            given["correction"] = json.loads(given["correction"])
+        except ValueError:
+            given["correction"] = None
+        if not isinstance(given["correction"], dict):
+            raise Refused(f"--correction {dict(pairs)['--correction']}: not one JSON object")
+    return given
 
 
 def run(argv: list[str]) -> str:
@@ -211,7 +222,8 @@ def run(argv: list[str]) -> str:
     if len(argv) < 7 or argv[0] not in LADDERS:
         raise Refused("usage: fixture.py generate <prompt> <aspect> <seed> <out> <name> <pipeline> | "
                       "edit <image> <instruction> <seed> <out> <name> <pipeline>, "
-                      "then [--aspect <shape>] (an edit) [--request <text>] [--case <case>] [--base <build>] | "
+                      "then [--aspect <shape>] (an edit) [--request <text>] [--case <case>] [--base <build>] "
+                      "[--correction <json>] | "
                       "crops <image> <figures> <out> <name> cpu")
     command, first, second, seed_text, out, name, pipeline = argv[:7]
     given = options(argv[7:])

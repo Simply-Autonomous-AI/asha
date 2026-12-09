@@ -12,6 +12,7 @@ import {
   link,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rename,
   rm,
@@ -363,20 +364,35 @@ describe('reading a file to attach (R2, A2)', () => {
     });
   });
 
-  it('refuses a missing path, a directory, a FIFO (without blocking), a socket and a 25,000,001-byte file', async () => {
+  it('refuses a missing path, a directory, a FIFO (without blocking) and a socket, and takes a 25,000,001-byte file (2026-12-07: no largest size)', async () => {
     const f = await fixtures();
     execFileSync('mkfifo', [join(f.tmp, 'fifo')]);
     const server = createServer();
     const socketPath = join(f.tmp, 's.sock');
     await listenAt(server, socketPath);
-    await writeFile(join(f.tmp, 'big'), Buffer.alloc(25_000_001));
+    const big = Buffer.alloc(25_000_001, 7);
+    await writeFile(join(f.tmp, 'big'), big);
     const rule = async (p: string) => ((r) => (r.ok ? 'ATTACHED' : r.rule))(await readAttachment(p, p, f.context));
     try {
       expect(await rule(join(f.tmp, 'missing'))).toBe('no such file');
       expect(await rule(join(f.tmp, 'dir'))).toBe('a directory, not a file');
       expect(await rule(join(f.tmp, 'fifo'))).toBe('not a regular file');
       expect(await rule(socketPath)).toBe('not a regular file');
-      expect(await rule(join(f.tmp, 'big'))).toBe('over 25,000,000 bytes');
+      const read = await readAttachment(join(f.tmp, 'big'), 'big', f.context);
+      if (!read.ok) throw new Error(read.rule);
+      try {
+        // Hashed to its end in 1 MiB chunks and sent whole from offset 0: its size, its digest, its bytes.
+        const sent: Buffer[] = [];
+        for await (const chunk of read.file.bytes()) sent.push(Buffer.from(chunk));
+        expect([read.file.name, read.file.size, read.file.sha256, sha(Buffer.concat(sent))]).toEqual([
+          'big',
+          25_000_001,
+          sha(big),
+          sha(big),
+        ]);
+      } finally {
+        await read.file.close();
+      }
     } finally {
       server.close();
     }
@@ -497,10 +513,20 @@ describe('the read refuses a file that changes under it (R2; cleanup review roun
     expect(opened()).toEqual([]);
   });
 
-  it('a file grown past 25,000,000 bytes after its fstat is refused once its hash reads past the bound, its descriptor closed', async () => {
+  it('a file grown past 25,000,000 bytes after its fstat is hashed to its end, its size the bytes read (2026-12-07: no largest size)', async () => {
     const f = await swapFixtures();
-    seam.after.set(`fstat ${f.path}`, () => appendFile(f.path, Buffer.alloc(25_000_000)));
-    expect(await readAttachment(f.path, 'notes.txt', f.context)).toEqual({ ok: false, rule: 'over 25,000,000 bytes' });
+    const before = await readFile(f.path);
+    const grown = Buffer.alloc(25_000_000, 7);
+    seam.after.set(`fstat ${f.path}`, () => appendFile(f.path, grown));
+    const read = await readAttachment(f.path, 'notes.txt', f.context);
+    if (!read.ok) throw new Error(read.rule);
+    await read.file.close();
+    expect([read.file.size, read.file.sha256]).toEqual([
+      before.length + 25_000_000,
+      createHash('sha256')
+        .update(Buffer.concat([before, grown]))
+        .digest('hex'),
+    ]);
     expect(opened()).toEqual([[f.path, READ_FLAGS, -1]]);
   });
 

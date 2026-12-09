@@ -37,6 +37,7 @@ import { LicencesRefused } from './licences.js';
 // The CLI's bounds on an upload's answer and a returned file's body (R3a, R12a; timing.uploadAnswerMs and
 // timing.downloadIdleMs), shared with the portal's page (docs/plans/archive/portal.md R18).
 export { DOWNLOAD_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
+import { UPLOAD_ANSWER_MS, uploadAnswerMs } from '../shared/timing.js';
 // Shared with the portal's page (R15): one implementation each, re-exported for the CLI's own modules.
 /** The folder returned files are saved in, under the folder `asha` runs in (the owner's answer to question 5). */
 const SAVE_FOLDER = 'asha-files';
@@ -189,7 +190,10 @@ export async function upload(
   daemon: { readonly port: number; readonly credential: string },
   props: { readonly channel: string; readonly user: string; readonly files: readonly OpenAttachment[] },
 ): Promise<UploadResponse | undefined> {
-  const signal = withTimeout(ctx.timing.uploadAnswerMs, ctx.signal);
+  // The answer's bound grows with the bytes sent (2026-12-07: an upload has no largest size), as the daemon's own does.
+  const answerMs =
+    ctx.timing.uploadAnswerMs + uploadAnswerMs(props.files.reduce((n, f) => n + f.size, 0)) - UPLOAD_ANSWER_MS;
+  const signal = withTimeout(answerMs, ctx.signal);
   const where = `channel ${props.channel}`;
   const query = new URLSearchParams({ channel: props.channel, user: props.user });
   try {
@@ -221,7 +225,7 @@ export async function upload(
     if (ctx.signal.aborted) return undefined;
     // Not interrupted, so its bound passed.
     if (signal.aborted) {
-      ctx.stderr(`✗ upload to ${where}: no answer in ${String(ctx.timing.uploadAnswerMs / 1_000)} s\n`);
+      ctx.stderr(`✗ upload to ${where}: no answer in ${String(answerMs / 1_000)} s\n`);
       return undefined;
     }
     throw error;

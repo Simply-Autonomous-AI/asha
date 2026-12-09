@@ -41,7 +41,7 @@ type PageKind = 'pattern' | 'demo';
  * image-generation R32: the owner's "try it with another model" step after d02-a makes six builds, 27,750,000, so the
  * cap was 28,000,000; amended 2026-11-18 by film-crew decision 86, the model-call bound raised to 2,220,000: the
  * director's margin is a turn's two model calls and the SDK's (extension-modules R34), 4,445,000 for 125,000, so each
- * build is up to 8,945,000 and six are 53,670,000, and the cap is 54,000,000).
+ * build is up to 8,945,000 and six are 53,670,000, and the cap is 54,000,000; D2's own since 2026-12-07, below).
  */
 const KINDS: Readonly<Record<PageKind, { readonly letter: 'p' | 'd'; readonly maxBoundMs: number }>> = {
   pattern: { letter: 'p', maxBoundMs: 45_000 },
@@ -64,6 +64,12 @@ const KINDS: Readonly<Record<PageKind, { readonly letter: 'p' | 'd'; readonly ma
  * 301,480,000 until the subject check counted each frame in a consult of its own, film-crew decision 107, 2026-11-19).
  */
 const PAGE_MAX_BOUND_MS: Readonly<Record<string, number>> = {
+  // D2's (docs/plans/image-generation.md R37 (g) as amended 2026-12-07, the owner's answer to
+  // image-team-correction-loop: "let's make it 5"): six builds, each up to 22,745,000 — the analyst's 300,000, six
+  // writer turns at 300,000 and six critic turns at 900,000 (the first and one per correction; the critic's since R48
+  // (j) put it on the 27B, 2026-12-08), six artist commands at 1,800,000 and the 4,445,000 margin — above the
+  // 54,000,000 cap every other demo page keeps (114,870,000 until 2026-12-08, the critic's turn then 300,000).
+  'd02-image-generation.md': 136_470_000,
   'd03-video-generation.md': 392_680_000,
   // D4's (docs/plans/film-crew.md R54): 1.5 times the longest of three recorded studio runs, rounded up to the minute,
   // the test refusing the next millisecond. Until three runs are recorded (debt D206), R48's studio-test timeout —

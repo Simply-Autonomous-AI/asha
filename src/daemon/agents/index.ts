@@ -47,7 +47,12 @@ import {
   type ResumeRequest,
   type SpaceBounds,
   type EraseFailureReason,
+  type NotesListResponse,
+  type NotesReadResponse,
+  type NotesWriteResponse,
+  type StateAsset,
   type StateEraseEvent,
+  type WelcomeNotes,
   type StateListResponse,
   type StateRefusalReason,
   type StateRemoved,
@@ -76,6 +81,7 @@ import {
 import {
   sizedFigures,
   sizedProblem,
+  sizesSpace,
   spaceBoundsOf,
   unitCountsProblem,
   type Allowance,
@@ -90,6 +96,7 @@ import { MAX_TOOLS, SELECTABLE_CHANNEL_TOOL_NAMES, TOOL_NAME_PATTERN, argumentsP
 import { canonicalJson } from '../../shared/jcs.js';
 import { argumentSummary } from '../modules/tool-summary.js';
 import { CallProgress, type StepProgress } from '../modules/tool-progress.js';
+import { hostEnvironments } from '../modules/host-catalogue.js';
 import {
   ModuleRefused,
   ModuleUnavailable,
@@ -194,7 +201,15 @@ import {
   NO_MODEL,
   resolveTools,
 } from '../definitions/index.js';
-import type { TeamSpace } from '../definitions/teams.js';
+import type { TeamNotes, TeamSpace } from '../definitions/teams.js';
+import { userKey } from '../notes/index.js';
+import {
+  welcomeNotes,
+  type NotesAnswer,
+  type NotesCaller,
+  type NotesListQuery,
+  type TeamNotesService,
+} from '../notes/service.js';
 import { loadRunModels, runModelsSummaryLines } from '../run-models/index.js';
 import { ADAPT_DATASET_COMMAND, type DatasetCaller } from '../datasets/index.js';
 import type { RunModelCaller, RunModelService } from '../run-models/service.js';
@@ -286,7 +301,7 @@ import {
   type StopDeadlines,
 } from './persisted.js';
 import { ChannelClaims } from './claims.js';
-import { hostEnvironments, launchedRecipe, resolveLadders, type LaunchRecipe } from './ladder-resolution.js';
+import { launchedRecipe, resolveLadders, type LaunchRecipe } from './ladder-resolution.js';
 import type { LlamaServerVersion } from '../modules/model-ladder.js';
 
 /** The one selectable channel tool (agent-files R12). */
@@ -425,6 +440,11 @@ export interface AgentSupervisorProps {
    * fails. Absent (no install route wired), there is nothing to stop.
    */
   readonly installs?: Pick<InstallRoute, 'stop'>;
+  /**
+   * The teams' notes (docs/plans/archive/team-notes.md): the notes routes' answers, and the store a reset, an erase and the
+   * listing of saved state reach. Absent (a test's supervisor), a notes route throws: a daemon always has one.
+   */
+  readonly notes?: TeamNotesService;
 }
 
 /** A channel's stop failed (docs/plans/archive/portal-demo-stop.md R2): logged `agent.channel_stop_failed`, with its cause. */
@@ -730,6 +750,8 @@ export interface OnlineAgent {
   readonly memberTask?: FolderTask;
   /** Its team's spaces mounted in its container, as its welcome carries them (model-training-team R29); absent for none. */
   readonly spaces?: readonly WelcomeSpace[];
+  /** Its team's note kinds, as its welcome carries them (docs/plans/archive/team-notes.md R12): for a member of a team with notes. */
+  readonly notes?: WelcomeNotes;
 }
 
 /** A space route for a channel with no agent online and no recipe named: a message there reaches nobody (agent-files R3a). */
@@ -779,6 +801,13 @@ interface LaunchTarget {
    * a team with none.
    */
   readonly inWorkspaceTeam?: true;
+  /**
+   * It is a member launched with its team (docs/plans/archive/team-notes.md R4): made by memberTarget alone. Absent for a recipe
+   * launched alone, by the space route, or by a member's `launch_agent`: each is refused the notes routes.
+   */
+  readonly teamMember?: true;
+  /** Its team's notes declaration (team-notes R3, R12), on a member launched with a team that declares one. */
+  readonly notes?: TeamNotes;
 }
 
 /** A target checked in full before any container starts: its image, tools, models, documents and modules. */
@@ -1218,6 +1247,8 @@ export class AgentSupervisor {
    * each start, until it settles. A channel's stop waits for its own; `hasAgentsOn` and a reset count them.
    */
   private readonly launchJobs = new Map<Promise<void>, string>();
+  /** Each team launch in progress, its team and channel (docs/plans/archive/team-notes.md R15): a reset of its notes waits. */
+  private readonly teamLaunches = new Set<{ readonly team: string; readonly channel: string }>();
   /**
    * Local models a launch or a restart in progress needs before its record holds them, counted by catalogue id
    * (portal-demo-stop R3): registered before the launch asks for a server, so stopIdle never stops one it is given.
@@ -1253,6 +1284,12 @@ export class AgentSupervisor {
       holdChannel: (channel) =>
         present(this.setupLock(channel).tryAcquire(RESET_HOLDER), `channel ${channel}'s free lock`),
       stagedContexts: this.stagedContexts,
+      // team-notes R15: any record of the team (connected, launching or restarting) or a launch of it in progress.
+      teamOnline: (team) =>
+        [
+          ...[...this.records.values()].flatMap((r) => (r.launch.team === team ? [r.channel.name] : [])),
+          ...[...this.teamLaunches].flatMap((l) => (l.team === team ? [l.channel] : [])),
+        ].sort(byCodeUnit)[0],
     });
   }
 
@@ -1996,6 +2033,8 @@ export class AgentSupervisor {
     if (stopping !== undefined) throw refusedTeam(await this.props.definitions.team(teamName), stopping);
     const end = this.beginLaunch(channel.name);
     const launch: TeamLaunch = { counted: false, held: undefined, resume: undefined };
+    const teamLaunch = { team: teamName, channel: channel.name };
+    this.teamLaunches.add(teamLaunch);
     let whole = false;
     try {
       const agents = await this.launchTeamMembers(teamName, channel, sink, launch, rungs);
@@ -2017,6 +2056,7 @@ export class AgentSupervisor {
       }
       // Its data folder given back once no member of it is left (R21): at once for a launch that started none.
       launch.dataHold?.settle();
+      this.teamLaunches.delete(teamLaunch);
       end();
     }
   }
@@ -2218,6 +2258,7 @@ export class AgentSupervisor {
     }
     if (dataRoot !== undefined) refuseRootJob(team, members);
     await this.refuseTeamOverTheMemoryRule(team, members);
+    this.refuseTeamNotesOffTheMachine(team, members);
     await this.askScheduler(`team ${team.id}`, residentOf(members));
     // Each member's ladders over the whole team's residents (docs/plans/image-generation.md R4).
     const machine = await this.machine();
@@ -2229,10 +2270,12 @@ export class AgentSupervisor {
     });
     // Decided onto the channel: this launch claims its team's allowance for it, if it declares one (film-crew R32) —
     // the channel's is the first claim held; a launch that fails gives its own back (launchTeam). From the first
-    // claim the channel drops no returned file and no file-table record (R32a).
+    // claim of an allowance that sizes the space the channel drops no returned file and no file-table record (R32a);
+    // one of posts alone leaves the space as it was, keeping its newest 1,000 (sizesSpace).
     if (
       team.allowance !== undefined &&
-      this.allowances.claim(channel, decided, { team: team.id, allowance: team.allowance })
+      this.allowances.claim(channel, decided, { team: team.id, allowance: team.allowance }) &&
+      sizesSpace(team.allowance)
     )
       this.props.files.allow(channel.name);
     // The member whose token may write the channel's resume record (R29a), claimed and given back likewise.
@@ -2746,6 +2789,10 @@ export class AgentSupervisor {
       // Its statuses restart its bound (docs/plans/coding-team.md R27), only when its recipe says so.
       progressBound: record.recipe.progressBound === true,
       noPass: record.recipe.noPass === true,
+      // Its consults of any one addressee in a conversation are capped (PAT-0), only when its recipe says so.
+      ...(record.recipe.maxConsultsPerCallee === undefined
+        ? {}
+        : { maxConsultsPerCallee: record.recipe.maxConsultsPerCallee }),
       ...(record.persisted === undefined ? {} : { journal: record.persisted.journal() }),
     };
     // A team member joins under its name, whatever its image asked for (collaborating-agents R11); a restarted agent
@@ -4488,6 +4535,45 @@ export class AgentSupervisor {
     });
   }
 
+  /** The notes service, or a defect: every daemon is built with one (compose.ts). */
+  private notesService(): TeamNotesService {
+    const notes = this.props.notes;
+    if (notes === undefined) throw new Error('this supervisor was built without team notes');
+    return notes;
+  }
+
+  /** The caller of a notes route, from its record alone (docs/plans/archive/team-notes.md R4, R5): never from the body. */
+  private notesCaller(record: AgentRecord): NotesCaller {
+    const handle = present(record.handle, "the agent's handle");
+    return {
+      handle,
+      team: record.team,
+      teamMember: record.launch.teamMember === true,
+      member: record.launch.name,
+      notes: record.launch.notes,
+      channel: record.channel.name,
+      held: record.channel.heldConversations(handle),
+      askerOf: (conversation) => record.channel.askerOf(conversation),
+    };
+  }
+
+  /** `POST /agent/v1/notes/read` (team-notes R6): the caller's team's notes, or a refusal. */
+  notesRead(token: string, body: unknown): Promise<NotesAnswer<NotesReadResponse>> {
+    const record = this.requireOnline(token);
+    return this.notesService().read(this.notesCaller(record), body);
+  }
+
+  /** `POST /agent/v1/notes/write` (team-notes R6, R7): one note written as the caller, or a refusal. */
+  notesWrite(token: string, body: unknown): Promise<NotesAnswer<NotesWriteResponse>> {
+    const record = this.requireOnline(token);
+    return this.notesService().write(this.notesCaller(record), body);
+  }
+
+  /** `GET /v1/notes` (team-notes R17): a team's notes, its query checked by the caller. */
+  notesList(query: NotesListQuery): Promise<NotesListResponse> {
+    return this.notesService().list(query);
+  }
+
   /** The caller's channel's blackboard entries after `since` (docs/plans/archive/agent-tools.md R10). */
   blackboardRead(token: string, since: number): BlackboardReadResponse {
     const record = this.requireOnline(token);
@@ -5776,6 +5862,30 @@ export class AgentSupervisor {
   }
 
   /**
+   * docs/plans/archive/team-notes.md R14: a team that declares notes is refused before any member starts when a member is
+   * cloud-granted — team notes never leave the machine. The refusal is the whole launch's, `module_refused`, naming the
+   * recipe file, the member and what it may send data to. A recipe a member's launch grant names needs no check of its
+   * own: the team's load already holds it to its launcher's image and model, with no modules and no embedding model
+   * (parseTeam's launch rule), so it is cloud-granted only when its launcher is.
+   */
+  private refuseTeamNotesOffTheMachine(team: Team, prepared: readonly MemberLaunch[]): void {
+    if (team.notes === undefined) return;
+    const refuse = (member: string, file: string, what: string, cloud: readonly string[]): never => {
+      throw new TeamLaunchFailed(
+        team.id,
+        member,
+        new ModuleRefused(
+          `${file}: team ${team.id} keeps notes, and ${what} is cloud-granted (${cloud.join(', ')}): team notes never leave the machine (team-notes R14)`,
+        ),
+      );
+    };
+    for (const m of prepared) {
+      const name = present(m.name, "a team member's name");
+      if (m.modules.cloudGranted) refuse(name, m.recipeFile, `its member ${name}`, m.modules.cloud);
+    }
+  }
+
+  /**
    * Every recipe that could be launched, as R25's shared-root rule compares them: whether its image keeps memory,
    * whether it is cloud-granted, and its roots resolved. One that does not load, or grants a module not installed, is
    * left out: it cannot launch.
@@ -6657,6 +6767,8 @@ export class StateOperations {
       readonly holdChannel: (channel: string) => () => void;
       /** The supervisor's staged contexts, which an erase's staging holds like a launch's (debt D322). */
       readonly stagedContexts: StagedContexts;
+      /** The first channel, by name, a team is online on or launching onto (team-notes R15); undefined when none. */
+      readonly teamOnline: (team: string) => string | undefined;
     },
   ) {}
 
@@ -6670,8 +6782,7 @@ export class StateOperations {
     selector: StateSelector,
   ): Promise<{ readonly ok: true; readonly removed: readonly StateRemoved[] } | StateRefusal> {
     const { busy, agents, channels } = await this.busy(selector);
-    if (busy !== undefined)
-      return { ok: false, reason: 'online', detail: `${busy} is online; stop it first (asha --stop)` };
+    if (busy !== undefined) return { ok: false, reason: 'online', detail: busy };
     // Held in use while it runs, set in the same tick as the check: a launch that starts meanwhile is refused
     // identity_in_use rather than reading a pointer the reset then deletes (the completion review, finding 7). Each
     // channel it names is held the same way, by its persistence lock: a team launched meanwhile waits for the reset to
@@ -6730,8 +6841,12 @@ export class StateOperations {
     const transcribed = listed.assets.some(
       (a) => a.kind === 'channel' && a.asset === 'transcript' && a.identity === selector.channel,
     );
-    if (named.length === 0 && !transcribed)
+    // The user's notes file of the channel in every team, without name= (docs/plans/archive/team-notes.md R16).
+    const noted = selector.name === undefined ? userNotesOf(listed.assets, selector.channel, user) : [];
+    if (named.length === 0 && !transcribed && noted.length === 0)
       return { ok: false, reason: 'nothing_matches', detail: `nothing saved matches ${describeSelector(selector)}` };
+    const team = this.teamOnlineOf(noted.map(teamOfNotes));
+    if (team !== undefined) return { ok: false, reason: 'online', detail: team };
     for (const a of named)
       if (this.usage.inUse.has(a.identity))
         return { ok: false, reason: 'online', detail: `${a.identity} is online; stop it first (asha --stop)` };
@@ -6742,6 +6857,7 @@ export class StateOperations {
     const kept = listed.assets.flatMap((a) =>
       a.asset !== 'unreadable' &&
       a.asset !== 'transcript' &&
+      a.asset !== 'notes' &&
       ((a.kind === 'agent' && a.asset === 'workspace' && matchesAgent(agentOf(a.identity), selector)) ||
         (a.kind === 'channel' && selector.name === undefined && a.identity === selector.channel))
         ? [{ ...a, asset: a.asset }]
@@ -6779,6 +6895,9 @@ export class StateOperations {
           }
           for (const k of kept) write({ type: 'kept', kind: k.kind, identity: k.identity, asset: k.asset });
           eraseTranscript();
+          if (noted.length > 0)
+            for (const r of await this.props.state.eraseNotes(selector.channel, user))
+              write({ type: 'notes_erased', team: r.team, channel: selector.channel, notes: r.notes, bytes: r.bytes });
           write({ type: 'erase_done' });
         } finally {
           for (const a of named) if (this.usage.inUse.get(a.identity) === 'erase') this.usage.inUse.delete(a.identity);
@@ -6994,20 +7113,70 @@ export class StateOperations {
       ...listed.assets.map((a) => ({ kind: a.kind, identity: a.identity })),
       ...listed.pending.map((p) => ({ kind: 'agent' as const, identity: p.identity })),
     ];
+    const online = (what: string) => ({
+      busy: `${what} is online; stop it first (asha --stop)`,
+      agents: [],
+      channels: [],
+    });
+    // A team whose notes the reset would remove, online, is checked first (team-notes R15).
+    const teams = identities.flatMap(({ kind, identity }) =>
+      kind === 'team' && namedBy(selector, kind, identity) ? [teamOfNotes(identity)] : [],
+    );
+    const team = this.teamOnlineOf(teams);
+    if (team !== undefined) return { busy: team, agents: [], channels: [] };
     const agents = new Set<string>();
     const channels = new Set<string>();
     for (const { kind, identity } of identities) {
       if (!namedBy(selector, kind, identity)) continue;
-      if (kind === 'agent' && this.usage.inUse.has(identity)) return { busy: identity, agents: [], channels: [] };
-      if (kind === 'channel' && this.usage.channelBusy(identity))
-        return { busy: `channel ${identity}`, agents: [], channels: [] };
-      if (kind === 'agent') agents.add(identity);
-      else channels.add(identity);
+      switch (kind) {
+        case 'agent':
+          if (this.usage.inUse.has(identity)) return online(identity);
+          agents.add(identity);
+          break;
+        case 'channel':
+          if (this.usage.channelBusy(identity)) return online(`channel ${identity}`);
+          channels.add(identity);
+          break;
+        case 'team':
+          // Its team was checked first, above.
+          break;
+        default: {
+          const unknown: never = kind;
+          throw new Error(`unknown saved state kind: ${String(unknown)}`);
+        }
+      }
     }
     const whole = this.wholeChannel(selector);
-    if (whole.busy !== undefined) return { busy: whole.busy, agents: [], channels: [] };
+    if (whole.busy !== undefined) return online(whole.busy);
     if (whole.hold !== undefined) channels.add(whole.hold);
     return { busy: undefined, agents: [...agents], channels: [...channels] };
+  }
+
+  /**
+   * The refusal's detail for the first of `teams`, by name, that is online or launching (docs/plans/archive/team-notes.md
+   * R15): `team <team> is online on channel <c>; stop it first (asha --stop)`; undefined when none is.
+   */
+  private teamOnlineOf(teams: readonly string[]): string | undefined {
+    for (const team of [...new Set(teams)].sort(byCodeUnit)) {
+      const channel = this.usage.teamOnline(team);
+      if (channel !== undefined) return `team ${team} is online on channel ${channel}; stop it first (asha --stop)`;
+    }
+    return undefined;
+  }
+
+  /**
+   * `--reset-state notes=<team>` (team-notes R15): every notes file of the team, refused `online` while the team is,
+   * `nothing_matches` when it has none.
+   */
+  async resetNotes(
+    team: string,
+  ): Promise<{ readonly ok: true; readonly removed: readonly StateRemoved[] } | StateRefusal> {
+    const busy = this.teamOnlineOf([team]);
+    if (busy !== undefined) return { ok: false, reason: 'online', detail: busy };
+    const removed = await this.props.state.resetNotes(team);
+    if (removed === 'nothing_matches')
+      return { ok: false, reason: 'nothing_matches', detail: `nothing saved matches notes=${team}` };
+    return { ok: true, removed };
   }
 
   /**
@@ -7026,11 +7195,47 @@ export class StateOperations {
   }
 }
 
-/** Whether a saved identity, an agent's or a channel's, is named by a selector. */
-function namedBy(selector: StateSelector, kind: 'agent' | 'channel', identity: string): boolean {
-  if ('all' in selector) return true;
-  if (kind === 'channel') return selector.name === undefined && identity === selector.channel;
-  return matchesAgent(identity.split('/'), selector);
+/**
+ * Whether a saved identity, an agent's, a channel's or a team's notes file, is named by a reset's selector, as
+ * StateStore.reset removes them (docs/plans/archive/team-notes.md R15 for the notes).
+ */
+function namedBy(selector: StateSelector, kind: StateAsset['kind'], identity: string): boolean {
+  switch (kind) {
+    case 'team': {
+      // A team's notes (team-notes R15): every file by `all`, a channel's user files by `channel=`, none by `name=`.
+      if ('all' in selector) return true;
+      const [, scope, channel] = identity.split('/');
+      return selector.name === undefined && scope === 'user' && channel === selector.channel;
+    }
+    case 'channel':
+      return 'all' in selector || (selector.name === undefined && identity === selector.channel);
+    case 'agent':
+      return 'all' in selector || matchesAgent(identity.split('/'), selector);
+    default: {
+      const unknown: never = kind;
+      throw new Error(`unknown saved state kind: ${String(unknown)}`);
+    }
+  }
+}
+
+/**
+ * The identities of a user's notes files of a channel, one a team, among saved state's assets (team-notes R16): a
+ * corrupt one, listed `unreadable`, too — the erase removes it whole (the completion review's CR-1).
+ */
+function userNotesOf(assets: readonly StateAsset[], channel: string, user: string): string[] {
+  const key = userKey(channel, user);
+  return assets.flatMap((a) =>
+    a.kind === 'team' &&
+    (a.asset === 'notes' || a.asset === 'unreadable') &&
+    a.identity.endsWith(`/user/${channel}/${key}`)
+      ? [a.identity]
+      : [],
+  );
+}
+
+/** The team of a notes file's identity, `<team>/server` or `<team>/user/<channel>/<key>` (team-notes R15). */
+function teamOfNotes(identity: string): string {
+  return present(identity.split('/')[0], `the team of notes ${identity}`);
 }
 
 /** Whether an agent identity's parts (`channel`, `team or -`, `name`) are named by a selector. */
@@ -7227,6 +7432,10 @@ function describe(record: AgentRecord): OnlineAgent {
     ...(record.launch.spaces.length === 0
       ? {}
       : { spaces: record.launch.spaces.map(({ name, bytes, entries }) => ({ name, bytes, entries })) }),
+    // Its team's note kinds (team-notes R12), only for a member launched with a team that declares them.
+    ...(record.launch.teamMember === true && record.launch.notes !== undefined && record.launch.name !== null
+      ? { notes: welcomeNotes(record.launch.notes, record.launch.name) }
+      : {}),
   };
 }
 
@@ -7319,6 +7528,9 @@ function memberTarget(team: Team, member: Team['members'][number], recipe: Recip
       recipe: launchedRecipe(l.recipe, recipe),
       recipeFile: l.recipeFile,
     })),
+    // Launched with its team: the notes routes serve it, under its team's declaration (team-notes R4).
+    teamMember: true,
+    ...(team.notes === undefined ? {} : { notes: team.notes }),
   };
 }
 

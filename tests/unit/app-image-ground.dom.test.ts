@@ -776,7 +776,7 @@ describe('the bar’s name (low-text-round R13)', () => {
     expect(name(local)).toEqual([['B', 'brand-name', 'Image Generation']]);
     expect(name(website)).toEqual([['B', 'brand-name asha-sr', 'Image Generation']]);
     const bar = (root: AppElement): string => root.byTag('header').map(shownText).join('');
-    expect([bar(local), bar(website)]).toEqual(['Image GenerationonlineNewResultsStop', 'onlineNewResultsStop']);
+    expect([bar(local), bar(website)]).toEqual(['Image GenerationNewResultsStop', 'NewResultsStop']);
   });
 });
 

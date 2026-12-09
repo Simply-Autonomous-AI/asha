@@ -13,7 +13,7 @@ Debaters with different first answers see each other's answers round after round
 > - Scenarios: `p23-a`, as `docs/plans/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at `e82c5e4` (runs (`docs/plans/archive/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `moderator`, `debater-a`, `debater-b`, `debater-c` on `qwen3-8b-q4_k_m`.
-> - No judge decides: each debater revises its own answer from the previous round's answers, which the moderator quotes in its next question. At most three rounds.
+> - No judge decides: each debater revises its own answer from the previous round's answers, which the moderator quotes in its next question. At most three rounds: *since 2026-12-07* (PAT-0) the moderator's recipe names `maxConsultsPerCallee` 3, so the harness refuses a fourth round's consult and tells the moderator's model so ([a consult cap per callee](../architecture/channel.md#consult-cap)); its guidance still says when to stop.
 
 ## Watch it run {#watch}
 

@@ -521,8 +521,17 @@ export class FakeRuntime implements ContainerRuntime {
     return volume;
   }
 
-  async copyIn(name: string, archive: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<DockerOutcome> {
+  /** Each copyIn's bound, in order: what the caller sized it to, or undefined for docker's own. */
+  readonly copyInBounds: (number | undefined)[] = [];
+
+  async copyIn(
+    name: string,
+    archive: AsyncIterable<Uint8Array>,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<DockerOutcome> {
     this.calls.push(`copyIn ${name}`);
+    this.copyInBounds.push(timeoutMs);
     const volume = this.spaceOf(name);
     const parts: Buffer[] = [];
     const aborted = new Promise<never>((_, reject) => {

@@ -672,6 +672,26 @@ describe('Channel', () => {
     expect([present(inbox.get(a), "a-1's inbox").length, logger.entries]).toEqual([delivered, logged]);
   });
 
+  it("keeps each open tool call's start and newest progress for a watcher that comes later, until its end (live-reconnect R7)", () => {
+    const { channel, join } = setup();
+    const a = join('a');
+    const user = channel.postToConversation({ from: 'user-1', kind: 'input', text: 'go' });
+    const ids = { handle: a, conversation: user.conversation, module: 'm', tool: 'generate' };
+    const start = (call: string) => ({ type: 'tool_start', ...ids, call, summary: 'aspect square', at: AT }) as const;
+    const progress = (call: string, step: number) =>
+      ({ type: 'tool_progress', ...ids, call, step, total: 4, elapsedMs: step * 100, at: AT }) as const;
+    expect(channel.openTools()).toEqual([]);
+    channel.publishTool(start('c1'));
+    channel.publishTool(start('c2'));
+    channel.publishTool(progress('c1', 1));
+    channel.publishTool(progress('c1', 2));
+    // A progress of a call never started is no open call.
+    channel.publishTool(progress('c9', 1));
+    expect(channel.openTools()).toEqual([start('c1'), progress('c1', 2), start('c2')]);
+    channel.publishTool({ type: 'tool_done', ...ids, call: 'c1', at: AT, durationMs: 1_500, outcome: 'ok' });
+    expect(channel.openTools()).toEqual([start('c2')]);
+  });
+
   it("carries an agent's status to watchers without delivering it to agents or counting toward the bound", () => {
     const { channel, join, inbox, events, logger } = setup();
     join('a');

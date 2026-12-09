@@ -78,6 +78,7 @@ function grantOf(hosts: { http: string; realtime: string }, extra: Record<string
       hosts,
       channels: false,
       artifacts: false,
+      uploads: false,
       bucket: undefined,
       grants: [],
       ...extra,
@@ -215,9 +216,14 @@ describe('TLS 1.2 or later (R23)', () => {
     expect(found).toEqual([]);
     const launcher = readFileSync(join(SOURCE, '..', 'asha'), 'utf8');
     expect(lowering.filter((word) => launcher.includes(word))).toEqual([]);
-    // The one place a socket is made, and it is given the URL the connection built.
-    const makers = files.filter((name) => readFileSync(join(SOURCE, name), 'utf8').includes('new WebSocket('));
-    expect(makers).toEqual(['daemon/cloud/index.ts']);
+    // The one place a socket is made, and it is given the URL the connection built: the relay's own client
+    // (relay-websocket.ts, over node:https with none of the options above), never Node's own WebSocket (debt D385).
+    const makers = (maker: string): string[] =>
+      files.filter((name) => readFileSync(join(SOURCE, name), 'utf8').includes(maker));
+    expect({ bounded: makers('new BoundedWebSocket('), node: makers('new WebSocket(') }).toEqual({
+      bounded: ['daemon/cloud/index.ts'],
+      node: [],
+    });
   });
 });
 

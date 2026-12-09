@@ -36,6 +36,7 @@ import {
   type StateSelector,
 } from '../../shared/protocol.js';
 import type { Logger } from '../log.js';
+import type { NotesRemoved, TeamNotesStore } from '../notes/index.js';
 import { ReplacedNotSynced } from '../private-file/index.js';
 import type { TranscriptArchive } from '../transcripts/index.js';
 import type { ByteRange, StateFile, StateFs } from './fs.js';
@@ -295,6 +296,22 @@ export interface StateStoreProps {
    * asset. Absent: none is listed or removed (a store made without a home's logs, in a unit test).
    */
   readonly transcripts?: TranscriptArchive;
+  /**
+   * The teams' notes (docs/plans/archive/team-notes.md R15): listed and reset with the rest, `kind: 'team'`. Absent: none is
+   * listed or removed (a store made in a unit test without them).
+   */
+  readonly notes?: Pick<TeamNotesStore, 'list' | 'remove'>;
+}
+
+/** A removed notes file as a reset reports it (team-notes R15). */
+function notesRemoved(r: NotesRemoved): StateRemoved {
+  return { kind: 'team', identity: r.identity, asset: 'notes', bytes: r.bytes };
+}
+
+/** What of the teams' notes a reset's selector names (team-notes R15): all, a channel's users, or none for `name=`. */
+function notesNamed(selector: StateSelector): { readonly all: true } | { readonly channel: string } | undefined {
+  if ('all' in selector) return { all: true };
+  return selector.name === undefined ? { channel: selector.channel } : undefined;
 }
 
 /** The bounds of one asset (R6): its regular files, their bytes together, and its entries (the root excluded). */
@@ -806,6 +823,11 @@ export class StateStore {
       });
       totalBytes += t.bytes;
     }
+    // Each team's notes files (team-notes R15), after the channels'.
+    for (const a of (await this.props.notes?.list()) ?? []) {
+      assets.push(a);
+      totalBytes += a.bytes;
+    }
     return { assets, pending, totalBytes };
   }
 
@@ -912,7 +934,13 @@ export class StateStore {
     for (const s of strayed)
       removed.push({ kind: s.kind, identity: s.identity, asset: 'unreadable', bytes: await this.treeBytes(s.path) });
     const transcribed = this.transcriptsNamed(selector);
-    if (removed.length === 0 && transcribed === undefined) return 'nothing_matches';
+    // Every team's notes for `all`, every team's user files of the channel for `channel=`, none for `name=` (team-notes
+    // R15): each removed on its team's chain, after any write in flight, and logged there.
+    const notes = this.props.notes;
+    const notesWhich = notesNamed(selector);
+    const notesGone =
+      notes === undefined || notesWhich === undefined ? [] : (await notes.remove(notesWhich)).map(notesRemoved);
+    if (removed.length === 0 && transcribed === undefined && notesGone.length === 0) return 'nothing_matches';
     for (const { dir } of matched) {
       await this.props.fs.remove(dir);
       this.increments.delete(dir);
@@ -926,7 +954,26 @@ export class StateStore {
         removed.push({ kind: 'channel', identity: t.channel, asset: 'transcript', bytes: t.bytes });
     for (const r of removed)
       this.props.logger.info('state.reset', { kind: r.kind, identity: r.identity, asset: r.asset, bytes: r.bytes });
-    return removed;
+    return [...removed, ...notesGone];
+  }
+
+  /**
+   * R16's erase of a user's notes (docs/plans/archive/team-notes.md R16): that user's file of the channel in every team, each
+   * removed on its team's chain; none when there are no notes.
+   */
+  async eraseNotes(channel: string, user: string): Promise<readonly NotesRemoved[]> {
+    await this.guard();
+    return (await this.props.notes?.remove({ channel, user })) ?? [];
+  }
+
+  /**
+   * `--reset-state notes=<team>` (docs/plans/archive/team-notes.md R15): every notes file of one team, or `nothing_matches`.
+   * The team is checked against the team-id rule by the caller before any path is formed.
+   */
+  async resetNotes(team: string): Promise<StateRemoved[] | 'nothing_matches'> {
+    await this.guard();
+    const removed = ((await this.props.notes?.remove({ team })) ?? []).map(notesRemoved);
+    return removed.length === 0 ? 'nothing_matches' : removed;
   }
 
   /**

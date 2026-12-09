@@ -146,4 +146,14 @@ describe('PRIVACY.md (R64; A46)', () => {
       "An application you open in the website, such as Image Generation, may ask your server to start the team it needs. `asha --login` says so with its other notices and leaves this on for the binding it makes; `asha --cloud apps off` stops it, `asha --cloud apps on` allows it again, and `asha --cloud status` shows which. Only a session of the server's owner may ask, never one of a person you share it with;",
     );
   });
+  it('states that an attached image and a thumbnail have no file-size limit (the owner, 2026-12-07), and the bounds they do have', () => {
+    const text = readFileSync(join(import.meta.dirname, '..', '..', 'PRIVACY.md'), 'utf8').replaceAll(/\s+/g, ' ');
+    expect(text).toContain(
+      "which writes the pieces to a private folder under your asha home until it has the whole and then stores it in that application's channel as any file you attach locally, removing the pieces; it has no size limit, but is refused if it would leave the disk with less than 1 GiB free.",
+    );
+    expect(text).toContain(
+      'for a PNG, JPEG, GIF or WebP image of any file size and at most 268,435,456 pixels, a JPEG thumbnail',
+    );
+    expect(text).not.toMatch(/at most (8|50) MB|keeps it only in its memory/);
+  });
 });

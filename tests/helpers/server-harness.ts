@@ -127,6 +127,7 @@ export async function serverHarness(
       download: (id) => Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
       delete: (id) => Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
       recordLive: () => Promise.resolve(false),
+      knows: () => Promise.resolve(false),
     },
     logger,
     version: 't',

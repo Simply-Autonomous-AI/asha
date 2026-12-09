@@ -862,7 +862,7 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     compressorGiB: 2,
     processes: [],
   };
-  const KEYS = ['agents', 'cpuLoad', 'diskFree', 'k', 'loaded', 'memTotal', 'memUsed', 'models'];
+  const KEYS = ['agents', 'cpuLoad', 'diskFree', 'k', 'loaded', 'memTotal', 'memUsed', 'models', 'others'];
   const CHAT: LoadedModel = { id: 'qwen3-8b-q4_k_m', name: 'Qwen3-8B', kind: 'chat', gib: 6.5, module: null };
 
   function sources(platform: 'macos' | 'os', reads: string[]): MetricSources {
@@ -877,6 +877,7 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
       },
       agents: () => 2,
       models: () => [CHAT],
+      others: () => Promise.resolve([]),
     };
     return platform === 'macos'
       ? {
@@ -922,6 +923,8 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
       const tab = await opened(w, 1);
       expect(tab.frames()).toEqual([{ k: 'caps', telemetry: true, memory, unified: platform === 'macos' }]);
       expect(reads).toEqual([]);
+      // As the website does after the caps: it reads others, so every sample carries them (cloud-relay.md, Telemetry).
+      tab.send({ k: 'reads', sample: ['others'] });
       await keepAlive(w, [tab], 45_000);
       const samples = tab.frames().filter((frame) => frame['k'] === 'telemetry');
       expect(samples).toHaveLength(3);

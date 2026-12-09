@@ -1,0 +1,19 @@
+{
+  "id": "artist",
+  "image": "image-generation-director",
+  "description": "The artist: the one member that draws (docs/plans/image-generation.md R37) — a script on the director's image that, asked by the director, picks the pipeline from each command's ladder (a named one, the writer's quality word, a redo's base's rung, another model), takes the build number and runs generate or edit, and makes each correction the writer chooses after the critic's look; it answers with the rungs, the time and the memory. messageTimeoutMs 6,245,000 = one command's 1,800,000 + the launch's TURN_OVERHEAD_MS 4,445,000; a step down follows a refusal, which runs nothing.",
+  "prompt": "you run your one step of the image build exactly as your image's script does (docs/plans/image-generation.md R37) — no model call.",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 6245000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [
+    "list_files"
+  ],
+  "modules": [
+    "image_generation/generate",
+    "image_generation/edit"
+  ]
+}

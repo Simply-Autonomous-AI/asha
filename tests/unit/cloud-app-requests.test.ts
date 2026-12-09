@@ -196,7 +196,8 @@ describe('the two kinds in the registry (R62)', () => {
       {
         kind: 'app_res',
         direction: 'host>tab',
-        burst: 3,
+        // 3 until the web plan direct-uploads.md R3: a direct upload's check and ready each owe an answer.
+        burst: 5,
         everySeconds: 30,
         maxBytes: 3_000,
         whenFull: 'drop-oldest',
@@ -512,6 +513,54 @@ describe("a ready application's channel with no agent on it (R78)", () => {
       [{ k: 'ch_reply', id: 2, ok: false, why: 'unknown_channel' }],
     ]);
     expect(w.historyReads).toEqual([]);
+  });
+
+  it('reads the applications for each subscribe: one made ready a moment after a refusal is subscribed to, and one no longer ready a moment after is refused (R30)', async () => {
+    const w = await appsWorld();
+    w.fake.state = 'team image_generation not installed';
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'app-image-generation', details: true });
+    w.fake.state = 'ready';
+    await w.clock.advance(1);
+    await w.act('s1', 2, { a: 'subscribe', channel: 'app-image-generation', details: true });
+    await w.act('s1', 3, { a: 'unsubscribe', channel: 'app-image-generation' });
+    w.fake.state = 'files changed';
+    await w.clock.advance(1);
+    await w.act('s1', 4, { a: 'subscribe', channel: 'app-image-generation', details: true });
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_reply')).toEqual([
+      { k: 'ch_reply', id: 1, ok: false, why: 'unknown_channel' },
+      { k: 'ch_reply', id: 2, ok: true },
+      { k: 'ch_reply', id: 3, ok: true },
+      { k: 'ch_reply', id: 4, ok: false, why: 'unknown_channel' },
+    ]);
+    expect(w.fake.calls).toEqual(['apps 3000', 'apps 3000', 'apps 3000']);
+  });
+
+  it("answers an owner's subscribe failed, logged, when the applications' read fails, and subscribes once it succeeds", async () => {
+    const w = await appsWorld();
+    const apps = w.fake.apps.bind(w.fake);
+    w.fake.apps = (boundMs) => {
+      w.fake.apps = apps;
+      w.fake.calls.push(`apps ${String(boundMs)}`);
+      return Promise.reject(new Error('/v1/apps answered 500'));
+    };
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'app-image-generation', details: true });
+    await w.act('s1', 2, { a: 'subscribe', channel: 'app-image-generation', details: true });
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_reply')).toEqual([
+      { k: 'ch_reply', id: 1, ok: false, why: 'failed' },
+      { k: 'ch_reply', id: 2, ok: true },
+    ]);
+    expect(w.fake.calls).toEqual(['apps 3000', 'apps 3000']);
+    expect(w.logger.entries.filter((each) => each.event === 'cloud.channel_action_failed')).toEqual([
+      {
+        level: 'error',
+        event: 'cloud.channel_action_failed',
+        fields: { action: 'subscribe', error: new Error('/v1/apps answered 500') },
+      },
+    ]);
   });
 
   it('leaves the channel list a tab is sent unchanged', async () => {

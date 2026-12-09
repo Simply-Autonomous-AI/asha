@@ -15,6 +15,7 @@ import type {
   Shown,
 } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
+import { AGREEMENT_CLOSING } from '../../src/shared/lines.js';
 import { WAIT_ATTRIBUTE, WAIT_EVENT, WHY, mount } from '../../modules/app_image_generation/src/app.js';
 import { NO_SAY } from '../../modules/app_image_generation/src/dom.js';
 import { SENTENCES } from '../../modules/app_image_generation/src/home.js';
@@ -339,6 +340,14 @@ describe('the page (A50)', () => {
     });
     await start(root, 'a blue mug');
     expect(root.byTag('summary').map((s) => s.textContent)).toEqual(['The plan, 5 steps', 'Model licence', 'Notice']);
+    // A notice is read without a click (the image pack's says it screens nothing: text-to-image R11, the owner's answer
+    // text-to-image-content-policy-2 (c)), and R2's closing sentence ends the list, as the portal's dialog and the
+    // terminal show them (licence-agreement R2, R5; its completion review's M1). A licence's models may stay folded.
+    const notices = root.byClass('licences')[0];
+    expect(notices === undefined ? '' : readText(notices)).toContain('NoticeMade by a model.');
+    expect(notices === undefined ? '' : readText(notices)).not.toContain('Apache-2.0');
+    expect(WHY.closing).toBe(AGREEMENT_CLOSING);
+    expect(root.byClass('cmp-notice')[0]?.textContent).toContain(AGREEMENT_CLOSING);
     buttonNamed(root, 'Agree').click();
     await settle();
     expect(fixture.names()).toEqual(['run', 'watch', 'launch', 'agree', 'launch']);
@@ -355,6 +364,8 @@ describe('the page (A50)', () => {
     await start(root, 'a blue mug');
     expect(root.byTag('button').some((b) => b.textContent === 'Agree')).toBe(false);
     expect(root.byClass('cmp-notice')[0]?.textContent).toContain(WHY.agreeThere);
+    // The remedy names the server's terminal too, which needs no browser there (the completion review's M3).
+    expect(WHY.agreeThere).toContain('asha --launch team=image_generation');
   });
 
   it('on partly-up offers Stop, which calls stop', async () => {
@@ -500,7 +511,8 @@ describe('the page (A50)', () => {
       const id = r.getAttribute('aria-labelledby') ?? '';
       return [r.className, root.descendants().find((d) => d.getAttribute('id') === id)?.textContent];
     });
-    expect(named).toEqual([['board plan', 'The plan']]);
+    // None on this page: the plan's steps are a list that never scrolls, where its board of columns did.
+    expect(named).toEqual([]);
   });
 
   it('says a waiting picture is on its way, then what the host says of it, until the image loads (R91)', async () => {
@@ -540,7 +552,7 @@ describe('the page (A50)', () => {
     expect(root.byClass('side')[0]?.byTag('textarea')).toHaveLength(1);
     expect(cols.children[2]?.children.map((c) => c.className)).toEqual(['band', 'views']);
     expect(view(root, 'home').byTag('textarea')).toEqual([]);
-    expect(root.children.map((c) => c.className)).toEqual(['bar', 'cols']);
+    expect(root.children.map((c) => c.className)).toEqual(['bar', 'notice bar-said', 'asha-sr', 'cols']);
     const state = (): readonly unknown[] => [cols.children[0]?.hidden, split.hidden, cols.classList.contains('solo')];
     expect(state()).toEqual([false, false, false]);
     win.go('#run');
@@ -560,6 +572,107 @@ describe('the page (A50)', () => {
     expect(cols.style.getPropertyValue('--side')).toBe('384px');
   });
 
+  /** A numbered step's head as it is drawn: its badge's number, its dot's colour, its member's name, its words. */
+  const headOf = (step: AppElement): readonly (string | undefined)[] => [
+    step.byClass('made-n')[0]?.textContent,
+    step.byClass('agent-dot')[0]?.style.getPropertyValue('--c'),
+    step.byTag('b')[0]?.textContent,
+    step.byTag('small')[0]?.textContent,
+  ];
+  /** The plan's steps, in order. */
+  const planSteps = (root: AppElement): readonly (readonly (string | undefined)[])[] =>
+    (root.byClass('plan-steps')[0]?.byClass('made-step') ?? []).map(headOf);
+
+  it('numbers and colours the plan’s steps as "How it was made" does: the same badges, colours, order and names (the owner, 2026-12-07)', async () => {
+    const { root, win } = await open({ run: ARTIST_RUN_UP, history: asHistory(ARTIST_GENERATION) });
+    // The roster's order gives the director, the artist, the analyst, the writer and the critic the kit's five colours.
+    expect(planSteps(root)).toEqual([
+      ['1', '#a678ff', 'analyst', 'Read the message'],
+      ['2', '#ff5fa2', 'writer', 'Write the caption'],
+      ['3', '#22d3ee', 'artist', 'Draw the image'],
+      ['4', '#3ddc97', 'critic', 'Review the image'],
+      ['5', '#4c8dff', 'director', 'Reply with the image'],
+    ]);
+    win.go('#result');
+    const made = view(root, 'result').byClass('made-step').map(headOf);
+    // What occurred: the artist is consulted twice, to draw and then to keep the picture, so six steps.
+    expect(made).toEqual([
+      ['1', '#a678ff', 'analyst', 'Read'],
+      ['2', '#ff5fa2', 'writer', 'Write'],
+      ['3', '#22d3ee', 'artist', 'Draw'],
+      ['4', '#3ddc97', 'critic', 'Review'],
+      ['5', '#22d3ee', 'artist', 'Draw'],
+      ['6', '#4c8dff', 'director', 'Reply'],
+    ]);
+    // Number, colour and name are one drawing's: the first four steps are equal step for step, and every member's
+    // colour in the plan is its colour in How it was made.
+    const same = (steps: readonly (readonly (string | undefined)[])[]): readonly unknown[] =>
+      steps.map((step) => step.slice(0, -1));
+    const FIRST = 4;
+    expect(same(planSteps(root)).slice(0, FIRST)).toEqual(same(made).slice(0, FIRST));
+    const colours = (steps: readonly (readonly (string | undefined)[])[]): Readonly<Record<string, string>> =>
+      Object.fromEntries(steps.map((step) => [step[2] ?? '', step[1] ?? '']));
+    expect(colours(planSteps(root))).toEqual(colours(made));
+    expect(colours(made)).toEqual({
+      analyst: '#a678ff',
+      writer: '#ff5fa2',
+      artist: '#22d3ee',
+      critic: '#3ddc97',
+      director: '#4c8dff',
+    });
+    // The same parts in the same order, each of the same element and class: `stepHead` draws both.
+    const shape = (step: AppElement | undefined): readonly unknown[] =>
+      (step?.byClass('made-n')[0]?.parentNode as AppElement | undefined)?.children.map((c) => [
+        c.tagName,
+        c.className,
+      ]) ?? [];
+    expect(shape(root.byClass('plan-steps')[0]?.byClass('made-step')[0])).toEqual([
+      ['SPAN', 'made-n'],
+      ['I', 'agent-dot'],
+      ['B', ''],
+      ['SMALL', ''],
+    ]);
+    expect(shape(view(root, 'result').byClass('made-step')[0])).toEqual(
+      shape(root.byClass('plan-steps')[0]?.byClass('made-step')[0]),
+    );
+  });
+
+  it('names the plan’s last step for the roster’s entry, whatever it is called, and director with no colour until the roster is read', async () => {
+    // Every fixture's entry is called director; this one's is lead, so the name can only come from the roster.
+    const run: RunState = {
+      ...ARTIST_RUN_UP,
+      roster: ARTIST_RUN_UP.roster.map((m) => (m.entry ? { ...m, member: 'lead' } : m)),
+      agents: ARTIST_RUN_UP.agents.map((a) => (a.member === 'director' ? { handle: 'lead-1', member: 'lead' } : a)),
+    };
+    const win = new AppWindow();
+    const early = win.document.createElement('div');
+    win.document.body.append(early);
+    mount(asHtml(early), new FixtureHost({ run }).host);
+    // Before the server has answered: the five stages by their own names, no dot coloured, in the plan or its summary.
+    expect(planSteps(early)).toEqual([
+      ['1', '', 'analyst', 'Read the message'],
+      ['2', '', 'writer', 'Write the caption'],
+      ['3', '', 'artist', 'Draw the image'],
+      ['4', '', 'critic', 'Review the image'],
+      ['5', '', 'director', 'Reply with the image'],
+    ]);
+    expect(early.byClass('plan-dots')[0]?.children.map((dot) => dot.style.getPropertyValue('--c'))).toEqual([
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    await settle();
+    expect(planSteps(early)).toEqual([
+      ['1', '#a678ff', 'analyst', 'Read the message'],
+      ['2', '#ff5fa2', 'writer', 'Write the caption'],
+      ['3', '#22d3ee', 'artist', 'Draw the image'],
+      ['4', '#3ddc97', 'critic', 'Review the image'],
+      ['5', '#4c8dff', 'lead', 'Reply with the image'],
+    ]);
+  });
+
   it('shows "The plan" as a disclosure in the composer (R44 (d)), closed, with how the page works and the five steps in it (R86, R43 (b))', async () => {
     const { root } = await open({ run: RUN_UP });
     const plan = root.byClass('plan')[0];
@@ -573,25 +686,23 @@ describe('the page (A50)', () => {
       ['SUMMARY', ''],
       ['P', 'notice'],
       ['P', 'notice'],
-      ['DIV', 'board plan'],
+      ['OL', 'made plan-steps'],
     ]);
     expect(plan.children[0]?.textContent).toBe('The plan, 5 steps');
     expect(plan.children[1]?.textContent).toBe('Describe the image, then press Generate.');
     expect(plan.children[2]?.textContent).toBe('What the team does, in order. The critic may ask for one change.');
-    expect(plan.byClass('col-head').map((h) => [h.tagName, h.textContent])).toEqual([
-      ['P', 'Readby the analyst'],
-      ['P', 'Writeby the writer'],
-      ['P', 'Drawby the artist'],
-      ['P', 'Reviewby the critic'],
-      ['P', 'Replyby the director'],
+    // Each step is a step of "How it was made": a number, its member's dot and name, and what the member does. This
+    // roster has no artist, so the third dot has no colour of its own.
+    expect(planSteps(root)).toEqual([
+      ['1', '#22d3ee', 'analyst', 'Read the message'],
+      ['2', '#a678ff', 'writer', 'Write the caption'],
+      ['3', '', 'artist', 'Draw the image'],
+      ['4', '#ff5fa2', 'critic', 'Review the image'],
+      ['5', '#4c8dff', 'director', 'Reply with the image'],
     ]);
-    expect(plan.byClass('u-top').map((step) => step.textContent)).toEqual([
-      'Read the message',
-      'Write the caption',
-      'Draw the image',
-      'Review the image',
-      'Reply with the image',
-    ]);
+    expect(plan.byTag('li').map((step) => step.children.map((c) => [c.tagName, c.className]))).toEqual(
+      Array.from({ length: 5 }, () => [['DIV', 'made-head']]),
+    );
     expect(plan.descendants().filter((d) => /^H[1-6]$/.test(d.tagName))).toEqual([]);
     expect(view(root, 'home').byClass('plan')).toEqual([]);
   });
@@ -638,9 +749,9 @@ describe('the page (A50)', () => {
 });
 
 describe('the owner’s first UX inputs (image-generation R38, 2026-12-06)', () => {
-  /** The bar's pill: its word, its state, its role and its class. */
+  /** The team's pill, in the composer's first row since 2026-12-07: its word, its state, its role and its class. */
   const pill = (root: AppElement): readonly unknown[] => {
-    const found = root.byClass('bar').flatMap((bar) => bar.byClass('pill'));
+    const found = root.byClass('cmp-top').flatMap((row) => row.byClass('pill'));
     if (found.length !== 1) throw new Error(`${String(found.length)} pills`);
     const [only] = found;
     return [only?.textContent, only?.getAttribute('data-state'), only?.getAttribute('role'), only?.tagName];
@@ -674,15 +785,13 @@ describe('the owner’s first UX inputs (image-generation R38, 2026-12-06)', () 
     expect(said(down.root)).toEqual(['', true, 'alert']);
   });
 
-  it('puts the pill straight after the name in the bar, before the views, and Stop last', async () => {
+  it('keeps the bar to the name, the views and Stop last; the pill is in the composer (the owner, 2026-12-07)', async () => {
     const { root } = await open({ run: RUN_UP });
     const bar = root.byClass('bar')[0];
     expect(bar?.children.map((c) => [c.tagName, c.className])).toEqual([
       ['SPAN', 'brand'],
-      ['SPAN', 'pill'],
       ['NAV', 'tabs'],
       ['BUTTON', 'btn quiet bar-stop'],
-      ['P', 'notice bar-said'],
     ]);
     expect(bar?.children[0]?.textContent).toBe('Image Generation');
   });
@@ -726,13 +835,13 @@ describe('the owner’s first UX inputs (image-generation R38, 2026-12-06)', () 
       }),
     );
     expect(found).toEqual([]);
-    // The app bar never says the team's state as a sentence: its words are the name, the pill's and the buttons'.
+    // The app bar never says the team's state at all: its words are the name and the buttons'.
     expect(pages.map((page) => page.root.byClass('bar')[0]?.textContent)).toEqual([
-      'Image GenerationonlineNewRunningResultsStop',
-      'Image GenerationofflineNewRunningResultsStop',
-      'Image GenerationofflineNewRunningResultsStopThe server refused: not now',
-      'Image GenerationonlineNewRunningResultsStop',
-      'Image GenerationworkingNewRunningResultsStop',
+      'Image GenerationNewRunningResultsStop',
+      'Image GenerationNewRunningResultsStop',
+      'Image GenerationNewRunningResultsStop',
+      'Image GenerationNewRunningResultsStop',
+      'Image GenerationNewRunningResultsStop',
     ]);
   });
 
@@ -844,14 +953,13 @@ describe('the result card, compact (the lead, 2026-12-04)', () => {
       'Better',
       'flux-2-klein-4b',
       'z-image-turbo',
-      'ovis-image-7b',
       'z-image',
       'chroma1-hd',
       'qwen-image-2512',
       'hidream-o1',
       'hidream-i1-full',
     ]);
-    const zImage = asks(root)[5];
+    const zImage = asks(root)[4];
     const detail =
       'z-image 3 min: 50 steps, about 30.2 GiB, not yet run here (160 s on the M3 Ultra studio benchmark) — available';
     expect([zImage?.getAttribute('aria-label'), zImage?.getAttribute('title'), zImage?.getAttribute('type')]).toEqual([
@@ -859,7 +967,7 @@ describe('the result card, compact (the lead, 2026-12-04)', () => {
       detail,
       'button',
     ]);
-    expect(asks(root).map((a) => a.disabled)).toEqual(Array.from({ length: 10 }, () => false));
+    expect(asks(root).map((a) => a.disabled)).toEqual(Array.from({ length: 9 }, () => false));
   });
 
   it('Faster sends the request again with its part added, once, and shows #run; a rung’s chip names the rung (R43 (f))', async () => {
@@ -1046,23 +1154,20 @@ describe('Results’ past images and the bar’s Stop (the walkthrough of 2026-1
     const bar = (root: AppElement): string => visibleText(root.byClass('bar')[0] as AppElement);
     // Offline, or the server refused: no Stop.
     const down = await open({ run: RUN_DOWN });
-    expect([stopOf(down.root), bar(down.root)]).toEqual([[true, false], 'Image GenerationofflineNewResults']);
+    expect([stopOf(down.root), bar(down.root)]).toEqual([[true, false], 'Image GenerationNewResults']);
     const refused = await open({ run: RUN_UP, refuse: 'not now' });
     expect(stopOf(refused.root)).toEqual([true, false]);
     // Up with everything done: Stop, so an idle team can still be stopped here (the short review's M1).
     const done = await open({ run: RUN_UP, history: asHistory(GENERATION) });
-    expect([stopOf(done.root), bar(done.root)]).toEqual([[false, false], 'Image GenerationonlineNewResultsStop']);
+    expect([stopOf(done.root), bar(done.root)]).toEqual([[false, false], 'Image GenerationNewResultsStop']);
     // Up with nothing asked, then a request at work, then its reply: Stop throughout, and it stops the team.
     const page = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
-    expect([stopOf(page.root), bar(page.root)]).toEqual([[false, false], 'Image GenerationonlineNewResultsStop']);
+    expect([stopOf(page.root), bar(page.root)]).toEqual([[false, false], 'Image GenerationNewResultsStop']);
     await start(page.root, 'a blue mug');
-    expect([stopOf(page.root), bar(page.root)]).toEqual([
-      [false, false],
-      'Image GenerationworkingNewRunningResultsStop',
-    ]);
+    expect([stopOf(page.root), bar(page.root)]).toEqual([[false, false], 'Image GenerationNewRunningResultsStop']);
     page.fixture.emit(AFTER_MID_GENERATE);
     await settle();
-    expect([stopOf(page.root), bar(page.root)]).toEqual([[false, false], 'Image GenerationonlineNewResultsStop']);
+    expect([stopOf(page.root), bar(page.root)]).toEqual([[false, false], 'Image GenerationNewResultsStop']);
     buttonNamed(page.root, 'Stop').click();
     await settle();
     expect(page.fixture.names().slice(-2)).toEqual(['stop', 'run']);
@@ -1293,7 +1398,8 @@ describe('the owner’s second UX inputs (image-generation R43, 2026-12-06)', ()
     expect(root.byTag('details').map((d) => d.className)).toEqual(['plan']);
     expect(root.byTag('summary').map((s) => s.textContent)).toEqual(['The plan, 5 steps']);
     expect(root.byClass('plan')[0]?.byTag('p')[0]?.textContent).toBe('Describe the image, then press Generate.');
-    expect(root.byClass('cmp')[0]?.children[0]?.className).toBe('seg cmp-kinds');
+    expect(root.byClass('cmp')[0]?.children[0]?.className).toBe('cmp-top');
+    expect(root.byClass('cmp-top')[0]?.children[0]?.className).toBe('seg cmp-kinds');
   });
 
   it('shows the Running tab only while a request is at work, with a mark that turns, and Results when it ends (R43 (d))', async () => {
@@ -1786,7 +1892,6 @@ describe('Try another: what each chip sends (image-generation R43 (f))', () => {
       ['Better', 'a blue mug (a higher-quality picture, on a better model)'],
       ['flux-2-klein-4b', 'a blue mug (use the flux-2-klein-4b model)'],
       ['z-image-turbo', 'a blue mug (use the z-image-turbo model)'],
-      ['ovis-image-7b', 'a blue mug (use the ovis-image-7b model)'],
       ['z-image', 'a blue mug (use the z-image model)'],
       ['chroma1-hd', 'a blue mug (use the chroma1-hd model)'],
       ['qwen-image-2512', 'a blue mug (use the qwen-image-2512 model)'],
@@ -1831,7 +1936,7 @@ describe('Try another: what each chip sends (image-generation R43 (f))', () => {
     const words = await open({ run: RUN_UP, afterSay: GENERATION });
     await start(words.root, 'a blue mug');
     words.win.go('#result');
-    expect(asks(words.root)).toHaveLength(10);
+    expect(asks(words.root)).toHaveLength(9);
   });
 
   it('names Faster and Higher quality by what they do, and a chip pressed on a chip’s own result adds one part, not two', async () => {
@@ -2100,14 +2205,7 @@ describe('the owner’s third UX inputs (image-generation R44, 2026-12-06)', () 
     expect(card.byTag('img').map((i) => i.getAttribute('alt'))).toEqual(['b1.png']);
     expect(card.byClass('attach-name').map((n) => n.textContent)).toEqual(['b1.png']);
     // Above the field: the card comes before the box among the composer's parts, the pills after it.
-    expect(parts(root).slice(0, 6)).toEqual([
-      'seg cmp-kinds',
-      'plan',
-      'cmp-picked',
-      'cmp-words',
-      'cmp-box',
-      'cmp-pills',
-    ]);
+    expect(parts(root).slice(0, 6)).toEqual(['cmp-top', 'plan', 'cmp-picked', 'cmp-words', 'cmp-box', 'cmp-pills']);
     // The picture is the host's, asked for by its file: once for the grid, once for the composer.
     expect(fixture.log.filter((c) => c[0] === 'show')).toEqual([
       ['show', B1_PNG],
@@ -2120,14 +2218,7 @@ describe('the owner’s third UX inputs (image-generation R44, 2026-12-06)', () 
     clear[0]?.click();
     expect([picked(root).hidden, picked(root).byTag('img')]).toEqual([true, []]);
     expect(win.document.activeElement).toBe(buttonNamed(root, 'Edit an image'));
-    expect(parts(root).slice(0, 6)).toEqual([
-      'seg cmp-kinds',
-      'plan',
-      'cmp-source',
-      'cmp-words',
-      'cmp-box',
-      'cmp-pills',
-    ]);
+    expect(parts(root).slice(0, 6)).toEqual(['cmp-top', 'plan', 'cmp-source', 'cmp-words', 'cmp-box', 'cmp-pills']);
     // With nothing chosen, neither the button nor a pill sends anything: the page says what is missing.
     prompt(root).value = 'make it red';
     buttonNamed(root, 'Generate').click();
@@ -2344,10 +2435,10 @@ describe('the owner’s third UX inputs (image-generation R44, 2026-12-06)', () 
 
   it('shows "The plan" only on the New view: in the composer, closed, right before the field (R44 (d))', async () => {
     const { root, win } = await open({ run: RUN_UP, history: asHistory(GENERATION) });
-    expect(root.children.map((c) => c.className)).toEqual(['bar', 'cols']);
+    expect(root.children.map((c) => c.className)).toEqual(['bar', 'notice bar-said', 'asha-sr', 'cols']);
     const plans = root.byClass('plan').filter((p) => p.tagName === 'DETAILS');
     expect(plans.map((p) => [p.getAttribute('open'), p.parentNode === composer(root)])).toEqual([[null, true]]);
-    expect(parts(root).slice(0, 4)).toEqual(['seg cmp-kinds', 'plan', 'cmp-words', 'cmp-box']);
+    expect(parts(root).slice(0, 4)).toEqual(['cmp-top', 'plan', 'cmp-words', 'cmp-box']);
     /** Whether the plan shows: neither it nor anything it is in is hidden. */
     const shows = (): boolean => {
       const [plan] = plans;
@@ -2619,5 +2710,453 @@ describe('the low-text round’s withdrawn wording, page-wide (low-text-round R1
       ['run'],
       'a red cuprunning3:00 PMSee the resulta red cup',
     ]);
+  });
+});
+
+describe('a session lost and resumed (the owner, 2026-12-07: "the website reconnects by itself and updates state")', () => {
+  const GAP: RunEvent = { type: 'gap' };
+  const tabNamed = (root: AppElement, name: string): AppElement => {
+    const found = root.byClass('tab').find((t) => t.textContent === name);
+    if (found === undefined) throw new Error(`no tab "${name}"`);
+    return found;
+  };
+  /** Where the page is: its hash, the view shown, and whether the Running tab is hidden. */
+  const where = (page: Page): readonly unknown[] => [
+    page.win.location.hash,
+    shownView(page.root),
+    runningTab(page.root).hidden,
+  ];
+  /** The Results view's row for a request that stopped: hidden or not, its words, its pill's word. */
+  const stoppedRow = (root: AppElement): readonly unknown[] => {
+    const row = view(root, 'result').byClass('res-last')[0];
+    return [row?.hidden, row?.byClass('req-text')[0]?.textContent, row?.byClass('job')[0]?.textContent];
+  };
+  /** A second request, as its sender's page hears it live, and the director's first step on it. */
+  const second = (id: string, of: number): Extract<RunEvent, { type: 'message' }> => {
+    const event = UNTIL_MID_GENERATE[of];
+    if (event?.type !== 'message') throw new Error('not a message');
+    return { ...event, id, conversation: 'm-0101' };
+  };
+  const SECOND_ASKED = second('m-0101', 0);
+  const SECOND_STEP = second('m-0102', 1);
+  /** A page whose host holds each read of the run until the test answers it. */
+  const openHeld = (): { page: Page; answer: (run: RunState) => Promise<void>; asked: () => number } => {
+    const win = new AppWindow();
+    const root = win.document.createElement('div');
+    win.document.body.append(root);
+    const fixture = new FixtureHost({ run: RUN_UP });
+    const waiting: ((run: RunState) => void)[] = [];
+    let asked = 0;
+    const host: ApplicationHost = {
+      ...fixture.host,
+      run: () => {
+        asked += 1;
+        return new Promise((resolve) => {
+          waiting.push((run) => {
+            resolve({ ok: true, run });
+          });
+        });
+      },
+    };
+    const unmount = mount(asHtml(root), host);
+    const answer = async (run: RunState): Promise<void> => {
+      const next = waiting.shift();
+      if (next === undefined) throw new Error('no read of the run is waiting');
+      next(run);
+      await settle();
+    };
+    return { page: { win, root, fixture, unmount }, answer, asked: () => asked };
+  };
+  /** A page as the website opens it: the run read, then the history, a request at work in it; on New, as opened. */
+  const openedMidRun = async (script: { run: RunState }): Promise<Page> => {
+    const page = await open(script);
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    await settle();
+    expect(where(page)).toEqual(['', ['home'], false]);
+    return page;
+  };
+
+  it('moves to Results, with the finished picture, when the request it showed as running ended in the replayed history', async () => {
+    const page = await openedMidRun({ run: RUN_UP });
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], true]);
+    expect(page.fixture.log.filter((c) => c[0] === 'show')).toEqual([['show', B1_PNG]]);
+    expect([
+      view(page.root, 'result').byTag('h1')[0]?.textContent,
+      openers(page.root, 'result')[0]?.getAttribute('aria-label'),
+      tabNamed(page.root, 'Results').getAttribute('aria-current'),
+      stoppedRow(page.root),
+    ]).toEqual(['a blue mug', 'Open b1.png', 'page', [true, '', 'stopped']]);
+  });
+
+  it('moves from Running too, a request this page sent, and the move is made once: New pressed after it stays New', async () => {
+    const page = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
+    await start(page.root, 'a blue mug');
+    expect(where(page)).toEqual(['#run', ['run'], false]);
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], true]);
+    // Followed no more: a second request, live, shows Running, and its next step leaves the page there.
+    page.fixture.emit([SECOND_ASKED]);
+    expect(where(page)).toEqual(['#run', ['run'], false]);
+    page.fixture.emit([SECOND_STEP]);
+    await settle();
+    expect(where(page)).toEqual(['#run', ['run'], false]);
+    tabNamed(page.root, 'New').click();
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['#home', ['home'], false]);
+  });
+
+  it('leaves the person where they went: New pressed, or the back button, while the request ran', async () => {
+    const pressed = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
+    await start(pressed.root, 'a blue mug');
+    tabNamed(pressed.root, 'New').click();
+    expect(where(pressed)).toEqual(['#home', ['home'], false]);
+    pressed.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    // The page has the truth all the same: no Running tab, and Results holds the request.
+    expect(where(pressed)).toEqual(['#home', ['home'], true]);
+    tabNamed(pressed.root, 'Results').click();
+    expect(view(pressed.root, 'result').byTag('h1')[0]?.textContent).toBe('a blue mug');
+
+    const back = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
+    await start(back.root, 'a blue mug');
+    back.win.go('#home');
+    back.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(back)).toEqual(['#home', ['home'], true]);
+  });
+
+  it('leaves the person composing an edit: a picture’s Edit is the person’s choice of the New view', async () => {
+    const page = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
+    page.win.document.canvasContext = () => recordingContext().ctx;
+    await start(page.root, 'a blue mug');
+    page.fixture.emit(AFTER_MID_GENERATE);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], true]);
+    // Another page's request, heard of in a resumed session's history: at work, this page still on Results.
+    const second = TWO_RESULTS.filter((e) => e.type === 'message' && e.id === 'm-0101');
+    page.fixture.emit([GAP, ...asHistory(GENERATION), ...second]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], false]);
+    openers(page.root, 'result')[0]?.click();
+    tool(page.root, 'Edit').click();
+    expect(where(page)).toEqual(['#home', ['home'], false]);
+    page.fixture.emit([GAP, ...TWO_RESULTS]);
+    await settle();
+    expect(where(page)).toEqual(['#home', ['home'], true]);
+  });
+
+  it('does not move for a request it never showed as running: one sent and answered while the page was away', async () => {
+    const page = await open({ run: RUN_UP });
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['', ['home'], true]);
+    // Nor at the page's first history, which holds a request and its reply: the page opens on New.
+    const first = await open({ run: RUN_UP });
+    first.fixture.emit(asHistory(GENERATION));
+    await settle();
+    expect(where(first)).toEqual(['', ['home'], true]);
+  });
+
+  it('reads the run again on a gap, once, and says what it reads: a team stopped while away is offline, Stop gone', async () => {
+    const script: { run: RunState } = { run: RUN_UP };
+    const page = await open(script);
+    const pill = (): string | undefined => page.root.byClass('pill')[0]?.textContent;
+    expect([pill(), buttonNamed(page.root, 'Stop').hidden, page.fixture.names()]).toEqual([
+      'online',
+      false,
+      ['run', 'watch'],
+    ]);
+    script.run = RUN_DOWN;
+    page.fixture.emit([GAP]);
+    await settle();
+    expect([pill(), buttonNamed(page.root, 'Stop').hidden, page.fixture.names()]).toEqual([
+      'offline',
+      true,
+      ['run', 'watch', 'run'],
+    ]);
+    // Started again while away: the next gap's read says so.
+    script.run = RUN_UP;
+    page.fixture.emit([GAP]);
+    await settle();
+    expect([pill(), buttonNamed(page.root, 'Stop').hidden, page.fixture.names()]).toEqual([
+      'online',
+      false,
+      ['run', 'watch', 'run', 'run'],
+    ]);
+    expect(where(page)).toEqual(['', ['home'], true]);
+  });
+
+  it('shows the failure when the team was stopped while away: the request stopped, on Results, in its words', async () => {
+    const script: { run: RunState } = { run: RUN_UP };
+    const page = await openedMidRun(script);
+    script.run = RUN_DOWN;
+    // The history holds no reply: the team was stopped before it made one.
+    page.fixture.emit([GAP, ...asHistory(UNTIL_MID_GENERATE)]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], true]);
+    expect([
+      stoppedRow(page.root),
+      page.root
+        .byClass('asha-sr')
+        .filter((s) => s.getAttribute('role') === 'status')
+        .map((s) => s.textContent),
+    ]).toEqual([[false, 'a blue mug', 'stopped'], ['offline']]);
+    expect(page.fixture.names().filter((name) => name === 'run')).toEqual(['run', 'run']);
+  });
+
+  it('shows the failure where the person stayed too: on New, pressed before, the Running tab goes and Results holds it', async () => {
+    const script: { run: RunState } = { run: RUN_UP };
+    const page = await openedMidRun(script);
+    tabNamed(page.root, 'New').click();
+    script.run = RUN_DOWN;
+    page.fixture.emit([GAP]);
+    await settle();
+    expect(where(page)).toEqual(['#home', ['home'], true]);
+    tabNamed(page.root, 'Results').click();
+    expect(stoppedRow(page.root)).toEqual([false, 'a blue mug', 'stopped']);
+  });
+
+  it('keeps the request stopped when the run is read before the history comes: its older steps, replayed, start nothing', async () => {
+    const script: { run: RunState } = { run: RUN_UP };
+    const page = await open(script);
+    // The request and the director's first word to the analyst, heard before the session was lost.
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE).slice(0, 2));
+    script.run = RUN_DOWN;
+    page.fixture.emit([GAP]);
+    await settle();
+    expect([where(page), stoppedRow(page.root)]).toEqual([
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+    ]);
+    // The rest of what the team did before it was stopped, which this page had not heard.
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    await settle();
+    expect([where(page), stoppedRow(page.root)]).toEqual([
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+    ]);
+    // Started again, and the team takes the request up, live: it is at work once more.
+    script.run = RUN_UP;
+    page.fixture.emit(RUN_UP.agents.map((a): RunEvent => ({ type: 'agent_joined', agent: a.handle })));
+    await settle();
+    page.fixture.emit(AFTER_MID_GENERATE.filter((e) => e.type === 'message' && e.id === 'm-0006'));
+    expect([runningTab(page.root).hidden, page.root.byClass('pill')[0]?.textContent]).toEqual([false, 'working']);
+  });
+
+  it('stops a request no member had taken up, too, when the team was stopped while away (short review CR-M1)', async () => {
+    const script: { run: RunState } = { run: RUN_UP };
+    const page = await open(script);
+    // The request alone: sent, and waiting.
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE).slice(0, 1));
+    expect(where(page)).toEqual(['', ['home'], false]);
+    script.run = RUN_DOWN;
+    page.fixture.emit([GAP, ...asHistory(UNTIL_MID_GENERATE).slice(0, 1)]);
+    await settle();
+    expect([where(page), stoppedRow(page.root), page.root.byClass('pill')[0]?.textContent]).toEqual([
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+      'offline',
+    ]);
+  });
+
+  it('says a read of the run that failed after a gap, and reads again when the session next speaks, once a burst (short review CR-H1)', async () => {
+    const script: { run: RunState; refuse?: string } = { run: RUN_UP };
+    const page = await openedMidRun(script);
+    const said = (): readonly unknown[] => {
+      const line = page.root.byClass('bar-said')[0];
+      return [line?.hidden, line?.textContent, line?.getAttribute('role')];
+    };
+    const reads = (): number => page.fixture.names().filter((name) => name === 'run').length;
+    expect([said(), reads()]).toEqual([[true, '', 'alert'], 1]);
+    // The server is not reachable yet when the gap is said, as on the server's own page.
+    script.run = RUN_DOWN;
+    script.refuse = 'the server did not answer';
+    page.fixture.emit([GAP]);
+    await settle();
+    expect([said(), reads(), where(page)]).toEqual([
+      [false, 'The team’s state was not read: the server did not answer', 'alert'],
+      2,
+      ['', ['home'], false],
+    ]);
+    // The history replayed, still not answered: one more read for the burst, not one a message.
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    await settle();
+    expect([said()[0], reads(), where(page)]).toEqual([false, 3, ['', ['home'], false]]);
+    // The session speaks again and the server answers: the read is the gap's, so the team found down stops the request.
+    delete script.refuse;
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE).slice(0, 1));
+    await settle();
+    expect([said(), reads(), where(page), stoppedRow(page.root)]).toEqual([
+      [true, '', 'alert'],
+      4,
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+    ]);
+    // Read: nothing more is asked for by what comes next.
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    await settle();
+    expect(reads()).toBe(4);
+  });
+
+  it('follows at a gap only what is at work then: a request answered before it moves nothing', async () => {
+    const page = await open({ run: RUN_UP });
+    page.fixture.emit(asHistory(GENERATION));
+    await settle();
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['', ['home'], true]);
+  });
+
+  it('moves again once the page has moved by itself since the person’s choice: two at work, one answered while away', async () => {
+    const page = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
+    tabNamed(page.root, 'New').click();
+    await start(page.root, 'a blue mug');
+    page.fixture.emit([SECOND_ASKED]);
+    expect(where(page)).toEqual(['#run', ['run'], false]);
+    page.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    // The first is answered, the second still at work: Results, the Running tab still there.
+    expect(where(page)).toEqual(['#result', ['result'], false]);
+    expect(view(page.root, 'result').byTag('h1')[0]?.textContent).toBe('a blue mug');
+  });
+
+  it('takes the browser’s hash change for the page’s own move as the page’s, not the person’s', async () => {
+    const win = new AppWindow();
+    win.location.hash = '#run';
+    const root = win.document.createElement('div');
+    win.document.body.append(root);
+    const fixture = new FixtureHost({ run: RUN_UP });
+    const page: Page = { win, root, fixture, unmount: mount(asHtml(root), fixture.host) };
+    await settle();
+    // Nothing at work: the page moved to New by itself, and the browser says the hash changed, as it does after.
+    expect(where(page)).toEqual(['#home', ['home'], true]);
+    win.go('#home');
+    fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], true]);
+    // And for that move too: a later request at work, answered while away, moves it from where it then went by itself.
+    win.go('#result');
+    fixture.emit([SECOND_ASKED]);
+    expect(where(page)).toEqual(['#run', ['run'], false]);
+    win.go('#run');
+    fixture.emit([{ ...SECOND_ASKED, id: 'm-0201', conversation: 'm-0201' }]);
+    fixture.emit([GAP, ...TWO_RESULTS]);
+    await settle();
+    expect(where(page)).toEqual(['#result', ['result'], false]);
+  });
+
+  it('moves when the history comes after the run is read, as on the website: the team up, and the team found down', async () => {
+    const up = await openedMidRun({ run: RUN_UP });
+    up.fixture.emit([GAP]);
+    await settle();
+    expect([where(up), up.fixture.names().filter((name) => name === 'run').length]).toEqual([['', ['home'], false], 2]);
+    up.fixture.emit(asHistory(GENERATION));
+    await settle();
+    expect(where(up)).toEqual(['#result', ['result'], true]);
+    expect(up.fixture.log.filter((c) => c[0] === 'show')).toEqual([['show', B1_PNG]]);
+
+    // Found down, so stopped; then its reply comes all the same, made before the team was stopped: it is done.
+    const script: { run: RunState } = { run: RUN_UP };
+    const down = await openedMidRun(script);
+    script.run = RUN_DOWN;
+    down.fixture.emit([GAP]);
+    await settle();
+    expect([where(down), stoppedRow(down.root)]).toEqual([
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+    ]);
+    down.fixture.emit(asHistory(GENERATION));
+    await settle();
+    expect([
+      where(down),
+      stoppedRow(down.root),
+      view(down.root, 'result').byTag('h1')[0]?.textContent,
+      openers(down.root, 'result')[0]?.getAttribute('aria-label'),
+    ]).toEqual([['#result', ['result'], true], [true, '', 'stopped'], 'a blue mug', 'Open b1.png']);
+  });
+
+  it('holds a request stopped only against a replayed history, and only from a gap’s read to a read that says up', async () => {
+    const stoppedAway = async (): Promise<Page> => {
+      const script: { run: RunState } = { run: RUN_UP };
+      const page = await open(script);
+      page.fixture.emit(asHistory(UNTIL_MID_GENERATE).slice(0, 2));
+      script.run = RUN_DOWN;
+      page.fixture.emit([GAP]);
+      await settle();
+      expect(where(page)).toEqual(['#result', ['result'], true]);
+      return page;
+    };
+    // A live step is the team at work now, whatever the read said: the request is at work again.
+    const live = await stoppedAway();
+    live.fixture.emit(AFTER_MID_GENERATE.filter((e) => e.type === 'message' && e.id === 'm-0006'));
+    await settle();
+    expect(where(live)).toEqual(['#result', ['result'], false]);
+    // A later read that is no gap's and still says down changes nothing: older steps replayed still start nothing.
+    const again = await stoppedAway();
+    again.fixture.emit([{ type: 'agent_left', agent: 'critic-1', detail: 'stopped' }]);
+    await settle();
+    again.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    await settle();
+    expect([where(again), again.fixture.names().filter((name) => name === 'run').length]).toEqual([
+      ['#result', ['result'], true],
+      3,
+    ]);
+    // With no gap, a read that says the team is down stops nothing: only a member's leaving does, as before.
+    const script: { run: RunState } = { run: RUN_UP };
+    const noGap = await openedMidRun(script);
+    script.run = RUN_DOWN;
+    noGap.fixture.emit([{ type: 'agent_joined', agent: 'writer-1' }]);
+    await settle();
+    expect([
+      where(noGap),
+      noGap.root.byClass('pill')[0]?.textContent,
+      noGap.fixture.names().filter((name) => name === 'run').length,
+    ]).toEqual([['', ['home'], false], 'offline', 2]);
+  });
+
+  it('reads one at a time through two gaps, and the read begun after the last gap is the one that speaks for it', async () => {
+    const { page, answer, asked } = openHeld();
+    await answer(RUN_UP);
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    page.fixture.emit([GAP]);
+    expect(asked()).toBe(2);
+    page.fixture.emit([GAP]);
+    expect(asked()).toBe(2);
+    await answer(RUN_UP);
+    expect([asked(), where(page)]).toEqual([3, ['', ['home'], false]]);
+    await answer(RUN_DOWN);
+    expect([asked(), where(page), stoppedRow(page.root)]).toEqual([
+      3,
+      ['#result', ['result'], true],
+      [false, 'a blue mug', 'stopped'],
+    ]);
+  });
+
+  it('unmounted while the gap’s read is out, draws nothing when it answers and asks nothing more', async () => {
+    const { page, answer, asked } = openHeld();
+    await answer(RUN_UP);
+    page.fixture.emit(asHistory(UNTIL_MID_GENERATE));
+    page.fixture.emit([GAP]);
+    page.unmount();
+    await answer(RUN_DOWN);
+    expect([asked(), page.root.children.length, page.win.location.hash, page.fixture.names()]).toEqual([
+      2,
+      0,
+      '',
+      ['watch', 'unwatch'],
+    ]);
+  });
+
+  it('a run that is still up after a gap fails nothing: the request stays at work, the page where it was', async () => {
+    const page = await openedMidRun({ run: RUN_UP });
+    page.fixture.emit([GAP, ...asHistory(UNTIL_MID_GENERATE)]);
+    await settle();
+    expect(where(page)).toEqual(['', ['home'], false]);
+    expect(page.root.byClass('pill')[0]?.textContent).toBe('working');
   });
 });

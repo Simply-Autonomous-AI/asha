@@ -68,6 +68,7 @@ import { withTimeout } from '../../shared/abort.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
 import { SPACE_NAME } from '../definitions/teams.js';
+import { BYTES_PER_GIB } from '../resources/reader.js';
 import { ChannelLock } from './lock.js';
 
 export { ChannelLock } from './lock.js';
@@ -176,6 +177,31 @@ export const RETURN_LOCK_WAIT_MS = 10_000;
 export const DRAIN_MAX_BYTES = MANIFEST_MAX_BYTES + MAX_FILES_PER_MESSAGE * MAX_ATTACHMENT_BYTES;
 /** The longest a refused upload's drain runs (R8b): ten times what P5 took for 25 MB, and more. */
 const DRAIN_MAX_MS = 60_000;
+/**
+ * The bounds of a refused upload's drain once its manifest is read (R8b as amended 2026-12-07): its whole body, the
+ * manifest's line and every file it names, at least DRAIN_MAX_BYTES; and DRAIN_MAX_MS and the named bytes at half a
+ * megabyte a second, so a browser sending a large image still reads the refusal.
+ */
+export function drainBounds(named: number): { readonly maxTotal: number; readonly maxMs: number } {
+  const maxTotal = Math.max(DRAIN_MAX_BYTES, MANIFEST_MAX_BYTES + named);
+  return { maxTotal, maxMs: DRAIN_MAX_MS + Math.ceil((named * MS_PER_S) / UPLOAD_MIN_BYTES_PER_S) };
+}
+
+/** The slowest an upload's body is taken to arrive, as its bounds assume: half a megabyte a second. */
+const UPLOAD_MIN_BYTES_PER_S = 500_000;
+const MS_PER_S = 1_000;
+/** The free bytes an upload leaves on asha's VM disk past its own (2026-12-07): 1 GiB, so agents and images still fit. */
+export const UPLOAD_DISK_HEADROOM_BYTES = BYTES_PER_GIB;
+
+/** `bytes` in gigabytes to two places, as the disk's refusal says them: 1_273_741_824 is "1.27 GB". */
+function gb(bytes: number): string {
+  return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+}
+
+/** The bound on an upload's copy into its space: docker's own 60 s, and its bytes at half a megabyte a second. */
+export function uploadCopyMs(bytes: number): number {
+  return DOCKER_TIMEOUT_MS + Math.ceil((bytes * MS_PER_S) / UPLOAD_MIN_BYTES_PER_S);
+}
 
 /**
  * A download's copy out of the space is paced by its reader: the cloud upload's `PUT`, at 10 Mbit/s through the A12
@@ -486,6 +512,11 @@ export interface FileSpaces {
    * reader's: its abort ends the copy, refused 'the reader ended the download'.
    */
   download(id: string, sink: DownloadSink, signal?: AbortSignal): Promise<DownloadResult>;
+  /**
+   * Whether a space of this run holds a record of the returned file `id`: what `download` answers `unknown` for when
+   * false (files-tab-redesign R4, Q8: the cloud's list says `gone` for a file the daemon no longer has). No byte is read.
+   */
+  knows(id: string): boolean;
   /**
    * Deletes the returned file `id` (docs/plans/files-delete-rename.md R15, R16): under the channel's lock, waiting
    * RETURN_LOCK_WAIT_MS, the record's own place in its own channel's space — a root file, or an attachment in its
@@ -1697,13 +1728,16 @@ export class ChannelFileSpaces implements FileSpaces {
     const secrets = this.props.ownSecrets();
     const body = new BodyReader(props.body);
     // From here the body is being read: a refusal comes with its drain (R8b).
+    // The bytes the manifest names, once it is read: the drain of a later refusal reads that whole body (R8b).
+    let named = 0;
     const refuseRead = (reason: UploadRefusal, detail: string, name?: string): UploadResult => {
       const refused = refuse(reason, detail, name);
       if (refused.ok) throw new Error('a refusal is never ok');
-      return { ...refused, drain: (closed) => this.drain(channel, refused.status, body, closed) };
+      return { ...refused, drain: (closed) => this.drain(channel, refused.status, body, closed, named) };
     };
     const manifest = await readManifest(body);
     if (!manifest.ok) return refuseRead(manifest.reason, manifest.detail, manifest.name);
+    named = manifest.files.reduce((sum, file) => sum + file.size, 0);
     const space = this.spaces.get(channel);
     if (space === undefined)
       return refuseRead(
@@ -1734,10 +1768,15 @@ export class ChannelFileSpaces implements FileSpaces {
    * for UPLOAD_STALL_MS (`stalled`), the body read in all passes DRAIN_MAX_BYTES (`over_bound`), or DRAIN_MAX_MS pass
    * (`over_time`); logged `files.body_drained` — `info` when it ended, else `warn`. It holds no channel lock.
    */
-  private async drain(channel: string, status: number, body: BodyReader, closed: Promise<void>): Promise<DrainOutcome> {
+  private async drain(
+    channel: string,
+    status: number,
+    body: BodyReader,
+    closed: Promise<void>,
+    named: number,
+  ): Promise<DrainOutcome> {
     const { outcome, bytes } = await body.drain({
-      maxTotal: DRAIN_MAX_BYTES,
-      maxMs: DRAIN_MAX_MS,
+      ...drainBounds(named),
       stopping: () => this.stopping.signal.aborted,
       closed,
     });
@@ -1785,12 +1824,8 @@ export class ChannelFileSpaces implements FileSpaces {
         'space_entries',
         `the space would hold ${String(entries)} entries, over its bound of ${String(space.bounds.entries)}`,
       );
-    const bytes = measured.bytes - plan.bytes + adding;
-    if (bytes > space.bounds.bytes)
-      return refuse(
-        'space_bytes',
-        `the space would hold ${String(bytes)} bytes, over its bound of ${String(space.bounds.bytes)}`,
-      );
+    const disk = this.roomForUpload(space, measured, plan, adding);
+    if (disk !== undefined) return refuse('space_bytes', disk);
     let folder = `upload-${this.random(8)}`;
     while (measured.top.has(folder)) folder = `upload-${this.random(8)}`;
     const names = uniqueNames(files.map((f) => f.name));
@@ -1803,6 +1838,7 @@ export class ChannelFileSpaces implements FileSpaces {
         space.holder,
         buildUploadArchive({ folder, mtime, files, names, body, scan, box }),
         stop,
+        uploadCopyMs(adding),
       );
     } catch (error) {
       return await this.copyRejected(space, folder, error, stop, refuse);
@@ -1820,6 +1856,28 @@ export class ChannelFileSpaces implements FileSpaces {
     return rolledBack
       ? refuse(...answer)
       : refuse('rollback_failed', `the failed copy's folder ${folder} could not be removed`);
+  }
+
+  /**
+   * The disk, not a size, bounds an upload (agent-files R3a as amended 2026-12-07, the owner: "it should not have any
+   * such limit"): why asha's VM disk cannot take `adding` bytes with a gigabyte to spare, in plain words; or undefined,
+   * a space the upload would take past its byte bound first raised to hold it — the person's own file, never an
+   * agent's — and logged `files.bounds_raised`.
+   */
+  private roomForUpload(space: Space, measured: Measured, plan: Eviction, adding: number): string | undefined {
+    if (measured.free - adding < UPLOAD_DISK_HEADROOM_BYTES)
+      return `asha's VM disk has ${gb(measured.free)} free, and taking this ${gb(adding)} upload needs ${gb(adding + UPLOAD_DISK_HEADROOM_BYTES)}: free some space in it and try again`;
+    const bytes = measured.bytes - plan.bytes + adding;
+    if (bytes > space.bounds.bytes) {
+      this.props.logger.info('files.bounds_raised', {
+        channel: space.channel,
+        from: space.bounds.bytes,
+        to: bytes,
+        by: 'upload',
+      });
+      space.bounds = { ...space.bounds, bytes };
+    }
+    return undefined;
   }
 
   /**
@@ -2146,6 +2204,11 @@ export class ChannelFileSpaces implements FileSpaces {
       return { id: record.id, name: source.name, size, sha256 };
     });
     return { ok: true, files };
+  }
+
+  knows(id: string): boolean {
+    const record = RETURNED_FILE_ID.test(id) ? this.returnedById.get(id) : undefined;
+    return record !== undefined && this.spaces.has(record.channel);
   }
 
   async download(id: string, sink: DownloadSink, signal?: AbortSignal): Promise<DownloadResult> {
@@ -3277,13 +3340,10 @@ function validateManifestEntry(
   if (typeof name !== 'string') return { ok: false, reason: 'bad_manifest', detail: 'a name is not a string' };
   const problem = fileNameProblem(name, { returned: false });
   if (problem !== undefined) return { ok: false, reason: 'bad_manifest', detail: problem, name };
-  if (typeof size !== 'number' || !Number.isInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) {
-    return {
-      ok: false,
-      reason: 'bad_manifest',
-      detail: `${name}'s size is not a whole number of bytes from 0 to ${String(MAX_ATTACHMENT_BYTES)}`,
-      name,
-    };
+  // No largest size (R3a as amended 2026-12-07, the owner: "it should not have any such limit"): the space's disk is
+  // the bound, checked when the space is measured.
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+    return { ok: false, reason: 'bad_manifest', detail: `${name}'s size is not a whole number of bytes from 0`, name };
   }
   if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256))
     return { ok: false, reason: 'bad_manifest', detail: `${name}'s sha256 is not 64 lowercase hex characters`, name };

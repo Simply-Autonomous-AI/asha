@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Memory</title>
-<meta name="description" content="The memory recipe's four memory tiers — session, episodic, semantic, procedural — scoped per (channel, user), read before each model call and written after the agent answers, where they live, and how they are built and tested.">
+<meta name="description" content="The memory recipe's four memory tiers — session, episodic, semantic, procedural — scoped per (channel, user), read before each model call and written after the agent answers, where they live, and how they are built and tested; and team notes, the daemon's typed store of what a team learns on this server and what each user prefers.">
 <link rel="stylesheet" href="../assets/docs.css">
 </head>
 <body data-section="architecture">
@@ -22,6 +22,7 @@
 <li>Recall runs before the model call; extraction runs after the reply without delaying it, and the next message waits for it.</li>
 <li>Files live at <code>/memory</code> inside the container, one folder per user and one JSON file per tier; the harness never reads or writes them.</li>
 <li>Every memory scenario passes at <code>05555b1</code>: 7 agent, 12 tiers, 3 crowd.</li>
+<li><strong>Team notes</strong> are the daemon's own records, not an image's memory: a team declares kinds in <code>team.json</code>; its members read and write short notes through two agent routes, facts per server and preferences per user (<a href="#team-notes">below</a>).</li>
 </ul>
 </div>
 </header>
@@ -32,6 +33,7 @@
 <li><a href="#cycle">One message: read before, write after</a></li>
 <li><a href="#identity">User identity</a></li>
 <li><a href="#where">Where memory lives</a></li>
+<li><a href="#team-notes">Team notes</a></li>
 <li><a href="#tiers">The tiers as built</a></li>
 <li><a href="#embeddings">Embeddings</a></li>
 <li><a href="#code">Code map</a></li>
@@ -278,6 +280,27 @@
 </ul>
 <p>The agent-suite scenarios that exercise this on the real model and containers — a fact recalled and each file byte-identical after <code>--stop</code> and relaunch, another member name holding none of it, a corrupted file refused at start, an erase leaving the other users byte-identical (agent-persistence A2, A9, A10, A17; <a href="../../tests/agents/persistence.test.ts"><code>tests/agents/persistence.test.ts</code></a>) — are green in <code>npm run test:agents</code> at <code>302eb14</code> (2026-09-29: 30 files, 111 tests passed).</p>
 </section>
+<section id="team-notes">
+<h2>Team notes</h2>
+<p>A team can keep notes: short, typed records of what it learned on this server — which model rung missed which kind of edit — and of what each user prefers. The daemon keeps them, not any image, and hands them only to the team's own members (<code>docs/plans/archive/team-notes.md</code>, built 2026-12-07).</p>
+<div class="callout decision">
+<p class="callout-title">The owner, 2026-12-07, <code>team-notes-scope</code></p>
+<p>Facts are shared per server, preferences per user; notes are the server's records, like a channel's board and files, so a team that keeps them is not a memory image.</p>
+</div>
+<ul>
+<li><strong>Declared by kind</strong> in <code>team.json</code> (<a href="recipes.html#team">definitions</a>): <code>&quot;notes&quot;: {&quot;kinds&quot;: [{&quot;kind&quot;: &quot;fact&quot;, &quot;scope&quot;: &quot;server&quot;, &quot;writers&quot;: [&quot;a&quot;]}, …]}</code>, 1 to 16 kinds, each <code>^[a-z][a-z0-9-]{0,31}$</code>, its scope <code>server</code> or <code>user</code> (<code>TEAM_NOTE_SCOPES</code> in <a href="../../src/shared/notes.ts"><code>src/shared/notes.ts</code></a>), and 1 to 20 writers, each a member. Every member reads every kind; only a kind's writers write it.</li>
+<li><strong>Scopes.</strong> A <code>server</code> note is one per team on this host, read by that team on every channel for every user. Its text is 1 to 8 tokens <code>&lt;name&gt;=&lt;value&gt;</code> (<code>outcome=missed rung=qwen-image-edit</code>): the form refuses a sentence, though a hyphenated value can still hold words (<code>subject=red-boat</code>), so what keeps one user's request from another is each writing team's code, which fills the tokens from measured facts and tests that with a canary. A <code>user</code> note is one per (team, channel, user): what alice said on <code>main</code> reaches alice on <code>main</code> alone.</li>
+<li><strong>Who reads and writes.</strong> Only a member launched with its team (not a solo agent, not an agent a member launched), through <code>POST /agent/v1/notes/read</code> and <code>/write</code> (<a href="index.html#apis">the two APIs</a>), in a conversation it holds a delivery in, whose user is known. The daemon takes the author from the token, the user from the conversation and the time from its clock; the body names only <code>conversation</code>, <code>kind</code>, <code>key</code>, <code>text</code> and <code>evidence</code>. Refusals are data, <code>{error, detail}</code> at <code>NOTES_REFUSALS</code>' status: <code>invalid_arguments</code> 400, <code>not_a_member</code> 403, <code>no_notes</code> 403, <code>no_delivery</code> 400, <code>unknown_kind</code> 400, <code>not_a_writer</code> 403, <code>notes_full</code> 409, checked in that order.</li>
+<li><strong>In the SDK.</strong> The welcome names each kind, its scope and whether this member writes it (<code>notes: {kinds: [{kind, scope, write}]}</code>); <code>context.notes</code> is <code>undefined</code> without it, else <code>{kinds, read(request), write(request)}</code>, filling <code>conversation</code> from the delivery in hand (<a href="../../src/agent-sdk/index.ts"><code>src/agent-sdk/index.ts</code></a>). No model-facing tool is added: a team's code reads notes and decides.</li>
+<li><strong>A note</strong> is <code>{id, scope, kind, key, text, evidence, author, at, origin}</code>: a key of 1 to 120 <code>[a-z0-9._:+-]</code>, a text of 1 to 300 characters on one line, up to 8 evidence ids (a file id, a conversation), and <code>origin</code> <code>{channel, conversation}</code>, so every note traces to the conversation that wrote it. <code>id</code> is the first 16 hex digits of a sha256 over the note's fields and its ordinal among every note ever written to its file (the file's <code>written</code> count), so an eviction never makes two notes share an id.</li>
+<li><strong>Read order:</strong> newest <code>at</code> first, then <code>user</code> before <code>server</code>, then the later in its file; at most <code>limit</code> (default 20, at most 50). A read creates nothing.</li>
+<li><strong>Files.</strong> <code>ASHA_HOME/state/teams/&lt;team&gt;/notes/server.json</code> and <code>user/&lt;channel&gt;/&lt;sha256(&quot;&lt;channel&gt;/&lt;user&gt;&quot;)[:16]&gt;.json</code> (<a href="index.html#state">where things live</a>), 0600 in folders of 0700, each written whole by a temporary file, fsync and rename on one chain per team, so a removal never interleaves with a write. A file holds at most 500 notes and 262,144 bytes, the oldest evicted first, each logged; a team holds at most 256 users' files, past which a write is <code>notes_full</code>. A file that breaks the schema throws <code>TeamNotesCorrupt</code>, naming its remedy <code>asha --reset-state notes=&lt;team&gt;</code>; a crash's <code>.*.tmp</code> is removed at the daemon's start (<a href="../../src/daemon/notes/index.ts"><code>src/daemon/notes/index.ts</code></a>).</li>
+<li><strong>Logs,</strong> each text in full: <code>team_notes.written</code>, <code>.evicted</code>, <code>.read</code>, <code>.refused</code> (warn) and <code>.full</code> (warn); removals as <code>state.reset</code> (<a href="index.html#logs">logs</a>).</li>
+<li><strong>Never off the machine.</strong> A team that declares notes is refused at launch, <code>module_refused</code>, when a member's recipe is cloud-granted; a recipe a member may launch runs on its launcher's model and grants no module, so it is cloud-granted only when its launcher is (<a href="modules.html#memory">modules</a>). A note leaves the daemon only in the notes routes' answers to its team's members and in <code>GET /v1/notes</code>; what a member then posts is a channel message like any other.</li>
+<li><strong>Seen, removed and erased</strong> with the rest of saved state (<a href="../cli/index.html#state">CLI</a>): <code>asha --list-state</code> lists each file as <code>team &lt;team&gt;/server</code> or <code>team &lt;team&gt;/user/&lt;channel&gt;/&lt;key&gt;</code>; <code>--reset-state all</code> removes every team's, <code>channel=&lt;c&gt;</code> that channel's users' files, <code>notes=&lt;team&gt;</code> one team's; an erase of <code>user=&lt;u&gt;</code> on a channel, without <code>name=</code>, removes that user's file in every team (<code>erased user &lt;u&gt; from team &lt;team&gt; notes (&lt;n&gt; notes, &lt;b&gt; bytes)</code>). Each is refused <code>online</code> while a member of the team runs or its launch is in progress. <code>asha --notes team=&lt;team&gt; [kind=] [channel= user=]</code> prints them, one line a note.</li>
+<li><strong>What it cannot protect.</strong> A user note is served to anyone who claims that user's name on that channel, as memory is (D2).</li>
+</ul>
+</section>
 <section id="tiers">
 <h2>The tiers as built</h2>
 <p class="pre-label">images/memory/src/memory/index.ts — DEFAULT_POLICY</p><pre><code>export const DEFAULT_POLICY: MemoryPolicy = {
@@ -333,6 +356,9 @@
 <tr><td><a href="../../images/memory/src/memory/persisted.ts"><code>memory/persisted.ts</code></a></td><td><code>validateMemory</code>, <code>runEraseMode</code>, <code>eraseUser</code>, <code>parseEraseArgs</code></td><td>A persisted <code>/memory</code> checked at start; the <code>erase-user</code> mode</td></tr>
 <tr><td><a href="../../images/memory/src/memory/harness-embedder.ts"><code>memory/harness-embedder.ts</code></a></td><td><code>harnessEmbedder</code>, <code>EmbeddingFailed</code></td><td>Embedder over the harness route</td></tr>
 <tr><td><a href="../../images/memory/src/memory/types.ts"><code>memory/types.ts</code></a></td><td><code>Scope</code>, <code>Tier</code>, <code>Turn</code>, <code>Memory</code>, <code>Embedder</code></td><td>The shapes</td></tr>
+<tr><td><a href="../../src/daemon/notes/index.ts"><code>src/daemon/notes/index.ts</code></a></td><td><code>TeamNotesStore</code> (<code>read</code>, <code>write</code>, <code>list</code>, <code>remove</code>, <code>listNotes</code>, <code>cleanupAtStart</code>), <code>TeamNotesCorrupt</code>, <code>userKey</code></td><td>Team notes' files, one chain per team, eviction and the users cap</td></tr>
+<tr><td><a href="../../src/daemon/notes/service.ts"><code>src/daemon/notes/service.ts</code></a></td><td><code>TeamNotesService</code>, <code>welcomeNotes</code>, <code>notesQueryProblem</code></td><td>The notes routes' checks in order, their refusals and logs</td></tr>
+<tr><td><a href="../../src/shared/notes.ts"><code>src/shared/notes.ts</code></a></td><td><code>TEAM_NOTE_SCOPES</code>, <code>writeShape</code>, <code>readShape</code>, <code>noteValueProblem</code></td><td>The scopes offered, the bounds and each field's rule</td></tr>
 </tbody>
 </table>
 </div>
@@ -348,6 +374,8 @@
 <tr><td></td><td><a href="../../tests/agents/memory-tiers.test.ts"><code>memory-tiers.test.ts</code></a></td><td>Each tier, privacy and scope, lifecycle (kept across conversations, empty after a restart)</td></tr>
 <tr><td></td><td><a href="../../tests/agents/memory-crowd.test.ts"><code>memory-crowd.test.ts</code></a></td><td>Ten agents, one told, all asked: exactly one answer</td></tr>
 <tr><td></td><td><a href="../../tests/agents/persistence.test.ts"><code>persistence.test.ts</code></a></td><td>Persisted memory across <code>--stop</code>, a crash and an erase (agent-persistence A2, A7–A10, A12, A17): green in <code>npm run test:agents</code> at <code>302eb14</code> (2026-09-29: 30 files, 111 tests passed)</td></tr>
+<tr><td>Team notes, unit</td><td><a href="../../tests/unit/team-notes-store.test.ts"><code>team-notes-store.test.ts</code></a>, <a href="../../tests/unit/team-notes-route.test.ts"><code>team-notes-route.test.ts</code></a>, <a href="../../tests/unit/team-notes-state.test.ts"><code>team-notes-state.test.ts</code></a>, <a href="../../tests/unit/agent-sdk-notes.test.ts"><code>agent-sdk-notes.test.ts</code></a>, <a href="../../tests/unit/cli-notes.test.ts"><code>cli-notes.test.ts</code></a></td><td>The files, bounds and chain; the routes' refusals, isolation and logs; reset and erase; the SDK; <code>asha --notes</code></td></tr>
+<tr><td>Team notes, agent suite</td><td><a href="../../tests/agents/team-notes.test.ts"><code>team-notes.test.ts</code></a></td><td>A server note read verbatim on another channel by another user after a daemon restart; a user note stays with its user (team-notes A24)</td></tr>
 </tbody>
 </table>
 </div>

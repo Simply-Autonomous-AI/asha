@@ -43,18 +43,36 @@ export function listLines(listed: StateListResponse): string[] {
 
 /** The listing narrowed to what a selector names, and, for an erase, to saved memory and transcripts alone. */
 export function narrowed(listed: StateListResponse, selector: StateSelector, memoryOnly: boolean): StateListResponse {
-  const named = (kind: 'agent' | 'channel', identity: string): boolean => {
+  const named = (kind: StateListResponse['assets'][number]['kind'], identity: string): boolean => {
     if ('all' in selector) return true;
-    if (kind === 'channel') return selector.name === undefined && identity === selector.channel;
-    const [channel, team, name] = identity.split('/');
-    return (
-      channel === selector.channel &&
-      (selector.name === undefined || (name === selector.name && team === (selector.team ?? '-')))
-    );
+    switch (kind) {
+      case 'channel':
+        return selector.name === undefined && identity === selector.channel;
+      case 'team': {
+        // A team's notes (docs/plans/archive/team-notes.md R15, R16): a channel named whole names its users' files, `<team>/user/<c>/<key>`.
+        const [, scope, channel] = identity.split('/');
+        return selector.name === undefined && scope === 'user' && channel === selector.channel;
+      }
+      case 'agent': {
+        const [channel, team, name] = identity.split('/');
+        return (
+          channel === selector.channel &&
+          (selector.name === undefined || (name === selector.name && team === (selector.team ?? '-')))
+        );
+      }
+      default: {
+        const unknown: never = kind;
+        throw new Error(`unknown saved state kind: ${String(unknown)}`);
+      }
+    }
   };
-  // An erase removes saved memory and the user's lines of a channel's transcript (docs/plans/archive/inspectable-logs.md R6 (c)).
+  // An erase removes saved memory, the user's lines of a channel's transcript (docs/plans/archive/inspectable-logs.md
+  // R6 (c)) and the user's notes file of each team on the channel (docs/plans/archive/team-notes.md R16).
   const erased = (a: StateListResponse['assets'][number]): boolean =>
-    (a.kind === 'agent' && a.asset === 'memory') || (a.kind === 'channel' && a.asset === 'transcript');
+    (a.kind === 'agent' && a.asset === 'memory') ||
+    (a.kind === 'channel' && a.asset === 'transcript') ||
+    // A user's notes file, a corrupt one too (listed `unreadable`, its name a user's key): the erase removes it whole.
+    (a.kind === 'team' && (a.asset === 'notes' || (a.asset === 'unreadable' && /\/[0-9a-f]{16}$/.test(a.identity))));
   const assets = listed.assets.filter((a) => named(a.kind, a.identity) && (!memoryOnly || erased(a)));
   const pending = memoryOnly ? [] : listed.pending.filter((p) => named('agent', p.identity));
   return {
@@ -139,6 +157,11 @@ export class ErasePrinter {
       case 'transcript_erased':
         out.stdout(
           `erased user ${user} from channel ${event.channel} transcript (${String(event.lines)} lines, ${String(event.bytes)} bytes)\n`,
+        );
+        return undefined;
+      case 'notes_erased':
+        out.stdout(
+          `erased user ${user} from team ${event.team} notes (${String(event.notes)} notes, ${String(event.bytes)} bytes)\n`,
         );
         return undefined;
       case 'erase_done':

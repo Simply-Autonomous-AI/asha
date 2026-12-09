@@ -541,11 +541,10 @@ describe('files with a message (portal R8a)', () => {
   /** A file whose name and size are all a refusal before the space reads. */
   const sized = (name: string, size: number): File => ({ name, size }) as File;
 
-  it('refuses a picked file by its name, the deny list, its size, then the count — in that order, before any space opens', async () => {
+  it('refuses a picked file by its name, the deny list, then the count — in that order, before any space opens; never by its size (2026-12-07)', async () => {
     const { client, send, blocks } = sendPage({ user: 'ann' });
     await send({ text: 'a' }, [sized('ok.txt', 1), sized('a/b', 1)]);
     await send({ text: 'b' }, [sized('.netrc', 1)]);
-    await send({ text: 'c' }, [sized('big.bin', 25_000_001)]);
     await send(
       { text: 'd' },
       Array.from({ length: 11 }, (_, i) => sized(`f${String(i)}.txt`, 1)),
@@ -558,11 +557,13 @@ describe('files with a message (portal R8a)', () => {
           '✗ a/b: the name is "." or "..", or holds "/", NUL or another control character\n',
         ],
         ['ann → main, 1 file', 'failed', '✗ .netrc: on the credential deny list (a file named .netrc)\n'],
-        ['ann → main, 1 file', 'failed', '✗ big.bin: over 25,000,000 bytes\n'],
         ['ann → main, 11 files', 'failed', '✗ f10.txt: more than 10 files\n'],
       ],
       [],
     ]);
+    // A file of 200,000,001 bytes passes every rule of the page: the space is asked for it.
+    await send({ text: 'c' }, [sized('big.bin', 200_000_001)]);
+    expect(client.streamCalls.map((call) => call.path)).toEqual(['/v1/channel/space']);
   });
 
   it("opens the channel's space (with the recipe), warns of each cloud agent, uploads the manifest and files, and sends the upload's id", async () => {

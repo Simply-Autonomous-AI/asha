@@ -32,9 +32,28 @@ export interface SwitchSources {
   readonly thumbs: () => boolean | Promise<boolean>;
   /** Whether the relay answers the owner's delete and rename: it was given a files hook (files-delete-rename R8). */
   readonly manage: () => boolean | Promise<boolean>;
+  /**
+   * Whether the host takes a direct upload (the web plan direct-uploads.md R2): the mint's answer carried `uploads: true`
+   * and a `bucket`, and the channels' mode in force is `on`.
+   */
+  readonly s3up: () => boolean | Promise<boolean>;
 }
 
-const FLAGS = ['telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage'] as const;
+const FLAGS = ['telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage', 's3up'] as const;
+
+/**
+ * direct-uploads R2: `s3up` is on exactly when the mint offered `uploads` and named a bucket, and the channels' mode in
+ * force is `on`.
+ */
+export function directReady(
+  grant: () => { readonly uploads: boolean; readonly bucket: string | undefined },
+  mode: () => Promise<Switches['channels']>,
+): () => Promise<boolean> {
+  return async () => {
+    const { uploads, bucket } = grant();
+    return uploads && bucket !== undefined && (await mode()) === 'on';
+  };
+}
 
 /** files-delete-rename R8: `manage` is on exactly when the relay is given the uploader as its files hook. */
 export function manageReady(files: FilesHook | undefined): () => boolean {
@@ -90,6 +109,7 @@ export function switchesReader(sources: SwitchSources, logger: Logger): () => Pr
       inference: on('inference'),
       thumbs: on('thumbs'),
       manage: on('manage'),
+      s3up: on('s3up'),
       channels: 'value' in mode ? mode.value : 'off',
     };
   };

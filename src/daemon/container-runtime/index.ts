@@ -519,9 +519,15 @@ export interface ContainerRuntime {
   removeVolume(name: string): Promise<void>;
   /**
    * Streams a tar into a container's / (`docker cp - <c>:/`). The archive ending is how a caller ends the copy's
-   * input early; `signal` aborting kills it (and rejects with its reason).
+   * input early; `signal` aborting kills it (and rejects with its reason). Bounded at `timeoutMs`, DOCKER_TIMEOUT_MS
+   * unless the caller sizes it (an upload's, by its bytes: agent-files R3a as amended 2026-12-07).
    */
-  copyIn(name: string, archive: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<DockerOutcome>;
+  copyIn(
+    name: string,
+    archive: AsyncIterable<Uint8Array>,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<DockerOutcome>;
   /** agent-files R3a's rollback one-shot, exactly; `signal` aborting kills its client (and rejects with its reason). */
   rollback(spec: RollbackSpec, signal?: AbortSignal): Promise<DockerOutcome>;
   /**
@@ -2640,10 +2646,15 @@ export class ColimaRuntime implements ContainerRuntime {
       throw new ContainerRuntimeError(`docker volume rm ${name} failed: ${result.stderr.trim()}`);
   }
 
-  async copyIn(name: string, archive: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<DockerOutcome> {
+  async copyIn(
+    name: string,
+    archive: AsyncIterable<Uint8Array>,
+    signal?: AbortSignal,
+    timeoutMs: number = DOCKER_TIMEOUT_MS,
+  ): Promise<DockerOutcome> {
     try {
       const result = await this.props.runner.stream('docker', ['cp', '-', `${name}:/`], {
-        timeoutMs: DOCKER_TIMEOUT_MS,
+        timeoutMs,
         env: { DOCKER_HOST: this.requireDockerHost() },
         stdin: archive,
         ...(signal === undefined ? {} : { signal }),

@@ -1806,7 +1806,8 @@ describe('the environment fingerprint (demo-selector R7, A3)', () => {
       recursive: true,
       filter: (src) => statSync(src).isDirectory() || src.endsWith('.json'),
     });
-    // The team's one model, cached (image-generation R33): the fingerprint names its digest, and no other model.
+    // The team's two models (image-generation R33, and the critic on the 27B since R48 (j)): the instruct model cached,
+    // so the fingerprint names its digest, and the 27B not, so absent.
     const file = join(REPO, 'catalogue', 'qwen3-vl-8b-instruct-q4_k_m.json');
     const cachedVl = `sha256-${treeDigest(parseCatalogueEntry(JSON.parse(readFileSync(file, 'utf8')), file).files)}`;
     mkdirSync(join(f.modelsDir, cachedVl), { recursive: true });
@@ -1821,7 +1822,7 @@ describe('the environment fingerprint (demo-selector R7, A3)', () => {
     const fingerprint = await environmentFingerprint({ runner, root: f.root, modelsDir: f.modelsDir, demos: [d2] });
     expect(fingerprint).toEqual({
       ...answered(f),
-      models: { 'qwen3-vl-8b-instruct-q4_k_m': cachedVl },
+      models: { 'qwen3-vl-8b-instruct-q4_k_m': cachedVl, 'qwen3.8-27b-q8_0': 'absent' },
     });
     expect(runner.lines()).toEqual(FIVE);
     expect(runner.calls.map((c) => c.options)).toEqual(FIVE_OPTIONS);

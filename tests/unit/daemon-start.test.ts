@@ -3368,6 +3368,8 @@ describe("the shared VM's one sweep of a home's leftovers, settled once (docs/pl
           on: () => undefined,
           off: () => undefined,
           cwd: () => s.root,
+          getActiveResourcesInfo: () => [],
+          exit: () => undefined,
         },
         { self: 'main.js', root: await builtRoot(parent) },
         { spawn: unexpectedSpawn, execFile: unexpectedExecFile, isatty: () => false },

@@ -1,0 +1,27 @@
+{
+  "kind": "hosted",
+  "id": "longcat-image-edit-scheduler",
+  "repo": "meituan-longcat/LongCat-Image-Edit",
+  "revision": "7b54ef423aa7854be7861600024be5c56ab7875a",
+  "weights": "scheduler/scheduler_config.json",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 4636,
+      "sha256": "977e014461940d1e461f24f6091a907b4daa9b831a35382e3f05a5b2a2e054d5"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 273,
+      "sha256": "63b6d2fa93579e383a308009bfd5ae12e61f8950017dd749302f8d54bb3520b6"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/meituan-longcat/LongCat-Image-Edit/blob/7b54ef423aa7854be7861600024be5c56ab7875a/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

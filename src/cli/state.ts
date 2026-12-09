@@ -7,6 +7,7 @@ import { access } from 'node:fs/promises';
 
 import { LockHeld, acquirePidLock } from '../daemon/process/index.js';
 import { StateInsideGitTree, StateStore, nodeStateFs, selectorProblem } from '../daemon/state/index.js';
+import { NOTES_TEAM_ID, TeamNotesStore } from '../daemon/notes/index.js';
 import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../daemon/transcripts/index.js';
 import { boundedSignal } from '../shared/abort.js';
 import { present } from '../shared/assert-present.js';
@@ -80,7 +81,7 @@ function scanResetArgs(argv: readonly string[]): ScannedResetArgs {
     }
     const eq = arg.indexOf('=');
     const key = eq > 0 ? arg.slice(0, eq) : '';
-    if (!['channel', 'name', 'team', 'user'].includes(key))
+    if (!['channel', 'name', 'team', 'user', 'notes'].includes(key))
       return scanResetArgsProblem(`unrecognized argument: ${arg}`);
     if (values.has(key)) return scanResetArgsProblem(`${key}= given twice`);
     values.set(key, arg.slice(eq + 1));
@@ -128,10 +129,27 @@ function userArgProblem(all: boolean, user: string | undefined): string | undefi
   return userIdProblem(user, { isDefault: false });
 }
 
-function parseResetArgs(argv: readonly string[]): ResetArgs | string {
+/** `--reset-state notes=<team> [--yes]` (docs/plans/archive/team-notes.md R15): every notes file of one team. */
+interface NotesResetArgs {
+  readonly notes: string;
+  readonly yes: boolean;
+}
+
+/** parseResetArgs' `notes=` (team-notes R15): alone but for `--yes`, a team's id checked before any path is formed. */
+function notesResetArgs(all: boolean, yes: boolean, values: Map<string, string>): NotesResetArgs | string {
+  const team = present(values.get('notes'), 'notes=, just found');
+  // Every return typed as the result, as resetArgsProblem's and resetArgsOk's are (sonarjs/function-return-type).
+  const result = (r: NotesResetArgs | string): NotesResetArgs | string => r;
+  if (all || values.size !== 1) return result('notes= names nothing else');
+  if (!NOTES_TEAM_ID.test(team)) return result(`notes: ${JSON.stringify(team)} is not a team's id`);
+  return result({ notes: team, yes });
+}
+
+function parseResetArgs(argv: readonly string[]): ResetArgs | NotesResetArgs | string {
   const scanned = scanResetArgs(argv);
   if (typeof scanned === 'string') return resetArgsProblem(scanned);
   const { all, yes, values } = scanned;
+  if (values.has('notes')) return notesResetArgs(all, yes, values);
   const channel = values.get('channel');
   const name = values.get('name');
   const team = values.get('team');
@@ -154,7 +172,11 @@ function parseResetArgs(argv: readonly string[]): ResetArgs | string {
  * The saved state's files, when no daemon answers (R5): the daemon's own lock taken for the command, as a daemon
  * takes it at start, and released at its end; a live holder refuses it. Undefined once a refusal is printed.
  */
-async function offline<T>(ctx: Ctx, use: (store: StateStore) => Promise<T>, whenNoHome: T): Promise<T | undefined> {
+export async function offline<T>(
+  ctx: Ctx,
+  use: (store: StateStore, notes: TeamNotesStore) => Promise<T>,
+  whenNoHome: T,
+): Promise<T | undefined> {
   const paths = harnessPaths(ctx.env);
   try {
     await access(paths.home);
@@ -175,18 +197,27 @@ async function offline<T>(ctx: Ctx, use: (store: StateStore) => Promise<T>, when
     throw error;
   }
   try {
-    return await use(
-      new StateStore({
-        dir: paths.stateDir,
-        fs: nodeStateFs,
-        logger,
-        clock: () => new Date(),
-        insideGitTree,
-        // The channels' transcripts, listed and reset with the rest (docs/plans/archive/inspectable-logs.md R6): no daemon
-        // writes them while this command holds the daemon's lock.
-        transcripts: new TranscriptFolder({ dir: transcriptsDir(paths.logsDir), files: nodeTranscriptFiles }),
-      }),
-    );
+    // The teams' notes (docs/plans/archive/team-notes.md R1, R15, R17), listed and reset with the rest, as the daemon's are.
+    // Each asks saved state's git-tree check first (agent-persistence R2), as the daemon's do.
+    const notes: TeamNotesStore = new TeamNotesStore({
+      dir: paths.stateDir,
+      fs: nodeStateFs,
+      clock: () => new Date(),
+      logger,
+      guard: () => state.guard(),
+    });
+    const state: StateStore = new StateStore({
+      dir: paths.stateDir,
+      fs: nodeStateFs,
+      logger,
+      clock: () => new Date(),
+      insideGitTree,
+      // The channels' transcripts, listed and reset with the rest (docs/plans/archive/inspectable-logs.md R6): no daemon
+      // writes them while this command holds the daemon's lock.
+      transcripts: new TranscriptFolder({ dir: transcriptsDir(paths.logsDir), files: nodeTranscriptFiles }),
+      notes,
+    });
+    return await use(state, notes);
   } catch (error) {
     if (error instanceof StateInsideGitTree) {
       ctx.stderr(`✗ ${error.message}\n`);
@@ -244,7 +275,7 @@ export async function listState(ctx: Ctx): Promise<number> {
  * printed, then on a terminal the typed word `reset` — one line read, and the input closed after it (readAnswer) —
  * off one `--yes`; anything else, the end of input or an interrupt too, is `✗ reset cancelled`.
  */
-async function confirmed(ctx: Ctx, args: ResetArgs, matching: StateListResponse): Promise<boolean> {
+async function confirmed(ctx: Ctx, args: { readonly yes: boolean }, matching: StateListResponse): Promise<boolean> {
   for (const line of listLines(matching)) ctx.stdout(`${line}\n`);
   if (ctx.input.isTerminal) {
     ctx.stderr('type reset to remove them: ');
@@ -317,13 +348,72 @@ async function resetOffline(ctx: Ctx, args: ResetArgs, needsConfirmation: boolea
   return outcome;
 }
 
-/** `asha --reset-state …` (R5; with `user=`, R16's erase). */
+/** The `✗` line when a team has no notes saved (team-notes R15). */
+const noNotesLine = (team: string): string => `✗ nothing saved matches notes=${team}\n`;
+
+/** A team's notes files in a listing (team-notes R15): what `notes=<team>` removes. */
+function teamNotes(listing: StateListResponse, team: string): StateListResponse {
+  const assets = listing.assets.filter((a) => a.kind === 'team' && a.identity.startsWith(`${team}/`));
+  return { assets, pending: [], totalBytes: assets.reduce((n, a) => n + a.bytes, 0) };
+}
+
+/**
+ * `asha --reset-state notes=<team> [--yes]` (docs/plans/archive/team-notes.md R15): the team's notes files listed and confirmed
+ * as `all` is, then removed through the daemon or, with none, offline under its lock.
+ */
+async function resetNotes(ctx: Ctx, args: NotesResetArgs): Promise<number> {
+  const daemon = await findDaemonAfterStop(ctx, { warnStale: true, stopping: false });
+  if (daemon.kind === 'failed') return EXIT.failed;
+  const confirm = async (listing: StateListResponse): Promise<boolean> => {
+    const matching = teamNotes(listing, args.notes);
+    if (matching.assets.length === 0) {
+      ctx.stderr(noNotesLine(args.notes));
+      return false;
+    }
+    return confirmed(ctx, args, matching);
+  };
+  if (daemon.kind === 'running') {
+    const all = await listed(ctx);
+    if (all === undefined || !(await confirm(all))) return EXIT.failed;
+    const response = await control(ctx, daemon, Routes.stateReset, { notes: args.notes });
+    if (response.status === 409) {
+      const refusal = (await response.json()) as { error: string; reason: StateRefusalReason };
+      ctx.stderr(refusal.reason === 'nothing_matches' ? noNotesLine(args.notes) : `✗ ${refusal.error}\n`);
+      return EXIT.failed;
+    }
+    if (!response.ok) {
+      ctx.stderr(daemonRefusedLine('refused the reset', response.status, await response.text()));
+      return EXIT.failed;
+    }
+    for (const line of removedLines(((await response.json()) as StateResetResponse).removed)) ctx.stdout(`${line}\n`);
+    return EXIT.ok;
+  }
+  const outcome = await offline<number>(
+    ctx,
+    async (store) => {
+      if (!(await confirm(await store.list()))) return EXIT.failed;
+      const removed = await store.resetNotes(args.notes);
+      if (removed === 'nothing_matches') {
+        ctx.stderr(noNotesLine(args.notes));
+        return EXIT.failed;
+      }
+      for (const line of removedLines(removed)) ctx.stdout(`${line}\n`);
+      return EXIT.ok;
+    },
+    -1,
+  );
+  if (outcome === -1) ctx.stderr(noNotesLine(args.notes));
+  return outcome === undefined || outcome === -1 ? EXIT.failed : outcome;
+}
+
+/** `asha --reset-state …` (R5; with `user=`, R16's erase; `notes=`, team-notes R15). */
 export async function resetState(ctx: Ctx, argv: readonly string[]): Promise<number> {
   const args = parseResetArgs(argv);
   if (typeof args === 'string') {
     ctx.stderr(`✗ ${args}\n`);
     return EXIT.usage;
   }
+  if ('notes' in args) return resetNotes(ctx, args);
   if (args.user !== undefined) return eraseUser(ctx, args);
   const needsConfirmation = 'all' in args.selector || args.selector.name === undefined;
   const daemon = await findDaemonAfterStop(ctx, { warnStale: true, stopping: false });

@@ -331,6 +331,8 @@ export async function portalHarness(): Promise<PortalHarness> {
           });
           return () => undefined;
         },
+        // This --server runs in the test's own process, which must not be ended from here.
+        exitWhenHeld: () => undefined,
         spawnServer: () => Promise.reject(new Error('the daemon is already running; the CLI must not spawn another')),
         kill: () => undefined,
         isAlive: () => true,

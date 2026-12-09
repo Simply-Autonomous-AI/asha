@@ -1,0 +1,77 @@
+{
+  "kind": "hosted",
+  "id": "hidream-i1-fast",
+  "repo": "HiDream-ai/HiDream-I1-Fast",
+  "revision": "4856a5d8cd6fbd194780ed9f289bdf696d3afc10",
+  "weights": "transformer/diffusion_pytorch_model-00001-of-00007.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 7308,
+      "sha256": "932bb20b16ae7c11001fed2858fb46bfd0a5a017338896b964d315c1f3677873"
+    },
+    {
+      "path": "model_index.json",
+      "size": 836,
+      "sha256": "6dcf42120d2aeb2b2219dca2ed7ced3e11e8e7d06b2a316075140df3d0d03067"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 498,
+      "sha256": "40850c7d2ddbe87a0afe1007b6b7f9107022c34b401d2bf86b999c6e9dc3f812"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 876,
+      "sha256": "7daa489bf0eaa4b0123ded64c2068544fc622f8c67603d1511815e2c1ffc1d61"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00001-of-00007.safetensors",
+      "size": 4985892896,
+      "sha256": "7a2bd00486df24742f5e6a9c1fe2729f1decb9fccb95efc421836ec963e1b37d"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00002-of-00007.safetensors",
+      "size": 4982937816,
+      "sha256": "833d842fd1f0bb4aaf0c77d3a482b1a033638e3cfdea5a0720708dc431146dad"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00003-of-00007.safetensors",
+      "size": 4993382384,
+      "sha256": "ccddaf0d33ad01b203ea93f457e7a948470d7f44bad1455d156564e80e0fba82"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00004-of-00007.safetensors",
+      "size": 4977488520,
+      "sha256": "d8ffd12e207e8f6e628c67dc7ac6989584681e07541d22d4ddb3950d28b3b057"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00005-of-00007.safetensors",
+      "size": 4993217256,
+      "sha256": "6c81d99d1db6f4b648c3eb437f855d3d17c7416153660112b43fa6a10545ac72"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00006-of-00007.safetensors",
+      "size": 4993217240,
+      "sha256": "b4caec33feaeeb4333c7907b2d34bd5f2729aa1bf8242392bd563e7e182cdf45"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00007-of-00007.safetensors",
+      "size": 4285536688,
+      "sha256": "65e10d42f22067920891ea004d733c5de61a6a1d5bc99a6fa2bc2c233e9029b3"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "size": 181734,
+      "sha256": "4bc6f02f4725201cfbb22e98772974e549cd8249df74aba0e95645aa47917f0b"
+    }
+  ],
+  "license": {
+    "id": "mit",
+    "source": "https://huggingface.co/HiDream-ai/HiDream-I1-Fast/blob/4856a5d8cd6fbd194780ed9f289bdf696d3afc10/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

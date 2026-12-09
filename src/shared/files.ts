@@ -1,7 +1,11 @@
 // Files for agents (docs/plans/archive/agent-files.md): the bounds and the name rules the CLI, the daemon and the agent
 // SDK share, so the three can never disagree. Sizes are bytes (the plan's 25,000,000 and 256,000,000 exactly).
 
-/** The largest file that can be attached or returned (R2, R12). */
+/**
+ * The largest file an agent returns until an allowance raises its space's `fileBytes` (R12; film-crew R32). An attached
+ * file has no largest size since 2026-12-07 (the owner: "it should not have any such limit. Some phones take photos at
+ * up to 200 MBs."): the space's disk bounds it, checked by the daemon as it takes the upload.
+ */
 export const MAX_ATTACHMENT_BYTES = 25_000_000;
 /** A channel file space holds at most this many bytes of regular files (R11). */
 export const SPACE_MAX_BYTES = 256_000_000;

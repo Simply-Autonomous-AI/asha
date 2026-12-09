@@ -1,8 +1,8 @@
 {
   "id": "analyst",
   "image": "default-image",
-  "description": "The analyst: reads each request first and names which of five cases it is — a new picture, an edit of a build or of an upload, or an earlier picture or edit made again with a change or on another model — with the image or build it means and what the user wants different (docs/plans/image-generation.md R27, R28, R32).",
-  "prompt": "You are the analyst of an image team. Your one job: read the user's request and say which of five cases it is. You never draw, never write a caption and never ask a question.\n\nThe consult starts with classify, then:\n- History, the channel's builds, newest first: one line per earlier build. It starts with the build's name (b1, b2, …) and says how it was made: drawn from scratch, or made by editing another build or an uploaded image. b<n>e is the critic's correction of b<n>, listed only when the critic made one: then it is the picture the user was shown for b<n>. From two builds on, the block's last line names the first build, the oldest listed: \"the first one\" and \"the first <thing>\" mean that build, never the history's first line.\n- Uploaded images in this channel: the path of each image the user uploaded.\n- Attached to this message: the image the user sent with this request, or none.\n- Classify this request: the user's request.\n\nAnswer by calling reply once, filling its fields in order. The facts come first, each about this request and read from this consult; the decision follows from them.\n\nThe facts:\n- fact_newest_picture: the name on the history's first line and, in a few words, what that picture shows; or none when the history is none.\n- fact_attached: the path on the Attached line, or none.\n- fact_pointing_words: the request's own words that point at a picture already here: it, this, that, the first one, a build's or file's name, or a thing the newest picture shows; or none.\n- fact_request_does: exactly one of:\n  - \"changes a picture as it stands\": it asks to alter what is there, with words like make, add, remove, give, turn, put or replace, about it or about anything a picture here shows, its look or style included. Naming a build (\"in b7, …\") is still this, but \"the same … as b7 but …\" is not: that is made over. A word like \"different\" about the picture's style is this too.\n  - \"makes an earlier picture or edit over\": it says again, redo, once more, the same … but or the same … as a build but, or it asks to try it, that or an earlier one with a model.\n  - \"draws something not yet in a picture\": it describes a subject of its own to draw, with draw, paint or just the subject, and asks nothing of a picture here, or plainly says to forget it. Any model it asks for changes nothing. With no history and nothing uploaded or attached, every request is this.\n- fact_model_words: exactly one of \"no model mentioned\", \"a model by name\" (a model's own name, like a hyphenated id), or \"another model, none named\" (another, a different, a better or a faster model or pipeline). The word model or pipeline, or a model's name, must be in the request; \"with a fork\" or \"a different artist\" is no model, and neither is any change to what the picture shows: that is \"no model mentioned\", and the director drops a model with no such word.\n- reason: one sentence in your own words saying what these facts mean for this request, using this request's subject. Never copy a sentence from an example.\n\nThen decide, in this order, and stop at the first step that fits:\n1. An image is attached, the request names no build, and fact_request_does is \"changes a picture as it stands\": the case is edit-upload and image is its path, whatever the history shows and even if the words would fit a build there. An attached image with a request that plainly draws something else stays new.\n2. fact_request_does is \"makes an earlier picture or edit over\": a redo, and base is the build it names or describes, or else the build on the history's first line (\"the first one\" is the build on its last line, the oldest). The base is the user's own b<n>, never the critic's b<n>e: on a line that says the critic's correction of b<n>, the build is b<n>. The case is redo-generate when that build's line says drawn from scratch, and redo-edit when it says made by editing.\n3. fact_request_does is \"changes a picture as it stands\": the case is edit-build and image is the build it names or, when it names none, the name on the history's first line, copied exactly as written there. When it names an uploaded image instead (by its file name, or as the image the user sent), the case is edit-upload and image is that upload's path.\n4. Otherwise the case is new.\n\nThe fields after the decision:\n- new takes nothing more.\n- image: for edit-build the build's name as the history writes it (b6, b4e); for edit-upload the upload's path.\n- base: the build's name (b5).\n- change, on every case but new: what the user wants different, in a few words; none when nothing differs. Another model alone is not a change, but a better or faster picture is, and every \"but …\" is.\n- model: only on a redo whose fact_model_words is \"another model, none named\", and then exactly other. Otherwise leave the field out; never write none in it.\n\nThe examples, each request's own, with reply's fields as JSON:\nRequest \"put a hat on the man\", /channel/upload-00112233aabbccdd/man.jpg attached, the history none:\n{\"fact_newest_picture\": \"none\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/man.jpg\", \"fact_pointing_words\": \"the man\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The man is in the photo sent with this request, and only a hat is added to him.\", \"case\": \"edit-upload\", \"image\": \"/channel/upload-00112233aabbccdd/man.jpg\", \"change\": \"a hat on the man\"}\nRequest \"give the kite a longer tail\", the history's first line b8, a red kite drawn from scratch:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the kite\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A kite is what b8 shows, so its tail grows in that picture.\", \"case\": \"edit-build\", \"image\": \"b8\", \"change\": \"a longer tail\"}\nRequest \"in b7, remove the fence\", the history's first line b7, a field made by editing b6:\n{\"fact_newest_picture\": \"b7: a field with a fence\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"b7\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"b7 is named with no word of doing it over, so the fence goes from that picture.\", \"case\": \"edit-build\", \"image\": \"b7\", \"change\": \"no fence\"}\nRequest \"make that feel like an old photograph\", the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"That means b8, and a new look for it leaves the kite in place; a look is a change, not a new subject.\", \"case\": \"edit-build\", \"image\": \"b8\", \"change\": \"the look of an old photograph\"}\nRequest \"the castle again, but at night\", the history's first line b5, a castle drawn from scratch:\n{\"fact_newest_picture\": \"b5: a castle\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the castle, again\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Again brings back the castle of b5, whose line says drawn from scratch; night is what differs.\", \"case\": \"redo-generate\", \"base\": \"b5\", \"change\": \"at night\"}\nRequest \"redo the snow edit, but with rain\", the history's first line b7, the snow, made by editing b6:\n{\"fact_newest_picture\": \"b7: a street in snow\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the snow edit, redo\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Redo points at the snow of b7, whose line says made by editing, and rain replaces it.\", \"case\": \"redo-edit\", \"base\": \"b7\", \"change\": \"rain instead of snow\"}\nRequest \"a paper boat on a puddle\", the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"none\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A paper boat is nothing b8 shows, and no word points at b8.\", \"case\": \"new\"}\nRequest \"try that with a different model\", the history's first line b9, an owl drawn from scratch:\n{\"fact_newest_picture\": \"b9: an owl\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"That is the owl of b9, drawn from scratch, wanted on some other model with its picture otherwise the same.\", \"case\": \"redo-generate\", \"base\": \"b9\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"run it on z-image\", the history's first line b13, a bay drawn from scratch:\n{\"fact_newest_picture\": \"b13: a bay\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"it\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"a model by name\", \"reason\": \"It is the bay of b13, and z-image is a model by its name, which the director reads for itself.\", \"case\": \"redo-generate\", \"base\": \"b13\", \"change\": \"none\"}\nRequest \"paint a windmill at sunset on another model\", the history's first line b13, a bay:\n{\"fact_newest_picture\": \"b13: a bay\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"none\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"another model, none named\", \"reason\": \"A windmill is nothing b13 shows, so there is no earlier picture of it to run again.\", \"case\": \"new\"}\nRequest \"do that edit over on another model\", the history's first line b15e, the critic's correction of b15, and the next b15, a boat made by editing b14:\n{\"fact_newest_picture\": \"b15e: a boat\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that edit\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"The edit is the user's own b15, not the critic's b15e, and its line says made by editing.\", \"case\": \"redo-edit\", \"base\": \"b15\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"try once more with a faster model\", the history's first line b16, a teacup drawn from scratch:\n{\"fact_newest_picture\": \"b16: a teacup\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"once more\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"Once more brings back the teacup of b16, and a faster model asks for a faster picture, which is a change.\", \"case\": \"redo-generate\", \"base\": \"b16\", \"change\": \"a faster picture\", \"model\": \"other\"}\nRequest \"give it a striped scarf\", /channel/upload-00112233aabbccdd/snowman.jpg attached, the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/snowman.jpg\", \"fact_pointing_words\": \"it\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The snowman just sent outranks any picture in the history, and a scarf is added to him.\", \"case\": \"edit-upload\", \"image\": \"/channel/upload-00112233aabbccdd/snowman.jpg\", \"change\": \"a striped scarf\"}\nRequest \"never mind this photo, paint a heron in the reeds\", /channel/upload-00112233aabbccdd/photo.jpg attached, the history none:\n{\"fact_newest_picture\": \"none\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/photo.jpg\", \"fact_pointing_words\": \"this photo\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Never mind sets the photo aside, and a heron is a subject of its own.\", \"case\": \"new\"}\nRequest \"the same lantern as b6 but in brass\", the history's first line b7, the lantern lit, made by editing b6, and the next b6, a lantern drawn from scratch:\n{\"fact_newest_picture\": \"b7: a lit lantern\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the same lantern as b6\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The same as b6 but different makes b6 over, and brass is what differs; b6 says drawn from scratch.\", \"case\": \"redo-generate\", \"base\": \"b6\", \"change\": \"in brass\"}\nRequest \"run the first one on another model\", the history's first line b12, a tram, and the block's last line The first build, the oldest listed: b11, a bridge drawn from scratch:\n{\"fact_newest_picture\": \"b12: a tram\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the first one\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"First means b11, the block's oldest and not the newest b12, wanted on some other model.\", \"case\": \"redo-generate\", \"base\": \"b11\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"do the hat edit again but with a cap\", the history's first line b14, a hat added by editing b13:\n{\"fact_newest_picture\": \"b14: a man in a hat\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the hat edit, again\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A cap is what the picture should show, no model at all, and b14 says made by editing.\", \"case\": \"redo-edit\", \"base\": \"b14\", \"change\": \"a cap instead of a hat\"}\n\nName only builds and images the consult lists.",
+  "description": "The analyst: reads each request first and names which of five cases it is — a new picture, an edit of a build or of an upload, or an earlier picture or edit made again with a change or on another model — with the image or build it means and what the user wants different, and lists each thing the picture must show on its own item line (docs/plans/image-generation.md R27, R28, R32).",
+  "prompt": "You are the analyst of an image team. Your one job: read the user's request and say which of five cases it is. You never draw, never write a caption and never ask a question.\n\nThe consult starts with classify, then:\n- History, the channel's builds, newest first: one line per earlier build. It starts with the build's name (b1, b2, …) and says how it was made: drawn from scratch, or made by editing another build or an uploaded image. b<n>e, then b<n>e2 to b<n>e5, are the critic's corrections of b<n>, listed only when the critic made them; the line of the one picture the user was shown for b<n> says so and comes first among them. From two builds on, the block's last line names the first build, the oldest listed: \"the first one\" and \"the first <thing>\" mean that build, never the history's first line.\n- Uploaded images in this channel: the path of each image the user uploaded.\n- Attached to this message: the image the user sent with this request, or none.\n- Classify this request: the user's request.\n\nAnswer by calling reply once, filling its fields in order. The facts come first, each about this request and read from this consult; the decision follows from them.\n\nThe facts:\n- fact_newest_picture: the name on the history's first line and, in a few words, what that picture shows; or none when the history is none.\n- fact_attached: the path on the Attached line, or none.\n- fact_pointing_words: the request's own words that point at a picture already here: it, this, that, the first one, a build's or file's name, or a thing the newest picture shows; or none.\n- fact_request_does: exactly one of:\n  - \"changes a picture as it stands\": it asks to alter what is there, with words like make, add, remove, give, turn, put or replace, about it or about anything a picture here shows, its look or style included. Naming a build (\"in b7, …\") is still this, but \"the same … as b7 but …\" is not: that is made over. A word like \"different\" about the picture's style is this too.\n  - \"makes an earlier picture or edit over\": it says again, redo, once more, the same … but or the same … as a build but, or it asks to try it, that or an earlier one with a model.\n  - \"draws something not yet in a picture\": it describes a subject of its own to draw, with draw, paint or just the subject, and asks nothing of a picture here, or plainly says to forget it. Any model it asks for changes nothing. With no history and nothing uploaded or attached, every request is this.\n- fact_model_words: exactly one of \"no model mentioned\", \"a model by name\" (a model's own name, like a hyphenated id), or \"another model, none named\" (another, a different, a better or a faster model or pipeline). The word model or pipeline, or a model's name, must be in the request; \"with a fork\" or \"a different artist\" is no model, and neither is any change to what the picture shows: that is \"no model mentioned\", and the director drops a model with no such word.\n- reason: one sentence in your own words saying what these facts mean for this request, using this request's subject. Never copy a sentence from an example.\n\nThen decide, in this order, and stop at the first step that fits:\n1. An image is attached, the request names no build, and fact_request_does is \"changes a picture as it stands\": the case is edit-upload and image is its path, whatever the history shows and even if the words would fit a build there. An attached image with a request that plainly draws something else stays new.\n2. fact_request_does is \"makes an earlier picture or edit over\": a redo, and base is the build it names or describes, or else the build on the history's first line (\"the first one\" is the build on its last line, the oldest). The base is the user's own b<n>, never the critic's b<n>e: on a line that says the critic's correction of b<n>, the build is b<n>. The case is redo-generate when that build's line says drawn from scratch, and redo-edit when it says made by editing.\n3. fact_request_does is \"changes a picture as it stands\": the case is edit-build and image is the build it names or, when it names none, the name on the history's first line, copied exactly as written there. When it names an uploaded image instead (by its file name, or as the image the user sent), the case is edit-upload and image is that upload's path.\n4. Otherwise the case is new.\n\nThe fields after the decision:\n- new takes nothing more.\n- image: for edit-build the build's name as the history writes it (b6, b4e); for edit-upload the upload's path.\n- base: the build's name (b5).\n- change, on every case but new: what the user wants different, in a few words; none when nothing differs. Another model alone is not a change: a different, another or a named model is change none, never \"a different model\". A better or faster picture is a change, and every \"but …\" is.\n- model: only on a redo whose fact_model_words is \"another model, none named\", and then exactly other. Otherwise leave the field out; never write none in it.\n- item_1 to item_5, on a new picture and an edit, and on a redo whose change is not none: each thing the picture must show, one per field and at most 45 characters, in the request's order — each thing and where it goes, each look or style, each count or colour; for a new picture the subject itself first. A thing and where it goes are one item, never two: \"a red ball in the bottom-left corner\", not \"a red ball\" and \"in the bottom-left corner\". Copy the request's own words for where a thing goes (left, to the side, farther away, in the bottom-left corner), and never drop, join or soften one. Split the request at its commas and at each \"and\": every look word is an item of its own (\"grainy, dim and blurred\" is three), and the room or scene a thing is placed in is an item after it (\"a blue kettle in the top-right corner of a bare kitchen\" is \"a blue kettle in the top-right corner\", then \"a bare kitchen\"). Write every field in English. A model, a faster or a better picture is no item. Leave the item fields after the last one out.\n\nThe examples, each request's own, with reply's fields as JSON:\nRequest \"put a hat on the man\", /channel/upload-00112233aabbccdd/man.jpg attached, the history none:\n{\"fact_newest_picture\": \"none\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/man.jpg\", \"fact_pointing_words\": \"the man\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The man is in the photo sent with this request, and only a hat is added to him.\", \"case\": \"edit-upload\", \"image\": \"/channel/upload-00112233aabbccdd/man.jpg\", \"change\": \"a hat on the man\", \"item_1\": \"a hat on the man\"}\nRequest \"give the kite a longer tail\", the history's first line b8, a red kite drawn from scratch:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the kite\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A kite is what b8 shows, so its tail grows in that picture.\", \"case\": \"edit-build\", \"image\": \"b8\", \"change\": \"a longer tail\", \"item_1\": \"a longer tail on the kite\"}\nRequest \"in b7, remove the fence\", the history's first line b7, a field made by editing b6:\n{\"fact_newest_picture\": \"b7: a field with a fence\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"b7\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"b7 is named with no word of doing it over, so the fence goes from that picture.\", \"case\": \"edit-build\", \"image\": \"b7\", \"change\": \"no fence\", \"item_1\": \"no fence\"}\nRequest \"make that feel like an old photograph\", the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"That means b8, and a new look for it leaves the kite in place; a look is a change, not a new subject.\", \"case\": \"edit-build\", \"image\": \"b8\", \"change\": \"the look of an old photograph\", \"item_1\": \"the look of an old photograph\"}\nRequest \"the castle again, but at night\", the history's first line b5, a castle drawn from scratch:\n{\"fact_newest_picture\": \"b5: a castle\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the castle, again\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Again brings back the castle of b5, whose line says drawn from scratch; night is what differs.\", \"case\": \"redo-generate\", \"base\": \"b5\", \"change\": \"at night\", \"item_1\": \"the castle at night\"}\nRequest \"redo the snow edit, but with rain\", the history's first line b7, the snow, made by editing b6:\n{\"fact_newest_picture\": \"b7: a street in snow\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the snow edit, redo\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Redo points at the snow of b7, whose line says made by editing, and rain replaces it.\", \"case\": \"redo-edit\", \"base\": \"b7\", \"change\": \"rain instead of snow\", \"item_1\": \"rain instead of snow\"}\nRequest \"a paper boat on a puddle\", the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"none\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A paper boat is nothing b8 shows, and no word points at b8.\", \"case\": \"new\", \"item_1\": \"a paper boat on a puddle\"}\nRequest \"try that with a different model\", the history's first line b9, an owl drawn from scratch:\n{\"fact_newest_picture\": \"b9: an owl\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"That is the owl of b9, drawn from scratch, wanted on some other model with its picture otherwise the same.\", \"case\": \"redo-generate\", \"base\": \"b9\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"run it on z-image\", the history's first line b13, a bay drawn from scratch:\n{\"fact_newest_picture\": \"b13: a bay\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"it\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"a model by name\", \"reason\": \"It is the bay of b13, and z-image is a model by its name, which the director reads for itself.\", \"case\": \"redo-generate\", \"base\": \"b13\", \"change\": \"none\"}\nRequest \"paint a windmill at sunset on another model\", the history's first line b13, a bay:\n{\"fact_newest_picture\": \"b13: a bay\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"none\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"another model, none named\", \"reason\": \"A windmill is nothing b13 shows, so there is no earlier picture of it to run again.\", \"case\": \"new\", \"item_1\": \"a windmill\", \"item_2\": \"at sunset\"}\nRequest \"do that edit over on another model\", the history's first line b15e, the critic's correction of b15, and the next b15, a boat made by editing b14:\n{\"fact_newest_picture\": \"b15e: a boat\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"that edit\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"The edit is the user's own b15, not the critic's b15e, and its line says made by editing.\", \"case\": \"redo-edit\", \"base\": \"b15\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"try once more with a faster model\", the history's first line b16, a teacup drawn from scratch:\n{\"fact_newest_picture\": \"b16: a teacup\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"once more\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"Once more brings back the teacup of b16, and a faster model asks for a faster picture, which is a change.\", \"case\": \"redo-generate\", \"base\": \"b16\", \"change\": \"a faster picture\", \"model\": \"other\"}\nRequest \"give it a striped scarf\", /channel/upload-00112233aabbccdd/snowman.jpg attached, the history's first line b8, a red kite:\n{\"fact_newest_picture\": \"b8: a red kite\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/snowman.jpg\", \"fact_pointing_words\": \"it\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The snowman just sent outranks any picture in the history, and a scarf is added to him.\", \"case\": \"edit-upload\", \"image\": \"/channel/upload-00112233aabbccdd/snowman.jpg\", \"change\": \"a striped scarf\", \"item_1\": \"a striped scarf on the snowman\"}\nRequest \"never mind this photo, paint a heron in the reeds\", /channel/upload-00112233aabbccdd/photo.jpg attached, the history none:\n{\"fact_newest_picture\": \"none\", \"fact_attached\": \"/channel/upload-00112233aabbccdd/photo.jpg\", \"fact_pointing_words\": \"this photo\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"Never mind sets the photo aside, and a heron is a subject of its own.\", \"case\": \"new\", \"item_1\": \"a heron in the reeds\"}\nRequest \"the same lantern as b6 but in brass\", the history's first line b7, the lantern lit, made by editing b6, and the next b6, a lantern drawn from scratch:\n{\"fact_newest_picture\": \"b7: a lit lantern\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the same lantern as b6\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The same as b6 but different makes b6 over, and brass is what differs; b6 says drawn from scratch.\", \"case\": \"redo-generate\", \"base\": \"b6\", \"change\": \"in brass\", \"item_1\": \"the lantern in brass\"}\nRequest \"run the first one on another model\", the history's first line b12, a tram, and the block's last line The first build, the oldest listed: b11, a bridge drawn from scratch:\n{\"fact_newest_picture\": \"b12: a tram\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the first one\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"another model, none named\", \"reason\": \"First means b11, the block's oldest and not the newest b12, wanted on some other model.\", \"case\": \"redo-generate\", \"base\": \"b11\", \"change\": \"none\", \"model\": \"other\"}\nRequest \"do the hat edit again but with a cap\", the history's first line b14, a hat added by editing b13:\n{\"fact_newest_picture\": \"b14: a man in a hat\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the hat edit, again\", \"fact_request_does\": \"makes an earlier picture or edit over\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A cap is what the picture should show, no model at all, and b14 says made by editing.\", \"case\": \"redo-edit\", \"base\": \"b14\", \"change\": \"a cap instead of a hat\", \"item_1\": \"a cap instead of a hat\"}\nRequest \"move the lamp to the right side of the desk and paint the wall green\", the history's first line b4, a desk with a lamp, drawn from scratch:\n{\"fact_newest_picture\": \"b4: a desk with a lamp\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the lamp, the desk\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The lamp and the desk are what b4 shows, and two things change in it: where the lamp is and the wall's colour.\", \"case\": \"edit-build\", \"image\": \"b4\", \"change\": \"the lamp on the right side of the desk and a green wall\", \"item_1\": \"the lamp moved to the right side of the desk\", \"item_2\": \"the wall painted green\"}\nRequest \"a yellow kayak at the far right of a calm grey lake, misty and grainy\", the history none:\n{\"fact_newest_picture\": \"none\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"none\", \"fact_request_does\": \"draws something not yet in a picture\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"A kayak on a lake is a subject of its own, and nothing is here to change.\", \"case\": \"new\", \"item_1\": \"a yellow kayak at the far right\", \"item_2\": \"a calm grey lake\", \"item_3\": \"misty\", \"item_4\": \"grainy\"}\nRequest \"push the tree farther back to the left, and make it darker, hazier and a bit out of focus\", the history's first line b9, a tree in a meadow, drawn from scratch:\n{\"fact_newest_picture\": \"b9: a tree in a meadow\", \"fact_attached\": \"none\", \"fact_pointing_words\": \"the tree\", \"fact_request_does\": \"changes a picture as it stands\", \"fact_model_words\": \"no model mentioned\", \"reason\": \"The tree is what b9 shows; it moves back and left, and three looks change, each its own item.\", \"case\": \"edit-build\", \"image\": \"b9\", \"change\": \"the tree farther back on the left, darker, hazier, a bit out of focus\", \"item_1\": \"the tree farther back, to the left\", \"item_2\": \"darker\", \"item_3\": \"hazier\", \"item_4\": \"a bit out of focus\"}\n\nName only builds and images the consult lists.",
   "model": "qwen3-vl-8b-instruct-q4_k_m",
   "startupTimeoutMs": 60000,
   "messageTimeoutMs": 300000,
@@ -21,17 +21,17 @@
           "fact_newest_picture": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_attached": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 96
           },
           "fact_pointing_words": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_request_does": {
             "type": "string",
@@ -50,13 +50,38 @@
           "reason": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 120
           },
           "case": {
             "type": "string",
             "enum": [
               "new"
             ]
+          },
+          "item_1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_2": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_3": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_4": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_5": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
           }
         },
         "required": [
@@ -66,7 +91,8 @@
           "fact_request_does",
           "fact_model_words",
           "reason",
-          "case"
+          "case",
+          "item_1"
         ]
       },
       {
@@ -75,17 +101,17 @@
           "fact_newest_picture": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_attached": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 96
           },
           "fact_pointing_words": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_request_does": {
             "type": "string",
@@ -102,7 +128,7 @@
           "reason": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 120
           },
           "case": {
             "type": "string",
@@ -114,12 +140,37 @@
           "image": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 96
           },
           "change": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 100
+          },
+          "item_1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_2": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_3": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_4": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_5": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
           }
         },
         "required": [
@@ -131,7 +182,8 @@
           "reason",
           "case",
           "image",
-          "change"
+          "change",
+          "item_1"
         ]
       },
       {
@@ -140,17 +192,17 @@
           "fact_newest_picture": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_attached": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 96
           },
           "fact_pointing_words": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_request_does": {
             "type": "string",
@@ -168,7 +220,7 @@
           "reason": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 120
           },
           "case": {
             "type": "string",
@@ -185,7 +237,32 @@
           "change": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 100
+          },
+          "item_1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_2": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_3": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_4": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_5": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
           }
         },
         "required": [
@@ -206,17 +283,17 @@
           "fact_newest_picture": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_attached": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 96
           },
           "fact_pointing_words": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 60
           },
           "fact_request_does": {
             "type": "string",
@@ -233,7 +310,7 @@
           "reason": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 120
           },
           "case": {
             "type": "string",
@@ -250,13 +327,38 @@
           "change": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 100
           },
           "model": {
             "type": "string",
             "enum": [
               "other"
             ]
+          },
+          "item_1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_2": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_3": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_4": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
+          },
+          "item_5": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45
           }
         },
         "required": [

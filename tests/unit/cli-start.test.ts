@@ -90,6 +90,9 @@ async function context(options: Options = {}) {
         throw new Error('dependencies not expected');
       }),
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: async (paths, env) => {
       spawned.push({ home: paths.home, env });
       if (options.spawnWrites === true)

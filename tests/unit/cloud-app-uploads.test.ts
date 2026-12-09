@@ -3,28 +3,35 @@
 // injected control client and a test clock — one image posted once, as the space then the file with its exact bytes and
 // the session's user, and answered with its id; each refusal, holding nothing after it; the bytes freed by a cancel, the
 // session's end and 30 s without a part; the upload's id spent by one `say` of the session that made it; and the log
-// record, which holds the size and never the name.
+// record, which holds the size and never the name. Since 2026-12-07 (R81 as amended: no size is refused), the parts
+// are written to the spool as they arrive, its file removed when the upload ends, and the host's disk too full to hold
+// the image is the one refusal a size meets, said in plain words.
 
 import { createHash } from 'node:crypto';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 
 import type { AppsControl } from '../../src/daemon/cloud/app-requests.js';
+import { DiskSpool, type Spool } from '../../src/daemon/cloud/spool.js';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   AppUploads,
   PART_DATA_MAX,
   UP_PART_BYTES,
   UPLOAD_CALL_MS,
   UPLOAD_IDLE_MS,
-  UPLOAD_MAX_BYTES,
+  sizeWords,
   readUpPart,
+  uploadCallMs,
   type UploadsControl,
   type UpPart,
 } from '../../src/daemon/cloud/app-uploads.js';
 import { FRAME_KINDS, readTabFrame, registryProblems } from '../../src/daemon/cloud/relay-frames.js';
-import type { AppsResponse } from '../../src/shared/protocol.js';
+import type { AppState, AppsResponse } from '../../src/shared/protocol.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import { world, type World } from '../helpers/channel-relay-world.js';
 
@@ -120,20 +127,39 @@ class FakeControl implements Pick<AppsControl, 'apps'>, UploadsControl {
     return Promise.resolve(this.spaceAnswer);
   }
 
-  upload(
+  async upload(
     channel: string,
     user: string,
-    file: { readonly name: string; readonly size: number; readonly sha256: string; readonly bytes: Buffer },
+    file: {
+      readonly name: string;
+      readonly size: number;
+      readonly sha256: string;
+      readonly bytes: () => AsyncIterable<Uint8Array>;
+    },
     boundMs: number,
   ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
     this.calls.push(`upload ${channel} ${user} ${file.name} ${String(file.size)} ${file.sha256} ${String(boundMs)}`);
-    this.bytes.push(file.bytes);
-    return Promise.resolve(this.uploadAnswer);
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.bytes()) chunks.push(Buffer.from(chunk));
+    this.bytes.push(Buffer.concat(chunks));
+    return this.uploadAnswer;
   }
 }
 
+/**
+ * Lets the uploads' own promise chains and a real file's reads run, a macrotask at a time, until `done` holds: at most
+ * 10,000 turns, then a failure naming them.
+ */
+async function turnsUntil(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 10_000; turn += 1) {
+    if (done()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error('the condition did not hold within 10,000 turns');
+}
+
 /** The uploads alone, on the world's test clock, with every answer and log record kept. */
-function uploads(): {
+function uploads(spool?: Spool): {
   readonly up: AppUploads;
   readonly control: FakeControl;
   readonly logger: RecordingLogger;
@@ -144,7 +170,7 @@ function uploads(): {
   const w = world();
   const control = new FakeControl();
   const logger = new RecordingLogger();
-  const up = new AppUploads({ logger, schedule: w.clock.schedule, control });
+  const up = new AppUploads({ logger, schedule: w.clock.schedule, control, spool: spool ?? w.spool });
   const answers: Record<string, unknown>[] = [];
   return {
     up,
@@ -175,8 +201,18 @@ describe('up_part in the registry (R80)', () => {
       },
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
-    expect([UP_PART_BYTES, PART_DATA_MAX, UPLOAD_MAX_BYTES, UPLOAD_IDLE_MS, UPLOAD_CALL_MS]).toEqual([
-      110_000, 80_000, 8_388_608, 30_000, 30_000,
+    expect([UP_PART_BYTES, PART_DATA_MAX, UPLOAD_IDLE_MS, UPLOAD_CALL_MS]).toEqual([110_000, 80_000, 30_000, 30_000]);
+  });
+
+  it("bounds the file's post at 30 s and a second for each whole megabyte, and says sizes in GB or MB", () => {
+    expect([1, 999_999, 1_000_000, 8_388_609, 200_000_000].map(uploadCallMs)).toEqual([
+      30_000, 30_000, 31_000, 38_000, 230_000,
+    ]);
+    expect([200_000, 999_999_999, 1_000_000_000, 1_273_741_824].map(sizeWords)).toEqual([
+      '0.2 MB',
+      '1000.0 MB',
+      '1.00 GB',
+      '1.27 GB',
     ]);
   });
 
@@ -242,7 +278,151 @@ describe("the host's uploads (R81)", () => {
     ]);
     expect(t.control.bytes).toEqual([bytes]);
     expect(t.answers).toEqual([{ rid: 'u1', ok: true, upload: UPLOAD_ID, name: 'mug.png' }]);
-    expect(t.up.held()).toBe(0);
+    expect([t.up.held(), t.w.spooled()]).toEqual([0, 0]);
+  });
+
+  it("takes an image one byte over 8 MiB, its parts written to the host's disk and posted from there, then removed", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'asha-spool-')), 'spool');
+    const t = uploads(new DiskSpool(dir, () => 1e15));
+    const bytes = png(8_388_609);
+    const parts = partsOf('u1', bytes);
+    expect(parts).toHaveLength(105);
+    for (const part of parts.slice(0, -1)) await t.send(part);
+    expect([t.up.held(), readdirSync(dir).length, t.answers]).toEqual([8_320_000, 1, []]);
+    await t.send(parts.at(-1) ?? {});
+    // The post reads the spooled file from the disk: the answer comes once that read has ended, turns of the event loop
+    // later and never on a real clock's polling.
+    await turnsUntil(() => t.answers.length === 1);
+    expect(t.control.calls.slice(1)).toEqual([
+      'space app-image-generation 30000',
+      `upload app-image-generation local-user mug.png 8388609 ${sha256(bytes)} 38000`,
+    ]);
+    expect(t.control.bytes.map(sha256)).toEqual([sha256(bytes)]);
+    expect(t.answers).toEqual([{ rid: 'u1', ok: true, upload: UPLOAD_ID, name: 'mug.png' }]);
+    expect([t.up.held(), readdirSync(dir)]).toEqual([0, []]);
+  });
+
+  it('begins an upload naming 200,000,000 bytes: no size is refused', async () => {
+    const t = uploads();
+    await t.send(partsOf('u1', png(16), { size: 200_000_000 })[0] ?? {});
+    expect([t.answers, t.up.held(), t.w.spooled()]).toEqual([[], 16, 1]);
+    await t.send({ k: 'up_part', uid: 'u1', cancel: true });
+    expect([t.up.held(), t.w.spooled()]).toEqual([0, 0]);
+  });
+
+  it("refuses, in plain words, an image the host's disk cannot hold with a gigabyte to spare, writing nothing", async () => {
+    const t = uploads();
+    t.w.diskFree = 1_073_741_824 + 200_000_000 - 1;
+    await t.send(partsOf('u1', png(16), { size: 200_000_000 })[0] ?? {});
+    expect(t.answers).toEqual([
+      {
+        rid: 'u1',
+        ok: false,
+        reason: 'failed',
+        detail:
+          "the server's disk has 1.27 GB free, and taking this 200.0 MB image needs 1.27 GB: free some space on it and try again",
+      },
+    ]);
+    expect([t.up.held(), t.w.spooled(), t.control.calls]).toEqual([0, 0, []]);
+    expect(t.logger.entries.at(-1)?.fields).toEqual({
+      cal: 'cal-s1',
+      app: APP,
+      size: 200_000_000,
+      outcome: 'disk-full',
+      detail:
+        "the server's disk has 1.27 GB free, and taking this 200.0 MB image needs 1.27 GB: free some space on it and try again",
+    });
+    t.w.diskFree = 1_073_741_824 + 200_000_000;
+    await t.send(partsOf('u2', png(16), { size: 200_000_000 })[0] ?? {});
+    expect([t.answers.length, t.up.held()]).toEqual([1, 16]);
+  });
+
+  it('answers failed, logged, when a part cannot be written to the disk, and removes the file', async () => {
+    const discarded: string[] = [];
+    const failing: Spool = {
+      room: () => ({ ok: true }),
+      create: () => ({
+        ok: true,
+        file: {
+          written: 0,
+          append: () => {
+            throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+          },
+          read: () => Buffer.alloc(0),
+          stream: () => (async function* () {})(),
+          discard: () => discarded.push('discard'),
+        },
+      }),
+    };
+    const t = uploads(failing);
+    await t.send(partsOf('u1', png(16))[0] ?? {});
+    expect(t.answers).toEqual([
+      { rid: 'u1', ok: false, reason: 'failed', detail: 'the server could not write the image to its disk' },
+    ]);
+    expect(t.logger.events('error')).toEqual(['cloud.app_upload_failed']);
+    expect([t.up.held(), discarded]).toEqual([0, ['discard']]);
+    expect(t.logger.entries.at(-1)?.fields).toEqual({
+      cal: 'cal-s1',
+      app: APP,
+      size: 16,
+      outcome: 'failed',
+      detail: 'the server could not write the image to its disk',
+    });
+  });
+
+  it('answers failed, logged, when the spool cannot make the file, holding nothing', async () => {
+    const t = uploads({
+      room: () => ({ ok: true }),
+      create: () => {
+        throw Object.assign(new Error('EACCES: permission denied, mkdir'), { code: 'EACCES' });
+      },
+    });
+    await t.send(partsOf('u1', png(16))[0] ?? {});
+    expect(t.answers).toEqual([
+      { rid: 'u1', ok: false, reason: 'failed', detail: 'the server could not make room to take the image' },
+    ]);
+    expect(
+      t.logger.entries.map((each) => [
+        each.event,
+        each.fields['step'] ?? each.fields['outcome'],
+        each.fields['detail'],
+      ]),
+    ).toEqual([
+      ['cloud.app_upload_failed', 'spool', undefined],
+      ['cloud.app_upload', 'failed', 'the server could not make room to take the image'],
+    ]);
+    expect([t.up.held(), t.control.calls]).toEqual([0, []]);
+  });
+
+  it('logs a spooled file it cannot remove and still frees the upload, so the next one is taken', async () => {
+    const t = uploads({
+      room: () => ({ ok: true }),
+      create: (size) => {
+        const made = t.w.spool.create(size);
+        if (!made.ok) return made;
+        return {
+          ok: true,
+          file: Object.assign(Object.create(made.file) as typeof made.file, {
+            append: (bytes: Uint8Array) => {
+              made.file.append(bytes);
+            },
+            discard: () => {
+              made.file.discard();
+              throw Object.assign(new Error('EBUSY: resource busy, unlink'), { code: 'EBUSY' });
+            },
+          }),
+        };
+      },
+    });
+    await t.send(partsOf('u1', png(16), { size: 200_000 })[0] ?? {});
+    await t.send({ k: 'up_part', uid: 'u1', cancel: true });
+    expect(t.logger.entries.map((each) => [each.event, each.fields['step'] ?? each.fields['outcome']])).toEqual([
+      ['cloud.app_upload_failed', 'discard'],
+      ['cloud.app_upload', 'cancelled'],
+    ]);
+    expect([t.answers, t.up.held()]).toEqual([[], 0]);
+    await t.send(partsOf('u2', png(16), { size: 200_000 })[0] ?? {});
+    expect([t.answers, t.up.held()]).toEqual([[], 16]);
   });
 
   it('logs the upload with its size and outcome, never its name', async () => {
@@ -263,22 +443,46 @@ describe("the host's uploads (R81)", () => {
     expect([t.up.held(), t.control.calls, t.answers]).toEqual([0, [], []]);
   });
 
-  it('answers too-large for a first part naming 8,388,609 bytes, holding nothing', async () => {
+  it('answers not-an-image for a first part naming 0 bytes, and too-large past the size it named, holding nothing', async () => {
     const t = uploads();
-    await t.send(partsOf('u1', png(16), { size: UPLOAD_MAX_BYTES + 1 })[0] ?? {});
+    await t.send(partsOf('u1', png(16), { size: 0 })[0] ?? {});
+    await t.send(partsOf('u2', png(16), { size: 15 })[0] ?? {});
     expect(t.answers).toEqual([
-      { rid: 'u1', ok: false, reason: 'too-large', detail: 'an image is 1 to 8388608 bytes' },
+      { rid: 'u1', ok: false, reason: 'not-an-image', detail: 'only a PNG, JPEG or WebP image can be attached' },
+      { rid: 'u2', ok: false, reason: 'too-large', detail: 'more bytes arrived than the upload named' },
     ]);
-    expect([t.up.held(), t.control.calls]).toEqual([0, []]);
+    expect([t.up.held(), t.w.spooled(), t.control.calls]).toEqual([0, 0, ['apps 3000']]);
+    expect(
+      t.logger.entries.map((each) => [each.fields['size'], each.fields['outcome'], each.fields['detail']]),
+    ).toEqual([
+      [0, 'not-an-image', 'only a PNG, JPEG or WebP image can be attached'],
+      [15, 'too-large', 'more bytes arrived than the upload named'],
+    ]);
   });
 
-  it('answers incomplete for a missing seq, and frees what it held', async () => {
+  it('answers incomplete for a missing seq, naming the part expected and the part that came, logs both, and frees what it held', async () => {
     const t = uploads();
     const [first, , third] = partsOf('u1', png(200_000));
     await t.send(first ?? {});
     expect(t.up.held()).toBe(80_000);
     await t.send(third ?? {});
-    expect(t.answers).toEqual([{ rid: 'u1', ok: false, reason: 'incomplete', detail: 'part 1 was expected' }]);
+    expect(t.answers).toEqual([
+      { rid: 'u1', ok: false, reason: 'incomplete', detail: 'part 1 was expected, part 2 came' },
+    ]);
+    // The refusal's reason is in the log (upload-10mb-failure: the owner's three refusals of 2026-12-08 logged none).
+    expect(t.logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'cloud.app_upload',
+        fields: {
+          cal: 'cal-s1',
+          app: APP,
+          size: 200_000,
+          outcome: 'incomplete',
+          detail: 'part 1 was expected, part 2 came',
+        },
+      },
+    ]);
     expect(t.up.held()).toBe(0);
   });
 
@@ -307,6 +511,9 @@ describe("the host's uploads (R81)", () => {
     expect(t.answers).toEqual([
       { rid: 'u1', ok: false, reason: 'mismatch', detail: 'the image did not arrive as it was sent' },
     ]);
+    expect(t.logger.entries.map((each) => [each.fields['outcome'], each.fields['detail']])).toEqual([
+      ['mismatch', 'the image did not arrive as it was sent'],
+    ]);
     expect(t.control.calls.filter((each) => !each.startsWith('apps'))).toEqual([]);
     expect(t.up.held()).toBe(0);
   });
@@ -321,6 +528,12 @@ describe("the host's uploads (R81)", () => {
       { rid: 'u2', ok: false, reason: 'busy', detail: 'another image is being uploaded' },
       { rid: 'u1', ok: true, upload: UPLOAD_ID, name: 'mug.png' },
     ]);
+    expect(
+      t.logger.entries.map((each) => [each.fields['size'], each.fields['outcome'], each.fields['detail']]),
+    ).toEqual([
+      [16, 'busy', 'another image is being uploaded'],
+      [200_000, 'ok', undefined],
+    ]);
   });
 
   it("answers failed with the daemon's reason word when it refuses the file, never the name", async () => {
@@ -328,6 +541,129 @@ describe("the host's uploads (R81)", () => {
     t.control.uploadAnswer = { ok: false, reason: 'space_bytes' };
     for (const part of partsOf('u1', png(16))) await t.send(part);
     expect(t.answers).toEqual([{ rid: 'u1', ok: false, reason: 'failed', detail: 'space_bytes' }]);
+    expect(t.logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'cloud.app_upload',
+        fields: { cal: 'cal-s1', app: APP, size: 16, outcome: 'failed', detail: 'space_bytes' },
+      },
+    ]);
+  });
+
+  it("answers each of the last part's checks and calls failing in its own words, holding nothing after", async () => {
+    const ended = async (
+      arrange: (t: ReturnType<typeof uploads>) => void,
+      // null: the website's user forgotten by the last part (the first part's is checked as it begins).
+      lastUser: string | null = 'local-user',
+    ): Promise<unknown[]> => {
+      const t = uploads();
+      arrange(t);
+      const parts = partsOf('u1', png(200_000));
+      parts.forEach((part, at) => {
+        const user = at === parts.length - 1 ? (lastUser ?? undefined) : 'local-user';
+        t.up.part({ sid: 's1', cal: 'cal-s1', role: 'owner', user, relayOn: true }, read(part), (answer) =>
+          t.answers.push({ ...answer }),
+        );
+      });
+      await t.w.clock.advance(0);
+      return [
+        t.answers,
+        // Each entry's event, its step or outcome, and the refusal's detail the log carries (upload-10mb-failure).
+        t.logger.entries.map((each) => [
+          each.event,
+          each.fields['step'] ?? each.fields['outcome'],
+          each.fields['detail'],
+        ]),
+        t.up.held(),
+        t.w.spooled(),
+      ];
+    };
+    const apps = (t: ReturnType<typeof uploads>, state: AppState | null): void => {
+      const real = t.control.apps.bind(t.control);
+      vi.spyOn(t.control, 'apps').mockImplementation(async (boundMs) => {
+        const answer = await real(boundMs);
+        return { ...answer, apps: state === null ? [] : answer.apps.map((each) => ({ ...each, state })) };
+      });
+    };
+    expect(
+      await ended((t) => {
+        apps(t, 'files changed');
+      }),
+    ).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'not-ready', detail: 'files changed' }],
+      [['cloud.app_upload', 'not-ready', 'files changed']],
+      0,
+      0,
+    ]);
+    expect(
+      await ended((t) => {
+        apps(t, null);
+      }),
+    ).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'unknown-app', detail: 'No application of that name is installed.' }],
+      [['cloud.app_upload', 'unknown-app', 'No application of that name is installed.']],
+      0,
+      0,
+    ]);
+    expect(
+      await ended((t) => {
+        vi.spyOn(t.control, 'apps').mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1'));
+      }),
+    ).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'failed', detail: 'the server could not answer' }],
+      [
+        ['cloud.app_upload_failed', 'apps', undefined],
+        ['cloud.app_upload', 'failed', 'the server could not answer'],
+      ],
+      0,
+      0,
+    ]);
+    expect(await ended(() => undefined, null)).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'failed', detail: 'no user is stored for the website' }],
+      [['cloud.app_upload', 'failed', 'no user is stored for the website']],
+      0,
+      0,
+    ]);
+    expect(
+      await ended((t) => {
+        t.control.spaceAnswer = { ok: false, reason: 'agent_unavailable' };
+      }),
+    ).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'failed', detail: 'agent_unavailable' }],
+      [['cloud.app_upload', 'failed', 'agent_unavailable']],
+      0,
+      0,
+    ]);
+    expect(
+      await ended((t) => {
+        vi.spyOn(t.control, 'upload').mockRejectedValue(new Error('The operation was aborted'));
+      }),
+    ).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'failed', detail: 'the server could not take the image' }],
+      [
+        ['cloud.app_upload_failed', 'post', undefined],
+        ['cloud.app_upload', 'failed', 'the server could not take the image'],
+      ],
+      0,
+      0,
+    ]);
+  });
+
+  it('answers incomplete a later part of an upload that is not open, holding nothing', async () => {
+    const t = uploads();
+    await t.send(partsOf('u1', png(200_000))[1] ?? {});
+    expect([t.answers, t.up.held(), t.w.spooled()]).toEqual([
+      [{ rid: 'u1', ok: false, reason: 'incomplete', detail: 'no upload of that id is open' }],
+      0,
+      0,
+    ]);
+    expect(t.logger.entries).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.app_upload_dropped',
+        fields: { reason: 'no-upload-open', cal: 'cal-s1', seq: 1 },
+      },
+    ]);
   });
 
   it('frees the bytes on a cancel, with no answer', async () => {
@@ -360,6 +696,13 @@ describe("the host's uploads (R81)", () => {
     await t.w.clock.advance(1);
     expect(t.up.held()).toBe(0);
     expect(t.answers).toEqual([{ rid: 'u1', ok: false, reason: 'incomplete', detail: 'no part came for 30 s' }]);
+    expect(t.logger.entries.at(-1)?.fields).toEqual({
+      cal: 'cal-s1',
+      app: APP,
+      size: 200_000,
+      outcome: 'incomplete',
+      detail: 'no part came for 30 s',
+    });
   });
 });
 

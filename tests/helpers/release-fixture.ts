@@ -5,6 +5,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { present } from '../../src/shared/assert-present.js';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +17,15 @@ import { afterAll, afterEach, beforeAll } from 'vitest';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(REPO_ROOT, 'tools', 'release', 'pack.mts');
+/** The node flags of package.json's `release` script, between `node` and the script's path. */
+const RELEASE_FLAGS: readonly string[] = present(
+  (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts[
+    'release'
+  ],
+  "package.json's release script",
+)
+  .split(' ')
+  .slice(1, -1);
 /** The build's last step (debt-paydown R10): the fixture's build runs it, as `npm run build` does. */
 const AGENT_PACKAGES_STEP = join(REPO_ROOT, 'tools', 'agent-packages', 'build.mts');
 export const VERSION = '1.2.3';
@@ -286,7 +296,9 @@ export function useReleaseFixture(): ReleaseFixture {
   ): { status: number | null; stdout: string; stderr: string } {
     const result = spawnSync(
       process.execPath,
-      ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', SCRIPT],
+      // package.json's own `release` flags, so the fixture runs the script as `npm run release` does (the short review
+      // of 2628cc30d, R1-DESIGN-001: strip-only mode could not load the notices check's imports).
+      [...RELEASE_FLAGS, SCRIPT],
       {
         cwd: repo,
         // Every release reads the trust store it is given, an empty one unless the case names another (R9).
@@ -320,6 +332,8 @@ class Asha < Formula
   depends_on "docker"
   depends_on "llama.cpp"
   depends_on "node@24"
+  # A pack's host Python environment, and the decider, use Homebrew's Python 3.14.
+  depends_on "python@3.14"
 
   def install
     libexec.install "asha", "catalogue", "decider", "dist", "engines", "harness-images", "images", "ladders"

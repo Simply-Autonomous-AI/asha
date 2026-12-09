@@ -18,8 +18,9 @@ import { REPO, agentSuite, type AgentSuite } from '../agents/support.js';
 import { assertBuild, expectShapedSize } from '../agents/image-generation-support.js';
 
 const WORKFLOW = 'image-generation';
-/** The director's own message bound (modules/image_generation/director.json), with the launch's and the stop's room. */
-const RUN_MS = 8_945_000 + 95_000;
+/** One build's bound (image-generation R37 (g) as amended 2026-12-07 and by R48 (j): the analyst's turn, six writer and six critic
+ * turns, six artist commands and the margin), with the launch's and the stop's room. */
+const RUN_MS = 22_745_000 + 95_000;
 
 let suite: AgentSuite;
 let work: string;

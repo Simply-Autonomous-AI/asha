@@ -1,7 +1,7 @@
 // The thumbnail container's runner (web plan cloud-connect-artifacts R42, debt D274): `docker run` against asha's own VM,
-// the one file's bytes on standard input, standard output read to the bound the maker gives and no further, the
+// the one file's bytes streamed to standard input as they are read, never held whole, standard output read to the bound the maker gives and no further, the
 // docker client ended at the container's own bound, and the container removed by its name on every path, so that a
-// decoder a crafted file hung is gone at 10 seconds and not when its client is. The arguments are the maker's
+// decoder a crafted file hung is gone at its bound and not when its client is. The arguments are the maker's
 // (thumbnail.ts: R42's flags, the exact tag); this module adds nothing to them and starts nothing else.
 
 import type { Logger } from '../log.js';
@@ -32,19 +32,13 @@ function containerName(args: readonly string[]): string {
   return name;
 }
 
-/** One chunk: the whole file, as the container's standard input. */
-async function* wholeInput(bytes: Uint8Array): AsyncIterable<Uint8Array> {
-  await Promise.resolve();
-  yield bytes;
-}
-
 /** Runs the thumbnail container's `docker run` in asha's VM (the maker's ThumbnailRunner). */
 export class DockerThumbnailRunner implements ThumbnailRunner {
   constructor(private readonly props: DockerThumbnailRunnerProps) {}
 
   async run(
     args: readonly string[],
-    input: Uint8Array,
+    input: AsyncIterable<Uint8Array>,
     maxStdoutBytes: number,
     timeoutMs: number,
   ): Promise<ThumbnailRun> {
@@ -57,7 +51,7 @@ export class DockerThumbnailRunner implements ThumbnailRunner {
       const result = await this.props.runner.stream('docker', args, {
         timeoutMs,
         env,
-        stdin: wholeInput(input),
+        stdin: input,
         onStdout: (chunk) => {
           const room = maxStdoutBytes - size;
           if (chunk.length <= room) {

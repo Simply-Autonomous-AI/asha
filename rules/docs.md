@@ -21,7 +21,8 @@ The detail behind [AGENTS.md](../AGENTS.md) §4.
   source or to a file git ignores, pages not linked from `docs/index.html` or their
   section index, a page without the stylesheet or the required head, duplicate
   ids, unused diagrams, anything loaded from the network, an invisible or
-  direction-changing character in a Markdown source, a `planned` badge outside
+  direction-changing character in a Markdown source, a task box a list item
+  opens and does not close as `[ ]` or `[x]` (`- [x **…`), a `planned` badge outside
   `docs/plans/` that is not a span naming its plan (`planned: <slug>`), and a
   link from a page outside `docs/plans/`, the README or the guidance into a path
   the public export leaves out (`tools/oss/manifest.json`); the plans' own

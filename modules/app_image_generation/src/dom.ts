@@ -289,6 +289,33 @@ export function dot(doc: Document, colour: string): HTMLElement {
   return node;
 }
 
+/** What a numbered step's head shows after its number: its member's colour and name, and the step's words. */
+export interface StepHead {
+  /** The member's colour on the roster; '' until the roster names the member. */
+  readonly colour: string;
+  readonly member: string;
+  readonly words: string;
+}
+
+/**
+ * A numbered step's head (image-generation R43 (h)): its number in a badge, its member's dot and name, and its words.
+ * The one drawing of a step, for the Results view's "How it was made" and for "The plan" on the New view (the owner,
+ * 2026-12-07: the plan's steps "numbered and coloured like the steps in" How it was made), so the two cannot drift.
+ * The parts in order, for a `summary` or a line to hold: `[badge, dot, name, words]`.
+ */
+export function stepHead(
+  doc: Document,
+  n: number,
+  step: StepHead,
+): readonly [HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
+  return [
+    el(doc, 'span', 'made-n', String(n)),
+    dot(doc, step.colour),
+    el(doc, 'b', '', step.member),
+    el(doc, 'small', '', step.words),
+  ];
+}
+
 /** A file's size in words: bytes, KB or MB, as a person reads it. */
 export function sizeWords(bytes: number): string {
   const kilo = 1024;

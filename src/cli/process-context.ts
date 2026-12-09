@@ -9,10 +9,12 @@ import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 
 import { productionDependencies, startDaemon } from '../daemon/compose.js';
+import { exitWhenHeld } from '../daemon/exit-hold.js';
 import { processRunning } from '../daemon/lifetime.js';
 import { writePrivateFile } from '../daemon/private-file/index.js';
 import { JsonLinesLogger } from '../daemon/log.js';
 import { isAlive } from '../daemon/process/index.js';
+import { timerSchedule } from '../daemon/refusal-log/index.js';
 import { present } from '../shared/assert-present.js';
 import { buildFingerprint } from '../shared/build.js';
 import { ensureHome } from '../shared/paths.js';
@@ -35,6 +37,22 @@ export interface CliProcess extends SignalSource {
   kill(pid: number, signal: NodeJS.Signals): unknown;
   once(event: 'SIGINT', listener: () => void): unknown;
   cwd(): string;
+  /** What keeps the event loop alive, by kind: what a stopped daemon's process still held is logged (exit-hold.ts). */
+  getActiveResourcesInfo(): string[];
+  /** Ends the process with `process.exitCode`. */
+  exit(): void;
+}
+
+/**
+ * The objects behind `getActiveResourcesInfo`, from Node's undocumented `process._getActiveHandles()`, which names
+ * each one's peer (present on Node v22.13.1 and v24.22.3, 2026-12-08). A Node without it gives none: the kinds are still
+ * logged.
+ */
+function activeHandles(proc: CliProcess): readonly unknown[] {
+  const list: unknown = Reflect.get(proc, '_getActiveHandles');
+  if (typeof list !== 'function') return [];
+  const handles: unknown = Reflect.apply(list, proc, []);
+  return Array.isArray(handles) ? handles : [];
 }
 
 /** A child process as the CLI uses one: Node's ChildProcess, or a fake in tests. */
@@ -159,6 +177,19 @@ export function cliContext(proc: CliProcess, paths: CliPaths, adapters: CliAdapt
       }),
     dependencies: productionDependencies,
     shutdownSignals: shutdownSignals(proc),
+    exitWhenHeld: (logger) => {
+      exitWhenHeld({
+        logger,
+        schedule: timerSchedule,
+        process: {
+          getActiveResourcesInfo: () => proc.getActiveResourcesInfo(),
+          activeHandles: () => activeHandles(proc),
+          exit: () => {
+            proc.exit();
+          },
+        },
+      });
+    },
     spawnServer: serverSpawner(adapters.spawn, proc.execPath, paths.self),
     kill: (pid, signal) => proc.kill(pid, signal),
     isAlive,

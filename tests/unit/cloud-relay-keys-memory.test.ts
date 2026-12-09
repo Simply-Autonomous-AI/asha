@@ -221,6 +221,7 @@ describe("the relay's source (R13; A7)", () => {
       'relay-settings.ts',
       'relay-socket.ts',
       'relay-state.ts',
+      'relay-websocket.ts',
       'relay.ts',
     ]);
   });
@@ -257,6 +258,8 @@ describe("the relay's source (R13; A7)", () => {
       // Review L1 of 00b42c194: a sample the frame writer refuses, its error alone.
       'relay-sessions.ts cloud.sample_send_failed {error}',
       'relay-sessions.ts cloud.session_closed {open, reason}',
+      // The optional sample fields a page reads (cloud-relay.md, Telemetry): names, never a key.
+      'relay-sessions.ts cloud.session_reads {cal, sample}',
       'relay.ts cloud.doorbell_refused {code}',
       'relay.ts cloud.relay_capped {scope, until}',
       'relay.ts cloud.relay_connect_failed {detail}',

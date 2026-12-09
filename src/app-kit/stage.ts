@@ -554,6 +554,10 @@ export function createStage(host: HTMLElement, env: StageEnv): Stage {
   let t = 0;
   let last = 0;
   let frame = 0;
+  /** The frame a min-height waits for (grow), 0 when none does. */
+  let growFrame = 0;
+  /** True while the size observer's report is handled. */
+  let reporting = false;
   let visible = true;
   let alive = true;
 
@@ -648,8 +652,28 @@ export function createStage(host: HTMLElement, env: StageEnv): Stage {
       pill?.setAttribute('title', m.label);
       if (Number.isFinite(layout.labelMax)) pill?.style.setProperty('max-width', `${String(layout.labelMax)}px`);
     }
-    if (layout.minHeight === 0) host.style.setProperty('min-height', '');
-    else if (layout.minHeight > height) host.style.setProperty('min-height', `${String(layout.minHeight)}px`);
+    if (layout.minHeight === 0) grow('');
+    else if (layout.minHeight > height) grow(`${String(layout.minHeight)}px`);
+  }
+
+  /**
+   * Sets the host's min-height. Inside the size observer's report it waits for the next frame: a host that changes its
+   * own size while its size is being reported leaves that change unreported in the frame, which WebKit says as a page
+   * error, "ResizeObserver loop completed with undelivered notifications" (seen in the VM, 2026-12-07, a phone's
+   * width changed under a narrow stage). Outside a report it is set at once, and a waiting one is dropped.
+   */
+  function grow(minHeight: string): void {
+    if (growFrame !== 0) env.cancelFrame(growFrame);
+    growFrame = 0;
+    if (host.style.getPropertyValue('min-height') === minHeight) return;
+    if (!reporting) {
+      host.style.setProperty('min-height', minHeight);
+      return;
+    }
+    growFrame = env.requestFrame(() => {
+      growFrame = 0;
+      host.style.setProperty('min-height', minHeight);
+    });
   }
 
   /** Names under each place; in the compact form only the entry, the busy and those in a burst (`place`). */
@@ -697,7 +721,14 @@ export function createStage(host: HTMLElement, env: StageEnv): Stage {
   }
 
   const stop = env.observe(host, {
-    resize: size,
+    resize: () => {
+      reporting = true;
+      try {
+        size();
+      } finally {
+        reporting = false;
+      }
+    },
     // Only a change from off screen to on screen asks for a frame; the observer's first report changes nothing.
     visible: (now) => {
       const was = visible;
@@ -731,6 +762,8 @@ export function createStage(host: HTMLElement, env: StageEnv): Stage {
       alive = false;
       if (frame !== 0) env.cancelFrame(frame);
       frame = 0;
+      if (growFrame !== 0) env.cancelFrame(growFrame);
+      growFrame = 0;
       stop();
       host.replaceChildren();
     },

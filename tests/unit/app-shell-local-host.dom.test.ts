@@ -424,7 +424,8 @@ describe('LocalHost (contract 1.0)', () => {
     expect(client.upload.mock.calls.map((c) => [c[0], c[1], c[4]])).toEqual([
       ['app-image-generation', 'user-1', controller.signal],
     ]);
-    expect(local.attachMaxBytes).toBe(25_000_000);
+    // No largest file (2026-12-07): the daemon takes any size its VM's disk can hold.
+    expect(local.attachMaxBytes).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('attach() resolves cancelled when its signal aborts, before it starts or during the upload', async () => {

@@ -50,6 +50,9 @@ export default defineConfig({
       // copies and its disk reading (film-crew step 7, decision 63), and its settling (debt D205's suites' row).
       // And the film evals' shared scorers (docs/plans/film-crew.md R53, step 10), which no score.ts glob reaches.
       // And asha's own VM's image warmer (asha-vm step 6's short review, R1-COV-001), which no src glob reaches.
+      // And the Image Generation app's board and the placement scenario's red-region measure (the correction loop's
+      // short unit-test review, R1-COV-001), which no glob reached. And the critic's ladder eval's cases, requests and
+      // plan (image-generation R48 (l), its short review's R1-COVERAGE-001).
       include: [
         'src/**/*.ts',
         'images/*/src/**/*.ts',
@@ -62,6 +65,9 @@ export default defineConfig({
         'evals/*/score.ts',
         'evals/film/*.ts',
         'tools/vm/warm.mts',
+        'modules/app_image_generation/src/board.ts',
+        'tests/studio/centroid.ts',
+        'evals/image-critic/*.ts',
       ],
       // An image's main.ts is the SDK wiring alone (the client, the log, the serve) and runs only inside its
       // container — never under vitest, by design; its logic lives in the importable modules beside it, which the

@@ -1,5 +1,5 @@
 {
-  "about": "The analyst's eval (docs/plans/image-generation.md R27, R28, A26): each case is a channel's history (its builds' records, newest first, each with its build's name — the director's own recordLine gives each one's history line), its uploads, the message's attachments and the message, as the director's own classify consult carries them; and the lines the analyst must answer. Each answer is scored as the user gets it: read by the director's reader, then a redo corrected from the case's records as the director corrects it (the record's kind; a critic's b<n>e the message does not name taken as the user's own edit b<n>). CASE exactly; IMAGE as the director's /channel path and BASE as its build's name; CHANGE, the user's words in the analyst's, by whether it is none, its expected words a guide for the owner. An ambiguous case names the owner's most likely reading and why. The cases of the family another-model (docs/plans/image-generation.md R32, A29) ask for an earlier picture or edit on another model: a redo with MODEL: other, scored by whether the analyst wrote it, beside near misses that are no such redo; they are counted apart from A26's thirty. The bar is every case right, every parameter right (R33, the owner, 2026-11-05: 38 of 38); an answer's REASON and FACT_ lines are ignored, as the director ignores them.",
+  "about": "The analyst's eval (docs/plans/image-generation.md R27, R28, A26): each case is a channel's history (its builds' records, newest first, each with its build's name — the director's own recordLine gives each one's history line), its uploads, the message's attachments and the message, as the director's own classify consult carries them; and the lines the analyst must answer. Each answer is scored as the user gets it: read by the director's reader, then a redo corrected from the case's records as the director corrects it (the record's kind; a critic's b<n>e the message does not name taken as the user's own edit b<n>). CASE exactly; IMAGE as the director's /channel path and BASE as its build's name; CHANGE, the user's words in the analyst's, by whether it is none, its expected words a guide for the owner. An ambiguous case names the owner's most likely reading and why. The cases of the family another-model (docs/plans/image-generation.md R32, A29) ask for an earlier picture or edit on another model: a redo with MODEL: other, scored by whether the analyst wrote it, beside near misses that are no such redo; they are counted apart from A26's thirty. The bar is every case right, every parameter right (R33, the owner, 2026-11-05; 41 of 41 since the placement family); an answer's REASON and FACT_ lines are ignored, as the director ignores them. The placement family (R28 as amended 2026-12-07, the owner's answer to image-team-correction-loop): requests of several parts saying where things go, the UFO request that went wrong on 2026-12-07 first; each also scored by its items — each word group (a word's `|` alternatives any one) all in one of the analyst's ITEM lines — so no part, above all no placement, is dropped; each case's expected items one right reading.",
   "cases": [
     {
       "id": "new-1",
@@ -1010,6 +1010,127 @@
         "model": "other"
       },
       "ambiguous": "A better model, naming none, is another model (MODEL: other), and \"better\" is a change the writer reads as a higher quality, so CHANGE is not none."
+    },
+    {
+      "id": "placement-1",
+      "family": "placement",
+      "attached": [],
+      "history": [
+        {
+          "build": "b18",
+          "command": "generate",
+          "pipeline": "hidream-i1-full",
+          "prompt": "A sleek, glowing UFO hovers above Seattle's illuminated skyline at night, the Space Needle below it, photorealistic and cinematic.",
+          "aspect": "square",
+          "seed": 18,
+          "request": "Create an image of a UFO flying over downtown Seattle at night. Make the image photorealistic cinematic award winning. Use HiDream I1 full.",
+          "case": "new"
+        }
+      ],
+      "uploads": [],
+      "message": "In b18.png, Move the UFO farther away off the side. Move Space Needle off to the side. Make the image more photorealistic, dirty, not perfectly focused.",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b18.png",
+        "change": "the UFO farther away and off to the side, the Space Needle off to the side, more photorealistic, dirty, not perfectly focused",
+        "items": [
+          "the UFO farther away, off to the side",
+          "the Space Needle off to the side",
+          "more photorealistic",
+          "dirty",
+          "not perfectly focused"
+        ]
+      },
+      "items": [
+        [
+          "ufo",
+          "farther"
+        ],
+        [
+          "ufo",
+          "side"
+        ],
+        [
+          "needle",
+          "side"
+        ],
+        [
+          "photorealistic"
+        ],
+        [
+          "dirty"
+        ],
+        [
+          "focus"
+        ]
+      ]
+    },
+    {
+      "id": "placement-2",
+      "family": "placement",
+      "attached": [],
+      "history": [],
+      "uploads": [],
+      "message": "a red ball in the bottom-left corner of an empty white room",
+      "expect": {
+        "case": "new",
+        "items": [
+          "a red ball in the bottom-left corner",
+          "an empty white room"
+        ]
+      },
+      "items": [
+        [
+          "ball",
+          "bottom-left|bottom left|lower left|lower-left"
+        ],
+        [
+          "white",
+          "room"
+        ]
+      ]
+    },
+    {
+      "id": "placement-3",
+      "family": "placement",
+      "attached": [],
+      "history": [
+        {
+          "build": "b31",
+          "command": "generate",
+          "pipeline": "hidream-i1-fast",
+          "prompt": "A ginger cat and a brown dog sit side by side on a sandy beach under a bright midday sky, photorealistic and cinematic.",
+          "aspect": "landscape",
+          "seed": 31,
+          "request": "a cat and a dog sitting on a beach",
+          "case": "new"
+        }
+      ],
+      "uploads": [],
+      "message": "in b31 put the cat on the left and the dog on the right, and make it sunset",
+      "expect": {
+        "case": "edit-build",
+        "image": "/channel/b31.png",
+        "change": "the cat on the left, the dog on the right, at sunset",
+        "items": [
+          "the cat on the left",
+          "the dog on the right",
+          "at sunset"
+        ]
+      },
+      "items": [
+        [
+          "cat",
+          "left"
+        ],
+        [
+          "dog",
+          "right"
+        ],
+        [
+          "sunset"
+        ]
+      ]
     }
   ]
 }

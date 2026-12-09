@@ -7,12 +7,13 @@
 
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { DECIDER_PYTHON_FORMULA } from '../../src/daemon/decider/layout.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { ENTRIES as PACKED, ReleaseRefused, tarballProblem } from '../../tools/release/checks.mjs';
@@ -20,6 +21,7 @@ import type { SpawnText } from '../../tools/release/checks.mjs';
 import { unappliedDecisionsRefusal } from '../../tools/release/decisions.mjs';
 import { PUBLIC_FORMULA, PUBLIC_REPOSITORY, publicTarballUrl, renderFormula } from '../../tools/release/formula.mjs';
 import { checkPreconditions } from '../../tools/release/preconditions.mjs';
+import { shipsPublicly } from '../helpers/oss-tree.js';
 import { ENTRIES, REPO_ROOT } from '../helpers/release-fixture.js';
 
 const ROOT = '/repo';
@@ -47,6 +49,7 @@ const LS_FILES_CALL = [
     'ls-files',
     '--',
     'modules/*/module.json',
+    'src/daemon/licences/index.ts',
     ':(exclude)teams/suite-*',
     ':(exclude)images/suite-*',
     ':(exclude)recipes/suite-*',
@@ -79,7 +82,7 @@ const PASSING: Readonly<Record<string, SpawnSyncReturns<string>>> = {
   'git status --porcelain': exited(0, ''),
   'git rev-parse --verify --quiet refs/tags/v1.2.3^{commit}': exited(0, `${HEAD}\n`),
   'git rev-parse HEAD': exited(0, `${HEAD}\n`),
-  'git ls-files -- modules/*/module.json :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
+  'git ls-files -- modules/*/module.json src/daemon/licences/index.ts :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
     exited(0, 'modules/tavily/module.json\n'),
   'git show HEAD:modules/tavily/module.json': exited(0, '{ "id": "tavily" }\n'),
   'git ls-files -- :(glob)engines/*.json': exited(0, 'engines/llama-cpp-1.0.0.json\n'),
@@ -146,6 +149,37 @@ const ALL_CALLS = [
 const ALL_READS = [PACKAGE_READ, QUEUE_READ, OUT_EXISTS];
 
 describe('npm run release (tools/release/pack.mts)', () => {
+  // The release's own flags load every module pack.mts reaches (the short review of 2628cc30d, R1-DESIGN-001: the
+  // notices check's import of src/shared/modules.ts, whose parameter properties strip-only mode rejects, crashed
+  // `npm run release` before any check): node is run with package.json's `release` command as written, on pack.mts's
+  // own imports — preconditions.mts and the modules it pulls in — and must load them and exit 0.
+  it("loads with package.json's own release flags", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const words = present(pkg.scripts['release'], 'the release script').split(' ');
+    expect([words[0], words.at(-1)]).toEqual(['node', 'tools/release/pack.mts']);
+    const flags = words.slice(1, -1);
+    const run = spawnSync(
+      process.execPath,
+      [
+        ...flags,
+        '--input-type=module',
+        '--eval',
+        // pack.mts's own preamble: its TypeScript hooks, then its imports.
+        [
+          "const { registerTsHooks } = await import('./tools/demos/ts-hooks-register.mjs');",
+          "await registerTsHooks('../demos/ts-hooks.mjs', new URL('./tools/release/pack.mts', `file://${process.cwd()}/`).href);",
+          "await import('./tools/release/checks.mjs');",
+          "await import('./tools/release/preconditions.mjs');",
+          "await import('./tools/release/formula.mjs');",
+        ].join('\n'),
+      ],
+      { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 },
+    );
+    expect([run.status, run.stderr.includes('ERR_INVALID_TYPESCRIPT_SYNTAX')]).toEqual([0, false]);
+  });
+
   it('ships every directory the daemon reads its definitions from (Definitions in src/daemon/definitions/index.ts, the packs in packs.ts)', () => {
     const sources = ['index.ts', 'packs.ts'].map((f) =>
       readFileSync(
@@ -289,22 +323,69 @@ describe('npm run release (tools/release/pack.mts)', () => {
     expect(reads).toEqual([PACKAGE_READ, QUEUE_READ]);
   });
 
-  // R1-DESIGN-009 (the code review of text-to-image step 4): a pack with a notice is not released before the licence
-  // agreement that shows it is built (tools/oss/notices.mts); a suite pack, which no release ships, is left out of the
-  // listing by the exclude pathspecs git is given (LS_FILES_CALL), so it is never read.
-  it('refuses while a shipped pack carries a notice, naming it, writing nothing', () => {
+  // A pack with a notice ships with the licence agreement that shows it (tools/oss/notices.mts; licence-agreement R2;
+  // text-to-image R11): a suite pack, which no release ships, is left out of the listing by the exclude pathspecs git is
+  // given (LS_FILES_CALL), so it is never read; the agreement's file is listed beside the manifests, and read never.
+  const NOTICED = `${JSON.stringify({
+    id: 'pack_x',
+    kind: 'TeamPack',
+    version: '0.1.0',
+    files: { 'team.json': 'a'.repeat(64) },
+    licence: { id: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0', read: '2026-12-07' },
+    hosts: [],
+    secrets: [],
+    cost: { model: 'local' },
+    python: [],
+    commands: [],
+    notice: 'unscreened',
+  })}\n`;
+  const LS_KEY =
+    'git ls-files -- modules/*/module.json src/daemon/licences/index.ts :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*';
+
+  it('releases a shipped pack with a notice when the tree ships the licence agreement that shows it', () => {
+    const result = preconditions({
+      answers: {
+        [LS_KEY]: exited(0, 'modules/pack_x/module.json\nmodules/tavily/module.json\nsrc/daemon/licences/index.ts\n'),
+        'git show HEAD:modules/pack_x/module.json': exited(0, NOTICED),
+      },
+    });
+    expect(result).toEqual({
+      outcome: {
+        returned: {
+          version: '1.2.3',
+          commit: HEAD,
+          releases: '/repo/build/release',
+          out: '/repo/build/release/v1.2.3',
+        },
+      },
+      // The agreement's file is listed, never read; each manifest read once, in order.
+      calls: [
+        BREW_CALL,
+        STATUS_CALL,
+        TAG_CALL,
+        HEAD_CALL,
+        LS_FILES_CALL,
+        showCall('modules/pack_x/module.json'),
+        showCall('modules/tavily/module.json'),
+        ENGINES_CALL,
+        VERIFY_CALL,
+      ],
+      reads: ALL_READS,
+    });
+  });
+
+  it('refuses a shipped pack with a notice when the tree leaves out the licence agreement, naming it, writing nothing', () => {
     expect(
       preconditions({
         answers: {
-          'git ls-files -- modules/*/module.json :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
-            exited(0, 'modules/pack_x/module.json\nmodules/tavily/module.json\n'),
-          'git show HEAD:modules/pack_x/module.json': exited(0, '{ "id": "pack_x", "notice": "unscreened" }\n'),
+          [LS_KEY]: exited(0, 'modules/pack_x/module.json\nmodules/tavily/module.json\n'),
+          'git show HEAD:modules/pack_x/module.json': exited(0, NOTICED),
         },
       }),
     ).toEqual({
       outcome: {
         refused:
-          'the pack(s) pack_x carry a notice the first-run licence agreement must show, which is not built (docs/plans/licence-agreement.md R8): leave each out of the tree shipped, or build the agreement first',
+          'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
       },
       calls: [
         BREW_CALL,
@@ -315,6 +396,24 @@ describe('npm run release (tools/release/pack.mts)', () => {
         showCall('modules/pack_x/module.json'),
         showCall('modules/tavily/module.json'),
       ],
+      reads: [PACKAGE_READ, QUEUE_READ],
+    });
+  });
+
+  it('refuses a shipped pack whose notice the agreement could not show, naming it, writing nothing', () => {
+    expect(
+      preconditions({
+        answers: {
+          [LS_KEY]: exited(0, 'modules/pack_x/module.json\nsrc/daemon/licences/index.ts\n'),
+          'git show HEAD:modules/pack_x/module.json': exited(0, '{ "id": "pack_x", "notice": "unscreened" }\n'),
+        },
+      }),
+    ).toEqual({
+      outcome: {
+        refused:
+          'modules/pack_x/module.json: its notice cannot be shown by the licence agreement: module pack_x: kind: must be "ToolModule", "ModelProvider", "CommandTool", "TeamPack" or "Application"',
+      },
+      calls: [BREW_CALL, STATUS_CALL, TAG_CALL, HEAD_CALL, LS_FILES_CALL, showCall('modules/pack_x/module.json')],
       reads: [PACKAGE_READ, QUEUE_READ],
     });
   });
@@ -436,6 +535,48 @@ describe('the formula template (tools/release/asha.rb.in)', () => {
       installed: [...PACKED].sort(byCodeUnit),
       unread: [],
     });
+  });
+
+  // The Add a server finding (2026-12-07): `asha --start` installs every pack in the tree, and a pack's host Python
+  // environment needs Homebrew's interpreter (src/daemon/python/venv.ts: HOST_PYTHONS), as a container environment's
+  // wheel download (src/daemon/decider/layout.ts: DECIDER_PYTHON) and the decider do. 0.2.10's formula did not bring it.
+  it('depends on exactly cmake, colima, docker, llama.cpp, node@24 and python@3.14, in that order', () => {
+    // A dependency line, its formula captured: matches `  depends_on "node@24"`; rejects `  # depends_on "x"`. Tester:
+    // https://regex101.com/?regex=%5E%20%7B2%7Ddepends_on%20%22(%5B%5E%22%5D%2B)%22%24&testString=%20%20depends_on%20%22node%4024%22
+    const DEPENDS_ON = /^ {2}depends_on "([^"]+)"$/;
+    const deps = readFileSync(TEMPLATE, 'utf8')
+      .split('\n')
+      .flatMap((line) => {
+        const name = DEPENDS_ON.exec(line)?.[1];
+        return name === undefined ? [] : [name];
+      });
+    expect(deps).toEqual(['cmake', 'colima', 'docker', 'llama.cpp', 'node@24', 'python@3.14']);
+  });
+
+  // Against the shipped tree's packs' manifests themselves (modules/suite_* left out, as the release leaves them), not a copy
+  // of their versions: a pack with an environment naming another Python, and no formula dependency bringing it, fails
+  // here; and the decider's formula too. The pairs read are asserted, so a read that finds nothing cannot pass.
+  it("depends on the Homebrew Python of every tree pack's environment and of the decider", () => {
+    const template = readFileSync(TEMPLATE, 'utf8');
+    const modules = join(REPO_ROOT, 'modules');
+    const pairs = readdirSync(modules)
+      // The packs the published tree holds, which the formula installs: the video pack stays out with the film crew
+      // (tools/oss/manifest.json), so this case reads nothing the export leaves out and passes in the published clone.
+      .filter(
+        (name) =>
+          !name.startsWith('suite_') &&
+          shipsPublicly(`modules/${name}/`) &&
+          existsSync(join(modules, name, 'module.json')),
+      )
+      .sort(byCodeUnit)
+      .flatMap((name) => {
+        const text = readFileSync(join(modules, name, 'module.json'), 'utf8');
+        const manifest = JSON.parse(text) as { python?: readonly { python: string }[] };
+        return (manifest.python ?? []).map((env) => [name, env.python]);
+      });
+    expect(pairs).toEqual([['image_generation', '3.14']]);
+    const formulas = [...new Set([...pairs.map(([, v]) => `python@${String(v)}`), DECIDER_PYTHON_FORMULA])];
+    expect(formulas.filter((f) => !template.split('\n').includes(`  depends_on "${f}"`))).toEqual([]);
   });
 
   // model-builds R21, A23: an engine is compiled on the machine that needs it, so the one build tool Homebrew

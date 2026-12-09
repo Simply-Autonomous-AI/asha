@@ -7,9 +7,11 @@
 // uploaded images; the analyst's answer read as the case the scenario expects, with its IMAGE or BASE; the writer's one
 // consult carrying the analyst's lines (and an edit's image, a redo's seed, rung and earlier caption or instruction);
 // one generate per new or redo-generate build, none for an edit, by the director; the user's edit reading exactly its
-// image; at most one critic's edit, named b<n>e; the critic's one consult naming exactly the build's preview and
-// carrying the analyst's lines, and its one look_at — each consult's text compared with the director's own in the unit
-// suite; no call refused insufficient_resources (the director chooses by `fits`); the reply's two files; the record's
+// image; then up to five corrections (R37 (c) as amended 2026-12-07), b<n>e to b<n>e5, each the writer's choice run by
+// the artist and each looked at by the critic — the critic's first consult naming exactly the build's preview (an
+// edit's source beside it) and carrying the analyst's lines, every later one read back by the director's own strict
+// parser, one look_at each — each consult's text compared with the director's own in the unit suite; no call refused
+// insufficient_resources (the director chooses by `fits`); the reply's files, every picture drawn, the headline last; the record's
 // fields, its seed (a redo's base's), its request, case and base, the rung's models and steps, and the image's own
 // sha256; the reply's first line saying how the request was read, exactly, and its third naming the rung the build ran
 // on. A redo on another model (R32) — the analyst's MODEL: other — also asserts no writer consulted when nothing
@@ -27,12 +29,21 @@ import { promisify } from 'node:util';
 import { expect, type TestContext } from 'vitest';
 
 import {
+  CORRECTIONS_MAX,
   analysisOf,
   captionHeader,
+  correctedOf,
+  correctionName,
+  correctionSeed,
+  lookBodyOf,
+  attachedEdit,
   correctedEdit,
+  uploadNamedBuild,
   correctedRedo,
   commandText,
+  judgementOf,
   lookOf,
+  namedImages,
   qualityOf,
   seenOf,
   shapedCaption,
@@ -65,17 +76,19 @@ export type Pack = 'image_generation' | 'suite_image_generation';
 
 /** One build's outcome, as the suites go on to check it: the files' name, the record and the image's bytes. */
 export interface Build {
-  /** `b<n>`, or `b<n>e` after the critic's edit. */
+  /** The picture the reply leads with: `b<n>`, or the correction the critic accepted or judged closest. */
   readonly name: string;
-  /** Whether the critic's edit ran. */
+  /** Whether that picture is a correction's, not b<n>'s own. */
   readonly edited: boolean;
-  /** The returned record: the build's command's, or the critic's edit's after one. */
+  /** Every correction made, in order: b<n>e to b<n>e5 (R37 (c) as amended 2026-12-07). */
+  readonly corrections: readonly string[];
+  /** The returned record: the headline picture's. */
   readonly record: Record<string, unknown>;
   readonly png: Buffer;
   /** The run's wall time, ms. */
   readonly ms: number;
-  /** The critic's verdict word in its answer to the director: REVISE wins, as the director reads it; `none` without either. */
-  readonly verdict: 'ACCEPT' | 'REVISE' | 'none';
+  /** The critic's last verdict in its answers to the director, as the director judges it (verdictWord). */
+  readonly verdict: 'ACCEPT' | 'REVISE' | 'REDRAW' | 'none';
   /** The channel the build ran on. */
   readonly channel: string;
   /** The shape the writer's answer named (`shapedCaption`), or undefined when it named none or the build is an edit. */
@@ -190,13 +203,14 @@ const RECORD_KEYS = {
   edit: ['command', 'pipeline', 'models', 'instruction', 'source', 'seed', 'steps', 'guidance', 'sampled'],
 };
 /** Then the request, the case and a redo's base, which every build of the director's carries (image-generation R29). */
-const recordKeys = (command: unknown, redo: boolean): string[] => [
+const recordKeys = (command: unknown, redo: boolean, correction = false): string[] => [
   ...(command === 'edit' ? RECORD_KEYS.edit : RECORD_KEYS.generate),
   'duration_s',
   'image_sha256',
   'request',
   'case',
   ...(redo ? ['base'] : []),
+  ...(correction ? ['correction'] : []),
 ];
 
 /** What a case knows of its offer (R17): the ladders, the writer quality words it admits, and the rungs it expects. */
@@ -245,17 +259,12 @@ export interface BuildProps {
   readonly channelOf?: (stdout: string) => string;
 }
 
-/** The critic's REVISE: matches "REVISE: add steam"; rejects "REVISED". Tester:
- * https://regex101.com/?regex=%5CbREVISE%3A&testString=REVISE%3A%20add%20steam%0AREVISED */
-const REVISE_WORD = /\bREVISE:/;
-/** The critic's ACCEPT, capitals only: matches "ok. ACCEPT"; rejects "ACCEPTED" and "accept". Tester:
- * https://regex101.com/?regex=%5CbACCEPT%5Cb&testString=ok.%20ACCEPT%0AACCEPTED%0Aaccept */
-const ACCEPT_WORD = /\bACCEPT\b/;
-
-/** The critic's verdict word, as the director reads it: a `REVISE:` wins, then a capital `ACCEPT`; `none` without either. */
-function verdictWord(answer: string): Build['verdict'] {
-  if (REVISE_WORD.test(answer)) return 'REVISE';
-  return ACCEPT_WORD.test(answer) ? 'ACCEPT' : 'none';
+/** The critic's verdict word, exactly as the director judges it (judgementOf, R37 (c) as amended 2026-12-07): a
+ * `REDRAW:` or `REVISE:` with an instruction wins, and an ACCEPT beside an item marked not met is a REVISE; `none`
+ * without a verdict (the short review's R1-DESIGN-004: the word alone let an ACCEPT with items not met pass). */
+export function verdictWord(answer: string, items: readonly string[]): Build['verdict'] {
+  const words = { accept: 'ACCEPT', revise: 'REVISE', redraw: 'REDRAW', none: 'none' } as const;
+  return words[judgementOf(answer, items).verdict.kind];
 }
 
 /** The critic's look_at calls on record so far on `channel`: its log is not cut at a time, so a build counts the difference. */
@@ -276,7 +285,8 @@ export type Reading =
 
 /** A redo on another model, as a scenario expects it (image-generation R32): `MODEL: other` and its CHANGE as the
  * director takes it, exactly: `none`, so the director keeps the base's caption (or instruction) and consults no writer,
- * or what a word on the model fills it with (R36), so the writer is consulted. */
+ * or what the director fills a word on the model with (R36: from `none`, a model phrase or a better or quicker picture
+ * alike), so the writer is consulted. */
 interface AnotherModel {
   readonly change: 'none' | 'a better, higher-quality picture';
 }
@@ -289,7 +299,12 @@ export interface Read {
   readonly base?: string;
   readonly change?: string;
   readonly model?: 'other';
+  /** The analyst's items (R28 as amended 2026-12-07), carried on after the rest of the reading. */
+  readonly items?: readonly string[];
 }
+
+/** The build a history line is of: its name, a correction's (`b2e`, `b2e5`) cut to its build's (`b2`). */
+const historyBuild = (line: string): string => (line.split(':')[0] ?? '').replace(/e\d*$/, '');
 
 /**
  * The director's consult texts as every suite expects them, written out here rather than taken from the director's
@@ -317,10 +332,10 @@ export function analystConsult(props: {
     'classify',
     ...block("History, the channel's builds, newest first:", [
       ...props.history,
-      // R35: the oldest listed, from two builds on.
+      // R35: the oldest listed build, from two lines on; a correction's line, listed after its build's, names its build.
       ...(props.history.length < 2
         ? []
-        : [`The first build, the oldest listed: ${props.history.at(-1)?.split(':')[0] ?? ''}`]),
+        : [`The first build, the oldest listed: ${historyBuild(props.history.at(-1) ?? '')}`]),
     ]),
     ...block('Uploaded images in this channel:', props.uploads),
     ...(props.attached.length === 0 ? [`${ATTACHED} none`] : props.attached.map(sent)),
@@ -334,14 +349,16 @@ const ATTACHED_SAID = (what: 'image' | 'file'): string => ` — the user sent th
 
 /** The analyst's lines (R28) as the director carries them on: CASE, then IMAGE or BASE, then CHANGE, then a redo's
  * `MODEL: other` (R32). */
-function analystLines(read: Read): string[] {
-  if (read.case === 'new') return ['CASE: new'];
+export function analystLines(read: Read): string[] {
+  const items = (read.items ?? []).map((item, i) => `ITEM ${String(i + 1)}: ${item}`);
+  if (read.case === 'new') return ['CASE: new', ...items];
   const param = read.image === undefined ? `BASE: ${read.base ?? ''}` : `IMAGE: ${read.image}`;
   return [
     `CASE: ${read.case}`,
     param,
     `CHANGE: ${read.change ?? ''}`,
     ...(read.model === 'other' ? ['MODEL: other'] : []),
+    ...items,
   ];
 }
 
@@ -383,52 +400,133 @@ export function writerConsult(ask: WriterAsk): string {
 const SPACES = /\s+/g;
 /** A field of a record as the history line carries it: its white space runs made one space, trimmed. */
 const flat = (value: unknown): string => String(value).replace(SPACES, ' ').trim();
-/** The most records the analyst's consult carries (R23). */
+/** The newest records the analyst's consult carries whatever the message names (R23); a named build's ride past them. */
 const HISTORY_MAX = 8;
 
-/** A build's image at the channel root: matches "/channel/b2.png" and "/channel/b2e.png"; rejects "/channel/x/b2.png".
- * Tester: https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2F(b%5Cd%2Be%3F)%5C.png%24&testString=%2Fchannel%2Fb2.png%0A%2Fchannel%2Fb2e.png%0A%2Fchannel%2Fx%2Fb2.png */
-const BUILD_PNG = /^\/channel\/(b\d+e?)\.png$/;
+/** A build's image at the channel root, a build or a correction: matches "/channel/b2.png", "/channel/b2e.png" and
+ * "/channel/b2e3.png"; rejects "/channel/x/b2.png". Tester:
+ * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2F(b%5Cd%2B(%3F%3Ae%5B2-5%5D%3F)%3F)%5C.png%24&testString=%2Fchannel%2Fb2.png%0A%2Fchannel%2Fb2e.png%0A%2Fchannel%2Fb2e3.png%0A%2Fchannel%2Fx%2Fb2.png */
+const BUILD_PNG = /^\/channel\/(b\d+(?:e[2-5]?)?)\.png$/;
+
+/** A correction's name and its build's: matches "b2e" (b2) and "b2e5"; rejects "b2". Tester:
+ * https://regex101.com/?regex=%5E(b%5Cd%2B)e%5B2-5%5D%3F%24&testString=b2e%0Ab2e5%0Ab2 */
+const CORRECTION = /^(b\d+)e[2-5]?$/;
+
+/** Whether a history line says its picture was the one the user was shown: from the build's shown note (R48 (i)). */
+export type Shown = 'shown' | 'not-shown';
 
 /**
- * A build's record as its history line (R23, R27 as amended after the A26 run), written out: builds by name, never a
- * path, and how each was made in words — `b<n>: drawn from scratch — caption: <prompt>`, `b<n>: made by editing <b<k>
- * or the uploaded image <file>> — instruction: <instruction>`, each then ` — the user asked: <request>` when the
- * record holds one; a critic's correction `b<n>e: the critic's correction of b<n>, made by editing … — instruction: …
- * — this is the picture the user was shown for b<n>`. `name` is the record's file.
+ * A build's record as its history line (R23, R27 as amended after the A26 run; R48 (i)), written out: builds by name,
+ * never a path, and how each was made in words — `b<n>: drawn from scratch — caption: <prompt>`, `b<n>: made by editing
+ * <b<k> or the uploaded image <file>> — instruction: <instruction>`, each then ` — the user asked: <request>` when the
+ * record holds one; a critic's correction, `b<n>e` to `b<n>e5`, `b<n>e: the critic's correction of b<n>, made by
+ * editing … — instruction: …` or `…, drawn again from scratch — caption: …`, with no request. Then, from the build's
+ * shown note, ` — this is the picture the user was shown for b<n>` or ` — not the picture the user was shown for
+ * b<n>`; with no note, a correction says it was shown and a build says nothing. `name` is the record's file.
  */
-export function historyLineOf(name: string, record: Record<string, unknown>): string {
+export function historyLineOf(name: string, record: Record<string, unknown>, shown?: Shown): string {
   const build = name.slice(0, -'.json'.length);
+  const own = CORRECTION.exec(build)?.[1];
+  const family = own ?? build;
+  const mark = shown ?? (own === undefined ? undefined : 'shown');
+  const words: Record<Shown, string> = {
+    shown: ` — this is the picture the user was shown for ${family}`,
+    'not-shown': ` — not the picture the user was shown for ${family}`,
+  };
+  const said = mark === undefined ? '' : words[mark];
   const request = record['request'];
-  const asked = typeof request === 'string' && flat(request) !== '' ? ` — the user asked: ${flat(request)}` : '';
+  const asked =
+    own === undefined && typeof request === 'string' && flat(request) !== ''
+      ? ` — the user asked: ${flat(request)}`
+      : '';
+  const head = own === undefined ? `${build}: ` : `${build}: the critic's correction of ${own}, `;
   if (record['command'] === 'generate')
-    return `${build}: drawn from scratch — caption: ${flat(record['prompt'])}${asked}`;
+    return `${head}${own === undefined ? 'drawn from scratch' : 'drawn again from scratch'} — caption: ${flat(record['prompt'])}${asked}${said}`;
   const source = flat(record['source']);
   const from = BUILD_PNG.exec(source)?.[1] ?? `the uploaded image ${fileOf(source)}`;
-  const made = `made by editing ${from} — instruction: ${flat(record['instruction'])}`;
-  if (!build.endsWith('e')) return `${build}: ${made}${asked}`;
-  const own = build.slice(0, -1);
-  return `${build}: the critic's correction of ${own}, ${made} — this is the picture the user was shown for ${own}`;
+  return `${head}made by editing ${from} — instruction: ${flat(record['instruction'])}${asked}${said}`;
 }
 
-/** A build's record at the channel root: matches "b10.json" and "b2e.json"; rejects "b1-preview.json". Tester:
- * https://regex101.com/?regex=%5Eb(%5Cd%2B)(e%3F)%5C.json%24&testString=b10.json%0Ab2e.json%0Ab1-preview.json */
-const RECORD_NAME = /^b(\d+)(e?)\.json$/;
+/** A build's record at the channel root, its number and its correction's rank (0 the build, 1 `e`, k `e<k>`): matches
+ * "b10.json", "b2e.json" and "b2e3.json"; rejects "b1-preview.json" and "b1e6.json". Tester:
+ * https://regex101.com/?regex=%5Eb(%5Cd%2B)(e(%5B2-5%5D)%3F)%3F%5C.json%24&testString=b10.json%0Ab2e.json%0Ab2e3.json%0Ab1-preview.json%0Ab1e6.json */
+const RECORD_NAME = /^b(\d+)(e([2-5])?)?\.json$/;
+
+/** A build's shown note at the channel root: matches "b3-shown.json"; rejects "b3e-shown.json". Tester:
+ * https://regex101.com/?regex=%5Eb(%5Cd%2B)-shown%5C.json%24&testString=b3-shown.json%0Ab3e-shown.json */
+const SHOWN_NAME = /^b(\d+)-shown\.json$/;
 
 /** A build's record at the channel root, parsed, read from inside the director's container. */
 async function channelRecord(suite: AgentSuite, name: string): Promise<Record<string, unknown>> {
   return JSON.parse((await channelFile(suite, name)).toString('utf8')) as Record<string, unknown>;
 }
 
+/** A file at the channel root, as text, read from inside the director's container. */
+async function channelText(suite: AgentSuite, name: string): Promise<string> {
+  return (await channelFile(suite, name)).toString('utf8');
+}
+
+/** The shown picture of each build among `builds` whose note the root holds, by build number; a note that does not
+ * name its build's picture fails the suite, since only the director writes one. */
+async function shownNotes(
+  suite: AgentSuite,
+  root: readonly string[],
+  builds: ReadonlySet<number>,
+): Promise<Map<number, string>> {
+  const notes = root.flatMap((name) => {
+    const n = Number(SHOWN_NAME.exec(name)?.[1] ?? Number.NaN);
+    return builds.has(n) ? [{ name, n }] : [];
+  });
+  return new Map(
+    await Promise.all(
+      notes.map(async ({ name, n }): Promise<[number, string]> => {
+        const note = JSON.parse(await channelText(suite, name)) as Record<string, unknown>;
+        const picture = note['shown'];
+        if (
+          typeof picture !== 'string' ||
+          (picture !== `b${String(n)}` && CORRECTION.exec(picture)?.[1] !== `b${String(n)}`)
+        )
+          throw new Error(`${name} names no picture of b${String(n)}: ${JSON.stringify(note)}`);
+        return [n, picture];
+      }),
+    ),
+  );
+}
+
+/** A record's shown mark from its build's note: none without one, else whether the note names this picture. */
+const markOf = (note: string | undefined, picture: string): Shown | undefined => {
+  if (note === undefined) return undefined;
+  return note === picture ? 'shown' : 'not-shown';
+};
+
 /** The history the director's analyst consult must carry (R23, R27): the channel root's newest eight records, by
- * number, a critic's edit's before its build's. */
-async function channelHistory(suite: AgentSuite): Promise<string[]> {
-  const records = (await channelRoot(suite))
+ * number, a later correction before an earlier and each before its build's, and past them every record of each build
+ * `message` names (R23 as amended 2026-12-07 and 2026-12-08: b3.json and b3e.json for "In b3.png, …" or "In b3e.png,
+ * …"); then (R48 (i)) each build's shown picture moved first
+ * among its build's records, and every record of a build with a shown note marked shown or not. */
+async function channelHistory(suite: AgentSuite, message: string): Promise<string[]> {
+  const named = new Set(namedImages(message).map((png) => Number.parseInt(png.slice('b'.length), 10)));
+  const root = await channelRoot(suite);
+  const records = root
     .map((name) => ({ name, head: RECORD_NAME.exec(name) }))
-    .flatMap(({ name, head }) => (head === null ? [] : [{ name, n: Number(head[1]), e: head[2] === 'e' ? 1 : 0 }]))
-    .sort((a, b) => b.n - a.n || b.e - a.e)
-    .slice(0, HISTORY_MAX);
-  return Promise.all(records.map(async ({ name }) => historyLineOf(name, await channelRecord(suite, name))));
+    .flatMap(({ name, head }) => {
+      if (head === null) return [];
+      const rank = head[2] === undefined ? 0 : Number(head[3] ?? 1);
+      return [{ name, picture: name.slice(0, -'.json'.length), n: Number(head[1]), rank }];
+    })
+    .sort((a, b) => b.n - a.n || b.rank - a.rank)
+    .filter((r, i) => i < HISTORY_MAX || named.has(r.n));
+  const shown = await shownNotes(suite, root, new Set(records.map((r) => r.n)));
+  const ordered = records
+    .map((r, i) => ({ ...r, i, first: shown.get(r.n) === r.picture ? 0 : 1 }))
+    .sort((a, b) => b.n - a.n || a.first - b.first || a.i - b.i);
+  return Promise.all(
+    ordered.map(async (r) => {
+      const note = shown.get(r.n);
+      const mark = markOf(note, r.picture);
+      return historyLineOf(r.name, await channelRecord(suite, r.name), mark);
+    }),
+  );
 }
 
 /** An image an edit reads, PNG or JPEG by extension, any case: matches "a.PNG" and "b.jpeg"; rejects "c.gif". Tester:
@@ -458,8 +556,21 @@ async function channelUploads(suite: AgentSuite): Promise<string[]> {
     .sort(byCodeUnit);
 }
 
-/** The critic's consult (R13, R30): the step, build and rungs; the preview and the message; the analyst's lines; and
- * for an edit's build the image it edited. */
+/** A build image's name from its channel path: matches "/channel/b3.png" and "/channel/b3e2.png"; rejects an upload's
+ * "/channel/upload-0123456789abcdef/a.png". Tester:
+ * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2F(b%5Cd%2B(%3F%3Ae%5B2-5%5D%3F)%3F)%5C.png%24&testString=%2Fchannel%2Fb3.png%0A%2Fchannel%2Fb3e2.png%0A%2Fchannel%2Fupload-0123456789abcdef%2Fa.png */
+const BUILD_IMAGE_PATH = /^\/channel\/(b\d+(?:e[2-5]?)?)\.png$/;
+
+/** The critic's look's lead (R30 as amended 2026-12-07): the picture's preview and, for one made by editing a build's
+ * image, that image's preview second. */
+function lookLead(b: string, edited: string | undefined): string {
+  const source = BUILD_IMAGE_PATH.exec(edited ?? '')?.[1];
+  if (source === undefined) return `Call look_at once with exactly /channel/${b}-preview.png and nothing else.`;
+  return `Call look_at once with exactly /channel/${b}-preview.png and /channel/${source}-preview.png, in that order, and nothing else: judge the first; the second is the picture it was edited from, to see what changed.`;
+}
+
+/** The critic's first consult (R13, R30): the step, build and rungs; the previews and the message; the analyst's lines;
+ * and for an edit's build the image it edited. */
 export const criticConsult = (
   b: string,
   message: string,
@@ -469,7 +580,7 @@ export const criticConsult = (
 ): string =>
   [
     `look ${b} ${rungs}`,
-    `Call look_at once with exactly /channel/${b}-preview.png and nothing else. The user asked for: ${message}`,
+    `${lookLead(b, edited)} The user asked for: ${message}`,
     'The analyst read the request as:',
     ...lines,
     ...(edited === undefined ? [] : [`Edited image: ${edited}`]),
@@ -516,7 +627,6 @@ export interface ReplyProps {
   readonly first: string;
   readonly used: string;
   readonly seconds: string;
-  readonly edited?: { readonly used: string; readonly seconds: string; readonly instruction: string };
   /** The rung aimed at, when it is over the budget and another ran. */
   readonly asked?: string;
   /** The writer gave no quality line. */
@@ -541,7 +651,8 @@ function timeWords(rung: OfferedLadder['rungs'][number]): string {
   return `about ${String(rung.hostSeconds)} s here (${runs}; ${benchmark})`;
 }
 
-/** The reply's lines (R15) for a build no call of which was refused, the rung aimed at over the budget if another ran. */
+/** The reply's lines (R15) for a build the critic accepted, or gave no verdict on, at its first look — no correction —
+ * no call of which was refused, the rung aimed at over the budget if another ran. */
 export function expectedReply(props: ReplyProps): string[] {
   const { ladder } = props;
   const rung = (value: string) => {
@@ -563,9 +674,6 @@ export function expectedReply(props: ReplyProps): string[] {
     ...(props.switched === undefined ? [] : [props.switched]),
     props.first,
     `Made with ${used.value} (${String(used.steps)} steps) in ${props.seconds} s; it holds about ${String(used.peakGiB)} GiB of memory.`,
-    ...(props.edited === undefined
-      ? []
-      : [`Then edited with ${props.edited.used} in ${props.edited.seconds} s: ${props.edited.instruction}`]),
     ...(asked === undefined
       ? []
       : [
@@ -578,14 +686,19 @@ export function expectedReply(props: ReplyProps): string[] {
   ];
 }
 
-/** The reply's first line, as the director makes it from the critic's answer (R15) when no edit failed. */
+/** The critic's line of a reply with no correction, as the director makes it from the critic's answer (R15). */
 function firstLine(answer: string): string {
   const seen = seenOf(answer);
-  const verdict = verdictOf(answer);
-  if (verdict.kind === 'revise') return seen ?? 'The critic asked for an edit.';
-  if (verdict.kind === 'accept') return seen ?? 'The critic accepted the image.';
+  if (verdictOf(answer).kind === 'accept') return seen ?? 'The critic accepted the image.';
   return `${seen ?? 'The critic looked at the image'} — the critic gave no verdict, so the image stands as drawn.`;
 }
+
+/** The verdict line of a reply after corrections (R37 (c) as amended 2026-12-07): ACCEPT naming the picture, or plainly
+ * not what was asked. Matches "ACCEPT: b3e2, after 2 corrections." and "REVISE: not what you asked for — after 5 …";
+ * rejects "ACCEPT". Tester:
+ * https://regex101.com/?regex=%5E(%3F%3AACCEPT%3A%20(b%5Cd%2Be%5B2-5%5D%3F)%2C%20after%20%5Cd%20corrections%3F%5C.%7CREVISE%3A%20not%20what%20you%20asked%20for%20%E2%80%94%20.*%2C%20(b%5Cd%2B(%3F%3Ae%5B2-5%5D%3F)%3F)%5C.png%3B%20it%20is%20not%20what%20you%20asked%20for%5C.)%24&testString=ACCEPT%3A%20b3e2%2C%20after%202%20corrections.%0AREVISE%3A%20not%20what%20you%20asked%20for%20%E2%80%94%20after%205%20corrections%20x.%20The%20picture%20shown%20is%20the%20closest%20attempt%2C%20b3e3.png%3B%20it%20is%20not%20what%20you%20asked%20for.%0AACCEPT */
+const STATUS_LINE =
+  /^(?:ACCEPT: (b\d+e[2-5]?), after \d corrections?\.|REVISE: not what you asked for — .*, (b\d+(?:e[2-5]?)?)\.png; it is not what you asked for\.)$/;
 
 /** The reply's lines in the run's stdout: from the line that is its first to the first `file:` line after it. */
 function replyOf(stdout: string, first: string, id: string): string[] {
@@ -600,10 +713,6 @@ function replyOf(stdout: string, first: string, id: string): string[] {
  * steps) in 0 s; it holds about 0.5 GiB of memory."; rejects "Made with x in 0 s". Tester:
  * https://regex101.com/?regex=%5EMade%20with%20(%5CS%2B)%20%5C(%5Cd%2B%20steps%5C)%20in%20%5Cd%2B(%3F%3A%5C.%5Cd%2B)%3F%20s%3B%20it%20holds%20about%20%5Cd%2B(%3F%3A%5C.%5Cd)%3F%20GiB%20of%20memory%5C.%24&testString=Made%20with%20fixture-default%20(4%20steps)%20in%200%20s%3B%20it%20holds%20about%200.5%20GiB%20of%20memory.%0AMade%20with%20x%20in%200%20s */
 const MADE = /^Made with (\S+) \(\d+ steps\) in \d+(?:\.\d+)? s; it holds about \d+(?:\.\d)? GiB of memory\.$/;
-/** The critic's edit's line: its rung. Matches "Then edited with fixture-default in 0 s: make it red"; rejects
- * "Then edited in 0 s". Tester:
- * https://regex101.com/?regex=%5EThen%20edited%20with%20(%5CS%2B)%20in%20&testString=Then%20edited%20with%20fixture-default%20in%200%20s%3A%20make%20it%20red%0AThen%20edited%20in%200%20s */
-const EDITED_WITH = /^Then edited with (\S+) in /;
 
 /**
  * The rungs the director's critic consult names after `look <b> ` on its first line (docs/plans/image-generation.md
@@ -621,31 +730,32 @@ function consultRungs(text: string, b: string): string {
 /** Whether a case's build runs generate (new and redo-generate) or the user's edit (the rest), R29. */
 const generates = (kase: Reading['case']): boolean => kase === 'new' || kase === 'redo-generate';
 
-/** The module calls of one build: the generate (a generate's alone), the user's edit, the critic's at most one. */
+/** The module calls of one build: the generate (a generate's alone) or the user's edit, then one call per correction
+ * by its approach — an edit, or a generate for a picture drawn again — each the artist's and each exiting 0. */
 function expectCalls(
   log: ReturnType<typeof daemonLog>,
   props: BuildProps,
-): { readonly edits: ReturnType<typeof pluginCalls>; readonly criticEdited: boolean } {
+  approaches: readonly string[],
+): { readonly edits: ReturnType<typeof pluginCalls> } {
   const { id } = props;
   const generate = generates(props.reading.case);
   const edits = pluginCalls(log, 'edit');
-  const userEdits = generate ? 0 : 1;
+  const redraws = approaches.filter((a) => a === 'redraw').length;
+  const generated = (generate ? 1 : 0) + redraws;
   expect(
     pluginCalls(log, 'generate').map((c) => [c.agent, c.exitCode]),
-    `${id}: ${generate ? 'one generate, by the artist (R37)' : 'no generate for an edit'}`,
-  ).toEqual(generate ? [['artist-1', 0]] : []);
-  expect(edits.length, `${id}: the user's edit and at most one critic's edit`).toBeGreaterThanOrEqual(userEdits);
-  expect(edits.length, `${id}: at most one critic's edit`).toBeLessThanOrEqual(userEdits + 1);
+    `${id}: ${generate ? 'one generate' : 'no generate for an edit'} and one per picture drawn again, by the artist (R37)`,
+  ).toEqual(Array.from({ length: generated }, () => ['artist-1', 0]));
   expect(
     edits.map((e) => [e.agent, e.exitCode]),
-    `${id}: every edit is the artist's (R37)`,
-  ).toEqual(edits.map(() => ['artist-1', 0]));
+    `${id}: the user's edit and one per edit correction, every edit the artist's (R37)`,
+  ).toEqual(Array.from({ length: (generate ? 0 : 1) + approaches.length - redraws }, () => ['artist-1', 0]));
   // The artist chooses by `fits` (R14): no call of the build names a rung the launch cannot hold (R5).
   expect(
     log.filter((r) => r['event'] === 'module.insufficient_resources'),
     `${id}: no call refused insufficient_resources`,
   ).toEqual([]);
-  return { edits, criticEdited: edits.length > userEdits };
+  return { edits };
 }
 
 /** A redo's base, read from the channel before the send (R29): its record's seed, rung, and earlier specification. */
@@ -717,7 +827,6 @@ function expectOffered(
     lookConsult: string;
     writerAnswer: string;
     criticAnswer: string;
-    criticEdited: boolean;
     reply: string[];
     readAs: string;
     /** No writer was consulted (R32): the director's quality is the default. */
@@ -739,11 +848,6 @@ function expectOffered(
     ...(e.instead === undefined ? {} : { instead: e.instead }),
     refused: [],
   });
-  const revise = verdictOf(seen.criticAnswer);
-  const edited =
-    seen.criticEdited && revise.kind === 'revise'
-      ? { used: isEdit ? e.used : e.critic, seconds: e.seconds, instruction: revise.instruction }
-      : undefined;
   expect(seen.reply, `${id}: the reply's lines`).toEqual(
     expectedReply({
       readAs: seen.readAs,
@@ -751,7 +855,6 @@ function expectOffered(
       first: firstLine(seen.criticAnswer),
       used: e.used,
       seconds: e.seconds,
-      ...(edited === undefined ? {} : { edited }),
       ...(e.asked === undefined ? {} : { asked: e.asked }),
       noQuality: quality === 'none',
       ...(seen.switched === undefined ? {} : { switched: seen.switched }),
@@ -811,19 +914,36 @@ async function takenRedo(props: BuildProps, analysis: RedoAnalysis): Promise<Red
 type EditAnalysis = Extract<Analysis, { readonly image: string }>;
 
 /**
- * An edit's reading as the director takes it (R28, as amended after the third A26 run of 2026-11-05): its two
- * corrections, by the director's own correctedEdit, from its image and the channel root's files. A workflow's channel
- * is new, with no earlier build: its root holds none the correction reads.
+ * An edit's reading as the director takes it (R28, as amended after the third A26 run of 2026-11-05; R35), in the
+ * director's order (checkedAnalysis): first the director's own attachedEdit — an edit-build beside one attached image,
+ * the message naming no build, is edit-upload of the attachment — then its uploadNamedBuild (an upload named as a
+ * build's picture that no upload the channel holds is that build's; the gate at c437a922f), then its correctedEdit,
+ * from its image and the
+ * channel root's files. A workflow's channel is new, with no earlier build: its root holds none the correction reads.
+ * *(attachedEdit added 2026-12-07: the A14 run at 3350bd23 failed upload-b on an edit-build b1 beside mug.png, which
+ * the director takes as edit-upload.)*
  */
-async function takenEdit(props: BuildProps, analysis: EditAnalysis): Promise<EditAnalysis> {
-  const root = props.channelOf === undefined ? await channelRoot(props.suite) : [];
-  return correctedEdit(analysis, new Set(root)).analysis;
+async function takenEdit(
+  props: BuildProps,
+  analysis: EditAnalysis,
+  attached: readonly string[],
+  uploads: readonly string[],
+): Promise<EditAnalysis> {
+  const held = new Set(props.channelOf === undefined ? await channelRoot(props.suite) : []);
+  const named = uploadNamedBuild(attachedEdit(analysis, attached, props.message).analysis, held, new Set(uploads));
+  return correctedEdit(named.analysis, held).analysis;
 }
 
-/** The analyst's reading as the director takes it: a redo's and an edit's corrected, a new picture's as read. */
-async function takenAnalysis(props: BuildProps, analysis: Analysis): Promise<Analysis> {
+/** The analyst's reading as the director takes it: a redo's and an edit's corrected, a new picture's as read;
+ * `attached` the attachments' paths the analyst's consult named. */
+async function takenAnalysis(
+  props: BuildProps,
+  analysis: Analysis,
+  attached: readonly string[],
+  uploads: readonly string[],
+): Promise<Analysis> {
   if ('base' in analysis) return takenRedo(props, { ...analysis, base: canonicalBase(analysis.base) });
-  if ('image' in analysis) return takenEdit(props, analysis);
+  if ('image' in analysis) return takenEdit(props, analysis, attached, uploads);
   return analysis;
 }
 
@@ -855,17 +975,21 @@ async function expectAnalysis(
   );
   const parsed = analysisOf(seen.answer);
   if (!parsed.ok) throw new Error(`${id}: the analyst's answer does not parse: ${parsed.why}\n${seen.answer}`);
-  const analysis = await takenAnalysis(props, parsed.analysis);
+  const analysis = await takenAnalysis(props, parsed.analysis, attached, uploads);
   expect(analysis.case, `${id}: the director took the message as ${reading.case}: ${seen.answer}`).toBe(reading.case);
   if ('image' in analysis) {
     const image = canonicalImage(analysis.image);
     if (reading.case === 'edit-build') expect(image, `${id}: the analyst's IMAGE`).toBe(reading.image);
     if (reading.case === 'edit-upload') expect(image, `${id}: the analyst's IMAGE`).toMatch(reading.image);
-    return { case: analysis.case, image, change: analysis.change };
+    return { case: analysis.case, image, change: analysis.change, ...itemsOf(analysis) };
   }
   if ('base' in analysis) return redoRead(props, analysis, seen.answer);
-  return { case: 'new' };
+  return { case: 'new', ...itemsOf(analysis) };
 }
+
+/** A reading's items as Read carries them: absent when the analyst gave none. */
+const itemsOf = (analysis: Analysis): Pick<Read, 'items'> =>
+  analysis.items === undefined || analysis.items.length === 0 ? {} : { items: analysis.items };
 
 /** A redo's reading as the director took it: its BASE the scenario's, and its MODEL line — `other` with no other
  * change for a redo on another model (R32), none for any other redo. */
@@ -882,6 +1006,7 @@ function redoRead(props: BuildProps, analysis: RedoAnalysis, answer: string): Re
     base: analysis.base,
     change: analysis.change,
     ...(analysis.model === undefined ? {} : { model: analysis.model }),
+    ...itemsOf(analysis),
   };
 }
 
@@ -931,7 +1056,7 @@ async function beforeSend(
   const record = 'base' in reading ? await channelRecord(suite, `${reading.base}.json`) : undefined;
   return {
     looked: lookAts(suite, suite.channel),
-    past: await channelHistory(suite),
+    past: await channelHistory(suite, props.message),
     uploads: await channelUploads(suite),
     base:
       record === undefined ? undefined : { seed: Number(record['seed']), pipeline: String(record['pipeline']), record },
@@ -976,11 +1101,11 @@ function expectWriter(id: string, text: string | undefined, expected: string | u
 }
 
 /**
- * The reply (R15, R31, R32): its first line says how the request was read, exactly; a redo on another model's second
- * says the switch, its own record — b<n>.json, the critic's edit's after one — checked by expectSwitched; then the
- * critic's line, and the Made with line naming the rung the build's command ran on, the one the critic's consult
- * carries; the returned record names it, or — after the critic's edit — the rung the edit's line names. A case that
- * knows its offer asserts every line (expectOffered).
+ * The reply (R15, R31, R32, R37 (c) as amended 2026-12-07): its first line says how the request was read, exactly; a
+ * redo on another model's second says the switch, its own record — b<n>.json — checked by expectSwitched; then the
+ * critic's line: with no correction the first look's, exactly, and a case that knows its offer asserts every line
+ * (expectOffered); after corrections the last look's SEEN line and the verdict line naming the headline picture. The
+ * Made with line names the rung the build's command ran on, the one the critic's consult carries.
  */
 async function expectReply(
   props: BuildProps,
@@ -993,12 +1118,14 @@ async function expectReply(
     readonly lookConsult: string;
     readonly writerAnswer: string;
     readonly criticAnswer: string;
-    readonly criticEdited: boolean;
+    readonly corrections: readonly string[];
+    readonly headline: string;
     readonly record: Record<string, unknown>;
   },
 ): Promise<{ readonly reply: string[]; readonly rung: string | undefined }> {
   const { id } = props;
-  const { read, base, criticEdited, record } = seen;
+  const { read, base, record, corrections, headline } = seen;
+  const b = `b${String(props.n)}`;
   const first = readAs(read, seen.image);
   const reply = replyOf(seen.stdout, first, id);
   const look = lookOf([{ text: seen.lookConsult }]);
@@ -1007,27 +1134,36 @@ async function expectReply(
   // not read.
   const switchedOf = async (on: Base): Promise<string> =>
     expectSwitched(props, read, on, {
-      own: criticEdited ? await channelRecord(props.suite, `b${String(props.n)}.json`) : record,
+      own: headline === b ? record : await channelRecord(props.suite, `${b}.json`),
       look,
       kept: seen.kept,
     });
   const switched = read.model === 'other' && base !== undefined ? await switchedOf(base) : undefined;
   if (switched !== undefined) expect(reply[1], `${id}: the reply's second line says the switch`).toBe(switched);
   const at = switched === undefined ? 1 : 2;
-  expect(reply[at], `${id}: the critic's line`).toBe(firstLine(seen.criticAnswer));
+  const verdict = verdictOf(seen.criticAnswer).kind;
+  const looped = corrections.length > 0 || verdict === 'revise' || verdict === 'redraw';
+  if (!looped) expect(reply[at], `${id}: the critic's line`).toBe(firstLine(seen.criticAnswer));
+  else {
+    const last = corrections.at(-1) ?? b;
+    expect(reply[at], `${id}: the critic's last look's line`).toBe(
+      seenOf(seen.criticAnswer) ?? `The critic looked at ${last}.`,
+    );
+    const status = STATUS_LINE.exec(reply[at + 1] ?? '');
+    expect(status?.[1] ?? status?.[2], `${id}: the verdict line names the headline: ${reply.join('\n')}`).toBe(
+      headline,
+    );
+  }
   expect(
-    MADE.exec(reply[at + 1] ?? '')?.[1],
+    MADE.exec(reply.find((l) => MADE.test(l)) ?? '')?.[1],
     `${id}: the reply's Made with line names the build's rung: ${reply.join('\n')}`,
   ).toBe(rung);
-  expect(record['pipeline'], `${id}: the returned record's rung`).toBe(
-    criticEdited ? EDITED_WITH.exec(reply[at + 2] ?? '')?.[1] : rung,
-  );
-  if (props.expect !== undefined)
+  if (headline === b) expect(record['pipeline'], `${id}: the returned record's rung`).toBe(rung);
+  if (props.expect !== undefined && !looped)
     expectOffered(props, props.expect, {
       lookConsult: seen.lookConsult,
       writerAnswer: seen.writerAnswer,
       criticAnswer: seen.criticAnswer,
-      criticEdited,
       reply,
       readAs: first,
       kept: seen.kept,
@@ -1036,7 +1172,65 @@ async function expectReply(
   return { reply, rung };
 }
 
-/** One message, one build: every record R7, R13 and R27–R31 name, the reply's two files read back, and its lines. */
+/**
+ * The corrections a build made (R37 (c) as amended 2026-12-07), from the transcript: the director asks the artist for
+ * the build's command, then `correct` once per correction, then `finish`; the artist answers `drew`, then each
+ * correction by the director's own strict reader, then `kept`. At most CORRECTIONS_MAX. Returns each correction's
+ * approach, in order.
+ */
+function expectCorrections(
+  id: string,
+  n: number,
+  command: string,
+  asks: readonly string[],
+  answers: readonly string[],
+): string[] {
+  const k = asks.filter((t) => t.startsWith('correct ')).length;
+  expect(k, `${id}: at most ${String(CORRECTIONS_MAX)} corrections`).toBeLessThanOrEqual(CORRECTIONS_MAX);
+  expect(
+    asks.map((t) => t.split(' ')[0]),
+    `${id}: the director asks the artist to draw, to correct each time, then to finish`,
+  ).toEqual([command, ...Array.from({ length: k }, () => 'correct'), 'finish']);
+  expect(answers.length, `${id}: the artist answered each`).toBe(k + 2);
+  expect([answers[0]?.split(' ')[0], answers.at(-1)?.split('\n')[0]], `${id}: drew, then kept`).toEqual([
+    'drew',
+    `kept b${String(n)}`,
+  ]);
+  return answers.slice(1, -1).map((answer, i) => {
+    const approach = answer.startsWith('redrew ') ? 'redraw' : 'edit';
+    const made = correctedOf(answer, correctionName(n, i + 1), correctionSeed(n, i + 1), approach);
+    expect(made.ok, `${id}: correction ${String(i + 1)} was made: ${answer}`).toBe(true);
+    return approach;
+  });
+}
+
+/** A correction's record (R37 (c) as amended 2026-12-07): its command by its approach, its own seed, the build's request,
+ * case and base, and its facts — its number and the build it corrects. */
+function expectCorrectionRecord(
+  props: BuildProps,
+  record: Record<string, unknown>,
+  png: Buffer,
+  name: string,
+  k: number,
+  approach: string,
+): void {
+  const { id, reading, n } = props;
+  const base = 'base' in reading ? reading.base : undefined;
+  const command = approach === 'redraw' ? 'generate' : 'edit';
+  expect(Object.keys(record), `${id}: ${name}'s record's fields, the engine's`).toEqual(
+    recordKeys(command, base !== undefined, true),
+  );
+  expect(record['image_sha256'], `${id}: ${name}'s record names its image`).toBe(
+    createHash('sha256').update(png).digest('hex'),
+  );
+  const facts = record['correction'] as Record<string, unknown> | undefined;
+  expect(
+    [record['command'], record['seed'], record['request'], record['case'], record['base'], facts?.['k'], facts?.['of']],
+    `${id}: ${name}'s command, seed, request, case, base and correction facts`,
+  ).toEqual([command, correctionSeed(n, k), commandText(flat(props.message)), reading.case, base, k, `b${String(n)}`]);
+}
+
+/** One message, one build: every record R7, R13, R27–R31 and R37 name, the reply's files read back, and its lines. */
 export async function assertBuild(props: BuildProps): Promise<Build> {
   const { suite, id, n, message } = props;
   const b = `b${String(n)}`;
@@ -1046,66 +1240,77 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
   const ms = Date.now() - started;
   expect(sent.code, `${id}: ${sent.stderr.slice(-STDERR_TAIL)}`).toBe(0);
   const channel = props.channelOf?.(sent.stdout) ?? suite.channel;
-  const { edits, criticEdited } = expectCalls(daemonLog(suite.home, sent.startedAt), props);
   const transcript = parseTranscript(sent.stderr, channel);
+  const texts = (from: string, to: string): string[] =>
+    transcript.flatMap((e) => (e.type === 'internal' && e.from === from && e.to === to ? [e.text] : []));
   const read = await expectAnalysis(props, {
     ask: internalText(transcript, 'director-1', 'analyst-1') ?? '',
     answer: internalText(transcript, 'analyst-1', 'director-1') ?? '',
     past,
     uploads,
   });
+  const command = generates(read.case) ? 'generate' : 'edit';
+  // The director only directs (R37): the artist draws, makes each correction the writer chose, and finishes.
+  const approaches = expectCorrections(
+    id,
+    n,
+    command,
+    texts('director-1', 'artist-1'),
+    texts('artist-1', 'director-1'),
+  );
+  const corrections = approaches.map((_, i) => correctionName(n, i + 1));
+  const { edits } = expectCalls(daemonLog(suite.home, sent.startedAt), props, approaches);
   const writerAsk = expectedWriterAsk(props, read, base);
   const image = writerAsk.image;
   // A redo on another model with no change keeps its base's caption or instruction: no writer is consulted (R32).
   const kept = read.model === 'other' && (read.change ?? '').toLowerCase() === 'none';
   expectWriter(id, internalText(transcript, 'director-1', 'writer-1'), kept ? undefined : writerConsult(writerAsk));
-  // The director only directs (R37): its first ask of the artist opens with the build's command; the critic's verdict
-  // goes back to the artist as `finish <b>`, and the artist's answers open `drew <b>` and `kept|edited|unedited <b>`.
-  const texts = (from: string, to: string): string[] =>
-    transcript.flatMap((e) => (e.type === 'internal' && e.from === from && e.to === to ? [e.text] : []));
+  // The writer is asked to correct after each look that wants one: once per correction, once more if its last choice
+  // could not be read.
+  const asked = texts('director-1', 'writer-1').filter((t) => t.startsWith('correct ')).length;
   expect(
-    [
-      texts('director-1', 'artist-1').map((t) => t.split(' ')[0]),
-      texts('artist-1', 'director-1').map((t) => t.split(/[ \n]/)[0]),
-    ],
-    `${id}: the director asks the artist to draw, then to finish`,
-  ).toEqual([
-    [generates(read.case) ? 'generate' : 'edit', 'finish'],
-    ['drew', criticEdited ? 'edited' : 'kept'],
-  ]);
+    [asked === corrections.length, asked === corrections.length + 1],
+    `${id}: the writer's correct consults`,
+  ).toContain(true);
   if (image !== undefined) expect(edits[0]?.pathsIn, `${id}: the user's edit reads ${image}`).toEqual([image]);
-  if (criticEdited)
-    expect(edits.at(-1)?.pathsIn, `${id}: the critic's edit reads ${b}.png`).toEqual([`/channel/${b}.png`]);
   const lines = analystLines(read);
-  const lookConsult = internalText(transcript, 'director-1', 'critic-1') ?? '';
-  expect(lookConsult, `${id}: the critic looks at ${b}'s preview alone, with the analyst's reading`).toBe(
+  const looks = texts('director-1', 'critic-1');
+  const lookConsult = looks[0] ?? '';
+  expect(lookConsult, `${id}: the critic first looks at ${b}'s preview, with the analyst's reading`).toBe(
     criticConsult(b, message, consultRungs(lookConsult, b), lines, image),
   );
-  expect(lookAts(suite, channel) - looked, `${id}: the critic's turn ran one look_at`).toBe(1);
+  // Every correction is looked at (R37 (c) as amended 2026-12-07): look i carries the i corrections made so far.
+  expect(
+    looks.map((t) => lookBodyOf(t).tries?.tried.length ?? 0),
+    `${id}: the critic looked once more after each correction`,
+  ).toEqual(Array.from({ length: corrections.length + 1 }, (_, i) => i));
+  expect(lookAts(suite, channel) - looked, `${id}: one look_at per look`).toBe(corrections.length + 1);
   const writerAnswer = internalText(transcript, 'writer-1', 'director-1') ?? '';
   const keptShape = kept ? String(base?.record['aspect']) : undefined;
   const shape = image === undefined ? (keptShape ?? shapedCaption(writerAnswer)?.aspect) : undefined;
-  const name = criticEdited ? `${b}e` : b;
-  // Every picture the build drew, in order, each with its record; the draft before the critic's edit (applications R109).
-  expect(returnedInOrder(sent.stdout, channel), `${id}: the reply's files, the draft before an edit`).toEqual(
-    criticEdited ? [`${b}.png`, `${b}.json`, `${name}.png`, `${name}.json`] : [`${name}.png`, `${name}.json`],
-  );
+  // Every picture the build drew, in order, the headline last, then the headline's record (applications R109; one
+  // record since release 0.2.11's gate: six pictures with theirs were 12 files, past the 10 a reply returns).
+  const returned = returnedInOrder(sent.stdout, channel);
+  const name = (returned.at(-1) ?? '').replace(/\.json$/, '');
+  const drawn = [b, ...corrections];
+  expect(returned, `${id}: the reply's files, every picture drawn, the headline last`).toEqual([
+    ...[...drawn.filter((d) => d !== name), name].map((d) => `${d}.png`),
+    `${name}.json`,
+  ]);
   const dir = join(props.work, 'asha-files', channel);
   const png = await readFile(join(dir, `${name}.png`));
   const record = JSON.parse(await readFile(join(dir, `${name}.json`), 'utf8')) as Record<string, unknown>;
-  const seed = criticEdited || base === undefined ? n : base.seed;
-  expectRecord(
-    props,
-    record,
-    png,
-    criticEdited
-      ? { source: `/channel/${b}.png`, seed }
-      : { ...(image === undefined ? {} : { source: image }), shape, seed },
-  );
-  const criticAnswer = internalText(transcript, 'critic-1', 'director-1') ?? '';
-  const verdict = verdictWord(criticAnswer);
-  // An edit runs exactly when the critic's verdict is REVISE with an instruction (R7): a REVISE with none stands.
-  if (verdict !== 'REVISE') expect(criticEdited, `${id}: no critic's edit without a REVISE`).toBe(false);
+  const k = corrections.indexOf(name) + 1;
+  if (k === 0)
+    expectRecord(props, record, png, {
+      ...(image === undefined ? {} : { source: image }),
+      shape,
+      seed: base === undefined ? n : base.seed,
+    });
+  else expectCorrectionRecord(props, record, png, name, k, approaches[k - 1] ?? '');
+  const criticAnswers = texts('critic-1', 'director-1');
+  const criticAnswer = criticAnswers.at(-1) ?? '';
+  const verdict = verdictWord(criticAnswer, read.items ?? []);
   const { reply, rung } = await expectReply(props, {
     stdout: sent.stdout,
     read,
@@ -1115,12 +1320,14 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
     lookConsult,
     writerAnswer,
     criticAnswer,
-    criticEdited,
+    corrections,
+    headline: name,
     record,
   });
   return {
     name,
-    edited: criticEdited,
+    edited: name !== b,
+    corrections,
     record,
     png,
     ms,
@@ -1135,8 +1342,8 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
 }
 
 /** The channel root's file names, from inside the director's container (every member mounts the space at /channel). */
-export async function channelRoot(suite: AgentSuite): Promise<string[]> {
-  const container = containerOf(suite.home, suite.channel, 'director-1');
+export async function channelRoot(suite: AgentSuite, channel = suite.channel): Promise<string[]> {
+  const container = containerOf(suite.home, channel, 'director-1');
   const { stdout } = await run('docker', ['exec', container, 'find', '/channel', '-maxdepth', '1', '-type', 'f'], {
     env: { ...process.env, DOCKER_HOST: await ashaDockerHost(new ExecCommandRunner()) },
     timeout: DOCKER_MS,
@@ -1149,10 +1356,26 @@ export async function channelRoot(suite: AgentSuite): Promise<string[]> {
     .sort(byCodeUnit);
 }
 
+/** Puts a file at the channel root, from the host, through the director's container (every member mounts the space at
+ * /channel): an eval's fixture picture for a member to look at (evals/image-correction). */
+export async function putChannelFile(
+  suite: AgentSuite,
+  from: string,
+  name: string,
+  channel = suite.channel,
+): Promise<void> {
+  const container = containerOf(suite.home, channel, 'director-1');
+  await run('docker', ['cp', from, `${container}:/channel/${name}`], {
+    env: { ...process.env, DOCKER_HOST: await ashaDockerHost(new ExecCommandRunner()) },
+    timeout: DOCKER_MS,
+    killSignal: 'SIGKILL',
+  });
+}
+
 /** One file at the channel root, its bytes, from inside the director's container: what the reply does not return
  * (a build's preview, its first record after an edit). */
-export async function channelFile(suite: AgentSuite, name: string): Promise<Buffer> {
-  const container = containerOf(suite.home, suite.channel, 'director-1');
+export async function channelFile(suite: AgentSuite, name: string, channel = suite.channel): Promise<Buffer> {
+  const container = containerOf(suite.home, channel, 'director-1');
   const { stdout } = await run('docker', ['exec', container, 'cat', `/channel/${name}`], {
     env: { ...process.env, DOCKER_HOST: await ashaDockerHost(new ExecCommandRunner()) },
     timeout: DOCKER_MS,
@@ -1163,13 +1386,18 @@ export async function channelFile(suite: AgentSuite, name: string): Promise<Buff
   return stdout;
 }
 
-/** The files the commands of builds 1..k write at the channel root — each build's three, its critic's edit's three too. */
+/**
+ * The files builds 1..k write at the channel root — each build's three and each correction's three, the commands'; and,
+ * for a build that went into the correction loop, the director's note of the picture shown, `b<n>-shown.json` (R48 (i):
+ * written when the build was corrected, stopped, or last asked to revise or redraw, as its `corrected` says).
+ */
 export function commandFiles(builds: readonly Build[]): string[] {
   return builds
-    .flatMap((build, i) => {
-      const b = `b${String(i + 1)}`;
-      const own = [`${b}.png`, `${b}-preview.png`, `${b}.json`];
-      return build.edited ? [...own, `${b}e.png`, `${b}e-preview.png`, `${b}e.json`] : own;
-    })
+    .flatMap((build, i) => [
+      ...[`b${String(i + 1)}`, ...build.corrections].flatMap((d) => [`${d}.png`, `${d}-preview.png`, `${d}.json`]),
+      ...(build.corrections.length > 0 || build.verdict === 'REVISE' || build.verdict === 'REDRAW'
+        ? [`b${String(i + 1)}-shown.json`]
+        : []),
+    ])
     .sort(byCodeUnit);
 }

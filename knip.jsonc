@@ -30,6 +30,8 @@
     // The CLI as a process of its own for tests/unit/cli-prompts-process.test.ts, run by path under script(1), never
     // imported.
     "tests/helpers/cli-process-child.ts",
+    // `asha --server` as a process of its own for tests/integration/daemon-exit.test.ts, run by path, never imported.
+    "tests/helpers/daemon-exit-child.ts",
     // The coding team's fake project (docs/plans/coding-team.md R28), a package of its own that nothing here imports:
     // its source is that package's `main`, and its test file is run by its own test command, `node --test`.
     "modules/coding_team/checks/demo-repo/src/index.js",

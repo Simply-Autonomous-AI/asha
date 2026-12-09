@@ -1,0 +1,92 @@
+{
+  "kind": "hosted",
+  "id": "chroma1-hd",
+  "repo": "lodestones/Chroma1-HD",
+  "revision": "0e0c60ece1e82b17cb7f77342d765ba5024c40c0",
+  "weights": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 8107,
+      "sha256": "7fb4b45c76fd5e2028d540dd76b59491eb547edd6271f88769a513c4ac1336be"
+    },
+    {
+      "path": "model_index.json",
+      "size": 494,
+      "sha256": "cf83237e214327ef542d8b139cade5537fb44b8eb3aa33911ad6a5f8b4356202"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 482,
+      "sha256": "5420bd572b9a520774c50d79a8bb511f73bf58e691c2a38e4763435625cea197"
+    },
+    {
+      "path": "text_encoder/config.json",
+      "size": 741,
+      "sha256": "a5052c13f27780d720c78338cb51235395aabb2ed65813dbf6b305727727fb62"
+    },
+    {
+      "path": "text_encoder/model-00001-of-00002.safetensors",
+      "size": 4994582224,
+      "sha256": "ec87bffd1923e8b2774a6d240c922a41f6143081d52cf83b8fe39e9d838c893e"
+    },
+    {
+      "path": "text_encoder/model-00002-of-00002.safetensors",
+      "size": 4530066360,
+      "sha256": "a5640855b301fcdbceddfa90ae8066cd9414aff020552a201a255ecf2059da00"
+    },
+    {
+      "path": "text_encoder/model.safetensors.index.json",
+      "size": 19921,
+      "sha256": "c5809e56de8e23807f2a901d63a55d42773419080a072458da93c250e4436eac"
+    },
+    {
+      "path": "tokenizer/added_tokens.json",
+      "size": 2593,
+      "sha256": "ea5a91a3234f66ea642c8e672d67f0f493759a9bee6910ae304ea9b9492118b5"
+    },
+    {
+      "path": "tokenizer/special_tokens_map.json",
+      "size": 2543,
+      "sha256": "7a1985a994c41886db38c719d2a3d2f40606663cc19d7c5d6a85d349320e06d2"
+    },
+    {
+      "path": "tokenizer/spiece.model",
+      "size": 791656,
+      "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+    },
+    {
+      "path": "tokenizer/tokenizer_config.json",
+      "size": 20847,
+      "sha256": "00ded71621afa8f055c4dccf1805d6f2cab12eebe5fd61a95491a009c8c13878"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 490,
+      "sha256": "ccd21d38e4f3f2e745118d1e6604c51078067e346f7eeccfc03a4e1e64f5a6d6"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+      "size": 9946193392,
+      "sha256": "59f0b26eccaabb8301e4166e653f1bcdebd7c46a4a07b02fe33d7a2c46d78eba"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+      "size": 7853894360,
+      "sha256": "65e6541afdabbb96568a3f8975eeef929f0a7e0eef3d2c4741b1bf911ac3a6d5"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "size": 106695,
+      "sha256": "bc392d3de12793adafca3a1a8330097ffd3aca8d306b856dc5f71a3cbd573bd3"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/lodestones/Chroma1-HD/blob/0e0c60ece1e82b17cb7f77342d765ba5024c40c0/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

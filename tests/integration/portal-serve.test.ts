@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The start agrees in its home first, through the production writer (licence-agreement R7).
 import { startDaemon } from '../helpers/agreed-daemon.js';
-import { DRAIN_MAX_BYTES, UPLOAD_STALL_MS } from '../../src/daemon/files/index.js';
+import { DRAIN_MAX_BYTES, UPLOAD_STALL_MS, drainBounds } from '../../src/daemon/files/index.js';
 import { LIFETIME_CHECK_MS } from '../../src/daemon/lifetime.js';
 import { PORTAL_CSP, PORTAL_MODULES, PORTAL_STATIC_FILES, PortalFileMissing } from '../../src/daemon/portal/index.js';
 import { present } from '../../src/shared/assert-present.js';
@@ -527,7 +527,9 @@ describe("an upload holding asha's credential, and the drain of a refused body (
     // The drain begins once the refusal is answered: a few turns of the loop.
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
   }
-  const MANIFEST = JSON.stringify([{ name: 'a.bin', size: 25_000_000, sha256: 'a'.repeat(64) }]);
+  /** The bytes the refused upload's manifest names, which its drain's bounds grow with. */
+  const NAMED_BYTES = 25_000_000;
+  const MANIFEST = JSON.stringify([{ name: 'a.bin', size: NAMED_BYTES, sha256: 'a'.repeat(64) }]);
   /** The drains `harness`'s daemon logged — the current test's unless a poll passes the harness it captured. */
   const drains = (harness: PortalHarness = h) =>
     harness.logger.entries.filter((e) => e.event === 'files.body_drained').map((e) => [e.level, e.fields['outcome']]);
@@ -546,18 +548,29 @@ describe("an upload holding asha's credential, and the drain of a refused body (
     expect(drains()).toEqual([['warn', 'stalled']]);
   });
 
-  it('a client that keeps sending a byte every 20 s: over_time at 60,000 ms (manual clock), the connection closed', async () => {
+  // The drain's time bound grows with the bytes the manifest names (2026-12-07, no largest upload): 60,000 ms and the
+  // 25,000,000 bytes at half a megabyte a second, 110,000 ms.
+  const DRAIN_MS = drainBounds(NAMED_BYTES).maxMs;
+  /** A byte this often keeps the drain from stalling: under UPLOAD_STALL_MS, asserted in the case. */
+  const DRIP_MS = 20_000;
+
+  it(`a client that keeps sending a byte every 20 s: over_time at ${String(DRAIN_MS)} ms (manual clock), the connection closed`, async () => {
+    expect(DRAIN_MS).toBe(110_000);
+    expect(DRIP_MS).toBeLessThan(UPLOAD_STALL_MS);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { answer, closed, write } = upload('nospace', MANIFEST);
     expect(await answer).toBe(409);
     await refused();
-    for (let t = 0; t < 2; t += 1) {
-      await vi.advanceTimersByTimeAsync(20_000);
+    let at = 0;
+    // A byte every 20 s, under UPLOAD_STALL_MS, so the drain never stalls; the last one 10 s before its bound.
+    while (at + DRIP_MS < DRAIN_MS) {
+      await vi.advanceTimersByTimeAsync(DRIP_MS);
+      at += DRIP_MS;
       await write('x');
       // The byte read before the clock moves on.
       for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
     }
-    await vi.advanceTimersByTimeAsync(19_999);
+    await vi.advanceTimersByTimeAsync(DRAIN_MS - at - 1);
     expect(drains()).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await closed;

@@ -1,0 +1,57 @@
+{
+  "kind": "hosted",
+  "id": "qwen-image-edit-2511-text-encoder",
+  "repo": "Qwen/Qwen-Image-Edit-2511",
+  "revision": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
+  "weights": "text_encoder/model-00001-of-00004.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 7179,
+      "sha256": "9724c194bef2a6d821090f0cd65774962e8f77e3acbfb2a7cbbdd58c92049902"
+    },
+    {
+      "path": "text_encoder/config.json",
+      "size": 3146,
+      "sha256": "4a49f14a1594fd988ab301e491ac522cd9b0e8fd1c9232b806c54568f348c1fb"
+    },
+    {
+      "path": "text_encoder/generation_config.json",
+      "size": 244,
+      "sha256": "50867494bddf9ddc8e289e6214be5a2263e68f16c127a3652c6eb9f17990e5d9"
+    },
+    {
+      "path": "text_encoder/model-00001-of-00004.safetensors",
+      "size": 4968243304,
+      "sha256": "d725335e4ea2399be706469e4b8807716a8fa64bd03468252e9f7acf2415fee4"
+    },
+    {
+      "path": "text_encoder/model-00002-of-00004.safetensors",
+      "size": 4991495816,
+      "sha256": "b1830db6908dcc76df3a71492acbcf2b8cac130114cf1f3c2d9edae8de8c6de3"
+    },
+    {
+      "path": "text_encoder/model-00003-of-00004.safetensors",
+      "size": 4932751040,
+      "sha256": "09c1807c6d00d7cab94f7db39d4c02ebb8537225ccde383861ac48db97945aa6"
+    },
+    {
+      "path": "text_encoder/model-00004-of-00004.safetensors",
+      "size": 1691924384,
+      "sha256": "5dd068336d14d45ffb43cef374d286cc6ba9d8741b028f90a7d040d847961f4a"
+    },
+    {
+      "path": "text_encoder/model.safetensors.index.json",
+      "size": 57655,
+      "sha256": "4be35310ddc165e46e88de4c3fec8c1210014b0b8717f4544d82cc740814ae0c"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511/blob/6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

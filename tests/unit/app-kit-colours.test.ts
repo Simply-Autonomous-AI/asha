@@ -203,10 +203,9 @@ describe('colour pairs (R69, A49)', () => {
       true,
       true,
     ]);
-    // Past the two theme rules, no rule names a colour but the stage's and the brand dot's: each reads a token.
+    // Past the two theme rules, no rule names a colour but the stage's: each reads a token.
     const after = css.slice(css.indexOf(darkRule[1]) + darkRule[1].length);
     expect([...new Set([...after.matchAll(/#[0-9a-fA-F]{3,8}\b|rgb\([^)]*\)/g)].map((m) => m[0]))]).toEqual([
-      'rgb(255 95 162 / 0.22)',
       'rgb(8 13 30 / 0.82)',
       'rgb(8 13 30 / 0.95)',
       'rgb(47 107 255 / 0.18)',

@@ -10,22 +10,28 @@
 // never ends its body cut at the caller's bound.
 
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { RunningDaemon } from '../../src/daemon/compose.js';
 import { bundleIdOf } from '../../src/daemon/apps/index.js';
 import { AppReads, READ_CALL_MS } from '../../src/daemon/cloud/app-reads.js';
+import { AppRequests, type AppAnswer } from '../../src/daemon/cloud/app-requests.js';
+import { AppUploads } from '../../src/daemon/cloud/app-uploads.js';
+import { uploadAnswerMs } from '../../src/shared/timing.js';
 import { LoopbackControl } from '../../src/daemon/cloud/channel-control.js';
+import { DiskSpool } from '../../src/daemon/cloud/spool.js';
+import { removeStagedTree } from '../../src/daemon/images/index.js';
 import { timerSchedule } from '../../src/daemon/refusal-log/index.js';
 import { PORTAL_CSP } from '../../src/daemon/portal/index.js';
 import { present } from '../../src/shared/assert-present.js';
-import { harnessPaths } from '../../src/shared/paths.js';
+import { LICENCE_AGREEMENT_FILE, harnessPaths } from '../../src/shared/paths.js';
 import { startDaemon } from '../helpers/agreed-daemon.js';
 import {
   FAKE_VM,
@@ -112,8 +118,12 @@ async function appsRoot(): Promise<string> {
 let root: string;
 let home: string;
 let daemon: RunningDaemon;
+/** The daemon's container runtime: its spaces' fake volumes hold what an upload copied in. */
+const runtime = new FakeRuntime('127.0.0.1');
 let base: string;
 let credential: string;
+/** The daemon's own log. */
+const daemonLog = new RecordingLogger();
 
 beforeAll(async () => {
   root = await appsRoot();
@@ -125,11 +135,11 @@ beforeAll(async () => {
     version: '0.0.0-test',
     build: 'test-build-1',
     pid: process.pid,
-    logger: new RecordingLogger(),
+    logger: daemonLog,
     dependencies: {
       ...REAL_PROCESSES,
       datasetHost: NO_DATASET_HOST,
-      runtime: new FakeRuntime('127.0.0.1'),
+      runtime,
       modelServer: new FakeModelServer('http://127.0.0.1:1'),
       store: new FakeStore(),
       ...REAL_STATE,
@@ -148,7 +158,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await daemon.stop();
-  await rm(home, { recursive: true, force: true });
+  // The space asked for with the fixture's recipe staged its image's build context, immutable: removed as the daemon does.
+  await removeStagedTree(home);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -302,6 +313,7 @@ describe('a picture read to the website, on the wall clock (Version 1.1, R93, R9
       logger,
       schedule: timerSchedule,
       control: files,
+      spool: new DiskSpool(join(tmpdir(), `asha-int-spool-${String(process.pid)}-${String(Date.now())}`)),
       appChannel: async (channel) =>
         (await own.apps(3_000)).apps.some((each) => each.state === 'ready' && `app-${each.slug}` === channel),
     });
@@ -374,9 +386,229 @@ describe('a picture read to the website, on the wall clock (Version 1.1, R93, R9
   it('cuts a file route that never ends its body at the bound, within a second of it', async () => {
     const port = (standIn.address() as AddressInfo).port;
     const began = Date.now();
-    await expect(clientOf(port, 'c').file(STALLED, 90_007, 300)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(
+      (async () => {
+        const got = await clientOf(port, 'c').file(STALLED, 90_007, 300);
+        if (got.ok) for await (const chunk of got.body) expect(chunk.length).toBeGreaterThan(0);
+      })(),
+    ).rejects.toMatchObject({ name: 'TimeoutError' });
     const took = Date.now() - began;
     expect(took).toBeGreaterThanOrEqual(290);
     expect(took).toBeLessThan(1_300);
+  });
+});
+
+// 2026-12-07, the owner: "it should not have any such limit. Some phones take photos at up to 200 MBs." A picture of
+// 200,000,000 bytes on a real daemon over the wire: posted to its upload route as the local page posts it, streamed and
+// never held by the client; uploaded from the website as the relay takes it, 2,500 `up_part` parts written to the
+// spool on the host's disk and posted from there; and read back to the website from a file route of that size through
+// the spool in 4,445 pieces. Each arrives with its sha256, and the spool is empty after.
+describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
+  const SIZE = 200_000_000;
+  const CHANNEL_OF_APP = 'app-image-generation';
+  /** 1 MB of a pattern that begins as a PNG, repeated: the picture, made by its pieces and never held whole here. */
+  const UNIT = ((): Buffer => {
+    const unit = Buffer.from(Array.from({ length: 1_000_000 }, (_, i) => (i * 31 + 7) % 256));
+    Buffer.from('89504e470d0a1a0a', 'hex').copy(unit);
+    return unit;
+  })();
+  const TWO_UNITS = Buffer.concat([UNIT, UNIT]);
+  async function* picture(): AsyncIterable<Uint8Array> {
+    for (let at = 0; at < SIZE; at += UNIT.length) yield await Promise.resolve(UNIT);
+  }
+  const PICTURE_SHA256 = ((): string => {
+    const hash = createHash('sha256');
+    for (let at = 0; at < SIZE; at += UNIT.length) hash.update(UNIT);
+    return hash.digest('hex');
+  })();
+
+  /**
+   * The daemon over loopback as the uploads reach it, but for the space: asked for with the fixture's recipe, since no
+   * team is launched here and a space with no agent to read it is refused (an application's run has one).
+   */
+  const control = (): LoopbackControl =>
+    new LoopbackControl({
+      port: () => daemon.port,
+      credential,
+      fetch: (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (!url.endsWith('/v1/channel/space') || typeof init?.body !== 'string') return globalThis.fetch(input, init);
+        const body = JSON.stringify({ ...(JSON.parse(init.body) as object), recipe: FIXTURE_RECIPE.id });
+        return globalThis.fetch(input, { ...init, body });
+      },
+    });
+
+  /** The file the space holds under `name`, by its sha256 and size, then dropped from the fake volume. */
+  function held(name: string): readonly [number, string] {
+    const volume = present(
+      [...runtime.volumes.entries()].find(([volumeName]) => volumeName.endsWith(`-${CHANNEL_OF_APP}`)),
+      "the application channel's volume",
+    )[1];
+    const [path, entry] = present(
+      [...volume.entries.entries()].find(([each]) => each.endsWith(`/${name}`)),
+      `the uploaded ${name}`,
+    );
+    volume.entries.delete(path);
+    const content = entry.type === 'file' ? entry.content : Buffer.alloc(0);
+    return [content.length, createHash('sha256').update(content).digest('hex')];
+  }
+
+  it("is taken by the daemon's upload route, streamed, its copy bounded by its size", async () => {
+    const own = control();
+    expect(await own.space(CHANNEL_OF_APP, 30_000)).toEqual({ ok: true });
+    const posted = await own.upload(
+      CHANNEL_OF_APP,
+      'local-user',
+      { name: 'phone.png', size: SIZE, sha256: PICTURE_SHA256, bytes: picture },
+      uploadAnswerMs(SIZE),
+    );
+    expect(posted).toMatchObject({ ok: true });
+    expect(held('phone.png')).toEqual([SIZE, PICTURE_SHA256]);
+    expect(runtime.copyInBounds.at(-1)).toBe(460_000);
+  }, 300_000);
+
+  it('is taken from the website in 2,500 parts through the spool and posted to the daemon, the spool empty after', async () => {
+    const spoolDir = join(await mkdtemp(join(tmpdir(), 'asha-int-spool-')), 'spool');
+    const answers: unknown[] = [];
+    const uploads = new AppUploads({
+      logger: new RecordingLogger(),
+      schedule: timerSchedule,
+      control: control(),
+      spool: new DiskSpool(spoolDir),
+    });
+    const answered = new Promise<void>((resolve) => {
+      let seq = 0;
+      const uploader = { sid: 's1', cal: 'cal-1', role: 'owner' as const, user: 'local-user', relayOn: true };
+      const answer = (each: unknown): void => {
+        answers.push(each);
+        resolve();
+      };
+      for (let at = 0; at < SIZE; at += 80_000, seq += 1) {
+        // A part may cross from one megabyte of the pattern to the next: it is cut from two of them, end to end.
+        const data = Buffer.from(TWO_UNITS.subarray(at % UNIT.length, (at % UNIT.length) + 80_000));
+        const head =
+          seq === 0 ? { head: { app: 'image-generation', name: 'web.png', size: SIZE, sha256: PICTURE_SHA256 } } : {};
+        uploads.part(uploader, { uid: 'u1', seq, data, ...head }, answer);
+      }
+    });
+    expect(readdirSync(spoolDir)).toHaveLength(1);
+    await answered;
+    expect(answers).toEqual([
+      { rid: 'u1', ok: true, upload: expect.stringMatching(/^[0-9a-f]{32}$/) as string, name: 'web.png' },
+    ]);
+    // The answer is given, then the spooled file removed, a step after it.
+    await vi.waitFor(() => {
+      expect([readdirSync(spoolDir), uploads.held()]).toEqual([[], 0]);
+    });
+    expect(held('web.png')).toEqual([SIZE, PICTURE_SHA256]);
+  }, 300_000);
+
+  it('is read back to the website from a file route of its size, through the spool, in 4,445 pieces', async () => {
+    const standIn = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(SIZE) });
+      void (async () => {
+        for await (const chunk of picture()) if (!res.write(chunk)) await new Promise((go) => res.once('drain', go));
+        res.end();
+      })();
+    });
+    await new Promise<void>((resolve) => standIn.listen(0, '127.0.0.1', resolve));
+    const spoolDir = join(await mkdtemp(join(tmpdir(), 'asha-int-spool-')), 'spool');
+    try {
+      const reads = new AppReads({
+        logger: new RecordingLogger(),
+        schedule: timerSchedule,
+        control: new LoopbackControl({
+          port: () => (standIn.address() as AddressInfo).port,
+          credential: 'c',
+          fetch: globalThis.fetch,
+        }),
+        spool: new DiskSpool(spoolDir),
+        appChannel: (channel) => Promise.resolve(channel === CHANNEL_OF_APP),
+      });
+      reads.note(CHANNEL_OF_APP, [{ id: HELD_BIG, name: 'b1.png', size: SIZE, sha256: PICTURE_SHA256 }], null);
+      const answers: Record<string, unknown>[] = [];
+      await new Promise<void>((woken) => {
+        void reads.request(
+          { sid: 's1', cal: 'cal-1', role: 'owner', allowed: true, sees: () => true },
+          { id: 7, form: 'read', app: 'image-generation', sha256: PICTURE_SHA256 },
+          (answer) => {
+            answers.push({ ...answer });
+            if ('why' in answer) woken();
+          },
+          woken,
+        );
+      });
+      expect(answers).toEqual([{ id: 7, form: 'read', size: SIZE, parts: 4_445 }]);
+      expect(readdirSync(spoolDir)).toHaveLength(1);
+      const hash = createHash('sha256');
+      let pieces = 0;
+      for (let piece = reads.next('s1'); piece !== undefined; piece = reads.next('s1')) {
+        hash.update(Buffer.from(String(piece['data']), 'base64'));
+        pieces += 1;
+        reads.sent('s1');
+      }
+      expect([pieces, hash.digest('hex'), readdirSync(spoolDir), reads.held()]).toEqual([4_445, PICTURE_SHA256, [], 0]);
+    } finally {
+      standIn.closeAllConnections();
+      await new Promise((resolve) => standIn.close(resolve));
+    }
+  }, 300_000);
+});
+
+const HELD_BIG = 'b'.repeat(32);
+
+// A launch from the website in a home that has not agreed (docs/plans/licence-agreement.md R3; the completion review's
+// M2, 2026-12-07): the relay's own `app_req` handler, over its own loopback client, against this daemon's real
+// `POST /v1/apps/run` and supervisor — no link faked — is refused for licences, and nothing starts. The home's
+// agreement is put back byte for byte after.
+describe('a website launch in a home that has not agreed (licence-agreement R3)', () => {
+  it('answers the app_req launch `licences`, the daemon logging no failure, and starts no runtime, image or container', async () => {
+    const file = join(home, LICENCE_AGREEMENT_FILE);
+    const agreed = await readFile(file);
+    await rm(file);
+    const callsBefore = runtime.calls.length;
+    const logBefore = daemonLog.entries.length;
+    try {
+      const logger = new RecordingLogger();
+      const requests = new AppRequests({
+        logger,
+        now: Date.now,
+        control: new LoopbackControl({ port: () => daemon.port, credential, fetch: globalThis.fetch }),
+        launchOn: () => Promise.resolve(true),
+        granted: () => Promise.resolve([]),
+      });
+      const answers: AppAnswer[] = [];
+      await requests.handle(
+        { cal: 'cal-1', role: 'owner' },
+        { rid: 'r-1', op: 'launch', app: 'image-generation' },
+        (a) => {
+          answers.push(a);
+        },
+      );
+      expect(answers).toEqual([
+        {
+          rid: 'r-1',
+          ok: false,
+          reason: 'licences',
+          detail: 'Open the application on the server once (asha --app <slug>) and agree to its licences there.',
+        },
+      ]);
+      expect(logger.entries).toEqual([
+        {
+          level: 'info',
+          event: 'cloud.app_launch',
+          fields: { cal: 'cal-1', role: 'owner', app: 'image-generation', outcome: 'licences' },
+        },
+      ]);
+      // The daemon's refusal is logged at info, once, and nothing at error (R3).
+      const logged = daemonLog.entries.slice(logBefore);
+      expect([
+        logged.filter((e) => e.event === 'agent.licences_not_agreed').map((e) => e.level),
+        logged.filter((e) => e.level === 'error'),
+      ]).toEqual([['info'], []]);
+      expect(runtime.calls.slice(callsBefore)).toEqual([]);
+    } finally {
+      await writeFile(file, agreed, { mode: 0o600 });
+    }
   });
 });

@@ -733,6 +733,13 @@ describe(
         Buffer.alloc(0),
         undefined,
       ]);
+      // files-tab-redesign R4, Q8: what the cloud's list asks, with no byte read: the saved files know both, and no other.
+      expect([
+        await saved.knows(present(b1, 'b1.png')),
+        await saved.knows(present(brief, 'brief.txt')),
+        await saved.knows(nobody),
+      ]).toEqual([true, true, false]);
+      expect(second.files.knows(present(b1, 'b1.png'))).toBe(false);
       // The space's own download knows none of them before the team is launched: the saved files are what answers.
       expect(await fetched((id, sink) => second.files.download(id, sink), present(b1, 'b1.png'))).toEqual([
         { ok: false, reason: 'unknown', rule: `no returned file ${String(b1)}` },
@@ -759,6 +766,12 @@ describe(
         { ok: false, reason: 'unknown', rule: `no returned file ${id}` },
         Buffer.alloc(0),
         undefined,
+      ]);
+      // files-tab-redesign R4, Q8: the live space knows the id now, and the saved files do not answer for it.
+      expect([second.files.knows(id), await saved.knows(id), second.files.knows('f'.repeat(32))]).toEqual([
+        true,
+        false,
+        false,
       ]);
       expect(failures(second)).toEqual([]);
       await second.supervisor.stopAll('test');
@@ -977,6 +990,39 @@ describe("the saved files' download refuses what it cannot vouch for (image-gene
         fields: { channel: 'aaa', error: new StateStoreCorrupt(broken, 'not JSON (SyntaxError)') },
       },
     ]);
+  });
+
+  it("knows, with a channel whose saved state does not read: another channel's id is known, and an id found nowhere is a failure, never a false (review C4)", async () => {
+    const s = await store();
+    await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const broken = join(s.state.channelDir('aaa'), 'current.json');
+    await mkdir(s.state.channelDir('aaa'), { recursive: true });
+    await writeFile(broken, '{"kind":');
+    const saved = downloads(s);
+    expect(await saved.knows(ID)).toBe(true);
+    await expect(saved.knows(OTHER)).rejects.toEqual(
+      new Error(`the saved files of aaa did not read, so whether they hold ${OTHER} is not known`),
+    );
+    const unreadable = {
+      level: 'error',
+      event: 'files.saved_unreadable',
+      fields: { channel: 'aaa', error: new StateStoreCorrupt(broken, 'not JSON (SyntaxError)') },
+    };
+    expect(s.logger.entries.filter((e) => e.level !== 'info')).toEqual([unreadable, unreadable]);
+  });
+
+  it('knows, asked for many ids at once, scans the saved state once for them all; a deleted id is not known (review C5)', async () => {
+    const s = await store();
+    await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+    const pointers = vi.spyOn(s.state, 'readChannelPointer');
+    const saved = downloads(s);
+    expect(await Promise.all([saved.knows(ID), saved.knows(OTHER), saved.knows(ID)])).toEqual([true, false, true]);
+    expect(pointers.mock.calls).toEqual([['main']]);
+    // A scan asked after the last ended is a new one: what was deleted since is seen.
+    vi.spyOn(s.state, 'readFilesDeleted').mockResolvedValue([{ ids: [ID] } as never]);
+    expect(await saved.knows(ID)).toBe(false);
+    expect(pointers.mock.calls).toEqual([['main'], ['main']]);
+    expect(s.logger.entries.filter((e) => e.level !== 'info')).toEqual([]);
   });
 
   it('a files-returned.json changed on disk is not the sha256 its pointer records: logged files.saved_unreadable, and its ids unknown (low 5)', async () => {

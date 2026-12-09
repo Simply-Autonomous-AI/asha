@@ -2,6 +2,9 @@
 // (PRINCIPLES §10). Tests call startDaemon with fake dependencies; `asha
 // --server` calls it with productionDependencies.
 
+import { TeamNotesStore } from './notes/index.js';
+import { TeamNotesService } from './notes/service.js';
+import { TEAM_NOTE_SCOPES } from '../shared/notes.js';
 import { DatasetStager, SEARCH_TIMEOUT_MS, STAGE_TIMEOUT_MS } from './datasets/index.js';
 import { JobService } from './jobs/service.js';
 import { RunModelService, runModelServiceProps } from './run-models/service.js';
@@ -76,11 +79,11 @@ import { captureHostText, SecretScanner } from './modules/plugins.js';
 import { makeRepoServices } from './repo/services.js';
 import { DataFolderGate, FolderLocks } from './repo/settings.js';
 import {
+  DefinitionError,
   Definitions,
   UnknownRecipe,
   UnknownTeam,
   packEngineTools,
-  type DefinitionError,
   type Engine,
 } from './definitions/index.js';
 import { listDemos } from './demos/index.js';
@@ -822,18 +825,32 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     fileCapBytes: TRANSCRIPT_FILE_CAP_BYTES,
     totalCapBytes: TRANSCRIPT_TOTAL_CAP_BYTES,
   });
-  const state = new StateStore({
+  // The teams' notes (docs/plans/archive/team-notes.md R1): beside saved state, on its filesystem, clock and logger.
+  const notesStore: TeamNotesStore = new TeamNotesStore({
+    dir: paths.stateDir,
+    fs: dependencies.stateFs,
+    clock: () => new Date(),
+    logger,
+    // Saved state's own git-tree check (agent-persistence R2), asked when the first notes operation runs.
+    guard: () => state.guard(),
+  });
+  const state: StateStore = new StateStore({
     dir: paths.stateDir,
     fs: dependencies.stateFs,
     logger,
     clock: () => new Date(),
     insideGitTree: dependencies.insideGitTree,
     transcripts,
+    notes: notesStore,
   });
   try {
     // Saved state, only when there is some (agent-persistence R2, R4): never in a git tree — checked here only when
     // state/ exists, so a home in a git tree starts as ever with persistence unused — and what a crash left removed.
-    if (await state.exists()) await startState(state, definitions, logger);
+    if (await state.exists()) {
+      await startState(state, definitions, logger);
+      // What a crash left of a notes write (team-notes R11), before any launch.
+      await notesStore.cleanupAtStart();
+    }
   } catch (error) {
     logger.error('daemon.state_failed', { error });
     await release();
@@ -1318,6 +1335,8 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   });
   const supervisor = new AgentSupervisor({
     definitions,
+    // The notes routes (team-notes R4–R7), under the owner's answer to team-notes-scope (R2).
+    notes: new TeamNotesService({ store: notesStore, scopes: TEAM_NOTE_SCOPES, logger }),
     // model-builds R11, R13: a launch ensures its model's engine with the store the model server locates it in.
     ...supervisorEngines,
     store: dependencies.store,
@@ -1629,6 +1648,16 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       begin: () => lifetime.begin(),
       agents: () => supervisor.list().length,
       models: () => loadedModels(dependencies.modelServer.loaded(), pythonServers.held()),
+      // R28 as amended 2026-12-07: a model server this daemon does not own is named by the catalogue entry its alias
+      // names; an id the catalogue has no entry for, or one that does not parse, names nothing.
+      catalogueEntry: async (id) => {
+        try {
+          return await definitions.model(id);
+        } catch (error) {
+          if (error instanceof DefinitionError) return undefined;
+          throw error;
+        }
+      },
       // Cloud Connect 3: its relay is a client of this daemon's own control API, with the credential, as the portal is.
       channels: {
         port: () => port,

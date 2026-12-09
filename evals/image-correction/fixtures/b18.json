@@ -1,0 +1,41 @@
+{
+  "command": "generate",
+  "pipeline": "hidream-i1-full",
+  "models": [
+    {
+      "id": "hidream-i1-full",
+      "revision": "8ccbbfb270ccdae26d6bb0081df67dc81e4033bf"
+    },
+    {
+      "id": "hidream-i1-full-scheduler",
+      "revision": "8ccbbfb270ccdae26d6bb0081df67dc81e4033bf"
+    },
+    {
+      "id": "hidream-i1-fast-text-encoders",
+      "revision": "4856a5d8cd6fbd194780ed9f289bdf696d3afc10"
+    },
+    {
+      "id": "z-image-turbo-vae",
+      "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6"
+    },
+    {
+      "id": "llama-3.1-8b-instruct",
+      "revision": "4699cc75b550f9c6f3173fb80f4703b62d946aa5"
+    }
+  ],
+  "prompt": "A sleek, glowing UFO hovers above Seattle\u2019s illuminated skyline at night, its metallic surface reflecting city lights. The scene is framed with cinematic depth, lit by ambient neon and streetlights, against a dark sky streaked with faint clouds. The image is photorealistic and cinematic, with cinematic lighting.",
+  "aspect": "square",
+  "seed": 18,
+  "steps": 50,
+  "guidance": {
+    "guidance_scale": 5.0
+  },
+  "sampled": {
+    "width": 1024,
+    "height": 1024
+  },
+  "duration_s": 417.5,
+  "image_sha256": "eb10fb3b183c5aeb8622a5bd7f11a7a1532dada10d3f5130bf49fe6bf683f6c0",
+  "request": "Create an image of a UFO flying over downtown Seattle at night. Make the image photorealistic cinematic award winning. Use HiDream I1 full.",
+  "case": "new"
+}

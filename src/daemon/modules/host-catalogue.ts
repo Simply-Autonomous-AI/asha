@@ -15,10 +15,12 @@ import {
   PROVIDER_MODEL_REF,
   type CatalogueEntry,
   type HostedModelEntry,
+  type ParsedRecipe,
 } from '../definitions/index.js';
 import { isModelCached } from '../model-store/index.js';
 import type { CommandRunner } from '../process/index.js';
 import { hostBundleOf, signedEngineTools } from '../python/bundle.js';
+import type { InstalledModule } from './images.js';
 import type { TeamPackManifest } from '../../shared/modules.js';
 import { byCodeUnit } from '../../shared/order.js';
 import { rungDownloads, type MachineMemory, type MemoryContributor } from './ladder.js';
@@ -47,13 +49,43 @@ export async function hostCatalogueEntries(catalogueDir: string, envId: string):
 }
 
 /**
+ * The host environments a recipe's grants would run, each at its declared memory (docs/plans/nonneural-3d-modeler.md
+ * R11): the reads `residentContributors` makes, shared with the ladder's budget (model-ladder R4). A grant whose module
+ * is not installed, or is not a pack, or whose command runs in a container, holds nothing here.
+ */
+export function hostEnvironments(
+  installed: ReadonlyMap<string, InstalledModule>,
+  grants: readonly { readonly module: string; readonly command: string }[],
+): MemoryContributor[] {
+  return grants.flatMap((grant) => {
+    const manifest = installed.get(grant.module)?.manifest;
+    if (manifest?.kind !== 'TeamPack') return [];
+    const declared = manifest.commands.find((c) => c.name === grant.command);
+    const env = manifest.python.find((e) => e.id === declared?.env);
+    return env?.mode === 'host' && env.memoryGiB !== undefined
+      ? [{ name: `${manifest.id}/${env.id}`, peakGiB: env.memoryGiB }]
+      : [];
+  });
+}
+
+/** A recipe's `modules` as grants, `<module>/<tool>` split at its first `/`. */
+export function recipeGrants(recipe: Pick<ParsedRecipe, 'modules'>): { module: string; command: string }[] {
+  return recipe.modules.map((g) => {
+    const at = g.indexOf('/');
+    return { module: g.slice(0, at), command: g.slice(at + 1) };
+  });
+}
+
+/**
  * The resident chat models of a pack's own team (docs/plans/image-generation.md R6): each member recipe's local model
  * once, in the order first named, at its catalogue entry's `serve.residentPeakGiB` — the pack's own catalogue or the
  * tree's — as a launch of the team would count them. A provider's model is resident nowhere here; an entry recording
  * no peak throws, as the launch refuses it. A member naming a model ladder (docs/plans/model-ladder.md R10) is
- * counted as the rung the launch's choice gives on `machine` beside the pack's fixed chat models, or, when that gives
- * none, as the ladder's rung of least peak, candidates included (the later of two equal); a laddered team with no
- * `machine` given throws.
+ * counted as the rung the launch's choice gives on `machine` beside what the launch holds besides it — the pack's fixed
+ * chat models, the pack's host environments its members grant at their declared memory (image-generation R48 (l): the
+ * critic's 27B is taken only where it fits beside the artist's images environment), and an earlier ladder's rung — or,
+ * when that gives none, as the ladder's rung of least peak, candidates included (the later of two equal); a laddered
+ * team with no `machine` given throws. The environments are not returned: a caller's budget is theirs.
  */
 export async function packTeamResidents(
   packDir: string,
@@ -77,12 +109,14 @@ export async function packTeamResidents(
       return { name: id, peakGiB: (await definitions.chatModel(id)).serve.residentPeakGiB };
     }),
   );
-  const ladders = new Map(
-    recipes
-      .flatMap(({ recipe, recipeFile }) =>
-        recipe.modelLadder === null ? [] : [[recipe.modelLadder, recipeFile] as const],
-      )
-      .toReversed(),
+  // Each ladder once, with the first recipe naming it, in the order of first appearance: the launch's order (model-ladder
+  // R4), which a later ladder's choice depends on, since it counts the rungs chosen before it.
+  const ladders = new Map<string, string>();
+  for (const { recipe, recipeFile } of recipes)
+    if (recipe.modelLadder !== null && !ladders.has(recipe.modelLadder)) ladders.set(recipe.modelLadder, recipeFile);
+  const installed = new Map([[manifest.id, { manifest, dir: packDir }]]);
+  const envs = new Map(
+    recipes.flatMap(({ recipe }) => hostEnvironments(installed, recipeGrants(recipe))).map((e) => [e.name, e]),
   );
   const rungs: MemoryContributor[] = [];
   for (const [id, recipeFile] of ladders) {
@@ -92,7 +126,7 @@ export async function packTeamResidents(
         `packTeamResidents: pack ${manifest.id}'s team names model ladder ${id}, and no machine was given`,
       );
     const ladder = await definitions.ladder(id, recipeFile);
-    const choice = chooseRung(ladder, machine, fixed);
+    const choice = chooseRung(ladder, machine, [...fixed, ...envs.values(), ...rungs]);
     const least = ladder.rungs.reduce((a, r) => (r.peakGiB <= a.peakGiB ? r : a));
     const rung = choice.ok
       ? { name: choice.model, peakGiB: choice.peakGiB }

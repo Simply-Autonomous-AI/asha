@@ -1,6 +1,6 @@
 // The release's preconditions, in their order (docs/plans/archive/brew-install.md R11; debt-paydown-2 R9): Homebrew's trust
 // of the local tap first, then a clean working tree, the tag v<version> at HEAD, no owner decision answered and not
-// applied, no shipped pack with a notice, every engine verified against upstream (model-builds R5), and no release of
+// applied, no shipped pack with a notice the licence agreement cannot show, every engine verified against upstream (model-builds R5), and no release of
 // this version already written. Apart from pack.mts, which cuts a release when it is imported, and with its child
 // processes and its reads injected, so that its tests run the sequence in-process with exact call lists
 // (tests/unit/release.test.ts; the unit-test review's R1-LAT-004). It only reads: a refusal leaves nothing written.
@@ -17,7 +17,7 @@ import {
 } from './checks.mjs';
 import type { SpawnText } from './checks.mjs';
 import { DECISION_QUEUE, unappliedDecisionsRefusal } from './decisions.mjs';
-import { unagreedNoticeRefusal } from '../oss/notices.mjs';
+import { LICENCE_AGREEMENT, noticeCheck } from '../oss/notices.mjs';
 
 /**
  * Committed but not shipped: the agent suite's fixture teams, two of them broken on purpose (tests/agents/teams.test.ts),
@@ -82,12 +82,14 @@ export function checkPreconditions(root: string, deps: PreconditionDeps): Precon
   const commit = checkTagMatchesHead(root, version, deps.spawn);
   // The committed queue, read once the tree is clean and HEAD is the tagged commit: what the release is cut from.
   checkDecisionsApplied(root, deps.readFile);
-  // A shipped pack with a notice waits for the licence agreement (tools/oss/notices.mts), as the export does.
-  const packManifests = git('ls-files', '--', 'modules/*/module.json', ...NOT_SHIPPED)
+  // A shipped pack with a notice ships with the licence agreement that shows it (tools/oss/notices.mts), as the export
+  // checks: the pack manifests and the agreement's source, in the tree the tarball's dist/ is built from (the tarball
+  // itself holds no src/: its build is checked by tarballProblem).
+  const shippedPaths = git('ls-files', '--', 'modules/*/module.json', LICENCE_AGREEMENT, ...NOT_SHIPPED)
     .split('\n')
     .filter((p) => p !== '');
-  const notice = unagreedNoticeRefusal(packManifests, (path) => git('show', `HEAD:${path}`));
-  if (notice !== undefined) throw new ReleaseRefused(notice);
+  const notices = noticeCheck(shippedPaths, (path) => git('show', `HEAD:${path}`));
+  if (!notices.ok) throw new ReleaseRefused(notices.refusal);
   // Every engine the harness ships, verified against upstream as it is now (model-builds R5): the one step that
   // reaches the network, after the local checks; a failure, or no answer, refuses.
   // `:(glob)`, so that `*` matches no `/`: the top level alone, as readEngines reads it (the short review's R1-DESIGN-003).

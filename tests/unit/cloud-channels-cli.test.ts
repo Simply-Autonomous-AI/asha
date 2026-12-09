@@ -83,6 +83,7 @@ function grant(channels: boolean, artifacts = false): RelayGrant {
     },
     channels,
     artifacts,
+    uploads: false,
     bucket: undefined,
     grants: [],
   };

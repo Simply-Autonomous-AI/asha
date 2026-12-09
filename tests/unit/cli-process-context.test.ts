@@ -28,6 +28,8 @@ import { isAlive } from '../../src/daemon/process/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { buildFingerprint } from '../../src/shared/build.js';
 import { harnessPaths } from '../../src/shared/paths.js';
+import { EXIT_HOLD_MS } from '../../src/daemon/exit-hold.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 import { DOWNLOAD_IDLE_MS, SERVER_STOP_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../../src/shared/timing.js';
 
 /** A child process as spawn returns one, recording what it is told; the test emits its events. */
@@ -242,6 +244,10 @@ describe('cliContext: what runCli is given by this process', () => {
       on: (event, listener) => listeners.push({ event: `on ${event}`, listener }),
       off: (event, listener) => listeners.push({ event: `off ${event}`, listener }),
       cwd: () => '/work',
+      getActiveResourcesInfo: () => ['TCPSocketWrap', 'Timeout'],
+      exit: () => {
+        written.push('exit');
+      },
     };
     return { proc, written, killed, listeners, stdin };
   }
@@ -364,6 +370,84 @@ describe('cliContext: what runCli is given by this process', () => {
       events: ['SIGINT', 'on SIGINT', 'on SIGTERM', 'on SIGHUP', 'off SIGINT', 'off SIGTERM', 'off SIGHUP'],
       signals: ['SIGINT', 'SIGTERM', 'SIGHUP'],
     });
+  });
+
+  it("exitWhenHeld: past EXIT_HOLD_MS on a timer, what Node's _getActiveHandles lists is logged daemon.exit_held, then the process exits", async () => {
+    const root = await builtRoot('1.0.0');
+    const { proc, written } = fakeProcess({ stdout: false, stderr: false });
+    const child = new Child(91);
+    // Node's own process has it; the CliProcess type does not name it, so it is added as Node adds it.
+    const held = Object.assign(proc, { _getActiveHandles: () => [child, 'not an object'] });
+    const ctx = cliContext(held, { self: '/s', root }, adapters(false));
+    const logger = new RecordingLogger();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    ctx.exitWhenHeld(logger);
+    await vi.advanceTimersByTimeAsync(EXIT_HOLD_MS - 1);
+    const early = { entries: logger.entries.length, written: [...written] };
+    await vi.advanceTimersByTimeAsync(1);
+    expect(early).toEqual({ entries: 0, written: [] });
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        event: 'daemon.exit_held',
+        fields: {
+          error: new Error(`the process was still held ${String(EXIT_HOLD_MS)} ms after the daemon stopped`),
+          resources: ['TCPSocketWrap', 'Timeout'],
+          handles: ['Child', 'string'],
+        },
+      },
+    ]);
+    expect(written).toEqual(['exit']);
+  });
+
+  it("exitWhenHeld's one timer does not itself keep the process alive: it is unref'd, of EXIT_HOLD_MS", async () => {
+    const root = await builtRoot('1.0.0');
+    const ctx = cliContext(fakeProcess({ stdout: false, stderr: false }).proc, { self: '/s', root }, adapters(false));
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const armed = vi.spyOn(globalThis, 'setTimeout');
+    ctx.exitWhenHeld(new RecordingLogger());
+    const timer = present(armed.mock.results[0], "the guard's timer").value as NodeJS.Timeout;
+    expect({ calls: armed.mock.calls.map((call) => call[1]), ref: timer.hasRef() }).toEqual({
+      calls: [EXIT_HOLD_MS],
+      ref: false,
+    });
+  });
+
+  it('exitWhenHeld with a _getActiveHandles that gives no list names no handle', async () => {
+    const root = await builtRoot('1.0.0');
+    const { proc, written } = fakeProcess({ stdout: false, stderr: false });
+    const ctx = cliContext(
+      Object.assign(proc, { _getActiveHandles: () => 'no list' }),
+      { self: '/s', root },
+      adapters(false),
+    );
+    const logger = new RecordingLogger();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    ctx.exitWhenHeld(logger);
+    await vi.advanceTimersByTimeAsync(EXIT_HOLD_MS);
+    expect([logger.entries.map((entry) => entry.fields['handles']), written]).toEqual([[[]], ['exit']]);
+  });
+
+  it('exitWhenHeld on a Node without _getActiveHandles still logs the kinds, and names no handle', async () => {
+    const root = await builtRoot('1.0.0');
+    const { proc, written } = fakeProcess({ stdout: false, stderr: false });
+    const ctx = cliContext(proc, { self: '/s', root }, adapters(false));
+    const logger = new RecordingLogger();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    ctx.exitWhenHeld(logger);
+    await vi.advanceTimersByTimeAsync(EXIT_HOLD_MS);
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        event: 'daemon.exit_held',
+        fields: {
+          error: new Error(`the process was still held ${String(EXIT_HOLD_MS)} ms after the daemon stopped`),
+          resources: ['TCPSocketWrap', 'Timeout'],
+          handles: [],
+        },
+      },
+    ]);
+    expect(written).toEqual(['exit']);
   });
 
   it("spawns the daemon with the process's node and this build's entry file, and opens the portal with the same spawn", async () => {

@@ -27,6 +27,7 @@ import type { OpenAttachment } from './attach.js';
 import { idleAbort, type IdleAbort } from './idle-abort.js';
 import { interactive, type CliInput, type InteractiveSession } from './interactive.js';
 import { LicencesRefused, withLicences, type AskYes } from './licences.js';
+import { notesCommand } from './notes.js';
 import { listState, resetState } from './state.js';
 import { transcriptCommand } from './transcript.js';
 import { setDataFolderCommand, setFolderCommand, unsetDataFolderCommand, unsetFolderCommand } from './folders.js';
@@ -122,6 +123,11 @@ export interface CliContext {
   readonly dependencies: (paths: HarnessPaths, logger: Logger) => DaemonDependencies;
   /** Subscribes to every SIGINT, SIGTERM and SIGHUP until unsubscribed (signals.ts). */
   readonly shutdownSignals: ShutdownSignals;
+  /**
+   * Once `--server`'s daemon has stopped: a process still held by a handle past EXIT_HOLD_MS logs what holds it and
+   * exits (src/daemon/exit-hold.ts).
+   */
+  readonly exitWhenHeld: (logger: Logger) => void;
   /** Starts `asha --server` detached, with `env` as its environment, output to the server log. Returns its pid. */
   readonly spawnServer: (paths: HarnessPaths, env: NodeJS.ProcessEnv) => Promise<number>;
   readonly kill: (pid: number, signal: NodeJS.Signals) => void;
@@ -277,11 +283,20 @@ usage:
                    remove saved state: everything, a channel's agents and
                    board, or one agent (team= for a team member); all and
                    channel= list what goes and ask you to type reset (--yes
-                   when not at a terminal)
+                   when not at a terminal); all and channel= take teams'
+                   notes too (channel=: that channel's users' notes)
+  asha --reset-state notes=<team> [--yes]
+                   remove every note one team keeps, listed first and
+                   confirmed as all is
   asha --reset-state channel=<channel> [name=<name> [team=<team>]] user=<id> [--yes]
                    erase one user's saved memory from the agents named, and
-                   their lines from the channel's transcript; files and
-                   boards are shared by every user and are kept
+                   their lines from the channel's transcript; without name=,
+                   their notes in every team too; files and boards are
+                   shared by every user and are kept
+  asha --notes team=<team> [kind=<kind>] [channel=<channel> user=<id>]
+                   print a team's notes, newest first: what it learned on
+                   this server and what each user prefers; kind= one kind,
+                   channel= and user= one user's
   asha --transcript channel=<channel> [conversation=<id>] [since=<YYYY-MM-DD>]
                    print a channel's transcript turn by turn: every message
                    in full, each model call's thinking, reply and tool
@@ -482,6 +497,7 @@ const MODES = [
   '--help',
   '--list-state',
   '--reset-state',
+  '--notes',
   '--transcript',
   '--install-module',
   '--uninstall-module',
@@ -577,6 +593,7 @@ export async function runCli(rawArgv: readonly string[], cliContext: CliContext)
 /** --reset-state and every extension-module command: one flag, its own args untouched (R4, R24, R28). */
 const SIMPLE_COMMANDS: Readonly<Record<string, (ctx: Ctx, args: readonly string[]) => Promise<number>>> = {
   '--reset-state': resetState,
+  '--notes': notesCommand,
   '--transcript': transcriptCommand,
   '--install-module': installCommand,
   '--uninstall-module': uninstallCommand,
@@ -1222,8 +1239,13 @@ async function server(ctx: Ctx): Promise<number> {
   ctx.shutdownSignals((signal) => {
     daemon.requestStop({ source: 'signal', signal });
   });
-  // Settles when the stop settles, whoever began it: --server then exits 0, or with the stop's failure.
-  await daemon.stopped;
+  // Settles when the stop settles, whoever began it: --server then exits 0, or with the stop's failure. Either way the
+  // process must then end by itself; one still held past the bound logs what holds it and exits (exit-hold.ts).
+  try {
+    await daemon.stopped;
+  } finally {
+    ctx.exitWhenHeld(logger);
+  }
   return EXIT.ok;
 }
 

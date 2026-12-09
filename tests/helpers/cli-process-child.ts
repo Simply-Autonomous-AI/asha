@@ -55,6 +55,7 @@ const GRANT: RelayGrant = {
   },
   channels: true,
   artifacts: true,
+  uploads: false,
   bucket: undefined,
   grants: [],
 };

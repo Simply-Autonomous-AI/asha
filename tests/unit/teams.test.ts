@@ -387,6 +387,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
   const REPO = join(import.meta.dirname, '..', '..');
   const ENTRIES: Readonly<Record<string, string>> = {
     'modules/coding_team': 'director',
+    'modules/image_generation': 'director',
     'modules/model_training': 'director',
     'modules/suite_app_stage': 'stage',
     'modules/suite_coding_team': 'director',
@@ -425,6 +426,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
     'teams/suite-guided': 'keeper',
     'teams/suite-memory-pair': 'ann',
     'teams/suite-missing-recipe': 'lead',
+    'teams/suite-notes': 'a',
     'teams/suite-outside-document': 'stray',
     'teams/suite-remember': 'memo',
     'teams/suite-remember-other': 'other',
@@ -434,7 +436,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
   };
 
   it('is exactly this table, for every team.json under teams/ and modules/ the public export ships', () => {
-    // The teams it leaves out, image_generation's, video_generation's and the film crew's suite variant's, are
+    // The teams it leaves out, video_generation's and the film crew's suite variant's, are
     // tests/unit/teams-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     const found = Object.fromEntries(
       Object.entries(teamEntries(REPO)).filter(([folder]) => shipsPublicly(`${folder}/`)),
@@ -850,5 +852,96 @@ describe('a team workspace (coding-team R8, A8)', () => {
       member: 'lead',
       rule: 'workspace is given, but the team declares none (docs/plans/coding-team.md R8)',
     });
+  });
+});
+
+describe('team notes (docs/plans/archive/team-notes.md R2, R3; A3)', () => {
+  const F = 'teams/duo/team.json';
+  const base = (): Record<string, unknown> => ({
+    id: 'duo',
+    description: 'Two agents.',
+    entry: 'lead',
+    members: [
+      { name: 'lead', recipe: 'lead.json' },
+      { name: 'help', recipe: 'help.json' },
+    ],
+  });
+  const kinds = [
+    { kind: 'fact', scope: 'server', writers: ['lead'] },
+    { kind: 'pref', scope: 'user', writers: ['lead', 'help'] },
+  ];
+  const refusal = (notes: unknown, scopes?: readonly ('server' | 'user')[]): unknown => {
+    try {
+      parseTeam({ ...base(), notes }, F, 'duo', scopes);
+    } catch (error) {
+      return error;
+    }
+    return 'accepted';
+  };
+
+  it('a valid declaration parses to the same object; a team without notes parses with no notes key', () => {
+    expect(parseTeam({ ...base(), notes: { kinds } }, F, 'duo').notes).toEqual({ kinds });
+    expect('notes' in parseTeam(base(), F, 'duo')).toBe(false);
+  });
+
+  it('each refusal of R3 yields its exact text', () => {
+    const list = 'notes.kinds must be a list of 1 to 16 kinds';
+    const shape = 'notes.kinds[0] must be an object {"kind", "scope", "writers"}';
+    const name = (json: string) =>
+      `notes.kinds[1].kind ${json} must be 1 to 32 lowercase letters, digits and hyphens, starting with a letter, and unique`;
+    const writers = (json: string) =>
+      `notes.kinds[0].writers must name 1 to 20 of the team's members: ${json} is not one`;
+    const one = (over: Record<string, unknown>) => ({ kinds: [{ ...kinds[0], ...over }] });
+    const cases: [unknown, string][] = [
+      [[], list],
+      [{}, list],
+      [{ kinds: [] }, list],
+      [{ kinds, extra: 1 }, list],
+      [
+        { kinds: Array.from({ length: 17 }, (_, i) => ({ kind: `k${String(i)}`, scope: 'user', writers: ['lead'] })) },
+        list,
+      ],
+      [{ kinds: ['fact'] }, shape],
+      [{ kinds: [{ kind: 'fact', scope: 'server' }] }, shape],
+      [{ kinds: [{ ...kinds[0], extra: 1 }] }, shape],
+      [{ kinds: [kinds[0], { ...kinds[1], kind: 'fact' }] }, name('"fact"')],
+      [{ kinds: [kinds[0], { ...kinds[1], kind: 'Pref' }] }, name('"Pref"')],
+      [{ kinds: [kinds[0], { ...kinds[1], kind: 'a'.repeat(33) }] }, name(`"${'a'.repeat(33)}"`)],
+      [{ kinds: [kinds[0], { ...kinds[1], kind: 7 }] }, name('7')],
+      [one({ scope: 'team' }), 'notes.kinds[0].scope "team" must be one of server, user'],
+      [one({ writers: [] }), writers('[]')],
+      [one({ writers: 'lead' }), writers('"lead"')],
+      [one({ writers: ['lead', 'lead'] }), writers('"lead"')],
+      [one({ writers: ['everyone'] }), writers('"everyone"')],
+      [one({ writers: ['nobody'] }), writers('"nobody"')],
+      [
+        one({ writers: Array.from({ length: 21 }, () => 'lead') }),
+        writers(JSON.stringify(Array.from({ length: 21 }, () => 'lead'))),
+      ],
+    ];
+    for (const [notes, rule] of cases)
+      expect([notes, refusal(notes)]).toEqual([notes, new TeamDefinitionError(F, null, rule)]);
+  });
+
+  it("with scopes ['user'] passed to parseTeam, a server kind is refused with the per-user text, a user kind accepted", () => {
+    expect(refusal({ kinds }, ['user'])).toEqual(
+      new TeamDefinitionError(
+        F,
+        null,
+        `notes.kinds[0].scope "server" must be one of user: the owner's answer to team-notes-scope keeps every note per user`,
+      ),
+    );
+    expect(parseTeam({ ...base(), notes: { kinds: [kinds[1]] } }, F, 'duo', ['user']).notes).toEqual({
+      kinds: [kinds[1]],
+    });
+  });
+
+  it('loadTeam carries the declaration onto the team', async () => {
+    await write({ ...valid(), notes: { kinds: [{ kind: 'fact', scope: 'server', writers: ['lead'] }] } });
+    expect((await loadTeam(teams, 'duo')).notes).toEqual({
+      kinds: [{ kind: 'fact', scope: 'server', writers: ['lead'] }],
+    });
+    await write(valid());
+    expect('notes' in (await loadTeam(teams, 'duo'))).toBe(false);
   });
 });

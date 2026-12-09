@@ -14,6 +14,11 @@
 //                          "refused <reason>" (the web plan cloud-connect-artifacts A12's 150 MB and 5 GiB videos)
 //   size <unit> <count>    sizes the channel by its team's allowance, context.size({units: {<unit>: <count>}}):
 //                          "sized <bytes> <fileBytes>", or "refused size <reason>" (A12's suite-files-a12 team)
+//   note-write <kind> <key> <text…>
+//                          writes a team note, context.notes.write (docs/plans/archive/team-notes.md R12, R19): "wrote <id>",
+//                          or "refused <reason> <detail>"; "no notes" when the welcome named none (teams/suite-notes)
+//   note-read <kind>       reads the team's notes of that kind, context.notes.read: their texts, newest first, as JSON;
+//                          or "refused <reason> <detail>"; "no notes" when the welcome named none
 //   anything else          "noted"
 // It runs the real agent SDK in the real container: /channel is the harness's volume, checked at its start (R10).
 
@@ -51,6 +56,22 @@ async function size(context: Parameters<DeliveryHandler>[1], args: readonly stri
   }
 }
 
+/** `note-write` and `note-read`'s answers (team-notes R19): through context.notes, the delivery's conversation. */
+async function note(
+  context: Parameters<DeliveryHandler>[1],
+  command: string,
+  args: readonly string[],
+): Promise<string> {
+  const notes = context.notes;
+  if (notes === undefined) return 'no notes';
+  if (command === 'note-write') {
+    const written = await notes.write({ kind: args[0] ?? '', key: args[1] ?? '', text: args.slice(2).join(' ') });
+    return written.ok ? `wrote ${written.value.note.id}` : `refused ${written.reason} ${written.detail}`;
+  }
+  const read = await notes.read({ kinds: [args[0] ?? ''] });
+  return read.ok ? JSON.stringify(read.value.notes.map((n) => n.text)) : `refused ${read.reason} ${read.detail}`;
+}
+
 const handler: DeliveryHandler = async (delivery, context) => {
   const { message } = delivery;
   const conversation = message.conversation;
@@ -81,6 +102,10 @@ const handler: DeliveryHandler = async (delivery, context) => {
   }
   if (command === 'size') {
     await reply(await size(context, rest));
+    return;
+  }
+  if (command === 'note-write' || command === 'note-read') {
+    await reply(await note(context, command, rest));
     return;
   }
   if (command === 'fail') throw new Error(rest.join(' '));

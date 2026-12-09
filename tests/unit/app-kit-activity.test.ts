@@ -546,6 +546,39 @@ describe('every call ends, on every path its end can take (the owner, 2026-12-06
     expect([generateCall(ended), rung(ended), ended.agents[0]?.state]).toEqual([[10, 15, 'ok', 9, 16], [[]], 'idle']);
   });
 
+  it('a gap, then the call’s start again (a page come back while it runs, live-reconnect R7): the one call opens once more, at its step, never a second', () => {
+    const startEvent = GENERATION.find((e) => e.type === 'tool_start');
+    if (startEvent === undefined) throw new Error('the generation has no tool_start');
+    const gapped = reduce(mid(), { type: 'gap' });
+    const again = reduceAll(gapped, [
+      startEvent,
+      { type: 'tool_progress', handle: 'director-1', call: 't-generate', step: 5, total: 16, at: 'x' },
+    ]);
+    expect(again.calls.filter((c) => c.call === 't-generate')).toHaveLength(1);
+    expect([generateCall(again), rung(again), again.agents[0]?.state, again.agents[0]?.tool?.step]).toEqual([
+      [10, null, '', 5, 16],
+      [[{ agent: 'director', call: 't-generate' }]],
+      'tool',
+      5,
+    ]);
+    // A start heard again for a call still open, or one that truly ended, changes nothing.
+    expect(reduce(mid(), startEvent).calls).toEqual(mid().calls);
+    const ended = reduce(mid(), {
+      type: 'tool_done',
+      handle: 'director-1',
+      call: 't-generate',
+      at: 'y',
+      outcome: 'ok',
+    });
+    expect(reduce(ended, startEvent).calls).toEqual(ended.calls);
+    // A start heard again for a call its member's leaving ended changes nothing: the member stays gone.
+    const left = reduce(mid(), { type: 'agent_left', agent: 'director-1', detail: 'stopped' });
+    const leftAgain = reduce(left, startEvent);
+    expect(leftAgain.calls).toEqual(left.calls);
+    expect(leftAgain.agents).toEqual(left.agents);
+    expect(leftAgain.agents[0]?.state).toBe('left');
+  });
+
   it('a gap, then the call’s own end: its outcome recorded, and no member’s state changed', () => {
     const gapped = reduce(mid(), { type: 'gap' });
     const busy = reduce(gapped, { type: 'model_delta', handle: 'director-1', call: 'c-next', part: 'text' });
@@ -650,7 +683,7 @@ describe('the model a pack command runs on, named by its tool_start (the owner, 
   });
 
   it('takes the event’s rung over a rung the summary names', () => {
-    const named = reduce(start(), { ...edit('hidream-e1-1'), summary: 'pipeline omnigen-v1' } as RunEvent);
-    expect(named.calls.map((c) => c.model)).toEqual(['hidream-e1-1']);
+    const named = reduce(start(), { ...edit('firered-image-edit-1-1'), summary: 'pipeline omnigen-v1' } as RunEvent);
+    expect(named.calls.map((c) => c.model)).toEqual(['firered-image-edit-1-1']);
   });
 });

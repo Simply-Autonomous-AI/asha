@@ -23,7 +23,7 @@ import {
 import { dirname, join, resolve, sep } from 'node:path';
 
 import { MANIFEST, classify, parseManifest } from './manifest.mjs';
-import { unagreedNoticeRefusal } from './notices.mjs';
+import { noticeCheck } from './notices.mjs';
 
 /** Who authors, commits and tags every release (the owner's answer to oss-copyright-holder, 2026-10-03). */
 export const PUBLISHER = { name: 'SimplyAutonomous.AI', email: 'admin@SimplyAutonomous.AI' } as const;
@@ -156,11 +156,12 @@ function shippedEntries(repo: string, internal: string, out: string): Entry[] {
   if (unclassified.length > 0)
     throw new ExportRefused(`the manifest classifies neither ship nor exclude: ${unclassified.join(', ')}`);
   const shipped = entries.filter((e) => classify(manifest, e.path) === 'ship');
-  const notice = unagreedNoticeRefusal(
+  // A shipped pack with a notice ships with the licence agreement that shows it (tools/oss/notices.mts).
+  const notices = noticeCheck(
     shipped.map((e) => e.path),
     (path) => git(repo, ['show', `${internal}:${path}`]),
   );
-  if (notice !== undefined) throw new ExportRefused(notice);
+  if (!notices.ok) throw new ExportRefused(notices.refusal);
   return shipped;
 }
 

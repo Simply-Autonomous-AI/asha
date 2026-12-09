@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { BoundHost } from '../../src/daemon/cloud/binding.js';
 import { HostMetrics, osMemory, readerMemory, SAMPLE_TIMEOUT_MS } from '../../src/daemon/cloud/host-metrics.js';
 import type { LoadedModel } from '../../src/daemon/cloud/loaded-models.js';
+import type { OtherModel } from '../../src/daemon/cloud/other-models.js';
 import { parseGrant, type RelayTokenAnswer } from '../../src/daemon/cloud/relay-api.js';
 import { newHostSessionKey } from '../../src/daemon/cloud/relay-crypto.js';
 import {
@@ -729,6 +730,7 @@ describe('the sample (R28, R29, A11)', () => {
     diskFree: () => Promise.resolve(500_000),
     agents: () => 3,
     models: (): readonly LoadedModel[] => [CHAT],
+    others: (): Promise<readonly OtherModel[]> => Promise.resolve([]),
   };
 
   it('holds exactly its fields, a number in each, the models by catalogue id and again in full', async () => {
@@ -742,6 +744,7 @@ describe('the sample (R28, R29, A11)', () => {
       agents: 3,
       models: ['qwen3-8b-q4_k_m'],
       loaded: [CHAT],
+      others: [],
     });
     expect(Object.keys(sample ?? {}).sort(byCodeUnit)).toEqual([
       'agents',
@@ -751,6 +754,7 @@ describe('the sample (R28, R29, A11)', () => {
       'memTotal',
       'memUsed',
       'models',
+      'others',
     ]);
   });
 

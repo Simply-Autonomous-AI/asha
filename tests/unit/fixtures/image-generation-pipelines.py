@@ -16,9 +16,8 @@ folder, and for each rung of each command:
   ``steps`` (docs/plans/image-generation.md R25);
 
 HiDream-O1's two rungs keep their own loader (its eleven adaptations are image-generation-adaptations.py's); they are
-called on a recording stand-in for ``(model, processor, generate_image)``. HiDream-E1-1's vendored pipeline module is a
-fake installed under the private name it is loaded as. Then the named adaptations shared between rungs, each on its
-fake. Prints one JSON object. Driven by tests/unit/image-generation-engine.test.ts; Pillow and the standard library only.
+called on a recording stand-in for ``(model, processor, generate_image)``. Then the named adaptations shared between
+rungs, each on its fake. Prints one JSON object. Driven by tests/unit/image-generation-engine.test.ts; Pillow and the standard library only.
 """
 
 from __future__ import annotations
@@ -152,12 +151,6 @@ def main(folder: str) -> None:
     common = importlib.import_module("pipelines.common")
     hidream_o1 = importlib.import_module("pipelines.hidream_o1")
 
-    # HiDream-E1-1's vendored module, as it is found once loaded.
-    e1 = types.ModuleType("hidream_e1_pipeline")
-    e1.HiDreamImageEditingPipeline = fake_class("hidream_e1_pipeline", "HiDreamImageEditingPipeline")  # type: ignore[attr-defined]  # noqa: E501
-    e1.torch = torch  # type: ignore[attr-defined]
-    sys.modules["hidream_e1_pipeline"] = e1
-
     o1_calls: list[dict[str, Any]] = []
     o1_refs: list[str] = []
     o1_previews: list[int] = []
@@ -234,7 +227,6 @@ def main(folder: str) -> None:
         "suffix": [common.with_suffix(" a ", " b "), common.with_suffix("a", ""), common.with_suffix("", "b")],
         "fit": [common.fit_to_megapixels(640, 480, 768 * 768), common.fit_to_megapixels(4000, 10, 1024 * 1024),
                 common.fit_to_megapixels(1, 1, 589_824)],
-        "e1_vendored": [str(importlib.import_module("pipelines.hidream_e1_1").VENDORED.relative_to(Path(folder).resolve()))],
         # O1's edit reference is a temporary file: gone once the call returns.
         "o1_refs_left": [Path(r).exists() for r in o1_refs],
     }

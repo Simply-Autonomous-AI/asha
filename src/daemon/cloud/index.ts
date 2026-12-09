@@ -4,6 +4,7 @@
 
 import { statfs } from 'node:fs/promises';
 import { arch, cpus, freemem, loadavg, platform, totalmem } from 'node:os';
+import { join } from 'node:path';
 import type { Agent } from 'node:https';
 
 import type { HarnessPaths } from '../../shared/paths.js';
@@ -14,7 +15,9 @@ import { BindingStore } from './binding.js';
 import { HttpsCloudClient } from './client.js';
 import { ExecCommandRunner } from '../process/index.js';
 import { HostMetrics, machineMemory, type MetricSources } from './host-metrics.js';
+import type { CatalogueEntry } from '../definitions/index.js';
 import type { LoadedModel } from './loaded-models.js';
+import { OtherModels } from './other-models.js';
 import { CheckinHardware, HostFactsFile, HostFactsReader, UsageAgreement } from './host-facts.js';
 import { GpuPoller, HostUsage } from './host-usage.js';
 import { relayTokenRequest } from './relay-api.js';
@@ -28,6 +31,7 @@ import type { JobView } from './app-jobs.js';
 import type { ModuleManifest } from '../../shared/modules.js';
 import { StartedFile } from './started-record.js';
 import { LoopbackControl } from './channel-control.js';
+import { DiskSpool } from './spool.js';
 import {
   ChannelFiles,
   channelHistory,
@@ -44,10 +48,17 @@ import { InferenceRelay, type RemoteChat } from './inference.js';
 import { InferenceFiles, InferenceSwitch } from './inference-settings.js';
 import { AppsFiles, appsSwitch } from './apps-settings.js';
 import { ArtifactFiles, FILES_AGREEMENT_NUMBER, storageState } from './artifacts-settings.js';
-import { manageReady, SwitchesHook, switchesReader } from './switches.js';
+import { directReady, manageReady, SwitchesHook, switchesReader } from './switches.js';
+import { HostSigner } from './client.js';
+import { HttpsObjectGet, HttpsUploadsCloud } from './uploads-cloud.js';
+import { BoundedWebSocket, WEBSOCKET_DEPS } from './relay-websocket.js';
 
-/** The one place an AppSync socket is made (Node's own `WebSocket`, TLS at its floor): the daemon's relay and the connector's session. */
-export const openRelaySocket: OpenSocket = (url, protocols): SocketLike => new WebSocket(url, protocols);
+/**
+ * The one place an AppSync socket is made (relay-websocket.ts's client, TLS at node's floor): the daemon's relay and
+ * the connector's session. Never Node's own `WebSocket`, whose close waits for the peer with no bound (debt D385).
+ */
+export const openRelaySocket: OpenSocket = (url, protocols): SocketLike =>
+  new BoundedWebSocket(url, protocols, WEBSOCKET_DEPS);
 import type { RelayInference } from './relay.js';
 
 /** This machine's platform as the cloud is told it: `darwin arm64`. */
@@ -111,6 +122,11 @@ interface RelayHooks {
   readonly agents: () => number;
   /** Every model loaded now (`loadedModels`): the chat models llama.cpp serves and each pack's pipeline. */
   readonly models: () => readonly LoadedModel[];
+  /**
+   * The catalogue entry `id` of this harness, or undefined where it has none: how a model server this daemon does not
+   * own is named, where it serves one of the catalogue's (other-models.ts).
+   */
+  readonly catalogueEntry: (id: string) => Promise<CatalogueEntry | undefined>;
   /** Cloud Connect 3's live channels (the web plan cloud-connect-live-channels): what its relay needs of the daemon. */
   readonly channels: {
     /** The control API's loopback port. */
@@ -256,6 +272,16 @@ function newRelay(
     now: () => performance.now(),
     logger: props.logger,
   });
+  // R28 as amended 2026-12-07: the model servers on this machine that this daemon does not own.
+  const others = new OtherModels({
+    runner,
+    platform: platform(),
+    ownPid: props.pid,
+    entry: hooks.catalogueEntry,
+    packs: () => [...hooks.apps.modules()].map((each) => each.id),
+    clock: CLOCK,
+    logger: props.logger,
+  });
   const sources: MetricSources = {
     memorySource: memory.source,
     memory: memory.read,
@@ -270,6 +296,7 @@ function newRelay(
     },
     agents: hooks.agents,
     models: hooks.models,
+    others: () => others.read(),
   };
   const metrics = new HostMetrics(sources, CLOCK, props.logger);
   const folder = new TranscriptFolder({ dir: transcriptsDir(props.paths.logsDir), files: nodeTranscriptFiles });
@@ -318,6 +345,9 @@ function newRelay(
   const hostId = async (): Promise<string | undefined> => (await store.read())?.binding.hostId;
   const appsFiles = new AppsFiles(props.paths.cloudDir);
   const inference = newInference(props, hooks);
+  // Emptied at each start: a file there is only ever one an upload or a read of this run holds.
+  const spool = new DiskSpool(join(props.paths.cloudDir, 'spool'));
+  spool.sweep();
   const channels = new ChannelRelay({
     clock: CLOCK,
     logger: props.logger,
@@ -338,6 +368,27 @@ function newRelay(
       },
       // Applications R124: the uploader's thumbnail maker, for a host record's thumbnail read over the session.
       thumbnail: thumbnailMaker(hooks.thumbnails, props.logger),
+      // Applications R81, R94 (2026-12-07): an upload's parts and a read's file, on the host's disk, of any size.
+      spool,
+      // The web plan direct-uploads.md: the two signed host routes, the GET through the environment's proxy, and the
+      // bucket the mint named while it offers `uploads`.
+      direct: {
+        cloud: new HttpsUploadsCloud({
+          fetch: globalThis.fetch,
+          schedule: CLOCK.schedule,
+          host: async () => {
+            const host = await store.read();
+            if (host === undefined) throw new Error('the host is no longer bound');
+            return {
+              cloud: host.binding.cloud,
+              signer: new HostSigner(host.key.privateKey, () => CLOCK.now()),
+              token: host.token,
+            };
+          },
+        }),
+        get: new HttpsObjectGet({ agentFor: hooks.uploadAgent, schedule: CLOCK.schedule }),
+        bucket: () => (holder.relay?.uploadsGranted === true ? holder.relay.bucket : undefined),
+      },
     },
     readSettings,
     stageAllows: () => holder.relay?.channelsGranted === true,
@@ -396,6 +447,14 @@ function newRelay(
           thumbs: thumbnailsReady(hooks.thumbnails),
           // files-delete-rename R8: the relay above is given the uploader as its files hook.
           manage: manageReady(uploader),
+          // direct-uploads R2: the mint's `uploads` and `bucket`, and the channels' mode on.
+          s3up: directReady(
+            () => ({ uploads: holder.relay?.uploadsGranted === true, bucket: holder.relay?.bucket }),
+            async () => {
+              const settings = await readSettings();
+              return settings === undefined ? 'off' : effectiveMode(settings).mode;
+            },
+          ),
         },
         props.logger,
       ),

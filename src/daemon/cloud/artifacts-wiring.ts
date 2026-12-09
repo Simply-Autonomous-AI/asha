@@ -56,6 +56,34 @@ function loopbackFile(port: () => number, credential: string, schedule: Schedule
   };
 }
 
+/**
+ * Whether the daemon's own file route holds a returned file, by a `HEAD` on loopback that reads no byte
+ * (files-tab-redesign R4, Q8): 200 true, 404 false, any other answer or no answer within {@link HEAD_MS} a failure.
+ */
+export function loopbackHeld(port: () => number, credential: string, schedule: Schedule) {
+  return async function held(fileId: string): Promise<boolean> {
+    const head = new AbortController();
+    const cancel = schedule(() => {
+      head.abort(new Error(`the daemon's file route did not answer a HEAD within ${String(HEAD_MS)} ms`));
+    }, HEAD_MS);
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${String(port())}${Routes.channelFiles}/${encodeURIComponent(fileId)}`,
+        {
+          method: 'HEAD',
+          headers: { authorization: `Bearer ${credential}` },
+          signal: head.signal,
+        },
+      );
+      if (response.status === OK) return true;
+      if (response.status === NOT_FOUND) return false;
+      throw new Error(`the daemon's file route answered a HEAD ${String(response.status)}`);
+    } finally {
+      cancel();
+    }
+  };
+}
+
 export interface UploaderParts {
   readonly clock: RelayClock;
   readonly logger: Logger;
@@ -107,6 +135,7 @@ export function newUploader(parts: UploaderParts): Uploader {
     },
     grants: () => parts.relay()?.grants ?? [],
     read: loopbackFile(parts.port, parts.credential, (run, ms) => parts.clock.schedule(run, ms)),
+    held: loopbackHeld(parts.port, parts.credential, (run, ms) => parts.clock.schedule(run, ms)),
     thumbnail: thumbnailMaker(parts.thumbnails, parts.logger),
     records: new ArtifactRecordFile(parts.cloudDir),
     hostId,

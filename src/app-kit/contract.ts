@@ -190,7 +190,10 @@ export interface ApplicationHost {
   readonly place: 'local' | 'website';
   /** The person's user id, as messages to and from them name it. */
   readonly user: string;
-  /** The largest file `attach` takes here, in bytes. */
+  /**
+   * The largest file `attach` takes here, in bytes: `Infinity` on both hosts since 2026-12-07 (no size is refused; a
+   * host's disk too full is answered as a refusal with its reason). A bundle compares a file's size against it.
+   */
   readonly attachMaxBytes: number;
   /** The run as it is now. */
   run(): Promise<Done<{ readonly run: RunState }>>;

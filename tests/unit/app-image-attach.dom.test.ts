@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApplicationHost, Attached, Done } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
 import { mount } from '../../modules/app_image_generation/src/app.js';
-import { isImageHead } from '../../modules/app_image_generation/src/attach.js';
+import { ATTACH_WORDS, isImageHead } from '../../modules/app_image_generation/src/attach.js';
 import { recordingContext } from '../helpers/fake-canvas.js';
 import { FakeEvent } from '../helpers/fake-dom.js';
 import { AppWindow, asHtml, type AppElement } from '../fixtures/apps/app-dom.js';
@@ -236,15 +236,18 @@ describe('the composer’s upload (A57)', () => {
     expect([p.held.length, live(p.root)]).toEqual([0, 'Only PNG, JPEG or WebP images can be attached.']);
   });
 
-  it('refuses one byte over attachMaxBytes, naming the megabytes, here and on the website', async () => {
+  it('takes an image of any size, here and on the website, whatever attachMaxBytes a host states (2026-12-07): a 200,000,001-byte photo goes up', async () => {
     const local = await page();
-    await pick(local, [fileOf('big.png', 25_000_001)]);
-    expect([local.held.length, live(local.root)]).toEqual([0, 'That image is larger than 25 MB.']);
+    await pick(local, [fileOf('phone.png', 200_000_001)]);
+    expect([local.held.map((h) => [h.name, h.file.size]), live(local.root)]).toEqual([
+      [['phone.png', 200_000_001]],
+      '',
+    ]);
+    // An older host's own figure is never a refusal here: the host's upload says its own words if it refuses.
     const web = await page({ maxBytes: 8_388_608 });
-    await pick(web, [fileOf('big.png', 8_388_609)]);
-    expect([web.held.length, live(web.root)]).toEqual([0, 'That image is larger than 8 MB.']);
-    await pick(web, [fileOf('fits.png', 8_388_608)]);
-    expect(web.held.map((h) => h.name)).toEqual(['fits.png']);
+    await pick(web, [fileOf('phone.png', 8_388_609)]);
+    expect(web.held.map((h) => [h.name, h.file.size])).toEqual([['phone.png', 8_388_609]]);
+    expect(Object.keys(ATTACH_WORDS)).not.toContain('large');
   });
 
   it('refuses an empty file with "That file is empty."', async () => {
@@ -355,7 +358,7 @@ describe('the composer’s upload (A57)', () => {
     };
     // The upload is the chosen image, shown above the field; a pill waits for it as the button does.
     const shown = (p.root.byClass('cmp')[0]?.children ?? []).filter((c) => !c.hidden).map((c) => c.className);
-    expect(shown.slice(0, 6)).toEqual(['seg cmp-kinds', 'plan', 'attach-card', 'cmp-words', 'cmp-box', 'cmp-pills']);
+    expect(shown.slice(0, 6)).toEqual(['cmp-top', 'plan', 'attach-card', 'cmp-words', 'cmp-box', 'cmp-pills']);
     expect(pill().disabled).toBe(true);
     p.held[0]?.settle({ ok: true, attached: { upload: 'up-7', name: 'mug.png' } });
     await flush();

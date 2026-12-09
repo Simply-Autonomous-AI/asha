@@ -23,5 +23,21 @@
       "name": "critic",
       "recipe": "critic.json"
     }
-  ]
+  ],
+  "allowance": {
+    "base": {
+      "posts": 0,
+      "bytes": 0,
+      "entries": 0,
+      "returned": 0
+    },
+    "units": {
+      "build": {
+        "posts": 41,
+        "bytes": 0,
+        "entries": 0,
+        "returned": 0
+      }
+    }
+  }
 }

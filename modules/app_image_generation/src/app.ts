@@ -1,7 +1,8 @@
 // The Image Generation application's page (docs/plans/applications.md, Version 1, "The page", R70 to R73, R85, R86): an
-// app bar with the brand dot and name (the name for a screen reader alone on the website, low-text-round R13), the team's state as a one-word pill beside it (image-generation R38 (b); the
-// owner, 2026-12-06), New, Running — shown only while a request is at work, with a turning mark (image-generation R43
-// (d)) — and Results, and Stop; then two
+// app bar of one row that cannot wrap (the owner, 2026-12-07) with the name (for a screen reader alone on the website,
+// low-text-round R13), New, Running — shown only while a request is at work, with a turning mark (image-generation R43
+// (d)) — and Results, and Stop; the team's state as a one-word pill (image-generation R38 (b)) is in the composer's
+// first row since 2026-12-07; then two
 // columns, the black stage band over three views, `#home`, `#run` and `#result`, on the left, and on the New view the
 // composer on the right, "The plan", closed, in it above the field (image-generation R44 (d)). It reads and changes the run only through the host it is mounted with
 // (src/app-kit/contract.ts), the same object on the server's own page and on the website: nothing here fetches,
@@ -39,7 +40,11 @@ export const WHY = {
   noWatch: 'This page may not watch this server’s team, so it cannot show the team at work.',
   noLaunch: SENTENCES.offLocal,
   noView: 'Pictures are not shown here: this page may not view the team’s files.',
-  agreeThere: 'Open this application on the server once (asha --app image-generation) and agree there.',
+  agreeThere:
+    'Open this application on the server once (asha --app image-generation) and agree there, or at the server’s terminal start the team once: asha --launch team=image_generation.',
+  /** The agreement's closing sentence (licence-agreement R2): the portal's dialog and the terminal end with it too. */
+  closing:
+    'asha asks again only for a licence or notice it adds or changes later, once, at the first launch that uses it.',
   partly: 'Part of the team is running from an earlier start. Stop it, then start again.',
   gone: 'This file is no longer on the server.',
   waiting: 'The picture is on its way.',
@@ -66,8 +71,18 @@ const PILL = {
 const STOP = 'Stop';
 
 /** Whether a request is at work: what shows the Running tab and turns the pill to `working`. */
-const atWork = (model: ActivityModel | null): boolean =>
-  model?.requests.some((r) => r.state === 'working' || r.state === 'waiting') === true;
+const unanswered = (request: ActivityModel['requests'][number]): boolean =>
+  request.state === 'working' || request.state === 'waiting';
+const atWork = (model: ActivityModel | null): boolean => model?.requests.some(unanswered) === true;
+
+/**
+ * The model with each request at work stopped, one no member had taken up too: the team is down, so none of them can
+ * be answered. The same model when none is at work. A reply that comes all the same still makes its request done.
+ */
+const stopped = (model: ActivityModel): ActivityModel =>
+  atWork(model)
+    ? { ...model, requests: model.requests.map((r) => (unanswered(r) ? { ...r, state: 'failed' } : r)) }
+    : model;
 
 const isView = (hash: string): hash is `#${View}` => VIEWS.some((v) => `#${v.view}` === hash);
 
@@ -87,6 +102,27 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   let rereading = false;
   let rereadsAsked = 0;
   let rereadsDone = 0;
+  /**
+   * True from a `gap` until a read of the run, begun after it, that the server answered: that read is the server's word
+   * on what the gap hid. A read that failed leaves it true, and the page reads again when the session next speaks.
+   */
+  let lost = false;
+  /**
+   * True from such a read that said the team is down until one says it is up: what a replayed history tells in between
+   * is of the team that was stopped, so no step in it puts a request back to work.
+   */
+  let stoppedAway = false;
+  /**
+   * The requests at work when a `gap` came, each until it ends: what the page was showing as running when its session
+   * was lost. One that ends in what the resumed session tells (the replayed history, the run read again) moves the page
+   * to Results, as a live reply does (the owner, 2026-12-07: "the website reconnects by itself and updates state").
+   */
+  const away = new Set<string>();
+  /** True once the person chose the view shown (a tab, Edit, the back button) and until the page
+   * next moves by itself: a request that ended while the device was away does not take them from it. */
+  let chose = false;
+  /** The hash the page last set, so a hash change that is not it is the person's (the back button, a link). */
+  let set: string | null = null;
   /** True while a start is under way. */
   let starting = false;
   const can = (capability: Capability): boolean => host.capabilities.includes(capability);
@@ -150,9 +186,20 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     image.addEventListener('load', loaded);
   }
 
-  const go = (view: View): void => {
-    win.location.hash = `#${view}`;
+  const move = (view: View): void => {
+    set = `#${view}`;
+    win.location.hash = set;
     showView();
+  };
+  /** The page's own move: for a request sent, answered or ended. */
+  const go = (view: View): void => {
+    chose = false;
+    move(view);
+  };
+  /** The person's move. */
+  const pick = (view: View): void => {
+    chose = true;
+    move(view);
   };
   /** The texts this page has sent and not yet seen come back, and the conversations it sent since it was opened. */
   const sending: string[] = [];
@@ -162,7 +209,7 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   const uploadsHere = new Set<string>();
   /** Edit, the viewer's and a view's: the picture becomes the composer's source, on the New view. */
   const edit: PageContext['edit'] = (image) => {
-    go('home');
+    pick('home');
     home.edit(image);
   };
   const viewer = createViewer({ doc, root: element, picture, save: saverOf(host, can), edit, live });
@@ -177,12 +224,13 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   // The name: on the website the console's top bar and sidebar already show it, so there it is for a screen reader
   // alone (low-text-round R13); on the server's own page it is shown.
   const brandName = el(doc, 'b', host.place === 'website' ? 'brand-name asha-sr' : 'brand-name', 'Image Generation');
-  brand.append(el(doc, 'i', 'brand-dot'), brandName);
+  // No mark beside it (the owner, 2026-12-07): the row holds the name, the views and Stop, and nothing else.
+  brand.append(brandName);
   const nav = el(doc, 'nav', 'tabs');
   nav.setAttribute('aria-label', 'Views');
   const tabs = VIEWS.map((v) => {
     const tab = button(doc, 'tab', v.label, () => {
-      go(v.view);
+      pick(v.view);
     });
     if (v.view === 'run') {
       // The Running tab's mark turns while it shows; under reduced motion it is a still ring.
@@ -201,17 +249,33 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   };
   const runTab = tabOf('run');
   const resultTab = tabOf('result');
-  // The team's state in one word, beside the name; a status, so a screen reader hears each change.
+  // The team's state in one word; a status, so a screen reader hears each change. It stands in the composer's first
+  // row, beside New image and Edit an image, and not in the bar (the owner, 2026-12-07).
+  // Its word is a part of its own, so the stylesheet can fold it away where the row is too narrow for it and leave
+  // the pill's dot; it is still the status's text.
   const state = el(doc, 'span', 'pill');
   state.setAttribute('role', 'status');
-  const stop = button(doc, 'btn quiet bar-stop', STOP, () => {
+  const stateWord = el(doc, 'span', 'pill-word');
+  state.append(stateWord);
+  // The composer, and the pill in it, is the New view's alone: on Running and Results the same word is a status for a
+  // screen reader, so one there still hears the team go offline (the short review of 2026-12-07, M1). It is empty on
+  // the New view, where the pill itself is heard, so the word is never said twice.
+  const stateHeard = el(doc, 'span', 'asha-sr');
+  stateHeard.setAttribute('role', 'status');
+  // Stop: a square and the word. The word is always the button's text, so its name; where the row has no room for it
+  // the stylesheet folds it out of sight and the square alone shows (the owner, 2026-12-07: the bar is one row).
+  const stop = button(doc, 'btn quiet bar-stop', '', () => {
     void stopTeam();
   });
-  // Why the pill reads offline when the server refused: its own words, in full, on a line of the bar under the name.
+  const stopMark = el(doc, 'i', 'stop-mark');
+  stopMark.setAttribute('aria-hidden', 'true');
+  stop.append(stopMark, el(doc, 'span', 'stop-word', STOP));
+  // Why the pill reads offline when the server refused: its own words, in full, on a line of its own under the bar.
+  // It is the bar's next sibling and not its child, so the bar is one row that holds nothing able to take a second.
   const barSaid = el(doc, 'p', 'notice bar-said');
   barSaid.setAttribute('role', 'alert');
   show(barSaid, false);
-  bar.append(brand, state, nav, stop, barSaid);
+  bar.append(brand, nav, stop);
 
   // The stage band, above every view as in the mock, and the views.
   const band = el(doc, 'div', 'band');
@@ -220,7 +284,7 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   const bandNote = el(doc, 'p', 'notice band-note');
   band.append(bandNote);
   const stage = createStage(stageHost, browserEnv(win));
-  const home = createHome(ctx, { start: (request) => void start(request), host });
+  const home = createHome(ctx, { start: (request) => void start(request), host, state });
   const run = createRun(ctx);
   const result = createResult(ctx, {
     retry: (text) => void retry(text),
@@ -249,7 +313,7 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     },
   });
   cols.append(home.side, split.element, left);
-  element.replaceChildren(bar, cols);
+  element.replaceChildren(bar, barSaid, stateHeard, cols);
 
   function current(): View {
     const hash = win.location.hash;
@@ -274,7 +338,7 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   /** Draws the shown view and the bar from the model. */
   function draw(): void {
     const word = pillWord();
-    state.textContent = word;
+    stateWord.textContent = word;
     state.setAttribute('data-state', word);
     // Whichever of the two controls below is focused now, kept so a hidden one hands focus on (short review L1).
     const focused = [stop, runTab].find((control) => control === doc.activeElement) ?? null;
@@ -284,6 +348,7 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     // The Running tab is there only while a request is at work (R43 (d)).
     show(runTab, atWork(model));
     const view = current();
+    stateHeard.textContent = view === 'home' ? '' : word;
     // A focused control that went away hands focus to the composer's field on the New view, else to the Results tab.
     if (focused?.hidden === true) {
       if (view === 'home') home.focus();
@@ -309,10 +374,13 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     noteSent(event);
     const before = model;
     model = reduce(model, event);
+    if (stoppedAway && event.type === 'message' && event.history) model = stopped(model);
     // A member joined or left: the team may have been started or stopped from another page, so the run is read again.
     if (event.type === 'agent_joined' || event.type === 'agent_left') void reread();
+    resume(before, event);
     if (model === before) return;
     stage.update(model);
+    const back = returned();
     if (event.type === 'message' && !event.history) {
       const request = model.requests.find((r) => r.conversation === event.conversation);
       if (request?.state === 'done' && request.reply?.id === event.id) {
@@ -324,13 +392,42 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
         return;
       }
     }
-    // The last request at work ended with no reply (it failed, or the team was stopped): the Running tab goes, and
-    // the Running view with it (R43 (d)).
-    if (atWork(before) && !atWork(model) && current() === 'run') {
-      go('result');
-      return;
+    if (!ended(before, back)) draw();
+  }
+
+  /**
+   * The session was lost and resumed (`gap`): what was at work is followed to its end, and the run is the server's
+   * again. And when the read after a gap failed and the session speaks again, the read is made again; once for a burst
+   * of events, as `lost` is false while a read is out.
+   */
+  function resume(before: ActivityModel, event: RunEvent): void {
+    if (event.type === 'gap') {
+      before.requests.filter(unanswered).forEach((request) => away.add(request.conversation));
+      lost = true;
     }
-    draw();
+    if (lost) void reread();
+  }
+
+  /** Whether a request at work when a `gap` came has ended since the last asking; each is then followed no more. */
+  function returned(): boolean {
+    const over = (model?.requests ?? []).filter(
+      (r) => away.has(r.conversation) && (r.state === 'done' || r.state === 'failed'),
+    );
+    over.forEach((r) => away.delete(r.conversation));
+    return over.length > 0;
+  }
+
+  /**
+   * Shows Results, and says so, when the model's change from `before` calls for it. The last request at work ended
+   * with no live reply (it failed, the team was stopped, or its reply is in a replayed history): the Running tab goes,
+   * and the Running view with it (R43 (d)). Or `back`: a request the page showed as running when its session was lost
+   * has ended, with its picture or stopped, and the person has not chosen a view since.
+   */
+  function ended(before: ActivityModel, back: boolean): boolean {
+    const tabGone = atWork(before) && !atWork(model) && current() === 'run';
+    if (!tabGone && (!back || chose)) return false;
+    go('result');
+    return true;
   }
 
   /** A conversation's first message, live, from this page's user and in words this page just sent: this page's own. */
@@ -392,11 +489,27 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
   }
 
   async function refresh(): Promise<void> {
+    // A read begun now is after every gap so far.
+    const resumed = lost;
+    lost = false;
     const got = await host.run();
-    if (!live() || !got.ok || model === null) return;
+    if (!live() || model === null) return;
+    if (!got.ok) {
+      // Said, never dropped; and a gap's read that failed is still owed.
+      if (resumed) lost = true;
+      barSaid.textContent = `The team’s state was not read: ${got.detail}`;
+      show(barSaid, true);
+      return;
+    }
+    barSaid.textContent = '';
+    show(barSaid, false);
+    const before = model;
     model = withRun(model, got.run);
+    // The team went down while the session was lost: its members' leaving was not heard, so it is said here.
+    stoppedAway = !got.run.up && (resumed || stoppedAway);
+    if (stoppedAway) model = stopped(model);
     stage.update(model);
-    draw();
+    if (!ended(before, returned())) draw();
   }
 
   /** The licences' and notices' text, and Agree where the host may take it. */
@@ -405,12 +518,16 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     const boxTitle = el(doc, 'h2', 'asha-sr', 'The licences and notices');
     scrollRegion(box, boxTitle, 'asha-licences-title');
     box.append(boxTitle);
+    // A licence's models fold under its title; a notice is open, read without a click, as the portal's dialog shows it
+    // in full (licence-agreement R5; its completion review's M1: the image pack's notice says it screens nothing).
     box.append(
-      ...[...offer.licences, ...offer.notices].map((part) => {
+      ...[...offer.licences, ...offer.notices].map((part, i) => {
         const block = el(doc, 'details');
+        if (i >= offer.licences.length) block.setAttribute('open', '');
         block.append(el(doc, 'summary', '', part.title), el(doc, 'pre', '', part.text));
         return block;
       }),
+      el(doc, 'p', '', WHY.closing),
     );
     if (!can('licences.agree')) return [box, el(doc, 'p', '', WHY.agreeThere)];
     const agree = button(doc, 'btn go', 'Agree', () => {
@@ -509,13 +626,18 @@ export const mount: Mount = (element: HTMLElement, host: ApplicationHost) => {
     await start({ text }, 'run');
   }
 
-  win.addEventListener('hashchange', showView);
+  /** A hash the page did not set is the person's: the back button, or a link. */
+  const onHash = (): void => {
+    if (win.location.hash !== set) chose = true;
+    showView();
+  };
+  win.addEventListener('hashchange', onHash);
   showView();
   void begin();
 
   return () => {
     alive = false;
-    win.removeEventListener('hashchange', showView);
+    win.removeEventListener('hashchange', onHash);
     unwatch?.();
     unwatch = null;
     stage.destroy();

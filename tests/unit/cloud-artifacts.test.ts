@@ -247,6 +247,10 @@ function world(options: { thumb?: Buffer; records?: RecordStore } = {}) {
     removes: [] as string[],
     /** What the daemon answers a delete: by default every file id it names, the one asked. */
     removeAnswer: (fileId: string): Promise<RemoveAnswer> => Promise.resolve({ kind: 'deleted', ids: [fileId] }),
+    /** Each daemon file id a list asked whether the daemon still holds (files-tab-redesign Q8). */
+    heads: [] as string[],
+    /** What every HEAD rejects with, when set. */
+    headError: undefined as Error | undefined,
     /** Each forget the reads were told: the deleted file ids, then the sha256s whose thumbnails go. */
     forgot: [] as [string[], string[]][],
     /** The relay's forget, as it hands it to each request: recorded. */
@@ -273,6 +277,10 @@ function world(options: { thumb?: Buffer; records?: RecordStore } = {}) {
         if (bytes === undefined) throw new FileGone();
         yield await Promise.resolve(bytes);
       })();
+    },
+    held: (fileId) => {
+      w.heads.push(fileId);
+      return w.headError === undefined ? Promise.resolve(files.has(fileId)) : Promise.reject(w.headError);
     },
     thumbnail: (input): Promise<ThumbnailResult> => {
       thumbs.push(input);
@@ -509,6 +517,12 @@ describe('what is asked for and sent (R4, R5, R37, A2)', () => {
     await w.uploader.returned('chat', reply('alice'), [returned('f-png', 'p.png')]);
     await w.clock.advance(1_000);
     expect(w.thumbs.map((each) => [each.type, each.size])).toEqual([['image/png', PNG.length]]);
+    // The maker is given the file as a stream from the daemon's file-serving function, a fresh read at each open, never
+    // the file held whole by the uploader (the owner, 2026-12-07: no size limit).
+    const readsBefore = w.reads.length;
+    const streamed: Uint8Array[] = [];
+    for await (const chunk of w.thumbs[0]?.open() ?? []) streamed.push(chunk);
+    expect([Buffer.concat(streamed), w.reads.slice(readsBefore)]).toEqual([PNG, ['f-png']]);
     expect(w.cloud.uploads[0]).toMatchObject({ thumbSize: 4, thumbSha256: sha(jpeg) });
     expect(w.s3.puts.map((each) => each.bytes)).toEqual([PNG, jpeg]);
     expect(w.announced[0]?.body).toMatchObject({ form: 'stored', thumb: true });
@@ -948,6 +962,71 @@ describe("a session's list and reupload (R7, R29, R31, R39, A5)", () => {
       { why: 'off' },
     ]);
     expect([w.cloud.uploads, w.reads]).toEqual([[], []]);
+    w.uploader.stop();
+  });
+
+  // The owner, 2026-12-07, on Prod: "If the file is gone then I shouldn't see it in the file list or in the thumbnails
+  // list." files-tab-redesign R4, Q8: a record the daemon no longer holds is listed `gone`; a stored one stays `stored`.
+  it('lists a record whose file the daemon no longer holds as gone, asking once; a held one server, a stored one stored', async () => {
+    const w = world();
+    w.inputs = { ...ON, artifacts: { hostId: 'h', on: false, agreement: null } };
+    await w.uploader.start();
+    await w.uploader.returned('chat', reply('alice'), [returned('f-1'), returned('f-2'), returned('f-3')]);
+    await w.clock.advance(1_000);
+    // The daemon lost f-2 (before 0f88c1bcd, a restart removed a team's files).
+    w.files.delete('f-2');
+    const states = async (id: number) =>
+      (
+        (await ask(w, owner, { k: 'file_req', id, form: 'list', page: 0 }))[0]?.['entries'] as Record<string, unknown>[]
+      ).map((each) => [each['rid'], each['state']]);
+    await expect(states(1)).resolves.toEqual([
+      [idOf(3), 'server'],
+      [idOf(2), 'gone'],
+      [idOf(1), 'server'],
+    ]);
+    expect([...w.heads].sort((a, b) => a.localeCompare(b))).toEqual(['f-1', 'f-2', 'f-3']);
+    // A file gone stays gone, even were the id held again, and is not asked again; a held one is asked each list.
+    w.files.set('f-2', BYTES['f-2'] as Buffer);
+    w.files.delete('f-3');
+    w.heads.length = 0;
+    await expect(states(2)).resolves.toEqual([
+      [idOf(3), 'gone'],
+      [idOf(2), 'gone'],
+      [idOf(1), 'server'],
+    ]);
+    expect([...w.heads].sort((a, b) => a.localeCompare(b))).toEqual(['f-1', 'f-3']);
+    // No byte was read for any list.
+    expect(w.reads).toEqual([]);
+    w.uploader.stop();
+  });
+
+  it('lists a stored record stored without asking the daemon, held or not: its online copy is the file (cloud-connect-artifacts R17)', async () => {
+    const w = await stored();
+    w.files.delete('f-1');
+    w.heads.length = 0;
+    const listed = (await ask(w, owner, { k: 'file_req', id: 1, form: 'list', page: 0 }))[0]?.['entries'] as Record<
+      string,
+      unknown
+    >[];
+    expect(listed.map((each) => [each['rid'], each['stored'], each['state']])).toEqual([[idOf(1), idOf(2), 'stored']]);
+    expect(w.heads).toEqual([]);
+    w.uploader.stop();
+  });
+
+  it("a HEAD that fails is the list request's failure, never an answer of server or gone", async () => {
+    const w = world();
+    w.inputs = { ...ON, artifacts: { hostId: 'h', on: false, agreement: null } };
+    await w.uploader.start();
+    await w.uploader.returned('chat', reply('alice'), [returned('f-1')]);
+    await w.clock.advance(1_000);
+    w.headError = new Error('the HEAD timed out');
+    const answers: unknown[] = [];
+    const read = readFileRequest({ k: 'file_req', id: 1, form: 'list', page: 0 });
+    if (read === undefined) throw new Error('not a file_req');
+    await expect(w.uploader.request(owner, read, true, (body) => answers.push(body), w.forget)).rejects.toThrow(
+      'the HEAD timed out',
+    );
+    expect(answers).toEqual([]);
     w.uploader.stop();
   });
 

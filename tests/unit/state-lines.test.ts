@@ -118,6 +118,54 @@ describe('listLines', () => {
   });
 });
 
+describe('narrowed: a team identity (docs/plans/archive/team-notes.md R15, R16)', () => {
+  const file = (identity: string) => ({
+    kind: 'team' as const,
+    identity,
+    asset: 'notes' as const,
+    bytes: 1,
+    savedAt: 't',
+    full: false,
+    tainted: false,
+  });
+  const NOTES: StateListResponse = {
+    assets: [file('t1/server'), file('t1/user/main/aaaa'), file('t1/user/lab/bbbb'), file('t2/user/main/cccc')],
+    pending: [],
+    totalBytes: 4,
+  };
+  const ids = (selector: Parameters<typeof narrowed>[1], memoryOnly: boolean) =>
+    narrowed(NOTES, selector, memoryOnly).assets.map((a) => a.identity);
+
+  it('names every team file by all, the channel’s user files by channel=main in both modes, none by name=', () => {
+    expect(ids({ all: true }, false)).toEqual([
+      't1/server',
+      't1/user/main/aaaa',
+      't1/user/lab/bbbb',
+      't2/user/main/cccc',
+    ]);
+    for (const memoryOnly of [false, true])
+      expect([memoryOnly, ids({ channel: 'main' }, memoryOnly)]).toEqual([
+        memoryOnly,
+        ['t1/user/main/aaaa', 't2/user/main/cccc'],
+      ]);
+    expect(ids({ channel: 'main', name: 'a' }, false)).toEqual([]);
+    expect(ids({ channel: 'main', name: 'a', team: 't1' }, true)).toEqual([]);
+  });
+
+  it("an erase's confirmation names a corrupt user file (unreadable, a user's key), never a stray (CR-1)", () => {
+    const unreadable = (identity: string) => ({ ...file(identity), asset: 'unreadable' as const });
+    const listed: StateListResponse = {
+      assets: [unreadable('t1/user/main/0123456789abcdef'), unreadable('t1/user/main/junk'), file('t1/user/main/aaaa')],
+      pending: [],
+      totalBytes: 3,
+    };
+    expect(narrowed(listed, { channel: 'main' }, true).assets.map((a) => a.identity)).toEqual([
+      't1/user/main/0123456789abcdef',
+      't1/user/main/aaaa',
+    ]);
+  });
+});
+
 describe('narrowed', () => {
   it('keeps only what an agent name on a channel, a team respected, names', () => {
     const got = narrowed(LISTED, { channel: 'main', name: 'memo-1' }, false);

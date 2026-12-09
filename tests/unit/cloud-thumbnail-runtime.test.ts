@@ -21,6 +21,10 @@ import {
   type StreamResult,
 } from '../../src/daemon/process/index.js';
 
+/** `bytes` as the runner is given a file: a stream of chunks of at most `size` bytes. */
+async function* chunks(bytes: Buffer, size = Math.max(1, bytes.length)): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < bytes.length; at += size) yield await Promise.resolve(bytes.subarray(at, at + size));
+}
 const SOCKET = 'unix:///colima/docker.sock';
 const NAME = 'asha-thumb-0123456789abcdef';
 const TAG = `asha-image-thumbnailer:${'d'.repeat(64)}`;
@@ -94,7 +98,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
       }
       return done();
     });
-    const run = await runner.run(ARGS, Buffer.from('picture-bytes'), 102_401, 10_000);
+    const run = await runner.run(ARGS, chunks(Buffer.from('picture-bytes')), 102_401, 10_000);
     expect(run).toEqual({ kind: 'exited', code: 0, stdout: Buffer.from('abcd'), overflow: false });
     expect(commands.calls).toEqual([
       {
@@ -116,7 +120,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
       expect(await options.onStdout?.(Buffer.alloc(60, 2))).toBe('stop');
       return done(137, '', true);
     });
-    const run = await runner.run(ARGS, Buffer.from('x'), 100, 10_000);
+    const run = await runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000);
     expect(run).toEqual({
       kind: 'exited',
       code: 137,
@@ -131,7 +135,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
       if (isRun(call)) expect(await options.onStdout?.(Buffer.alloc(100, 7))).toBe('more');
       return done();
     });
-    expect(await runner.run(ARGS, Buffer.from('x'), 100, 10_000)).toEqual({
+    expect(await runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000)).toEqual({
       kind: 'exited',
       code: 0,
       stdout: Buffer.alloc(100, 7),
@@ -143,7 +147,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
     const { runner, commands } = runnerWorld((call) =>
       isRun(call) ? Promise.reject(new CommandTimedOut('docker', call.args, 10_000)) : Promise.resolve(done()),
     );
-    expect(await runner.run(ARGS, Buffer.from('x'), 100, 10_000)).toEqual({ kind: 'timeout' });
+    expect(await runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000)).toEqual({ kind: 'timeout' });
     expect(commands.calls.map((c) => c.args)).toEqual([ARGS, REMOVE]);
   });
 
@@ -151,7 +155,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
     const { runner, commands } = runnerWorld((call) =>
       isRun(call) ? Promise.reject(new Error('docker is gone')) : Promise.resolve(done()),
     );
-    await expect(runner.run(ARGS, Buffer.from('x'), 100, 10_000)).rejects.toThrow('docker is gone');
+    await expect(runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000)).rejects.toThrow('docker is gone');
     expect(commands.calls.map((c) => c.args)).toEqual([ARGS, REMOVE]);
   });
 
@@ -159,13 +163,13 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
     const gone = runnerWorld((call) =>
       Promise.resolve(isRun(call) ? done() : done(1, `Error response from daemon: No such container: ${NAME}\n`)),
     );
-    await gone.runner.run(ARGS, Buffer.from('x'), 100, 10_000);
+    await gone.runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000);
     expect(gone.logged).toEqual([]);
 
     const stuck = runnerWorld((call) =>
       Promise.resolve(isRun(call) ? done() : done(1, 'Error: conflict: removal in progress\n')),
     );
-    expect(await stuck.runner.run(ARGS, Buffer.from('x'), 100, 10_000)).toEqual({
+    expect(await stuck.runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000)).toEqual({
       kind: 'exited',
       code: 0,
       stdout: Buffer.alloc(0),
@@ -189,7 +193,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
         ? Promise.resolve(done())
         : Promise.reject(new CommandTimedOut('docker', call.args, DOCKER_TIMEOUT_MS)),
     );
-    await thrown.runner.run(ARGS, Buffer.from('x'), 100, 10_000);
+    await thrown.runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000);
     expect(thrown.logged.map((l) => [l.level, l.event])).toEqual([['error', 'cloud.thumbnail_remove_failed']]);
   });
 
@@ -201,7 +205,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
       ['run', '--name', `${NAME}; rm -rf /`, TAG],
       ['run', '--name'],
     ]) {
-      await expect(runner.run(args, Buffer.from('x'), 100, 10_000)).rejects.toThrow(
+      await expect(runner.run(args, chunks(Buffer.from('x')), 100, 10_000)).rejects.toThrow(
         /the thumbnail container must be named asha-thumb-/,
       );
     }
@@ -217,7 +221,7 @@ describe('the runner (R42, A18): docker against asha’s own VM, the one file on
       },
       logger: logger([]),
     });
-    await expect(runner.run(ARGS, Buffer.from('x'), 100, 10_000)).rejects.toBeInstanceOf(DockerSocketUnknown);
+    await expect(runner.run(ARGS, chunks(Buffer.from('x')), 100, 10_000)).rejects.toBeInstanceOf(DockerSocketUnknown);
     expect(commands.calls).toEqual([]);
   });
 });

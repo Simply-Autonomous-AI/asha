@@ -657,6 +657,27 @@ describe("parseRecipe, a recipe's optional fields: documents, persist, restart, 
       refusedRecipe({ maxTokens }, `r.json: maxTokens must be an integer in 1..32768 when given, not ${shown}`);
   });
 
+  it('reads a recipe’s maxConsultsPerCallee in 1..32 and refuses one outside it, never clamping (PAT-0, D41)', () => {
+    for (const maxConsultsPerCallee of [1, 3, 32])
+      expect(parseRecipe({ ...validRecipe, maxConsultsPerCallee }, 'r.json')).toEqual({
+        ...withDefaults(validRecipe),
+        maxConsultsPerCallee,
+      });
+    expect(parseRecipe(validRecipe, 'r.json')).not.toHaveProperty('maxConsultsPerCallee');
+    for (const [maxConsultsPerCallee, shown] of [
+      [0, '0'],
+      [33, '33'],
+      [2.5, '2.5'],
+      ['3', '"3"'],
+      [null, 'null'],
+      [true, 'true'],
+    ] as const)
+      refusedRecipe(
+        { maxConsultsPerCallee },
+        `r.json: maxConsultsPerCallee must be an integer in 1..32 when given, not ${shown}`,
+      );
+  });
+
   it('refuses a flag that is not true, and restart beside persist (patterns-phase-3 R10, R33; 3d-modeler R15a)', () => {
     refusedRecipe({ nestedCalls: false }, 'r.json: nestedCalls must be true when given, not false');
     refusedRecipe({ singleConsult: 'yes' }, 'r.json: singleConsult must be true when given, not "yes"');
@@ -2496,12 +2517,35 @@ describe('parseCatalogueEntry, hosted models (docs/plans/archive/text-to-image.m
 
 describe('the catalogue guard (agent-tools A9)', () => {
   it("every module's checked-in catalogue entry the public export ships parses under R8 too, and its id is its file name (licence-agreement A8)", () => {
-    // model_training's two bases and their two servedAs entries (model-training-team Status mt6s, mtP):
-    // image_generation and video_generation, which hold
-    // the others, are left out of the export, and their entries are tests/unit/definitions-tree.test.ts's
-    // (docs/plans/oss-release.md R12).
+    // image_generation's twenty-three entries, the image-generation ladders' (docs/plans/image-generation.md R7) and
+    // birefnet (P2's method (c), docs/plans/film-crew.md R24a), shipped from 0.2.11; model_training's two bases and
+    // their two servedAs entries (model-training-team Status mt6s, mtP): video_generation, which holds the others, is
+    // left out of the export, and its entries are tests/unit/definitions-tree.test.ts's (docs/plans/oss-release.md R12).
     const files = moduleCatalogueFiles(REPO_ROOT).filter(([pack]) => shipsPublicly(`modules/${pack}/`));
     expect(files.map(([pack, f]) => `${pack}/${f}`).sort(byCodeUnit)).toEqual([
+      'image_generation/birefnet.json',
+      'image_generation/chroma1-hd.json',
+      'image_generation/firered-image-edit-1-1.json',
+      'image_generation/flux-2-klein-4b.json',
+      'image_generation/hidream-i1-fast-text-encoders.json',
+      'image_generation/hidream-i1-fast.json',
+      'image_generation/hidream-i1-full-scheduler.json',
+      'image_generation/hidream-i1-full.json',
+      'image_generation/hidream-o1-image.json',
+      'image_generation/joyai-image-edit.json',
+      'image_generation/llama-3.1-8b-instruct.json',
+      'image_generation/longcat-image-edit-scheduler.json',
+      'image_generation/longcat-image-edit.json',
+      'image_generation/omnigen-v1.json',
+      'image_generation/qwen-image-2512.json',
+      'image_generation/qwen-image-edit-2511-common.json',
+      'image_generation/qwen-image-edit-2511-lightning.json',
+      'image_generation/qwen-image-edit-2511-text-encoder.json',
+      'image_generation/qwen-image-edit-2511.json',
+      'image_generation/z-image-turbo-text-encoder.json',
+      'image_generation/z-image-turbo-vae.json',
+      'image_generation/z-image-turbo.json',
+      'image_generation/z-image.json',
       'model_training/ministral-3-8b-instruct-2512-bf16.json',
       'model_training/ministral-3-8b-instruct-2512-q8_0.json',
       'model_training/qwen3-0.6b-base-q8_0.json',

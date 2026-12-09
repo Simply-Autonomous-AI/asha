@@ -400,6 +400,7 @@ describe('the launch route following re-sent conversations (R9 (i); A8 test 11)'
         throw new Error('not used');
       },
       shutdownSignals: () => () => undefined,
+      exitWhenHeld: () => undefined,
       spawnServer: () => Promise.reject(new Error('not used')),
       kill: () => undefined,
       isAlive: () => true,

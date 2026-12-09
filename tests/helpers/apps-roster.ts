@@ -11,7 +11,6 @@ const GENERATE_RUNGS = [
   'flux-2-klein-4b',
   'z-image-turbo',
   'hidream-i1-fast',
-  'ovis-image-7b',
   'z-image',
   'chroma1-hd',
   'qwen-image-2512',
@@ -24,7 +23,6 @@ const EDIT_RUNGS = [
   'hidream-o1',
   'joyai-image-edit',
   'firered-image-edit-1-1',
-  'hidream-e1-1',
   'qwen-image-edit-2511-lightning',
   'qwen-image-edit-2511',
 ];
@@ -38,7 +36,8 @@ export const ROSTER: TeamRoster = {
     { member: 'director', entry: true, model: MODEL },
     { member: 'analyst', entry: false, model: MODEL },
     { member: 'writer', entry: false, model: MODEL },
-    { member: 'critic', entry: false, model: MODEL },
+    // The critic on the 27B since image-generation R48 (j)'s box measure (A75).
+    { member: 'critic', entry: false, model: 'qwen3.8-27b-q8_0' },
   ],
   tools: [
     { module: 'image_generation', tool: 'generate', model: 'hidream-i1-fast', rungs: GENERATE_RUNGS },

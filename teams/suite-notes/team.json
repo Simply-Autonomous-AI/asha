@@ -1,0 +1,29 @@
+{
+  "id": "suite-notes",
+  "description": "Agent-suite fixture (docs/plans/team-notes.md R19, A24), test-only: two scripted members on images/suite-files writing and reading the team's notes without a model call.",
+  "entry": "a",
+  "members": [
+    {
+      "name": "a",
+      "recipe": "scribe.json"
+    },
+    {
+      "name": "b",
+      "recipe": "scribe.json"
+    }
+  ],
+  "notes": {
+    "kinds": [
+      {
+        "kind": "fact",
+        "scope": "server",
+        "writers": ["a"]
+      },
+      {
+        "kind": "pref",
+        "scope": "user",
+        "writers": ["a"]
+      }
+    ]
+  }
+}

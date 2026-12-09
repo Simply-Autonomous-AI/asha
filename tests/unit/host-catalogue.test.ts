@@ -1,4 +1,6 @@
 // packTeamResidents over a scratch tree whose pack's team names a model ladder (docs/plans/model-ladder.md R10; A10).
+// A laddered member's rung is chosen beside the pack's host environments its members grant, as the team's launch
+// chooses it (docs/plans/image-generation.md R48 (l); A77).
 // The cases over the repository's own image_generation pack — its catalogue entries, hostPackMissing (host-pack-auto-
 // install R7) and isModelCached — are in the internal host-catalogue-tree.test.ts, as the published tree does not hold
 // the pack (docs/plans/oss-release.md R12).
@@ -70,6 +72,56 @@ describe('packTeamResidents: a member naming a model ladder (docs/plans/model-la
     expect(await packTeamResidents(t.dir, manifest, t.root, machine)).toEqual([
       { name: 'tiny-model', peakGiB: 20 },
       { name: 'mid-model', peakGiB: 41 },
+    ]);
+    await rm(t.root, { recursive: true, force: true });
+  });
+
+  it("counts a host environment a member grants beside the fixed models when choosing, as the team's launch does (image-generation R48 (l))", async () => {
+    // 96 GiB, a VM of 9: 83 less tiny-model's 20 and the granted environment's 30 leaves 33, which mid-model's 41 does
+    // not fit and small-model's 20 does; counting the fixed model alone would leave 63 and take mid-model, which the
+    // launch — holding the environment too — would not.
+    const t = await tree(
+      [
+        { model: 'mid-model', peakGiB: 41, passed: true },
+        { model: 'small-model', peakGiB: 20, passed: true },
+      ],
+      [
+        ['lead', { model: 'tiny-model', modules: ['pack_x/draw'] } as unknown as Record<string, string>],
+        ['coder', { modelLadder: 'coding' }],
+      ],
+    );
+    const withEnv = {
+      ...manifest,
+      commands: [{ name: 'draw', env: 'paint' }],
+      python: [{ id: 'paint', mode: 'host', memoryGiB: 30 }],
+    } as unknown as TeamPackManifest;
+    expect(await packTeamResidents(t.dir, withEnv, t.root, machine)).toEqual([
+      { name: 'tiny-model', peakGiB: 20 },
+      { name: 'small-model', peakGiB: 20 },
+    ]);
+    await rm(t.root, { recursive: true, force: true });
+  });
+
+  it('chooses two ladders in the order the team first names them, each beside the rungs chosen before it, as the launch does (model-ladder R4)', async () => {
+    // 96 GiB, a VM of 9: 83. coding first: a1's 50 fits; then other beside it has 33, so b2's 20, not b1's 50. The
+    // other order would give b1 and a2.
+    const t = await tree(
+      [
+        { model: 'a1', peakGiB: 50, passed: true },
+        { model: 'a2', peakGiB: 20, passed: true },
+      ],
+      [
+        ['coder', { modelLadder: 'coding' }],
+        ['reviewer', { modelLadder: 'other' }],
+      ],
+    );
+    await writeFixtureLadder(t.root, 'other', [
+      { model: 'b1', peakGiB: 50, passed: true },
+      { model: 'b2', peakGiB: 20, passed: true },
+    ]);
+    expect(await packTeamResidents(t.dir, manifest, t.root, machine)).toEqual([
+      { name: 'a1', peakGiB: 50 },
+      { name: 'b2', peakGiB: 20 },
     ]);
     await rm(t.root, { recursive: true, force: true });
   });

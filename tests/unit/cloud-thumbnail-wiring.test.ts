@@ -16,6 +16,10 @@ import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import type { CommandRunner, StreamOptions } from '../../src/daemon/process/index.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 
+/** `bytes` as the runner is given a file: a stream of chunks of at most `size` bytes. */
+async function* chunks(bytes: Buffer, size = Math.max(1, bytes.length)): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < bytes.length; at += size) yield await Promise.resolve(bytes.subarray(at, at + size));
+}
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const TAG = `asha-image-thumbnailer:${'a'.repeat(64)}`;
 const SOCKET = 'unix:///colima/docker.sock';
@@ -168,7 +172,7 @@ describe('A11, R11: no thumbnail container, image build or inspection without th
   it('its runner reaches the VM only through the socket the daemon was given, and is refused without one', async () => {
     const withSocket = world();
     const args = ['run', '--name', 'asha-thumb-0123456789abcdef', TAG, 'png', '80'];
-    expect(await withSocket.hooks.runner.run(args, Buffer.from('x'), 10, 1_000)).toEqual({
+    expect(await withSocket.hooks.runner.run(args, chunks(Buffer.from('x')), 10, 1_000)).toEqual({
       kind: 'exited',
       code: 0,
       stdout: Buffer.alloc(0),
@@ -180,7 +184,9 @@ describe('A11, R11: no thumbnail container, image build or inspection without th
       `stream docker rm --force asha-thumb-0123456789abcdef ${SOCKET}`,
     ]);
     const without = world({ socket: false });
-    await expect(without.hooks.runner.run(args, Buffer.from('x'), 10, 1_000)).rejects.toThrow(DockerSocketUnknown);
+    await expect(without.hooks.runner.run(args, chunks(Buffer.from('x')), 10, 1_000)).rejects.toThrow(
+      DockerSocketUnknown,
+    );
     expect(without.events).toEqual([]);
   });
 });
@@ -198,19 +204,21 @@ describe("the maker over the hooks, the uploader's and the relay's thumbnail rea
       {
         image: () => Promise.resolve(TAG),
         runner: {
-          run: (args, input) => {
-            runs.push({ args, input: Buffer.from(input).toString('hex') });
-            return Promise.resolve({ kind: 'exited', code: 0, stdout: MADE, overflow: false });
+          run: async (args, input) => {
+            const got: Uint8Array[] = [];
+            for await (const chunk of input) got.push(chunk);
+            runs.push({ args, input: Buffer.concat(got).toString('hex') });
+            return { kind: 'exited', code: 0, stdout: MADE, overflow: false };
           },
         },
       },
       new RecordingLogger(),
     );
-    const made = await make({ id: 'f1', type: 'image/png', size: PNG.length, read: () => Promise.resolve(PNG) });
+    const made = await make({ id: 'f1', type: 'image/png', size: PNG.length, open: () => chunks(PNG, 5) });
     expect(made).toEqual({ kind: 'made', jpeg: MADE });
     expect(runs).toHaveLength(1);
     expect(runs[0]?.input).toBe(PNG.toString('hex'));
-    expect(runs[0]?.args.slice(-3)).toEqual([TAG, 'png', '80']);
+    expect(runs[0]?.args.slice(-4)).toEqual([TAG, 'png', '80', '12']);
     expect(runs[0]?.args[runs[0].args.indexOf('--name') + 1]).toMatch(/^asha-thumb-[0-9a-f]{16}$/);
   });
 
@@ -223,9 +231,10 @@ describe("the maker over the hooks, the uploader's and the relay's thumbnail rea
       },
       logger,
     );
-    await expect(
-      make({ id: 'f1', type: 'image/png', size: PNG.length, read: () => Promise.resolve(PNG) }),
-    ).resolves.toEqual({ kind: 'none', code: 'unavailable' });
+    await expect(make({ id: 'f1', type: 'image/png', size: PNG.length, open: () => chunks(PNG) })).resolves.toEqual({
+      kind: 'none',
+      code: 'unavailable',
+    });
     expect(logger.entries).toEqual([
       { level: 'warn', event: 'cloud.thumbnail_none', fields: { id: 'f1', size: 12, code: 'unavailable' } },
     ]);

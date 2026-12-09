@@ -7,6 +7,16 @@ export const HEALTH_TIMEOUT_MS = 3_000;
 export const STREAM_IDLE_MS = 60_000;
 /** An upload's answer (docs/plans/archive/agent-files.md R3a): the daemon answers within 240 s; a client waits 20 s more. */
 export const UPLOAD_ANSWER_MS = 260_000;
+/** The slowest an upload's body is taken to arrive, as the daemon's copy bound assumes: half a megabyte a second. */
+const UPLOAD_MIN_BYTES_PER_S = 500_000;
+const MS_PER_S = 1_000;
+/**
+ * An upload's answer for a body of `bytes` (2026-12-07: an upload has no largest size): UPLOAD_ANSWER_MS, and the bytes
+ * at half a megabyte a second, as the daemon's own bound on the copy grows with them.
+ */
+export function uploadAnswerMs(bytes: number): number {
+  return UPLOAD_ANSWER_MS + Math.ceil((bytes * MS_PER_S) / UPLOAD_MIN_BYTES_PER_S);
+}
 /** A returned file's body: no bytes for this long ends the download (agent-files R12a). */
 export const DOWNLOAD_IDLE_MS = 30_000;
 /**

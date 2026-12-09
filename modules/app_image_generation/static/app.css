@@ -53,18 +53,28 @@
 .asha-app .btn.go:hover { border-color: var(--go-hover); background: var(--go-hover); }
 .asha-app .btn.quiet { border-color: transparent; background: transparent; color: var(--blue-ink); padding: 0 10px; }
 
-/* The app bar: brand, the team's state as a pill beside it (image-generation R38 (b)), the views (Running only while a
-   request is at work, with a mark that turns, R43 (d)), Stop; and, only when the server refused, its words on a line
-   of their own under them. */
-.asha-app .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 16px; background: var(--paper); border-bottom: 1px solid var(--hair); }
-.asha-app .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 18px; white-space: nowrap; }
-.asha-app .brand-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--media); box-shadow: 0 0 0 4px rgb(255 95 162 / 0.22); }
-.asha-app .tabs { display: flex; gap: 2px; margin-left: 8px; }
-.asha-app .tab { min-height: 44px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; font-weight: 600; color: var(--muted); }
-.asha-app .tab { display: inline-flex; align-items: center; gap: 7px; }
-.asha-app .tab[aria-current="page"] { background: var(--sky); color: var(--ink); }
+/* The app bar (the owner, 2026-12-07: "Those elements should never exceed 1 vertical row"): the name, the views
+   (Running only while a request is at work, with a mark that turns, R43 (d)) and Stop, in one row that cannot wrap at
+   any width or text size. It is a flex row that never wraps and holds nothing that asks for a line of its own (the
+   server's refusal is the bar's next sibling); what is too wide gives way in order, by its share of the shrinking:
+   the name first, cut with an ellipsis; then Stop's word, folded out of sight so its square alone shows; and last,
+   below every phone's width, the views' words, cut at their tab's edge. No tab or Stop is ever under 44 px. Its
+   spaces follow the page's own width (cqi, of the nearest container, which for the bar is the page's own, asha) with no
+   step at any one width. */
+.asha-app .bar { display: flex; flex-wrap: nowrap; align-items: center; padding: clamp(6px, 1cqi + 2px, 8px) clamp(12px, 2cqi + 4px, 16px); background: var(--paper); border-bottom: 1px solid var(--hair); }
+.asha-app .brand { flex: 0 1000000000 auto; min-width: 0; overflow: hidden; font-weight: 700; font-size: 18px; white-space: nowrap; text-overflow: ellipsis; }
+.asha-app .brand-name:not(.asha-sr) { margin-right: 12px; }
+.asha-app .tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: clamp(0px, 1cqi - 3px, 2px); }
+/* A view's tab: its word in the soft ink on the bar's ground, 4.5 to 1 and more under both themes. The one shown is
+   filled, in the full ink, and ringed, so it is told apart by more than its colour; the keyboard's focus is the page's
+   own outline, 2 px clear of the tab, so the two rings are never one. A tab keeps its round ends under focus: its rule
+   stands after the page's focus rule and is as specific, so its radius is the one that holds. */
+.asha-app .tab { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 44px; min-height: 44px; overflow: hidden; padding: 0 clamp(6px, 2cqi - 1px, 12px); border: 0; border-radius: 999px; background: transparent; font-size: clamp(13px, 5cqi, 1em); font-weight: 600; white-space: nowrap; color: var(--soft); }
+/* A tab wider than its word (New, at 44 px) centres it; one narrower than its word shows the word from its start. */
+.asha-app .tab::before, .asha-app .tab::after { content: ""; flex: 1 1 0; }
+.asha-app .tab[aria-current="page"] { background: var(--sky); color: var(--ink); box-shadow: inset 0 0 0 2px var(--blue-ink); }
 /* The Running tab's mark: a ring with a gap, turning; still under reduced motion. */
-.asha-app .tab-spin { flex: none; width: 12px; height: 12px; border: 2px solid var(--media); border-right-color: transparent; border-radius: 50%; animation: asha-turn 0.9s linear infinite; }
+.asha-app .tab-spin { flex: none; width: 12px; height: 12px; margin-right: clamp(4px, 1cqi + 1px, 7px); border: 2px solid var(--media); border-right-color: transparent; border-radius: 50%; animation: asha-turn 0.9s linear infinite; }
 @keyframes asha-turn { to { transform: rotate(360deg); } }
 @keyframes asha-pulse { 50% { opacity: 0.45; } }
 
@@ -99,7 +109,17 @@
 .asha-app .pill[data-state="working"] { background: var(--amber-wash); color: var(--amber-ink); }
 .asha-app .pill[data-state="online"], .asha-app .pill[data-state="working"] { border-color: transparent; }
 .asha-app .bar-stop { margin-left: auto; }
-.asha-app .bar-said { flex: 0 0 100%; padding-bottom: 4px; color: var(--bad); }
+/* Stop in the bar: a square and the word, in a box of one line 44 px tall that wraps inside itself. With room for
+   both they share the line; with less, the word falls to a second line the box never shows, and the square alone
+   stands, centred. The word is still the button's text, so its name. The empty last part gives 2 px before the
+   word folds, so a rounding of the row's widths never folds it. */
+.asha-app .btn.quiet.bar-stop { display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center; flex: 0 10000 auto; min-width: 44px; height: 44px; padding: 0 8px; overflow: hidden; }
+.asha-app .stop-mark { flex: none; width: 12px; height: 42px; background: linear-gradient(currentColor, currentColor) 50% 50% / 12px 12px no-repeat; }
+.asha-app .stop-word { flex: none; margin-left: 7px; line-height: 42px; white-space: nowrap; }
+.asha-app .bar-stop::after { content: ""; flex: 0 1 2px; height: 0; }
+/* The server's refusal, in full, on a line of its own under the bar: the bar's ground goes on under it. */
+.asha-app .bar-said { padding: 0 clamp(12px, 2cqi + 4px, 16px) 8px; background: var(--paper); border-bottom: 1px solid var(--hair); color: var(--bad); }
+.asha-app .bar:has(+ .bar-said:not([hidden])) { border-bottom-color: transparent; }
 
 /* The black stage band, above every view. */
 /* The band takes its stage's height: 470 px, 270 px at 860 px and under, or more on a narrow stage whose places need it
@@ -127,7 +147,10 @@
 .asha-app .plan > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 2px 2px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 .asha-app .plan[open] > summary::before { transform: rotate(45deg); }
 .asha-app .plan > .notice { margin-bottom: 12px; }
-.asha-app .plan > .board { padding-bottom: 12px; }
+.asha-app .plan > .plan-steps { margin: 0; padding-bottom: 12px; }
+/* A step of the plan: a step of "How it was made" (its rules, below), its dot the outline's colour until the roster
+   names its member. */
+.asha-app .plan-steps .agent-dot { background: var(--c, var(--field)); }
 /* In the composer, above the field (image-generation R44 (d)): a card of its own. */
 .asha-app .cmp > .plan { padding: 0 12px; border: 1px solid var(--hair); border-radius: 12px; }
 
@@ -172,7 +195,23 @@
 .asha-app .cmp { display: grid; gap: 14px; container-type: inline-size; }
 .asha-app .seg { display: inline-flex; flex-wrap: wrap; justify-self: start; padding: 3px; border-radius: 999px; background: var(--sky); border: 1px solid var(--hair); }
 .asha-app .seg button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; font-weight: 600; color: var(--soft); }
-.asha-app .seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px var(--shade); }
+.asha-app .seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 2px var(--blue-ink), 0 1px 3px var(--shade); }
+/* The composer's first row: the kind at its start, the team's state in one word at its end (the owner, 2026-12-07).
+   One row: it never wraps. The pill gives way first, as Stop does in the bar: a box of one line that wraps inside
+   itself, so with no room for its word the word falls to a line the box never shows and its dot alone stands, at
+   the row's end; only then do the kinds give way, wrapping inside their own group. Here the pill has no ground of
+   its own, its dot and its word in its state's colour: a box narrower than its word would else be an empty oval
+   (seen in the VM at 375 px, 2026-12-07). The kinds are one row too, by construction: their group never wraps here
+   (in Firefox and WebKit it did at 320 px, their text being wider), each kind's padding and text follow the
+   composer's width so both fit on the narrowest phone, and under that a kind's word is cut at its edge, the kind
+   still 44 px. */
+.asha-app .cmp-top { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.asha-app .cmp-top > .seg { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
+.asha-app .cmp-top .seg button { flex: 0 1 auto; min-width: 44px; overflow: hidden; padding: 0 clamp(6px, 4cqi - 4px, 14px); font-size: clamp(13px, 6cqi, 1em); white-space: nowrap; }
+.asha-app .cmp-top > .pill { display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: flex-end; gap: 0; flex: 0 10000 auto; min-width: 9px; height: calc(1.5em + 2px); padding: 0; border-color: transparent; background: transparent; overflow: hidden; }
+.asha-app .cmp-top > .pill::before { margin: calc(0.75em - 3.5px) 0; }
+.asha-app .cmp-top > .pill::after { content: ""; flex: 0 1 2px; height: 0; }
+.asha-app .pill-word { flex: none; margin-left: 6px; }
 .asha-app .cmp-source { font-size: 14px; color: var(--soft); }
 .asha-app .cmp-words { display: block; margin-bottom: -6px; font-weight: 600; font-size: 14px; }
 
@@ -236,15 +275,6 @@
 .asha-app .cmp-notice .job { justify-self: start; }
 .asha-app .phases { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--soft); }
 
-/* The board: the plan's, on the New view (the Running view's went with low-text-round R1). */
-.asha-app .board { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 8px; }
-.asha-app .board.plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 8px; }
-.asha-app .board.plan .col { padding: 0; }
-.asha-app .col > .col-head { display: flex; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; white-space: nowrap; padding: 0 2px 6px; margin-bottom: 8px; font-size: 16px; border-bottom: 3px solid var(--line); }
-.asha-app .col > .col-head small { font-weight: 500; font-size: 12px; color: var(--muted); }
-.asha-app .unit { display: block; width: 100%; min-height: 44px; text-align: left; margin-bottom: 8px; padding: 10px; border: 1px solid var(--hair); border-radius: 12px; background: var(--paper); }
-.asha-app .unit .u-top { display: block; font-weight: 700; font-size: 14px; overflow-wrap: break-word; }
-.asha-app .unit.todo { background: transparent; border-style: dashed; border-color: var(--line); color: var(--muted); }
 
 /* The drawer under the timeline. */
 .asha-app .drawer { margin: 4px 0 18px; border-color: var(--line); }
@@ -346,11 +376,13 @@
 /* How it was made (R43 (h)): the numbered steps that occurred, each a disclosure closed until opened. */
 .asha-app .made { list-style: none; display: grid; gap: 8px; margin: 6px 0 0; padding: 0; }
 .asha-app .made-step { border: 1px solid var(--hair); border-radius: 12px; background: var(--tint); }
-.asha-app .made-step summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; cursor: pointer; font-size: 14px; list-style: none; }
+.asha-app .made-head, .asha-app .made-step summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; cursor: pointer; font-size: 14px; list-style: none; }
+/* A head that is no summary, the plan's, opens nothing. */
+.asha-app .made-head { cursor: default; }
 .asha-app .made-step summary::-webkit-details-marker { display: none; }
 .asha-app .made-step summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-left: auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 140ms ease; }
 .asha-app .made-step details[open] > summary::after { transform: rotate(45deg); }
-.asha-app .made-step summary small { color: var(--muted); font-size: 12.5px; }
+.asha-app .made-head small, .asha-app .made-step summary small { color: var(--muted); font-size: 12.5px; }
 .asha-app .made-n { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--blue); color: var(--go-ink); font-size: 12.5px; font-weight: 700; }
 .asha-app .made-io { display: grid; gap: 6px; padding: 0 12px 12px; }
 .asha-app .made-k { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
@@ -384,20 +416,7 @@
   .asha-app .cols > .asha-split { display: none; }
 }
 @media (max-width: 640px) {
-  .asha-app .bar { padding: 6px 12px; }
-  .asha-app .tabs { margin-left: -8px; }
-  .asha-app .tab { padding: 0 10px; }
   .asha-app .prog { flex-basis: 100%; max-width: none; }
-}
-/* A phone's bar: the dot, the pill, the three tabs of a request at work and Stop in one row at 390 px, where they were
-   26 px too wide and Stop fell to a row of its own. The marks stand closer and the tabs are narrower; every target is
-   still 44 px. */
-@container asha (max-width: 420px) {
-  .asha-app .bar { column-gap: 6px; }
-  .asha-app .bar > .pill { padding: 1px 8px; }
-  .asha-app .tabs { gap: 0; margin-left: -4px; }
-  .asha-app .tab { justify-content: center; min-width: 44px; padding: 0 7px; }
-  .asha-app .btn.quiet.bar-stop { min-width: 44px; padding: 0 6px; }
 }
 /* The low-text round’s shared marks (docs/plans/low-text-round.md, package P0; the owner, 2026-12-06): what the
    Running, Results and New views draw in a sentence's place. Every rule of the round stands here or in one of the

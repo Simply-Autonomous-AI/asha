@@ -217,6 +217,12 @@ export interface Member {
    */
   readonly progressBound?: boolean;
   /**
+   * Its recipe's `maxConsultsPerCallee` (the teams audit's PAT-0, debt D41): it consults any one addressee at most this
+   * many times in a conversation — the next consult naming it is refused `consult_cap`, nothing posted — and each gather
+   * to it names the addressees it has reached. Not when absent: no cap but the conversation's posts budget.
+   */
+  readonly maxConsultsPerCallee?: number;
+  /**
    * A persisted agent's journal (docs/plans/archive/agent-persistence.md R9, R10): the channel records each delivery in it
    * before making it, hands the agent one delivery at a time, and releases the next only once the checkpoint that
    * follows an ack is promoted or has failed. Absent for an agent that does not persist.
@@ -403,6 +409,24 @@ interface ConversationState {
     readonly requests: readonly CallRequest[];
     readonly answers: readonly GatherAnswer[];
   }[];
+  /**
+   * How many times each capped caller has consulted each addressee in it (PAT-0), by `consultKey`, each in the order it
+   * was first consulted: only for a caller whose recipe names `maxConsultsPerCallee`. Emptied, as `callsSoFar` is, when
+   * it settles — a round an ask's answer opens (R25) starts from none — or the harness ends it.
+   */
+  readonly consulted: Map<string, { readonly caller: string; readonly callee: string; count: number }>;
+}
+
+/** A capped caller's count of one addressee in a conversation, by caller and callee (PAT-0). */
+const consultKey = (caller: string, callee: string): string => `${caller}\u0000${callee}`;
+
+/** One more consult of each addressee of a capped caller's call, counted in its conversation (PAT-0). */
+function countConsults(state: ConversationState, caller: string, requests: readonly CallRequest[]): void {
+  for (const { to } of requests) {
+    const counted = state.consulted.get(consultKey(caller, to));
+    if (counted === undefined) state.consulted.set(consultKey(caller, to), { caller, callee: to, count: 1 });
+    else counted.count += 1;
+  }
 }
 
 /** An ask waiting for its user's answer (patterns-phase-3 R24). */
@@ -482,6 +506,12 @@ export class Channel {
   /** Open calls, by id (R3). A gathered or closed call is removed, so a later answer to it is refused call_closed. */
   private readonly calls = new Map<string, CallState>();
   private readonly channelWatchers = new Set<(event: WatchEvent) => void>();
+  /**
+   * Each module tool call open now, by call, in the order they began: its start and newest progress, dropped at its end
+   * (the web plan live-reconnect.md R7). A watcher that comes while one runs is sent them (`openTools`), so a page that
+   * comes back mid-call shows it running at its step. performModuleCall publishes exactly one end for every start.
+   */
+  private readonly running = new Map<string, { start: ToolStartEvent; progress: ToolProgressEvent | undefined }>();
   /** Persisted members' deliveries, by handle (R9, R10). */
   private readonly queues = new Map<string, MemberQueue>();
   /** Acknowledged deliveries of persisted members whose checkpoint is running: still working (R10). */
@@ -656,6 +686,7 @@ export class Channel {
     state.ended = { reason, detail };
     // No later consult opens in it, so its singleConsult callers' earlier calls are released (3d-modeler R15a).
     state.callsSoFar.splice(0);
+    state.consulted.clear();
     this.endWait(state);
     // The facade's `error` says the same, so the 3am query reads it as any error's: no message text, no user (R18).
     this.props.logger.error('channel.conversation_ended', {
@@ -1144,6 +1175,7 @@ export class Channel {
       ended: undefined,
       waiting: undefined,
       callsSoFar: [],
+      consulted: new Map(),
     });
   }
 
@@ -1418,6 +1450,8 @@ export class Channel {
     this.refuseIfEnded(conversation, caller, 'consult');
     this.assertNoOpenCall(caller, conversation);
     const state = present(this.conversations.get(conversation), 'conversation');
+    const cap = this.members.get(caller)?.maxConsultsPerCallee;
+    this.assertUnderCap(caller, conversation, state, requests, cap);
     const remaining = state.budget.posts - state.posts - state.reserved;
     if (remaining < 2 * requests.length) {
       throw new CallRefused(
@@ -1471,6 +1505,7 @@ export class Channel {
     };
     this.calls.set(id, call);
     if (parent !== undefined) this.questionsWithChild.add(deliveryId);
+    if (cap !== undefined) countConsults(state, caller, requests);
     state.posts += requests.length;
     state.reserved += requests.length;
     this.props.logger.info('channel.call_opened', {
@@ -1549,6 +1584,42 @@ export class Channel {
       seen.add(to);
       if (text.trim() === '') throw new CallRefused('empty_text', `the request to ${to} has no text`);
     }
+  }
+
+  /**
+   * PAT-0: a caller whose recipe names `maxConsultsPerCallee` consults each addressee at most that many times in the
+   * conversation; a consult naming one it has reached is refused `consult_cap`, nothing opened, the refusal logged.
+   */
+  private assertUnderCap(
+    caller: string,
+    conversation: string,
+    state: ConversationState,
+    requests: readonly CallRequest[],
+    cap: number | undefined,
+  ): void {
+    if (cap === undefined) return;
+    const reached = requests.find((r) => (state.consulted.get(consultKey(caller, r.to))?.count ?? 0) >= cap);
+    if (reached === undefined) return;
+    this.props.logger.warn('channel.consult_capped', {
+      channel: this.name,
+      conversation,
+      caller,
+      callee: reached.to,
+      limit: cap,
+    });
+    throw new CallRefused(
+      'consult_cap',
+      `${caller}'s recipe names maxConsultsPerCallee ${String(cap)}: ${reached.to} was consulted ${String(cap)} ${cap === 1 ? 'time' : 'times'} in conversation ${conversation}, and is consulted no more`,
+    );
+  }
+
+  /** The addressees a capped caller has reached in the conversation, for its gather's `capped` (PAT-0); none uncapped. */
+  private cappedFor(caller: string, conversation: string): { limit: number; handles: string[] } | undefined {
+    const limit = this.members.get(caller)?.maxConsultsPerCallee;
+    if (limit === undefined) return undefined;
+    const consulted = present(this.conversations.get(conversation), 'the conversation').consulted;
+    const handles = [...consulted.values()].filter((c) => c.caller === caller && c.count >= limit).map((c) => c.callee);
+    return handles.length === 0 ? undefined : { limit, handles };
   }
 
   /** R2: one open call per caller per conversation; a second is refused, nothing opened. */
@@ -1680,6 +1751,7 @@ export class Channel {
     if (failing === undefined) this.props.logger.info('channel.call_gathered', fields);
     else this.props.logger.warn('channel.call_gathered', fields);
     const earlier = this.earlierCalls(call, answers);
+    const capped = this.cappedFor(call.caller, call.conversation);
     const message = this.message({
       conversation: call.conversation,
       from: HARNESS_HANDLE,
@@ -1694,6 +1766,7 @@ export class Channel {
         answers,
         ...(earlier.length === 0 ? {} : { earlier }),
         ...(call.parent === undefined ? {} : { parent: { id: call.parent.id, asker: call.parent.asker } }),
+        ...(capped === undefined ? {} : { capped }),
       },
     });
     // The gather's delivery is a child of asha.call, which ends once it is delivered. It has no sender to refuse, so a
@@ -2006,6 +2079,7 @@ export class Channel {
     // Nobody holds a delivery in it, so no consult opens until an ask's answer starts a new round (R25): its
     // singleConsult callers' earlier calls are released, and that round's gathers start with none (3d-modeler R15a).
     state.callsSoFar.splice(0);
+    state.consulted.clear();
     const callbacks = this.settledCallbacks.get(conversation) ?? [];
     this.settledCallbacks.delete(conversation);
     for (const callback of callbacks) callback();
@@ -2125,6 +2199,7 @@ export class Channel {
       ended: undefined,
       waiting: undefined,
       callsSoFar: [],
+      consulted: new Map(),
     });
     const message: ConversationMessage = {
       id,
@@ -2200,6 +2275,7 @@ export class Channel {
       ended: undefined,
       waiting: undefined,
       callsSoFar: [],
+      consulted: new Map(),
     });
     // Its length, never its text: the text holds neither the arguments nor the result, and the field is not logged.
     this.props.logger.info('channel.posted', {
@@ -2405,6 +2481,14 @@ export class Channel {
     };
   }
 
+  /** The tool calls open now, each its start then its newest progress, in the order they began (live-reconnect R7). */
+  openTools(): (ToolStartEvent | ToolProgressEvent)[] {
+    return [...this.running.values()].flatMap((open) => [
+      open.start,
+      ...(open.progress === undefined ? [] : [open.progress]),
+    ]);
+  }
+
   /** Subscribes to everything on the channel. Returns the unsubscribe function. */
   watchAll(watcher: (event: WatchEvent) => void): () => void {
     this.channelWatchers.add(watcher);
@@ -2436,6 +2520,12 @@ export class Channel {
    * delivered to an agent.
    */
   publishTool(event: ToolStartEvent | ToolProgressEvent | ToolDoneEvent): void {
+    if (event.type === 'tool_start') this.running.set(event.call, { start: event, progress: undefined });
+    else if (event.type === 'tool_done') this.running.delete(event.call);
+    else {
+      const open = this.running.get(event.call);
+      if (open !== undefined) open.progress = event;
+    }
     this.notify(event.conversation, event);
     this.notifyChannel(event);
   }

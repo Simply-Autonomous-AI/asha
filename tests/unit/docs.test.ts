@@ -401,6 +401,58 @@ function hiddenIn(file: string, bytes: Buffer): string[] {
     );
 }
 
+/**
+ * A list item whose text starts as a task box: `[x`, `[X`, `[ ` or `[]` right after its marker (`-`, `*`, `+`, `1.` or
+ * `1)`, inside any blockquote). `[x` before a word character starts a link such as `[xAI](…)`, not a box.
+ */
+const TASK_ITEM = /^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:[xX](?!\w)| |\]).*)$/;
+/**
+ * A box the renderer's task-list rule turns into a checkbox (marked's `listIsTask`, `/^\[[ xX]\] +\S/`): `[ ]`, `[x]`
+ * or `[X]`, one or more spaces, then text. `- [ ]` alone, or a tab after the box, stays plain text.
+ */
+const WELL_FORMED_BOX = /^\[[ xX]\] +\S/;
+/**
+ * The fence a line starts with: three or more backticks or tildes. It opens a fenced code block (CommonMark) unless it
+ * is of backticks and a backtick follows it on the line, as in an inline span: three backticks, code and three more.
+ */
+const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})/;
+/** The fence `line` opens a fenced code block with, or undefined when it opens none. */
+function openedFence(line: string): string | undefined {
+  const open = FENCE_OPEN.exec(line);
+  if (open === null) return undefined;
+  const marker = present(open[1], 'the fence FENCE_OPEN captured');
+  return marker.startsWith('`') && line.slice(open[0].length).includes('`') ? undefined : marker;
+}
+/** A line that may close a fenced code block: its fence characters alone, no info string. */
+const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
+
+/**
+ * `file:line: text` for each list item in the Markdown `text` that starts a task box and does not close it as `[ ]` or
+ * `[x]` then text — `- [x **…`, `- [ x]`, `- []`, `- [ ]` alone — which renders as plain text, never a box (14 rows of
+ * docs/plans/priorities.md read `- [x **` and showed as not done until 167878c29; PRINCIPLES §21). Lines inside a fenced
+ * code block are examples, not items; the block closes only at a bare fence of its own character, at least as long.
+ */
+function brokenTaskBoxes(file: string, text: string): string[] {
+  const found: string[] = [];
+  let fence = '';
+  for (const [i, line] of text.split('\n').entries()) {
+    if (fence !== '') {
+      // A line that is no bare fence leaves the block open; a bare fence closes it only if of the opening character.
+      const close = FENCE_CLOSE.exec(line)?.[1];
+      if (close !== undefined && close[0] === fence[0] && close.length >= fence.length) fence = '';
+      continue;
+    }
+    const opened = openedFence(line);
+    if (opened !== undefined) {
+      fence = opened;
+      continue;
+    }
+    const box = TASK_ITEM.exec(line)?.[1];
+    if (box !== undefined && !WELL_FORMED_BOX.test(box)) found.push(`${file}:${String(i + 1)}: ${line.trim()}`);
+  }
+  return found;
+}
+
 /** A closed-open version interval, `[from, to)`: `to` is `Infinity` for an unbounded `>=` clause. */
 interface VersionInterval {
   readonly from: number;
@@ -587,6 +639,63 @@ describe("the docs guard's detectors, on crafted pages: each finds what it guard
       'style.css: @import https://fonts.example/c.css',
       'style.css: url(https://fonts.example/c.css)',
       'style.css: url(https://img.example/d.png)',
+    ]);
+  });
+
+  it('finds every task box the renderer leaves as text (- [x **, - [ x], - [], - [ ] alone), by file and line, and passes a box with text, a link and a fenced example', () => {
+    const text = [
+      '- [x **Done** but unclosed', // 1: the 167878c29 defect
+      '- [x] **Done**', // 2: a box, checked
+      '- [ ] open', // 3: a box, open
+      '* [X] upper case', // 4: a box
+      '- [ x] a space inside', // 5
+      '- [] empty', // 6
+      '  + [x no close, nested', // 7
+      '1. [ ]no space after', // 8
+      '2) [x', // 9: closed nowhere, at the line's end
+      '> - [x quoted', // 10
+      '- [xAI](https://example.invalid) a link', // 11: a link, not a box
+      '- [ ]', // 12: closed but no text, so plain text
+      '- [x]\tdone', // 13: a tab, not a space, after the box
+      '* [X unclosed upper case', // 14
+      '> > + [ x] two quotes deep', // 15
+      'Prose with - [x inside', // 16: not an item
+      '```md', // 17: opens a fence
+      '- [x shown as an example', // 18: inside it
+      '```js', // 19: a fence with an info string closes nothing
+      '- [ x] still an example', // 20
+      '``', // 21: two backticks close nothing
+      '````', // 22: a longer bare fence of the same kind closes it
+      '````', // 23: opens a four-backtick fence
+      '```', // 24: a shorter one closes nothing
+      '- [] still inside', // 25
+      '````', // 26: closes it
+      '~~~', // 27
+      '```', // 28: a backtick fence inside a tilde one is text
+      '- [ x] in a tilde fence', // 29
+      '~~~', // 30
+      '```inline``` at the start of a line', // 31: an inline span, no fence
+      '- [x after the inline span', // 32
+      '``` a`b', // 33: a backtick in the info string, no fence
+      '- [] after the false fence', // 34
+      '- [x] after the fences', // 35
+      '~~~', // 36: a fence left open to the end
+      '- [x never closed, so an example', // 37
+    ].join('\n');
+    expect(brokenTaskBoxes('page.md', text)).toEqual([
+      'page.md:1: - [x **Done** but unclosed',
+      'page.md:5: - [ x] a space inside',
+      'page.md:6: - [] empty',
+      'page.md:7: + [x no close, nested',
+      'page.md:8: 1. [ ]no space after',
+      'page.md:9: 2) [x',
+      'page.md:10: > - [x quoted',
+      'page.md:12: - [ ]',
+      'page.md:13: - [x]\tdone',
+      'page.md:14: * [X unclosed upper case',
+      'page.md:15: > > + [ x] two quotes deep',
+      'page.md:32: - [x after the inline span',
+      'page.md:34: - [] after the false fence',
     ]);
   });
 
@@ -890,6 +999,11 @@ describe('docs/', () => {
     // A <style> HTML block starts a line; a mention of `<style>` in prose or code does not count.
     const styled = listSources(DOCS).filter((f) => /^<style\b/im.test(readFileSync(join(DOCS, f), 'utf8')));
     expect(styled.filter((f) => !STYLE_ALLOWED.includes(f))).toEqual([]);
+  });
+
+  it('every task-list box in a Markdown source under docs/ is closed as [ ] or [x], so it renders as a box', () => {
+    const found = listSources(DOCS).flatMap((f) => brokenTaskBoxes(f, readFileSync(join(DOCS, f), 'utf8')));
+    expect(found).toEqual([]);
   });
 
   // extension-modules' amendment for O4, 2026-10-01 (its review, finding 1): a requirement meant to show U+202E as the
@@ -1446,7 +1560,8 @@ describe("the demos' videos (demo-videos R7, R8)", () => {
     // does not hold: it is studio only (text-to-image R9) and has no video, so this checks no video or sidecar: no
     // committed product-team video is left to hold to its pack's recipes (R1-SEM-001, 2026-11-05).
     const d2 = { pattern: 'D2', team: 'suite_image_generation', page: 'docs/patterns/d02-image-generation.md' };
-    expect(teamModels(d2)).toEqual(['qwen3-vl-8b-instruct-q4_k_m']);
+    // The critic on the 27B since R48 (j)'s box measure (A75), the other members on the instruct model.
+    expect(teamModels(d2)).toEqual(['qwen3-vl-8b-instruct-q4_k_m', 'qwen3.8-27b-q8_0']);
     expect(teamModels({ pattern: 'P1', team: 'delegation', page: 'docs/patterns/p01-delegation.md' })).toEqual([
       'pico-v2-q8_0',
       'qwen3-8b-q4_k_m',

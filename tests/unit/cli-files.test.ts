@@ -273,6 +273,9 @@ async function setup(over: Partial<CliContext> = {}, lines?: readonly string[]) 
       throw new Error('not expected');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: () => Promise.reject(new Error('no daemon is started here')),
     kill: () => undefined,
     isAlive: () => true,
@@ -423,7 +426,6 @@ describe('what cannot attach (R2, R11; A2)', () => {
     await mkdir(join(t.userHome, '.ssh'));
     await writeFile(join(t.userHome, '.ssh', 'id_ed25519'), 'secret');
     await writeFile(join(t.cwd, '.ENV'), 'secret');
-    await writeFile(join(t.cwd, 'big.bin'), Buffer.alloc(25_000_001));
     await mkdir(join(t.cwd, 'dir'));
     return {
       close: () => server.close(),
@@ -434,7 +436,6 @@ describe('what cannot attach (R2, R11; A2)', () => {
         ['./s.sock', 'not a regular file'],
         ['~/.ssh/id_ed25519', 'on the credential deny list (a path component .ssh)'],
         ['./.ENV', 'on the credential deny list (a file named .env)'],
-        ['./big.bin', 'over 25,000,000 bytes'],
       ] as const,
     };
   }
@@ -589,7 +590,7 @@ describe('what cannot attach (R2, R11; A2)', () => {
     },
   );
 
-  it('the upload carries its bound: no answer within it, ✗ upload to channel lab: no answer in <bound>, exit 1, nothing posted', async () => {
+  it('the upload carries its bound, grown by its bytes at half a megabyte a second (2026-12-07): no answer within it, ✗ upload to channel lab: no answer in <bound>, exit 1, nothing posted', async () => {
     const t = await setup();
     await writeFile(join(t.cwd, 'a.txt'), 'A');
     const asked = Promise.withResolvers<undefined>();
@@ -610,13 +611,13 @@ describe('what cannot attach (R2, R11; A2)', () => {
       },
     };
     // The bound is AbortSignal.timeout's (src/shared/abort.ts), which fake timers do not move: the upload's — the one
-    // asked for 100 ms — is a signal the test fires once the upload is waiting, never waited out (the unit-test
+    // asked for 101 ms — is a signal the test fires once the upload is waiting, never waited out (the unit-test
     // review's R2-LAT-002). Every other bound is the real one, and none is reached.
     const bound = new AbortController();
     const realTimeout = AbortSignal.timeout.bind(AbortSignal);
     const timeouts = vi
       .spyOn(AbortSignal, 'timeout')
-      .mockImplementation((ms) => (ms === 100 ? bound.signal : realTimeout(ms)));
+      .mockImplementation((ms) => (ms === 101 ? bound.signal : realTimeout(ms)));
     // The bounds the real CLI runs with (completion review, finding 7: this asserted the test's own context): the
     // constants, and the context this process's CLI is given passing them — read from the context cliContext builds
     // (src/cli/process-context.ts; until 2026-11-05 main.ts held it, ran on import, and its source text was read).
@@ -635,13 +636,14 @@ describe('what cannot attach (R2, R11; A2)', () => {
     try {
       const running = runCli(['channel=lab', 'file=./a.txt', 'message=x'], ctx);
       await asked.promise;
-      expect([timeouts.mock.calls.filter(([ms]) => ms === 100), t.err]).toEqual([[[100]], []]);
+      // 100 ms, and a.txt's one byte at half a megabyte a second: a millisecond more.
+      expect([timeouts.mock.calls.filter(([ms]) => ms === 101), t.err]).toEqual([[[101]], []]);
       bound.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
       expect(await running).toBe(EXIT.failed);
     } finally {
       timeouts.mockRestore();
     }
-    expect(t.err).toEqual(['✗ upload to channel lab: no answer in 0.1 s\n']);
+    expect(t.err).toEqual(['✗ upload to channel lab: no answer in 0.101 s\n']);
     expect(t.d.conversations).toEqual([]);
   });
 

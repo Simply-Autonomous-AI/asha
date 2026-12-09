@@ -279,7 +279,7 @@ describe('the frame registry (R20, R41)', () => {
       ['heartbeat_ack', 'host>tab', 3, 20, 64, 'drop-oldest'],
       ['telemetry', 'host>tab', 3, 10, 3_000, 'drop-oldest'],
     ]);
-    // Every kind a tab sends is open to both roles but an application's request and an upload's part, the owner's alone
+    // Every kind a tab sends is open to both roles but an application's request and an upload's frames, the owner's alone
     // (applications R62, R80).
     expect(
       FRAME_KINDS.filter((each) => each.direction === 'tab>host').map((each) => [each.kind, each.roles?.join()]),
@@ -292,6 +292,8 @@ describe('the frame registry (R20, R41)', () => {
       ['file_req', 'owner,operator'],
       ['app_req', 'owner'],
       ['up_part', 'owner'],
+      ['up_s3', 'owner'],
+      ['reads', 'owner,operator'],
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });

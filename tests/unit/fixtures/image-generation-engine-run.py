@@ -181,6 +181,9 @@ def crops_script(engine: Any, root: Path, current: Any, loads_before: int, sampl
         "refused gif": call({"figures": one},
                             given=("anim.gif", lambda p: Image.new("RGB", (30, 20)).save(p, format="GIF"))),
         "refused not an image": call({"figures": one}, given=("notes.png", lambda p: p.write_text("text"))),
+        # Its boxes are in the image's own pixels, so crops never scales one down: over 36 MP it is refused.
+        "refused over 36 MP": call({"figures": one},
+                                   given=("huge.png", lambda p: Image.new("1", (6001, 6000), 1).save(p, format="PNG"))),
         "refused existing crop": call({"figures": two}, existing="p1f2.jpg"),
         "refused existing manifest": call({"figures": one}, existing="p1-crops.json"),
         "refused no pipeline": call({"figures": one, "pipeline": None}),
@@ -312,8 +315,14 @@ def body(folder: str, work: str) -> dict[str, Any]:
                               given=("anim.gif", lambda p: Image.new("RGB", (30, 20)).save(p, format="GIF")))
     out["refused webp"] = call("edit", {**edit, "pipeline": "omnigen-v1"},
                                given=("pic.webp", lambda p: Image.new("RGB", (30, 20)).save(p, format="WEBP")))
-    out["refused over 36 MP"] = call("edit", {**edit, "pipeline": "omnigen-v1"},
-                                     given=("huge.png", png((6001, 6000), "1", 1)))
+    # The decode bound, lowered for this one call to 36,000,000 so that its picture stays small.
+    saved_decode = engine.MAX_DECODE_PIXELS
+    engine.MAX_DECODE_PIXELS = 36_000_000
+    try:
+        out["refused over the decode bound"] = call("edit", {**edit, "pipeline": "omnigen-v1"},
+                                                    given=("huge.png", png((6001, 6000), "1", 1)))
+    finally:
+        engine.MAX_DECODE_PIXELS = saved_decode
     out["refused not an image"] = call("edit", {**edit, "pipeline": "omnigen-v1"},
                                        given=("notes.png", lambda p: p.write_text("text, not a PNG")))
     out["refused truncated"] = call("edit", {**edit, "pipeline": "omnigen-v1"}, given=("cut.png", truncated_png))
@@ -321,7 +330,6 @@ def body(folder: str, work: str) -> dict[str, Any]:
                                      outside=True)
     out["refused existing"] = call("generate", {**gen, "pipeline": "flux-2-klein-4b"}, existing="b1.json")
     out["refused unknown command"] = call("look", {"pipeline": "flux-2-klein-4b"})
-
     # The loads and samples of the script above, before the step scenario's own.
     script_loads, script_samples = list(loads), list(samples)
 
@@ -352,14 +360,16 @@ def body(folder: str, work: str) -> dict[str, Any]:
     steps["after"] = outside.getvalue()
     steps["call_folder"] = f"call-{made[0]}"
 
-    # R29: the request, the case and a redo's base, given, are the record's last fields; after the step scenario, so
+    # R29: the request, the case, a redo's base and a correction's facts (R37 (c)), given, are the record's last fields; after the step scenario, so
     # the counts and call folders above are unchanged.
     flux.generate = plain
     out["generate with request"] = call("generate", {**gen, "pipeline": "flux-2-klein-4b",
                                                      "request": "draw the first mug again, but on a marble table",
                                                      "case": "redo-generate", "base": "b1"})
     out["edit with request"] = call("edit", {**edit, "pipeline": "hidream-o1", "request": "make the glaze red",
-                                             "case": "edit-build"}, given=("b1.png", png((30, 20))))
+                                             "case": "edit-build",
+                                             "correction": '{"k":1,"of":"b1","approach":"edit","rung":"better"}'},
+                                    given=("b1.png", png((30, 20))))
 
     # docs/plans/film-crew.md decision 119: an edit given `aspect` pads its input to that shape — centred, widened or
     # heightened, on the median colour of its outermost ring of pixels — before the rung samples; an input already of
@@ -403,9 +413,69 @@ def body(folder: str, work: str) -> dict[str, Any]:
         return [image.width, image.height, list(corner), list(image.getpixel((image.width - 1, image.height - 1))),
                 None if box is None else list(box)]
 
+    cropped = crops_script(engine, root, everything, len(loads), len(samples))
+    # Last, after the crops script, so every count and call folder above is unchanged.
+    # 2026-12-07 (the owner: "it should not have any such limit. Some phones take photos at up to 200 MBs."): an edit's
+    # input over 36 MP is scaled down to fit and sampled, never refused; a JPEG is decoded reduced first. The second
+    # call's bound is lowered to 200 pixels so that its rotated 40x20 JPEG is the one scaled, to 20x10, then turned.
+    out["edit lightning over 36 MP scaled"] = call("edit", {**edit, "pipeline": "qwen-image-edit-2511-lightning"},
+                                                   given=("huge.png", png((6001, 6000), "1", 1)))
+    saved_input = engine.MAX_INPUT_PIXELS
+    engine.MAX_INPUT_PIXELS = 200
+    try:
+        out["edit lightning jpeg scaled"] = call("edit", {**edit, "pipeline": "qwen-image-edit-2511-lightning"},
+                                                 given=("photo.jpg", rotated_jpeg))
+    finally:
+        engine.MAX_INPUT_PIXELS = saved_input
+
+    # The JPEG's reduced decode: each draft asked for, and the size the image had once it was asked.
+    from PIL import JpegImagePlugin
+    drafts: list[list[Any]] = []
+    original_draft = JpegImagePlugin.JpegImageFile.draft
+
+    def recording_draft(self: Any, mode: Any, size: Any) -> Any:
+        done = original_draft(self, mode, size)
+        drafts.append([mode, list(size), list(self.size)])
+        return done
+
+    JpegImagePlugin.JpegImageFile.draft = recording_draft  # type: ignore[method-assign]
+    rotated_jpeg(root / "drafted.jpg")
+    saved_input = engine.MAX_INPUT_PIXELS
+    engine.MAX_INPUT_PIXELS = 200
+    try:
+        drafted = engine.read_input(root / "drafted.jpg")
+    finally:
+        engine.MAX_INPUT_PIXELS = saved_input
+        JpegImagePlugin.JpegImageFile.draft = original_draft  # type: ignore[method-assign]
+
+    # The decode bound at its own figure, read from a PNG's header alone (nothing is decoded): 16,384 squared passes it
+    # and Pillow's guard (here crops' own 36 MP refuses it), one more column is refused by it.
+    def header_png(path: Path, width: int, height: int) -> None:
+        import struct
+        import zlib
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                         + chunk(b"IDAT", zlib.compress(b"\0")) + chunk(b"IEND", b""))
+
+    bound: list[Any] = [engine.MAX_DECODE_PIXELS]
+    for width in (16_384, 16_385):
+        header_png(root / f"wide{width}.png", width, 16_384)
+        try:
+            engine.read_input(root / f"wide{width}.png", "crops")
+            bound.append("read")
+        except engine.Refused as refused:
+            bound.append(str(refused).replace(str(root), "<root>"))
+    bound.append(Image.MAX_IMAGE_PIXELS)
+
+    scaled_samples = samples[-2:]
     return {"calls": out, "loads": script_loads, "samples": script_samples, "steps": steps,
-            "padding": [shown(image) for image in given_images],
-            "crops": crops_script(engine, root, everything, len(loads), len(samples))}
+            "padding": [shown(image) for image in given_images], "crops": cropped,
+            "scaled": {"samples": scaled_samples, "loads": len(loads), "drafts": drafts,
+                       "drafted": [drafted.width, drafted.height]},
+            "decode_bound": bound}
 
 
 def main(folder: str, work: str) -> None:

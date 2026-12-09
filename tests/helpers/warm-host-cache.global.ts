@@ -40,10 +40,10 @@ export default async function setup(): Promise<() => Promise<void>> {
   const cold = await coldHostCache(root, modelsDir, async (packDir, manifest) => {
     vm ??= ensureAshaVm({ runner, machine: hostMachine, sizeSets: VM_SIZE_SETS, logger: SETUP_LOGGER });
     const { allocatedGiB, otherVmsGiB } = await vm;
-    return ladderBudgetGiB(
-      { hwMemsizeBytes: totalmem(), colimaGiB: allocatedGiB, otherVmsGiB },
-      await packTeamResidents(packDir, manifest, root),
-    );
+    // The machine also chooses a laddered member's rung among the team's residents (image-generation R48 (l)), as the
+    // daemon's own install budget does (src/daemon/compose.ts).
+    const machine = { hwMemsizeBytes: totalmem(), colimaGiB: allocatedGiB, otherVmsGiB };
+    return ladderBudgetGiB(machine, await packTeamResidents(packDir, manifest, root, machine));
   });
   if (cold.length > 0)
     throw new Error(

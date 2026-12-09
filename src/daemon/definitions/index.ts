@@ -21,6 +21,7 @@ import {
   AGENT_CHAT_TIMEOUT_MS,
   LAUNCH_MAX_PER_CONVERSATION,
   LAUNCH_MAX_RECIPES,
+  MAX_CONSULTS_PER_CALLEE_LIMIT,
   NAME_PATTERN,
   RECIPE_CHAT_TIMEOUT_MIN_MS,
   RECIPE_MAX_TOKENS_LIMIT,
@@ -386,6 +387,13 @@ interface RecipeFields {
    */
   readonly maxTokens?: number;
   /**
+   * The most times its agent may consult any one addressee in a conversation (the teams audit's PAT-0, debt D41): an
+   * integer in 1..MAX_CONSULTS_PER_CALLEE_LIMIT, kept by the daemon — a consult past it is refused `consult_cap`, and
+   * each gather names the addressees it may consult no more, which its SDK tells the model. Absent — the default — no
+   * cap but the conversation's posts budget.
+   */
+  readonly maxConsultsPerCallee?: number;
+  /**
    * The bound on one whole model call of its agent (docs/plans/archive/coding-agent.md R4): RECIPE_CHAT_TIMEOUT_MIN_MS to
    * AGENT_CHAT_TIMEOUT_MS, refused outside it at load. The welcome carries it and the agent's SDK takes it in place of
    * its own. Absent — the default — the SDK's own bound, AGENT_CHAT_TIMEOUT_MS in every image.
@@ -669,6 +677,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'noPass',
       'datasets',
       'maxTokens',
+      'maxConsultsPerCallee',
       'chatTimeoutMs',
       'folderTask',
       'memberTask',
@@ -692,6 +701,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'noPass',
       'datasets',
       'maxTokens',
+      'maxConsultsPerCallee',
       'chatTimeoutMs',
       'folderTask',
       'memberTask',
@@ -716,6 +726,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
   const messageTimeoutMs = positiveInt(o, file, 'messageTimeoutMs');
   checkMessageTimeout(file, decides, messageTimeoutMs);
   const maxTokens = recipeMaxTokens(o['maxTokens'], file);
+  const maxConsultsPerCallee = recipeConsultCap(o['maxConsultsPerCallee'], file);
   const chatTimeoutMs = recipeChatTimeout(o['chatTimeoutMs'], file);
   const { folderTask, memberTask } = recipeTasks(o, file, messageTimeoutMs);
   return {
@@ -740,6 +751,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
     ...(o['noPass'] === true ? { noPass: true as const } : {}),
     ...granted,
     ...(maxTokens === undefined ? {} : { maxTokens }),
+    ...(maxConsultsPerCallee === undefined ? {} : { maxConsultsPerCallee }),
     ...(chatTimeoutMs === undefined ? {} : { chatTimeoutMs }),
     ...(folderTask === undefined ? {} : { folderTask }),
     ...(memberTask === undefined ? {} : { memberTask }),
@@ -767,6 +779,17 @@ function recipeMaxTokens(raw: unknown, file: string): number | undefined {
     throw new DefinitionError(
       file,
       `maxTokens must be an integer in 1..${String(RECIPE_MAX_TOKENS_LIMIT)} when given, not ${JSON.stringify(raw)}`,
+    );
+  return raw;
+}
+
+/** A recipe's `maxConsultsPerCallee` (PAT-0): absent, or an integer in 1..MAX_CONSULTS_PER_CALLEE_LIMIT — refused outside it, never clamped. */
+function recipeConsultCap(raw: unknown, file: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0 || raw > MAX_CONSULTS_PER_CALLEE_LIMIT)
+    throw new DefinitionError(
+      file,
+      `maxConsultsPerCallee must be an integer in 1..${String(MAX_CONSULTS_PER_CALLEE_LIMIT)} when given, not ${JSON.stringify(raw)}`,
     );
   return raw;
 }

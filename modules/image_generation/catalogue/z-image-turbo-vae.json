@@ -1,0 +1,32 @@
+{
+  "kind": "hosted",
+  "id": "z-image-turbo-vae",
+  "repo": "Tongyi-MAI/Z-Image-Turbo",
+  "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+  "weights": "vae/diffusion_pytorch_model.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 13684,
+      "sha256": "87af5e1d7933dbfe091c4048a20805541130690ee813b8039b7f396b47e64338"
+    },
+    {
+      "path": "vae/config.json",
+      "size": 805,
+      "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd"
+    },
+    {
+      "path": "vae/diffusion_pytorch_model.safetensors",
+      "size": 167666902,
+      "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/blob/f332072aa78be7aecdf3ee76d5c247082da564a6/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

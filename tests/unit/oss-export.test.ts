@@ -118,17 +118,39 @@ describe("the export's refusals, each writing nothing (oss-release R1, A1)", () 
     expect(existsSync(out)).toBe(false);
   });
 
-  // R1-DESIGN-009 (the code review of text-to-image step 4): a pack with a notice is not exported before the licence
-  // agreement that shows it is built (tools/oss/notices.mts).
-  it('a shipped pack whose module.json carries a notice', () => {
+  // A pack with a notice ships only with the licence agreement that shows it (tools/oss/notices.mts; licence-agreement
+  // R2; text-to-image R11): this tree ships no src/daemon/licences/index.ts, and the second pack's notice is not one the
+  // module parser reads.
+  it('a shipped pack with a notice, without the licence agreement that shows it, or whose notice cannot be shown', () => {
     const repo = internalRepo({ ship: [...MANIFEST.ship, 'modules/'], exclude: MANIFEST.exclude });
     mkdirSync(join(repo, 'modules', 'pack_x'), { recursive: true });
-    writeFileSync(join(repo, 'modules', 'pack_x', 'module.json'), '{ "id": "pack_x", "notice": "unscreened" }\n');
+    const noticed = {
+      id: 'pack_x',
+      kind: 'TeamPack',
+      version: '0.1.0',
+      files: { 'team.json': 'a'.repeat(64) },
+      licence: { id: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0', read: '2026-12-07' },
+      hosts: [],
+      secrets: [],
+      cost: { model: 'local' },
+      python: [],
+      commands: [],
+      notice: 'unscreened',
+    };
+    writeFileSync(join(repo, 'modules', 'pack_x', 'module.json'), `${JSON.stringify(noticed)}\n`);
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'a pack with a notice');
     const out = join(temp(), 'out');
     expect(refusal(() => exportRelease(props(repo, out)))).toBe(
-      'the pack(s) pack_x carry a notice the first-run licence agreement must show, which is not built (docs/plans/licence-agreement.md R8): leave each out of the tree shipped, or build the agreement first',
+      'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
+    );
+    mkdirSync(join(repo, 'src', 'daemon', 'licences'), { recursive: true });
+    writeFileSync(join(repo, 'src', 'daemon', 'licences', 'index.ts'), 'export {};\n');
+    writeFileSync(join(repo, 'modules', 'pack_x', 'module.json'), '{ "id": "pack_x", "notice": "unscreened" }\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'the agreement, and a notice it cannot show');
+    expect(refusal(() => exportRelease(props(repo, out)))).toBe(
+      'modules/pack_x/module.json: its notice cannot be shown by the licence agreement: module pack_x: kind: must be "ToolModule", "ModelProvider", "CommandTool", "TeamPack" or "Application"',
     );
     expect(existsSync(out)).toBe(false);
   });

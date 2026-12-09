@@ -210,9 +210,9 @@ describe('the installed applications (R2, R12, A2)', () => {
 });
 
 describe("the tree's modules (R2, R10)", () => {
-  // The modules the export ships; those it leaves out, the image and video packs, are in the internal twin,
-  // tests/unit/cloud-app-frames-tree.test.ts.
-  it('list no application among the shipped modules, the Coding Team among them', () => {
+  // The modules the export ships, the image pack among them from 0.2.11; the one it leaves out, the video pack, is in
+  // the internal twin, tests/unit/cloud-app-frames-tree.test.ts.
+  it('list the image pack as the one application among the shipped modules, the Coding Team among them', () => {
     const root = join(import.meta.dirname, '..', '..', 'modules');
     const manifests = readdirSync(root)
       .filter((name) => shipsPublicly(`modules/${name}/`))
@@ -224,7 +224,9 @@ describe("the tree's modules (R2, R10)", () => {
       // reads the installable kinds' manifests.
       .filter((each): each is ModuleManifest => each.kind !== 'Application');
     const logger = new RecordingLogger();
-    expect(new InstalledApps(() => manifests, logger).list()).toEqual([]);
+    expect(new InstalledApps(() => manifests, logger).list()).toEqual([
+      { id: 'image_generation', name: 'Image Generation', page: 'image-generation' },
+    ]);
     expect([manifests.some((each) => each.id === 'coding_team'), logger.entries]).toEqual([true, []]);
   });
 });

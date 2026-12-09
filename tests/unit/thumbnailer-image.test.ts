@@ -8,7 +8,16 @@ import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { ALL_LOADERS, LOADER, QUALITIES, parseArguments } from '../../images/thumbnailer/src/rules.js';
+import {
+  ALL_LOADERS,
+  EXIT,
+  LOADER,
+  MAX_INPUT_PIXELS,
+  QUALITIES,
+  parseArguments,
+  readExactly,
+  tooManyPixels,
+} from '../../images/thumbnailer/src/rules.js';
 import { THUMBNAIL_REPOSITORY } from '../../src/daemon/cloud/thumbnail.js';
 import { pinnedBase } from '../helpers/base-images.js';
 
@@ -77,18 +86,59 @@ describe('the program (R42)', () => {
     const main = read('images/thumbnailer/src/main.ts');
     const block = main.indexOf('sharp.block({ operation: [ALL_LOADERS] })');
     const unblock = main.indexOf('sharp.unblock({ operation: [LOADER[request.format]] })');
-    const input = main.indexOf('await readInput()');
+    const input = main.indexOf('await readExactly(');
     expect([block > 0, unblock > block, input > unblock]).toEqual([true, true, true]);
   });
 
-  it('takes exactly a format and one of the two qualities', () => {
+  it("takes exactly a format, one of the two qualities and the file's size", () => {
     expect(QUALITIES).toEqual([80, 50]);
-    expect(parseArguments(['png', '80'])).toEqual({ format: 'png', quality: 80 });
-    expect(parseArguments(['gif', '50'])).toEqual({ format: 'gif', quality: 50 });
-    expect(parseArguments(['tiff', '80'])).toBeNull();
-    expect(parseArguments(['png', '81'])).toBeNull();
+    expect(parseArguments(['png', '80', '15'])).toEqual({ format: 'png', quality: 80, size: 15 });
+    expect(parseArguments(['gif', '50', '200000000'])).toEqual({ format: 'gif', quality: 50, size: 200_000_000 });
+    expect(parseArguments(['png', '80', '9007199254740991'])).toEqual({
+      format: 'png',
+      quality: 80,
+      size: 9_007_199_254_740_991,
+    });
+    expect(parseArguments(['tiff', '80', '15'])).toBeNull();
+    expect(parseArguments(['png', '81', '15'])).toBeNull();
     expect(parseArguments(['png'])).toBeNull();
-    expect(parseArguments(['png', '80', 'x'])).toBeNull();
+    expect(parseArguments(['png', '80'])).toBeNull();
+    for (const size of ['0', '01', '-1', '1.5', '1e3', 'x', '', '9007199254740992'])
+      expect(parseArguments(['png', '80', size]), size).toBeNull();
+    expect(parseArguments(['png', '80', '15', 'x'])).toBeNull();
+  });
+
+  it('reads the input into one buffer of exactly its size, and refuses one short of it or past it', async () => {
+    async function* stream(...parts: number[][]): AsyncIterable<Uint8Array> {
+      for (const part of parts) yield await Promise.resolve(Uint8Array.from(part));
+    }
+    expect(await readExactly(stream([1, 2], [3], [4, 5]), 5)).toEqual(Buffer.from([1, 2, 3, 4, 5]));
+    expect(await readExactly(stream([1, 2], [3]), 4)).toBeNull();
+    expect(await readExactly(stream([1, 2], [3, 4, 5]), 4)).toBeNull();
+    expect(await readExactly(stream(), 1)).toBeNull();
+  });
+
+  it('refuses a picture of more than 16,384 squared pixels, or of no stated size, before it is decoded', () => {
+    expect(MAX_INPUT_PIXELS).toBe(268_435_456);
+    expect(tooManyPixels(16_384, 16_384)).toBe(false);
+    expect(tooManyPixels(16_384, 12_288)).toBe(false);
+    expect(tooManyPixels(16_385, 16_384)).toBe(true);
+    expect(tooManyPixels(268_435_457, 1)).toBe(true);
+    expect(tooManyPixels(undefined, 10)).toBe(true);
+    expect(tooManyPixels(10, undefined)).toBe(true);
+    const main = read('images/thumbnailer/src/main.ts');
+    // In order: the exact read of the stated size, the header read with no pixel limit, the pixel bound, then the
+    // decoder with the bound and the resize; each found (-1 is never in order).
+    const at = [
+      'if (input === null) return EXIT.wrongSize;',
+      'limitInputPixels: false',
+      'if (tooManyPixels(width, height)) return EXIT.tooManyPixels;',
+      'limitInputPixels: MAX_INPUT_PIXELS',
+      '.resize(',
+    ].map((needle) => main.indexOf(needle));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(EXIT).toEqual({ ok: 0, usage: 2, wrongSize: 3, wrongFormat: 4, failed: 5, tooManyPixels: 6 });
   });
 
   it('is the image the daemon names', () => {

@@ -144,6 +144,9 @@ async function context(over: ContextOverride = {}) {
       } as unknown as ReturnType<CliContext['dependencies']>;
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: () => Promise.reject(new Error('spawnServer not expected')),
     kill: () => undefined,
     isAlive: (pid) => pid === 4242,

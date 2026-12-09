@@ -1,0 +1,36 @@
+The image_generation pack runs image models by several makers, one rung of its generate and edit ladders at a time
+(docs/plans/image-generation.md).
+
+- The models' weights: each catalogue entry under catalogue/ names its Hugging Face repository, the revision it is
+  pinned at, every file with its sha256, and its licence with where it was read (read 2026-11-03 for
+  HiDream-O1-Image, 2026-11-05 for the rest). Downloaded by asha into the model cache on install; never part of this
+  repository. Each is under the Apache License, Version 2.0 or the MIT License, as its card or LICENSE at that
+  revision states, but for Meta's Llama 3.1 8B Instruct, which two HiDream rungs (hidream-i1-fast and hidream-i1-full)
+  load as a text encoder: Llama 3.1 is licensed under the Llama 3.1 Community License, Copyright
+  (c) Meta Platforms, Inc. All Rights Reserved. Built with Llama. asha downloads it from
+  unsloth/Llama-3.1-8B-Instruct at revision 4699cc75b550f9c6f3173fb80f4703b62d946aa5, whose weights are Meta's,
+  byte for byte, and whose README.md carries the licence's text.
+- The vendored inference code (python/images/vendor/hidream_o1/): HiDream-ai/HiDream-O1-Image at commit
+  2c2d29ff729e48f33e41f49edfdbd81d5ac103b4, unedited. Its repository's LICENSE, MIT License, Copyright (c) 2026
+  HiDream.ai, is vendored beside it, unedited, and covers models/__init__.py, models/pipeline.py and
+  models/utils.py. Three of its files carry their own authors and licence, as their headers state (read 2026-11-03):
+  - models/qwen3_vl_transformers.py: Copyright 2025 The Qwen Team and The HuggingFace Inc. team, Apache License,
+    Version 2.0 (generated from transformers' src/transformers/models/qwen3_vl/modular_qwen3_vl.py);
+  - models/flash_scheduler.py: Copyright 2024 Stability AI, Katherine Crowson and The HuggingFace Team, Apache
+    License, Version 2.0;
+  - models/fm_solvers_unipc.py: Copyright 2024-2025 The Alibaba Wan Team Authors, copied, its header says, from
+    huggingface/diffusers v0.31.0's src/diffusers/schedulers/scheduling_unipc_multistep.py; diffusers is under the
+    Apache License, Version 2.0 (its 0.40.0 wheel's licence, recorded in python/images/licences.json); the file names
+    no licence of its own.
+  The Apache License, Version 2.0, is in LICENSE-APACHE-2.0 beside this NOTICE.
+- The vendored BiRefNet model code (python/images/vendor/birefnet/birefnet.py and BiRefNet_config.py): the model card
+  ZhengPeng7/BiRefNet's own code at revision e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4, unedited (sha256
+  208771ae626f653d64128fbf2d6ac9f8e645c5cc5e286258a73ec3322bbfe5ef and
+  e7b8c2a74f6cea6a59553d517f71d47f2c1d90e670a13416af17c25fe2f3dc52, read 2026-11-19), carried so the weights load
+  without trust_remote_code; the film-crew probe's method (c) loads it, the server never does. The card's licence is
+  MIT; the LICENSE of the author's GitHub repository ZhengPeng7/BiRefNet at commit
+  f7079632d681ecf12161fcea8905682934e59e51, MIT License, Copyright (c) 2024 ZhengPeng, is vendored beside it,
+  unedited.
+
+HiDream-O1-Image's config.json names the Qwen3-VL architecture (Qwen3VLForConditionalGeneration); its card does not
+say the weights derive from Qwen3-VL's.

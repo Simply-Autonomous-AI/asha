@@ -125,7 +125,7 @@
       "from": "strict-critic-1",
       "to": "writer-1",
       "kind": "internal",
-      "text": "Round 3: STOP: no more rounds.",
+      "text": "Round 3: REVISE: write it again in other words.",
       "call": {
         "id": "k3",
         "role": "answer"

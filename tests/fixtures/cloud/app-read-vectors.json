@@ -1,7 +1,6 @@
 {
   "about": "A picture read to the website over the encrypted session (the harness plan docs/plans/applications.md, Version 1.1, R92): the same frames, counts and digests for the harness (src/daemon/cloud/app-reads.ts) and the website (auth-src/console/live/file-frames.ts, auth-src/console/app-read.ts). The two repositories hold this file byte for byte; each test pins its sha256.",
   "partBytes": 45000,
-  "maxBytes": 8388608,
   "fileInfoBytes": 61440,
   "file": {
     "size": 90007,
@@ -170,8 +169,8 @@
       "k": "file_info",
       "id": 2147483000,
       "form": "read",
-      "size": 8388609,
-      "parts": 187
+      "size": 200000000,
+      "parts": 4444
     },
     {
       "k": "file_info",
@@ -192,7 +191,7 @@
       "k": "file_info",
       "id": 2147483000,
       "form": "part",
-      "seq": 187,
+      "seq": 1.5,
       "data": "AA=="
     },
     {

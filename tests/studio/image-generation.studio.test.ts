@@ -21,9 +21,10 @@ import { assertBuild, channelFile, expectShapedSize, type Build } from '../agent
 import { writeSheet } from './sheet.js';
 
 const SUBJECTS = ['a ceramic coffee mug', 'a toy sailboat', 'a garden snail', 'a desk lamp'] as const;
-/** One build's bound (image-generation R37 (g)): the analyst's, writer's and critic's 300 s, the artist's two turns'
- * commands at 1,800 s each and the 4,445 s margin — the director's own message bound until the artist took the commands. */
-const BUILD_MS = 8_945_000;
+/** One build's bound (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
+ * writer's six turns at 300,000 and the critic's six at 900,000 (the first and one per correction, up to five), the artist's six commands at
+ * 1,800,000 and the 4,445,000 margin. */
+const BUILD_MS = 22_745_000;
 
 let suite: AgentSuite;
 let work: string;

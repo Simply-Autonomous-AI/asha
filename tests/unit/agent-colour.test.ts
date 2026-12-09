@@ -189,9 +189,10 @@ describe("the page's allocator of agents' colours (R2)", () => {
   it('gives every member of every team the public export ships its own colour, seeded as a watch seeds its roster, none past the palette', () => {
     const teams = shippedTeams(ROOT).filter((t) => shipsPublicly(t.file));
     // Read from the tree, so a team added later is checked: the model training twin's twelve (model-training-team R12)
-    // the most. The teams the export leaves out — the film crew's seventeen and its suite variant's, the only two past
-    // the palette, and the Image team's — are tests/unit/agent-colour-tree.test.ts's (docs/plans/oss-release.md R12;
-    // the owner's answer to oss-0-2-8-film-crew).
+    // the most; the Image team's among them from 0.2.11. The teams the export leaves out — the film crew's seventeen
+    // and its suite variant's, the only two past the palette — are tests/unit/agent-colour-tree.test.ts's
+    // (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
+    expect(teams.map((t) => t.file)).toContain(join('modules', 'image_generation', 'team.json'));
     expect(teams.length).toBeGreaterThan(30);
     expect(teams.filter((t) => t.members.length > AGENT_COLOURS).map((t) => [t.file, t.members.length])).toEqual([]);
     expect(Math.max(...teams.map((t) => t.members.length))).toBe(12);

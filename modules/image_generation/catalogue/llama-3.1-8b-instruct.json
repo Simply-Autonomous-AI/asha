@@ -1,0 +1,72 @@
+{
+  "kind": "hosted",
+  "id": "llama-3.1-8b-instruct",
+  "repo": "unsloth/Llama-3.1-8B-Instruct",
+  "revision": "4699cc75b550f9c6f3173fb80f4703b62d946aa5",
+  "weights": "model-00001-of-00004.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 44060,
+      "sha256": "6a2a526894faa8c05756d0d51aa1b7224feaff0548e5270ac9b986b88c113acb"
+    },
+    {
+      "path": "config.json",
+      "size": 896,
+      "sha256": "ad98082c6bc4ea7078915219241814762be259de16d6ca5f170ba02820b3928b"
+    },
+    {
+      "path": "generation_config.json",
+      "size": 239,
+      "sha256": "6d4f979915331212d7672c68b22a4ddad9e21ed8126cf2bd1ea6b2b88f595c1c"
+    },
+    {
+      "path": "model-00001-of-00004.safetensors",
+      "size": 4976698672,
+      "sha256": "2b1879f356aed350030bb40eb45ad362c89d9891096f79a3ab323d3ba5607668"
+    },
+    {
+      "path": "model-00002-of-00004.safetensors",
+      "size": 4999802720,
+      "sha256": "09d433f650646834a83c580877bd60c6d1f88f7755305c12576b5c7058f9af15"
+    },
+    {
+      "path": "model-00003-of-00004.safetensors",
+      "size": 4915916176,
+      "sha256": "fc1cdddd6bfa91128d6e94ee73d0ce62bfcdb7af29e978ddcab30c66ae9ea7fa"
+    },
+    {
+      "path": "model-00004-of-00004.safetensors",
+      "size": 1168138808,
+      "sha256": "92ecfe1a2414458b4821ac8c13cf8cb70aed66b5eea8dc5ad9eeb4ff309d6d7b"
+    },
+    {
+      "path": "model.safetensors.index.json",
+      "size": 23950,
+      "sha256": "146776fce3f6db1103aa6f249e65ee5544c5923ce6f971b092eee79aa6e5d37b"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "size": 454,
+      "sha256": "94e708c3f5e64acf85bbe5ad01467a1248faadb73e83b41793087ecced586e8f"
+    },
+    {
+      "path": "tokenizer.json",
+      "size": 17209920,
+      "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "size": 55492,
+      "sha256": "671ecdff1a4241f7d3e0ad21d347ada7d90f673810906727c124972e3ce03465"
+    }
+  ],
+  "license": {
+    "id": "llama3.1",
+    "source": "https://huggingface.co/unsloth/Llama-3.1-8B-Instruct/blob/4699cc75b550f9c6f3173fb80f4703b62d946aa5/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

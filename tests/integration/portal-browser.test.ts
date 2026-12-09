@@ -366,7 +366,9 @@ for (const name of BROWSERS) {
         );
       });
 
-      it('more than 10 files, a file of 25,000,001 bytes, a name not in NFC: each refused as the CLI says it, nothing sent', async () => {
+      // No size is refused on the page since 2026-12-07 (the owner: "it should not have any such limit"); the daemon
+      // bounds an upload by its VM's free disk.
+      it('more than 10 files, a name not in NFC: each refused as the CLI says it, nothing sent', async () => {
         p = await h.open(browser, 'alice');
         const eleven = Array.from({ length: 11 }, (_, i) => ({
           name: `f${String(i + 1)}.txt`,
@@ -376,14 +378,6 @@ for (const name of BROWSERS) {
         expect(
           (await send(p.page, { channel: 'lab', recipe: 'hello-world', text: 'eleven', files: eleven })).errors,
         ).toBe('✗ f11.txt: more than 10 files\n');
-        expect(
-          (
-            await send(p.page, {
-              text: 'big',
-              files: [{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(25_000_001) }],
-            })
-          ).errors,
-        ).toBe('✗ big.bin: over 25,000,000 bytes\n');
         const nfd = 'é.txt';
         expect(
           (
@@ -500,6 +494,10 @@ for (const name of BROWSERS) {
         ]);
       });
 
+      /** How long the catalogue's answer is held while stopping, and how long its refusal's article is waited for. */
+      const CATALOGUE_HOLD_MS = 500;
+      const CATALOGUE_WAIT_MS = 5_000;
+
       it("the daemon's own 401 (a wrong credential) shows run asha --portal, and its 503 while stopping shows stopping, each within 5,000 ms with a 25,000,000-byte file, neither reported", async () => {
         const big = { name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(25_000_000, 0x61) };
         p = await h.open(browser, 'alice', {
@@ -532,8 +530,19 @@ for (const name of BROWSERS) {
                 body: spaceReady({ bytes: 0, entries: 0, cloudAgents: [] }),
               }),
             );
+            // The catalogue's refusal held a moment, so it always comes after the page is up: the order that raced.
+            await page.route(`**${Routes.definitions}`, async (route) => {
+              await new Promise((resolve) => setTimeout(resolve, CATALOGUE_HOLD_MS));
+              await route.continue();
+            });
           },
         });
+        // The stopping daemon refuses the catalogue too, and the page says so in a failed article of its own; send()
+        // counts the log's articles, so that one is waited for first (release 0.2.11's gate at fcd43e665: counted
+        // before it came, 2 articles for 1).
+        const catalogue = p.page.locator('#send-log > article[data-state="failed"]');
+        await catalogue.waitFor({ timeout: CATALOGUE_WAIT_MS });
+        expect(await catalogue.locator('.note.failure').allInnerTexts()).toEqual([STOPPING_LINE.trimEnd()]);
         const stopping = await send(p.page, { channel: 'lab', text: 'while stopping', files: [big] });
         expect(Date.now() - present(p.sentAt.get(`POST ${Routes.channelFiles}`), 'sent-at time')).toBeLessThan(5_000);
         expect([stopping.state, stopping.errors]).toEqual(['stopping', STOPPING_LINE]);

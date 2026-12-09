@@ -120,13 +120,30 @@ describe('parseTeam: evict (image-generation R40)', () => {
     );
   });
 
-  it('refuses evict beside an allowance, under which no returned file is dropped (film-crew R32a)', () => {
+  const REFUSED =
+    'evict and an allowance that sizes the space are refused together: under such an allowance no returned file is dropped';
+  const NONE = { posts: 0, bytes: 0, entries: 0, returned: 0 };
+
+  it('refuses evict beside an allowance that sizes the space, under which no returned file is dropped (film-crew R32a)', () => {
     expect(() => parseTeam({ ...base, evict: 'oldest', allowance: FILM_ALLOWANCE }, 'team.json', FOLDER)).toThrow(
-      new TeamDefinitionError(
-        'team.json',
-        null,
-        'evict and allowance are refused together: under an allowance no returned file is dropped',
-      ),
+      new TeamDefinitionError('team.json', null, REFUSED),
     );
+  });
+
+  it.each([
+    ['the base bytes', { base: { ...NONE, bytes: 1 }, units: { build: { ...NONE, posts: 41 } } }],
+    ['a unit’s entries', { base: NONE, units: { build: { ...NONE, posts: 41, entries: 1 } } }],
+    ['a unit’s returned files', { base: NONE, units: { build: { ...NONE, posts: 41, returned: 1 } } }],
+    ['a unit’s largest file', { base: NONE, units: { build: { ...NONE, posts: 41, fileBytes: 1 } } }],
+  ])('refuses evict beside an allowance that sizes the space by %s', (_what, allowance) => {
+    expect(() => parseTeam({ ...base, evict: 'oldest', allowance }, 'team.json', FOLDER)).toThrow(
+      new TeamDefinitionError('team.json', null, REFUSED),
+    );
+  });
+
+  it('keeps evict beside an allowance of posts alone, every space figure 0 (the image team’s builds)', () => {
+    const allowance = { base: NONE, units: { build: { ...NONE, posts: 41 } } };
+    const team = parseTeam({ ...base, evict: 'oldest', allowance }, 'team.json', FOLDER);
+    expect([team.evict, team.allowance]).toEqual(['oldest', allowance]);
   });
 });

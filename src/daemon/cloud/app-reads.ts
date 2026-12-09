@@ -11,21 +11,26 @@
 // `failed`. The tab checks the whole against the size the head named and the sha256 it asked by.
 //
 // Only a file the relay itself sent this owner on the application's own channel `app-<slug>` is read (R93): the relay
-// notes each message's returned files as it relays them, and a request names one by its sha256. The host holds at most
-// one file a session in memory (at most 8 MiB) and frees it at the last piece, a cancel, a refusal, the session's end
-// and 120 s without a piece leaving. A piece leaves only after every other frame of the session, at `file_info`'s rate
-// and inside the minute's budget (channel-relay.ts). Each read is logged with its size and outcome, never its name.
+// notes each message's returned files as it relays them, and a request names one by its sha256. A file of any size is
+// read (R94 as amended 2026-12-07, the owner: "it should not have any such limit"): the host has at most one read open
+// a session, fetches its file from the daemon into a file of the spool (spool.ts), checked whole as it arrives, and
+// sends it from there a piece at a time, so the daemon holds one piece in memory however large the file; the spooled
+// file is removed at the last piece, a cancel, a refusal, the session's end and 120 s without a piece leaving. The one
+// refusal a size can meet is the host's own disk, too full to hold the file: `failed`, logged `disk-full`. A piece
+// leaves only after every other frame of the session, at `file_info`'s rate (channel-relay.ts). Each read is logged
+// with its size and outcome, never its name.
 //
 // A thumbnail read (Version 1.7, R124; the website's plan files-tab-redesign R29) is a host record's read with `thumb:
-// true`, asked only of a host whose `switches` frame says `thumbs`: the record's file, of at most 50 MB, is read from
-// the daemon whole, the daemon's thumbnail maker (thumbnail.ts) makes a JPEG of it, and that JPEG is the read's bytes,
+// true`, asked only of a host whose `switches` frame says `thumbs`: the record's file, of any size, is fetched from the
+// daemon into the spool and checked whole, the daemon's thumbnail maker (thumbnail.ts) makes a JPEG of it streamed
+// from there, the spooled file is removed, and that JPEG is the read's bytes,
 // its head and pieces exactly a file's. Made thumbnails are kept in memory by the file's sha256 and declared type (the
 // maker proves the type by the bytes' signature, so the same bytes declared otherwise are another make), the newest
 // 200. One make a sha256 and type runs at a time, whoever asks: a read of a file whose thumbnail is being made waits on
 // that make, and a thumbnail made for a read that was cancelled or whose session ended is kept all the same. At most
 // two makes run at once across the daemon (debt D351): a session that asks and cancels on different files cannot hold
-// more, each make holding up to 50 MB and a container. A make past those two waits its turn, at most 60 s, then is
-// refused `busy` and logged.
+// more, each make holding its file on the disk and a container. A make past those two waits its turn, at most 60 s,
+// then is refused `busy` and logged.
 
 import { createHash } from 'node:crypto';
 
@@ -34,28 +39,29 @@ import type { Logger } from '../log.js';
 import type { Schedule } from '../refusal-log/index.js';
 import { appChannel } from './app-requests.js';
 import type { Role } from './channel-content.js';
-import { THUMBNAIL_MAX_INPUT_BYTES, type ThumbnailMaker } from './thumbnail.js';
+import type { Spool, SpoolFile } from './spool.js';
+import type { ThumbnailMaker } from './thumbnail.js';
 
 /** The bytes one piece's `data` carries (R92): its base64 is 60,000 characters, inside `file_info`'s 61,440 bytes. */
 export const READ_PART_BYTES = 45_000;
-/** The largest file read to the website (R94): 8 MiB, an upload's own bound. */
-export const READ_MAX_BYTES = 8_388_608;
-/** How long the daemon's file route may take to give the whole file (R96). */
+/** How long the daemon's file route may take to give the whole file (R96): this, and a second a whole megabyte. */
 export const READ_CALL_MS = 30_000;
+/** The slowest the daemon's file route is taken to give a file over loopback: 1 MB a second. */
+const CALL_BYTES_PER_SECOND = 1_000_000;
+const MS_PER_SECOND = 1_000;
 /** How long a read waits for its next piece to leave before it is dropped (R96): twice the budget's minute. */
 export const READ_IDLE_MS = 120_000;
 /** The most returned files remembered for one channel, the newest kept (R93). */
 export const NOTED_MAX = 256;
-/** The largest file a thumbnail read makes a thumbnail of (R124): the maker's own bound, 50 MB. */
-export const THUMB_SOURCE_MAX_BYTES = THUMBNAIL_MAX_INPUT_BYTES;
 /** The most thumbnails kept in memory, by their file's sha256, the oldest out first (R124): at most 20 MB. */
 export const THUMBS_KEPT = 200;
-/** The most thumbnail makes running at once across the daemon, each its file (up to 50 MB) and a container (D351). */
+/** The most thumbnail makes running at once across the daemon, each its spooled file and a container (D351). */
 export const THUMB_MAKES_MAX = 2;
 /**
- * How long a make waits for its turn before it is refused `busy` (D351): one make takes at most the file's 30 s and
- * two 10 s containers, so the first make queued behind two that each run to their bounds still has its turn; a later
- * one waits up to 50 s for every two makes queued ahead of it, and past 60 s is refused `busy`.
+ * How long a make waits for its turn before it is refused `busy` (D351). A make of a small file takes at most the
+ * file's 30 s and two 10 s containers, so the first make queued behind two small ones that each run to their bounds
+ * still has its turn; a make's bounds grow with its file (readCallMs, thumbnailTimeoutMs), so one queued behind a large
+ * file's make may wait the whole 60 s and is refused `busy`, which the Files tab shows as a type tile.
  */
 export const THUMB_WAIT_MS = 60_000;
 /** A request's `id`: an integer from 0 to 2^31 − 1, as every `file_req`'s. */
@@ -137,6 +143,11 @@ export function partsOf(size: number): number {
   return Math.ceil(size / READ_PART_BYTES);
 }
 
+/** The bound on the daemon's giving a file of `size` bytes (R96): 30 s, and a second for each whole megabyte. */
+export function readCallMs(size: number): number {
+  return READ_CALL_MS + Math.floor(size / CALL_BYTES_PER_SECOND) * MS_PER_SECOND;
+}
+
 /** Whether `value` is canonical padded base64 of 1 to 45,000 bytes. */
 function dataOk(value: unknown): boolean {
   if (typeof value !== 'string' || value.length === 0 || value.length % BASE64_GROUP !== 0 || !BASE64.test(value))
@@ -147,20 +158,22 @@ function dataOk(value: unknown): boolean {
 
 /**
  * Whether a `file_info` body whose `form` is `read` or `part`, `k` included, is of its exact form (R92): the head's
- * `parts` the count its `size` makes, a piece's `seq` under the most an 8 MiB file has.
+ * `size` a whole number from 1 and its `parts` the count that size makes, a piece's `seq` a whole number from 0.
  */
 export function readInfoOk(body: Fields): boolean {
   if (!whole(body['id'], 0, ID_MAX)) return false;
   if (body['form'] === 'read') {
     const { size, parts } = body;
     return (
-      keysAre(body, ['k', 'id', 'form', 'size', 'parts']) && whole(size, 1, READ_MAX_BYTES) && parts === partsOf(size)
+      keysAre(body, ['k', 'id', 'form', 'size', 'parts']) &&
+      whole(size, 1, Number.MAX_SAFE_INTEGER) &&
+      parts === partsOf(size)
     );
   }
   return (
     body['form'] === 'part' &&
     keysAre(body, ['k', 'id', 'form', 'seq', 'data']) &&
-    whole(body['seq'], 0, partsOf(READ_MAX_BYTES) - 1) &&
+    whole(body['seq'], 0, Number.MAX_SAFE_INTEGER) &&
     dataOk(body['data'])
   );
 }
@@ -188,15 +201,15 @@ export function viewAllowed(switches: ViewSwitches): boolean {
 /** What the reads ask of the daemon over loopback (channel-control.ts's LoopbackControl). */
 export interface ReadsControl {
   /**
-   * `GET /v1/channel/files/<id>`, the whole file within `boundMs` and never more than `maxBytes` of it: its bytes, or
-   * that the daemon holds no such file now (`gone`), or its refusal's status.
+   * `GET /v1/channel/files/<id>`, the whole call within `boundMs` and never read far past `maxBytes`: its body as it
+   * arrives, or that the daemon holds no such file now (`gone`), or its refusal's status.
    */
   file(
     id: string,
     maxBytes: number,
     boundMs: number,
   ): Promise<
-    | { readonly ok: true; readonly bytes: Buffer }
+    | { readonly ok: true; readonly body: AsyncIterable<Uint8Array> }
     | { readonly ok: false; readonly gone: boolean; readonly status: number }
   >;
 }
@@ -205,6 +218,8 @@ export interface AppReadsDeps {
   readonly logger: Logger;
   readonly schedule: Schedule;
   readonly control: ReadsControl;
+  /** Where a read's file is held while its pieces leave (spool.ts). */
+  readonly spool: Spool;
   /** Whether `channel` is the channel of a `ready` application now (R78's check, channel-relay.ts). */
   readonly appChannel: (channel: string) => Promise<boolean>;
 }
@@ -248,14 +263,30 @@ type Found = Noted & { readonly sha256: string; readonly type?: string };
 type Asked = Exclude<FileRead, { readonly cancel: true }>;
 
 /** The file the daemon gave, checked whole, or why not: `error` is what to log, absent for a file gone. */
-type Fetched =
-  | { readonly ok: true; readonly bytes: Buffer }
-  | { readonly ok: false; readonly why: 'gone' | 'failed'; readonly error?: Error };
+type Fetched<T> =
+  | { readonly ok: true; readonly bytes: T }
+  | { readonly ok: false; readonly why: 'gone' | 'failed'; readonly error?: Error; readonly outcome?: string };
+
+/** Where a read's pieces come from: the spooled file of a file's read, or a thumbnail in memory. */
+interface Source {
+  read(at: number, length: number): Buffer;
+  discard(): void;
+}
+
+/** What a file the daemon gave that is not the size or the sha256 its record named is logged with. */
+function mismatch(): Error {
+  return new Error('the file the daemon gave is not the size or the sha256 its message named');
+}
+
+/** A thumbnail, in memory, as a read's source. */
+function inMemory(bytes: Buffer): Source {
+  return { read: (at, length) => bytes.subarray(at, at + length), discard: () => undefined };
+}
 
 /** A thumbnail make's outcome, shared by every read that waited on it (R124). */
 type Made =
   | { readonly kind: 'made'; readonly jpeg: Buffer }
-  | { readonly kind: 'refused'; readonly why: 'gone' | 'failed' | 'busy' };
+  | { readonly kind: 'refused'; readonly why: 'gone' | 'failed' | 'busy'; readonly outcome?: string };
 
 /** A made thumbnail's key: the file's sha256 (64 hex, first) and its declared type, one make each (D351). */
 function thumbKey(found: Found): string {
@@ -267,7 +298,7 @@ class OpenRead {
   /** The file's size, once its message's record is found; 0 before. */
   size = 0;
   /** The file, once the daemon gave it; undefined while it is asked for. */
-  bytes: Buffer | undefined;
+  source: Source | undefined;
   /** The next piece to leave. */
   seq = 0;
   private cancelIdle: () => void = () => undefined;
@@ -287,8 +318,8 @@ class OpenRead {
   }
 
   /** The file, as the daemon gave it. */
-  loaded(bytes: Buffer): void {
-    this.bytes = bytes;
+  loaded(source: Source): void {
+    this.source = source;
   }
 
   /** A piece left: whether another is still to go. */
@@ -307,7 +338,9 @@ class OpenRead {
   free(): void {
     this.cancelIdle();
     this.cancelIdle = () => undefined;
-    this.bytes = undefined;
+    const source = this.source;
+    this.source = undefined;
+    source?.discard();
   }
 }
 
@@ -334,9 +367,9 @@ export class AppReads {
 
   constructor(private readonly deps: AppReadsDeps) {}
 
-  /** The bytes held now, across every session: what a test reads to see a file freed. */
+  /** The bytes held now, in the spool or in memory, across every session: what a test reads to see a file freed. */
   held(): number {
-    return [...this.sessions.values()].reduce((sum, each) => sum + (each.bytes?.length ?? 0), 0);
+    return [...this.sessions.values()].reduce((sum, each) => sum + (each.source === undefined ? 0 : each.size), 0);
   }
 
   /**
@@ -380,18 +413,28 @@ export class AppReads {
     return this.sessions.has(sid);
   }
 
-  /** The next piece of the session's read as a `file_info`'s fields but `k`, or undefined while there is none. */
+  /**
+   * The next piece of the session's read as a `file_info`'s fields but `k`, or undefined while there is none. A piece
+   * the spool cannot give ends the read `failed`, logged.
+   */
   next(sid: string): Fields | undefined {
     const open = this.sessions.get(sid);
-    if (open?.bytes === undefined) return undefined;
-    const data = open.bytes.subarray(open.seq * READ_PART_BYTES, (open.seq + 1) * READ_PART_BYTES);
+    if (open?.source === undefined) return undefined;
+    let data: Buffer;
+    try {
+      data = open.source.read(open.seq * READ_PART_BYTES, READ_PART_BYTES);
+    } catch (error) {
+      this.deps.logger.error('cloud.app_read_failed', { app: open.app, step: 'piece', error });
+      this.refuse(sid, open, 'failed');
+      return undefined;
+    }
     return { id: open.id, form: 'part', seq: open.seq, data: data.toString('base64') };
   }
 
   /** The piece `next` gave has left: the one after it is next, and the last one ends the read and frees its file. */
   sent(sid: string): void {
     const open = this.sessions.get(sid);
-    if (open?.bytes === undefined) return;
+    if (open?.source === undefined) return;
     if (open.advance()) this.idle(sid, open);
     else this.drop(sid, open, 'ok');
   }
@@ -450,34 +493,26 @@ export class AppReads {
       await this.thumbnail(reader, found, open, wake);
       return;
     }
-    if (found.size > READ_MAX_BYTES) {
-      this.refuse(reader.sid, open, 'too_large');
-      return;
-    }
     if (found.size < 1) {
       this.refuse(reader.sid, open, 'failed');
       return;
     }
     open.answer({ id: read.id, form: 'read', size: found.size, parts: partsOf(found.size) });
     this.idle(reader.sid, open);
-    const bytes = await this.load(reader.sid, open, found, found.size);
-    if (bytes === undefined) return;
-    open.loaded(bytes);
+    const source = await this.load(reader.sid, open, found);
+    if (source === undefined) return;
+    open.loaded(source);
     wake();
   }
 
   /**
    * A thumbnail read (R124): a kept thumbnail of the file's sha256, or one the maker makes of the file the daemon
-   * gives, of at most 50 MB; then its head, and its pieces as a file's. No maker is `off`; none made is `failed`.
+   * gives, of any size; then its head, and its pieces as a file's. No maker is `off`; none made is `failed`.
    */
   private async thumbnail(reader: Reader, found: Found, open: OpenRead, wake: () => void): Promise<void> {
     const make = reader.thumbnail;
     if (make === undefined) {
       this.refuse(reader.sid, open, 'off');
-      return;
-    }
-    if (found.size > THUMB_SOURCE_MAX_BYTES) {
-      this.refuse(reader.sid, open, 'too_large');
       return;
     }
     if (found.size < 1) {
@@ -489,7 +524,7 @@ export class AppReads {
       const made = await this.made(found, make);
       if (this.sessions.get(reader.sid) !== open) return;
       if (made.kind !== 'made') {
-        this.refuse(reader.sid, open, made.why);
+        this.refuse(reader.sid, open, made.why, made.outcome);
         return;
       }
       jpeg = made.jpeg;
@@ -497,7 +532,7 @@ export class AppReads {
     open.sized(jpeg.length);
     open.answer({ id: open.id, form: 'read', size: jpeg.length, parts: partsOf(jpeg.length) });
     this.idle(reader.sid, open);
-    open.loaded(jpeg);
+    open.loaded(inMemory(jpeg));
     wake();
   }
 
@@ -562,22 +597,31 @@ export class AppReads {
   }
 
   /**
-   * One make: the file from the daemon, then its thumbnail, kept before any read is answered so that one whose read
-   * ended meanwhile is not made again. Never rejects: a failure is logged here once, for every read that waited.
+   * One make: the file from the daemon into the spool, then its thumbnail made streamed from there, the spooled file
+   * removed, and the thumbnail kept before any read is answered so that one whose read ended meanwhile is not made
+   * again. Never rejects: a failure is logged here once, for every read that waited; the host's disk with too little
+   * free for the file is `failed`, its outcome `disk-full`.
    */
   private async makeOnce(found: Found, make: ThumbnailMaker): Promise<Made> {
     try {
-      const source = await this.fromDaemon(found, THUMB_SOURCE_MAX_BYTES);
+      const source = await this.spooledFromDaemon(found);
       if (!source.ok) {
         if (source.error !== undefined)
           this.deps.logger.error('cloud.app_read_failed', { app: FILES_READ, error: source.error });
-        return { kind: 'refused', why: source.why };
+        return {
+          kind: 'refused',
+          why: source.why,
+          ...(source.outcome === undefined ? {} : { outcome: source.outcome }),
+        };
       }
+      const spooled = source.bytes;
       const made = await make({
         id: found.id,
         type: found.type ?? '',
         size: found.size,
-        read: () => Promise.resolve(source.bytes),
+        open: () => spooled.stream(),
+      }).finally(() => {
+        spooled.discard();
       });
       // The maker logged why it made none (`cloud.thumbnail_none`).
       if (made.kind !== 'made') return { kind: 'refused', why: 'failed' };
@@ -599,38 +643,53 @@ export class AppReads {
   }
 
   /**
-   * The file from the daemon, at most `maxBytes` of it, checked whole against its record's size and sha256; undefined
-   * once the read is refused, or when it ended while the daemon was asked.
+   * The file from the daemon into the spool, checked whole against its record's size and sha256 as it arrives; undefined
+   * once the read is refused, or when it ended while the daemon was asked (its spooled file then removed).
    */
-  private async load(sid: string, open: OpenRead, found: Found, maxBytes: number): Promise<Buffer | undefined> {
-    const got = await this.fromDaemon(found, maxBytes);
-    if (this.sessions.get(sid) !== open) return undefined;
+  private async load(sid: string, open: OpenRead, found: Found): Promise<Source | undefined> {
+    const got = await this.spooledFromDaemon(found);
+    if (this.sessions.get(sid) !== open) {
+      if (got.ok) got.bytes.discard();
+      return undefined;
+    }
     if (!got.ok) {
       if (got.error !== undefined) this.deps.logger.error('cloud.app_read_failed', { app: open.app, error: got.error });
-      this.refuse(sid, open, got.why);
+      this.refuse(sid, open, got.why, got.outcome);
       return undefined;
     }
     return got.bytes;
   }
 
   /**
-   * The file from the daemon, at most `maxBytes` of it, checked whole against its record's size and sha256. Its one
-   * network call is `control.file`'s (`LoopbackControl.file`, on the network-site list), bounded at `READ_CALL_MS`.
+   * The file from the daemon, written to a file of the spool as it arrives, its size and sha256 checked against its
+   * record's. Its one network call is `control.file`'s (`LoopbackControl.file`, on the network-site list), bounded at
+   * {@link readCallMs} of its size. The host's disk with too little free for it is `failed`, logged `disk-full`.
    */
-  private async fromDaemon(found: Found, maxBytes: number): Promise<Fetched> {
-    const got = await this.deps.control.file(found.id, maxBytes, READ_CALL_MS);
-    if (!got.ok)
-      return got.gone
-        ? { ok: false, why: 'gone' }
-        : { ok: false, why: 'failed', error: new Error(`the daemon's file route answered ${String(got.status)}`) };
-    const { bytes } = got;
-    if (bytes.length !== found.size || createHash('sha256').update(bytes).digest('hex') !== found.sha256)
-      return {
-        ok: false,
-        why: 'failed',
-        error: new Error('the file the daemon gave is not the size or the sha256 its message named'),
-      };
-    return { ok: true, bytes };
+  private async spooledFromDaemon(found: Found): Promise<Fetched<SpoolFile>> {
+    const made = this.deps.spool.create(found.size);
+    if (!made.ok) return { ok: false, why: 'failed', outcome: 'disk-full' };
+    const { file } = made;
+    try {
+      const got = await this.deps.control.file(found.id, found.size, readCallMs(found.size));
+      if (!got.ok) {
+        file.discard();
+        return got.gone
+          ? { ok: false, why: 'gone' }
+          : { ok: false, why: 'failed', error: new Error(`the daemon's file route answered ${String(got.status)}`) };
+      }
+      const hash = createHash('sha256');
+      for await (const chunk of got.body) {
+        if (file.written + chunk.length > found.size) break;
+        file.append(chunk);
+        hash.update(chunk);
+      }
+      if (file.written === found.size && hash.digest('hex') === found.sha256) return { ok: true, bytes: file };
+      file.discard();
+      return { ok: false, why: 'failed', error: mismatch() };
+    } catch (error) {
+      file.discard();
+      throw error;
+    }
   }
 
   /**

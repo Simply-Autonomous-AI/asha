@@ -92,6 +92,7 @@ describe('asha --server and its stop signals', () => {
         fetch: globalThis.fetch,
       }),
       shutdownSignals: shutdownSignals(source),
+      exitWhenHeld: () => undefined,
       spawnServer: () => Promise.reject(new Error('not used')),
       kill: () => undefined,
       isAlive: () => true,

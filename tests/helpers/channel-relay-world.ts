@@ -19,6 +19,7 @@ import type { AgentSummary, ConversationEvent, WatchEvent } from '../../src/shar
 import type { StartedEntry, StartedStore } from '../../src/daemon/cloud/started-record.js';
 import type { AppEntry } from '../../src/daemon/cloud/app-frames.js';
 import type { JobView } from '../../src/daemon/cloud/app-jobs.js';
+import { SPOOL_HEADROOM_BYTES, type Spool, type SpoolFile, type SpoolRefusal } from '../../src/daemon/cloud/spool.js';
 import { RecordingLogger } from './fakes.js';
 
 class FakeClock {
@@ -189,7 +190,53 @@ export interface World {
   job: (job: JobView) => void;
   jobWatchers: Set<(job: JobView) => void>;
   /** An application's requests and channel (docs/plans/applications.md R62, R63, R78): absent unless a test gives one. */
-  applications: ApplicationsHook | undefined;
+  applications: Omit<ApplicationsHook, 'spool'> | undefined;
+  /** The free bytes the spool's disk reports (spool.ts): a petabyte unless a test makes it full. */
+  diskFree: number;
+  /** The relay's spool, in memory: its stream ends in microtasks, as the test clock's settling reads it. */
+  readonly spool: MemorySpool;
+  /** How many files the spool holds now: what a test reads to see a file removed. */
+  readonly spooled: () => number;
+}
+
+/**
+ * The spool of spool.ts in memory, with its disk's free bytes read from the test and its headroom kept: each file a
+ * buffer, counted while it is not discarded.
+ */
+class MemorySpool implements Spool {
+  readonly files = new Set<SpoolFile>();
+
+  constructor(private readonly free: () => number) {}
+
+  room(size: number): { readonly ok: true } | SpoolRefusal {
+    const free = this.free();
+    const needed = size + SPOOL_HEADROOM_BYTES;
+    return free < needed ? { ok: false, free, needed } : { ok: true };
+  }
+
+  create(size: number): { readonly ok: true; readonly file: SpoolFile } | SpoolRefusal {
+    const room = this.room(size);
+    if (!room.ok) return room;
+    const chunks: Buffer[] = [];
+    const files = this.files;
+    const file: SpoolFile = {
+      get written() {
+        return chunks.reduce((sum, each) => sum + each.length, 0);
+      },
+      append: (bytes) => {
+        chunks.push(Buffer.from(bytes));
+      },
+      read: (at, length) => Buffer.concat(chunks).subarray(at, at + length),
+      stream: async function* () {
+        yield await Promise.resolve(Buffer.concat(chunks));
+      },
+      discard: () => {
+        files.delete(file);
+      },
+    };
+    files.add(file);
+    return { ok: true, file };
+  }
 }
 
 export function world(): World {
@@ -218,6 +265,9 @@ export function world(): World {
     lastAt: new Map(),
     jobWatchers: new Set(),
     applications: undefined,
+    diskFree: 1e15,
+    spool: new MemorySpool(() => w.diskFree),
+    spooled: () => w.spool.files.size,
     job: (job) => {
       w.jobWatchers.forEach((watcher) => {
         watcher(job);
@@ -316,13 +366,14 @@ export function world(): World {
       get thumbnail() {
         return w.applications?.thumbnail;
       },
+      spool: w.spool,
     },
   });
   return w;
 }
 
 /** The world's applications hook, which a test that sends an `app_req` or reads an application's channel sets first. */
-function applicationsOf(w: World): ApplicationsHook {
+function applicationsOf(w: World): Omit<ApplicationsHook, 'spool'> {
   if (w.applications === undefined) throw new Error('this test gave the world no applications hook');
   return w.applications;
 }

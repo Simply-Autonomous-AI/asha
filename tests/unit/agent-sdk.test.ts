@@ -129,6 +129,9 @@ const NO_CHANNEL_SPACE = (path: string) => channelFileProblem(null, path);
 
 const ENV = { harnessUrl: 'http://host.test:4321', agentToken: 'tok' };
 const HANDLE = 'hewo-1';
+/** The consult cap's closing instruction (PAT-0, the lead's decision (b) of 2026-12-08), word for word. */
+const FINISH =
+  'Finish now: call reply, from what your consults have brought you; if you were revising a draft, reply with the last draft you sent for review, word for word, never a new one no one has reviewed.';
 /** The daemon's run id every welcome of these tests carries (docs/plans/film-crew.md R4a), unless a test says otherwise. */
 const RUN = '0123abcd';
 /** What every agent posts first, before any delivery: its announcement. */
@@ -2464,6 +2467,160 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     });
   });
 
+  it('sends a consult of an addressee its gather names capped back to the model in the exact words, so it replies instead and nothing is consulted (PAT-0)', async () => {
+    const gather = message({
+      from: 'asha',
+      to: HANDLE,
+      kind: 'internal',
+      text: "Answers to hewo-1's call: 1 answered.",
+      call: {
+        id: 'k3',
+        role: 'gather',
+        context: { from: 'user-1', text: 'Write a sentence.' },
+        requests: [{ to: 'hewo-2', text: 'Round 3. Draft: the lighthouse is red.' }],
+        answers: [{ from: 'hewo-2', outcome: 'answered', text: 'Round 3: REVISE: make it better.' }],
+        capped: { limit: 3, handles: ['hewo-2'] },
+      },
+    });
+    const again = {
+      id: 'k',
+      name: 'consult',
+      arguments: { requests: [{ to: 'hewo-2', text: 'Round 4. Draft: the lighthouse is green.' }] },
+    };
+    const c = new ScriptedClient(
+      [delivery('d1', gather)],
+      [
+        { ok: true, text: '', toolCalls: [again] },
+        { ok: true, text: '', toolCalls: [{ id: 'r', name: 'reply', arguments: { text: 'The lighthouse is red.' } }] },
+      ],
+    );
+    await serve(c, handleHelloWorld);
+    const turn = helloWorldTurnFor(gather);
+    expect(asked(c)).toEqual([
+      turn,
+      {
+        ...turn,
+        messages: [
+          ...turn.messages,
+          { role: 'assistant', content: '', toolCalls: [again] },
+          {
+            role: 'tool',
+            toolCallId: 'k',
+            content: [
+              'consult refused: hewo-2 has been consulted 3 times in this conversation, the most your recipe allows (maxConsultsPerCallee 3); do not consult it again.',
+              'The last you sent hewo-2: Round 3. Draft: the lighthouse is red.',
+              "hewo-2's answer: Round 3: REVISE: make it better.",
+              FINISH,
+            ].join('\n'),
+          },
+        ],
+      },
+    ]);
+    // No consult was posted: the turn replied with its last draft.
+    expect(c.posts).toEqual([ONLINE, WORKING, { conversation: 'm1', kind: 'output', text: 'The lighthouse is red.' }]);
+    // A consult of an addressee the gather does not name capped goes through as ever.
+    const free = new ScriptedClient(
+      [delivery('d1', gather)],
+      [
+        {
+          ok: true,
+          text: '',
+          toolCalls: [{ ...again, arguments: { requests: [{ to: 'hewo-3', text: 'Check it.' }] } }],
+        },
+      ],
+      [HEWO_2, { handle: 'hewo-3', recipe: 'hello-world', description: 'Says whatever it is asked to say.' }],
+    );
+    await serve(free, handleHelloWorld);
+    expect(free.posts).toEqual([
+      ONLINE,
+      WORKING,
+      { consult: { delivery: 'd1', requests: [{ to: 'hewo-3', text: 'Check it.' }] } },
+    ]);
+  });
+
+  it("quotes in a capped consult's correction the exchange of the addressee it names, from the gather's own requests or its earlier calls, or none it does not hold (PAT-0)", async () => {
+    const HEWO_3 = { handle: 'hewo-3', recipe: 'hello-world', description: 'Says whatever it is asked to say.' };
+    const HEWO_4 = { handle: 'hewo-4', recipe: 'hello-world', description: 'Says whatever it is asked to say.' };
+    // A gather of two addressees, the capped one second among the requests and first among the answers, and an
+    // earlier call to hewo-3 (a singleConsult caller's); the correction the model is given for consulting `to`.
+    const correction = async (limit: number, handles: string[], to: string): Promise<unknown> => {
+      const gather = message({
+        from: 'asha',
+        to: HANDLE,
+        kind: 'internal',
+        text: "Answers to hewo-1's call: 2 answered.",
+        call: {
+          id: 'k3',
+          role: 'gather',
+          context: { from: 'user-1', text: 'Write a sentence.' },
+          requests: [
+            { to: 'hewo-4', text: 'Check the spelling: the lighthouse is red.' },
+            { to: 'hewo-2', text: 'Round 2. Draft: the lighthouse is red.' },
+          ],
+          answers: [
+            { from: 'hewo-2', outcome: 'timed_out' },
+            { from: 'hewo-4', outcome: 'answered', text: 'Spelled right.' },
+          ],
+          earlier: [
+            {
+              requests: [{ to: 'hewo-3', text: 'Round 1. Draft: the sea is calm.' }],
+              answers: [{ from: 'hewo-3', outcome: 'answered', text: 'Round 1: REVISE: shorter.' }],
+            },
+          ],
+          capped: { limit, handles },
+        },
+      });
+      const again = { id: 'k', name: 'consult', arguments: { requests: [{ to, text: 'Round 3. Draft: the sea.' }] } };
+      const c = new ScriptedClient(
+        [delivery('d1', gather)],
+        [
+          { ok: true, text: '', toolCalls: [again] },
+          { ok: true, text: '', toolCalls: [{ id: 'r', name: 'reply', arguments: { text: 'The sea is calm.' } }] },
+        ],
+        [HEWO_2, HEWO_3, HEWO_4, { handle: 'hewo-5', recipe: 'hello-world', description: 'Says it.' }],
+      );
+      await serve(c, handleHelloWorld);
+      // Nothing was consulted: the turn replied.
+      expect(c.posts).toEqual([ONLINE, WORKING, { conversation: 'm1', kind: 'output', text: 'The sea is calm.' }]);
+      return asked(c)[1]?.messages.at(-1);
+    };
+    expect([
+      await correction(2, ['hewo-3', 'hewo-2'], 'hewo-2'),
+      await correction(2, ['hewo-3', 'hewo-2'], 'hewo-3'),
+      await correction(1, ['hewo-5'], 'hewo-5'),
+    ]).toEqual([
+      {
+        role: 'tool',
+        toolCallId: 'k',
+        content: [
+          'consult refused: hewo-2 has been consulted 2 times in this conversation, the most your recipe allows (maxConsultsPerCallee 2); do not consult it again.',
+          'The last you sent hewo-2: Round 2. Draft: the lighthouse is red.',
+          "hewo-2's answer: no answer (timed out)",
+          FINISH,
+        ].join('\n'),
+      },
+      {
+        role: 'tool',
+        toolCallId: 'k',
+        content: [
+          'consult refused: hewo-3 has been consulted 2 times in this conversation, the most your recipe allows (maxConsultsPerCallee 2); do not consult it again.',
+          'The last you sent hewo-3: Round 1. Draft: the sea is calm.',
+          "hewo-3's answer: Round 1: REVISE: shorter.",
+          FINISH,
+        ].join('\n'),
+      },
+      // hewo-5 was reached in a call neither the gather nor its earlier calls hold: the refusal and the instruction alone.
+      {
+        role: 'tool',
+        toolCallId: 'k',
+        content: [
+          'consult refused: hewo-5 has been consulted 1 time in this conversation, the most your recipe allows (maxConsultsPerCallee 1); do not consult it again.',
+          FINISH,
+        ].join('\n'),
+      },
+    ]);
+  });
+
   it('posts a reply_with_files through the client; a refusal is logged files.reply_refused with the file count and goes back to the model (agent-files R12)', async () => {
     const files = {
       id: 'f',
@@ -4687,6 +4844,87 @@ describe('calls in the SDK (agent-calls A1: R1, R2, R4, R5, R6, R9, R20)', () =>
       '- hewo-5 (asked prepare build-1): PREPARED 2: hewo-2 not_watertight, hewo-4 ok',
       '- hewo-3 (asked review build-1 round 1): REVISE: hewo-2: not_watertight',
       '- hewo-2 (asked build /channel/build-1/spec.json): DONE: /channel/build-1/candidates/hewo-2/',
+    ]);
+  });
+
+  it("frames a gather that names capped addressees with the limit, each one's last exchange it holds and the instruction to finish now (PAT-0)", () => {
+    const call = (capped: { limit: number; handles: string[] }) => ({
+      id: 'k3',
+      role: 'gather' as const,
+      context: { from: 'user-1', text: 'Write a sentence.' },
+      requests: [{ to: 'hewo-2', text: 'Round 3. Draft: the lighthouse is red.' }],
+      answers: [{ from: 'hewo-2', outcome: 'answered' as const, text: 'Round 3: REVISE: make it better.' }],
+      capped,
+    });
+    const frame = (c: ConversationMessage['call']) =>
+      describeMessage(message({ from: 'asha', to: HANDLE, kind: 'internal', text: 'x', call: c }), HANDLE).split('\n');
+    expect([
+      frame(call({ limit: 3, handles: ['hewo-2'] })),
+      frame(call({ limit: 1, handles: ['hewo-2', 'hewo-3'] })),
+      // A singleConsult caller's earlier call holds hewo-3's exchange; the latest to each is the one quoted.
+      frame({
+        ...call({ limit: 2, handles: ['hewo-3', 'hewo-2'] }),
+        earlier: [
+          {
+            requests: [{ to: 'hewo-3', text: 'Round 1. Draft: the sea is calm.' }],
+            answers: [{ from: 'hewo-3', outcome: 'passed' as const, reason: 'not mine' }],
+          },
+          {
+            requests: [{ to: 'hewo-2', text: 'Round 2. Draft: the lighthouse is blue.' }],
+            answers: [{ from: 'hewo-2', outcome: 'answered' as const, text: 'Round 2: REVISE: again.' }],
+          },
+        ],
+      }).slice(-6),
+      // Capped hewo-3 is not this call's addressee, so the caller may still consult hewo-2: no instruction to finish.
+      // hewo-3's earlier request is GATHER_EARLIER_ASKED_CHARS long, so it is quoted as possibly cut.
+      frame({
+        ...call({ limit: 1, handles: ['hewo-3'] }),
+        earlier: [
+          {
+            requests: [{ to: 'hewo-3', text: `Round 1. Draft: ${'a'.repeat(184)}` }],
+            answers: [{ from: 'hewo-3', outcome: 'answered' as const, text: 'Round 1: REVISE: shorter.' }],
+          },
+        ],
+      }).slice(-3),
+    ]).toEqual([
+      [
+        'You consulted 1 agent while working on this message from the user:',
+        'Write a sentence.',
+        'You asked:',
+        '- hewo-2: Round 3. Draft: the lighthouse is red.',
+        'Their answers:',
+        '- hewo-2: Round 3: REVISE: make it better.',
+        'The consult limit is reached: you may not consult hewo-2 again in this conversation; your recipe allows 3 consults of each.',
+        'The last you sent hewo-2: Round 3. Draft: the lighthouse is red.',
+        "hewo-2's answer: Round 3: REVISE: make it better.",
+        FINISH,
+      ],
+      [
+        'You consulted 1 agent while working on this message from the user:',
+        'Write a sentence.',
+        'You asked:',
+        '- hewo-2: Round 3. Draft: the lighthouse is red.',
+        'Their answers:',
+        '- hewo-2: Round 3: REVISE: make it better.',
+        'The consult limit is reached: you may not consult hewo-2, hewo-3 again in this conversation; your recipe allows 1 consult of each.',
+        // hewo-3 is not in this gather and the caller has no earlier calls: only hewo-2's exchange is quoted.
+        'The last you sent hewo-2: Round 3. Draft: the lighthouse is red.',
+        "hewo-2's answer: Round 3: REVISE: make it better.",
+        FINISH,
+      ],
+      [
+        'The consult limit is reached: you may not consult hewo-3, hewo-2 again in this conversation; your recipe allows 2 consults of each.',
+        'The last you sent hewo-3: Round 1. Draft: the sea is calm.',
+        "hewo-3's answer: passed: not mine",
+        'The last you sent hewo-2: Round 3. Draft: the lighthouse is red.',
+        "hewo-2's answer: Round 3: REVISE: make it better.",
+        FINISH,
+      ],
+      [
+        'The consult limit is reached: you may not consult hewo-3 again in this conversation; your recipe allows 1 consult of each.',
+        `The last you sent hewo-3, its first 200 characters: Round 1. Draft: ${'a'.repeat(184)}`,
+        "hewo-3's answer: Round 1: REVISE: shorter.",
+      ],
     ]);
   });
 

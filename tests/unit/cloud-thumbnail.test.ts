@@ -12,6 +12,8 @@ import {
   jpegSize,
   makeThumbnail,
   signatureFormat,
+  thumbnailMemoryMiB,
+  thumbnailTimeoutMs,
   type ThumbnailDeps,
   type ThumbnailRun,
 } from '../../src/daemon/cloud/thumbnail.js';
@@ -54,19 +56,26 @@ interface Logged {
   readonly fields: LogFields | undefined;
 }
 
+/** The bytes of a stream, read whole. */
+async function collect(input: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of input) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
 function world(runs: readonly ThumbnailRun[], tag: string | null = TAG) {
-  const calls: { args: readonly string[]; input: Uint8Array; maxStdoutBytes: number; timeoutMs: number }[] = [];
+  const calls: { args: readonly string[]; input: Buffer; maxStdoutBytes: number; timeoutMs: number }[] = [];
   const logged: Logged[] = [];
   let next = 0;
   const deps: ThumbnailDeps = {
     image: () => Promise.resolve(tag),
     runner: {
-      run: (args, input, maxStdoutBytes, timeoutMs) => {
-        calls.push({ args, input, maxStdoutBytes, timeoutMs });
+      run: async (args, input, maxStdoutBytes, timeoutMs) => {
+        calls.push({ args, input: await collect(input), maxStdoutBytes, timeoutMs });
         const run = runs[next];
         next += 1;
         if (run === undefined) throw new Error('an unexpected container');
-        return Promise.resolve(run);
+        return run;
       },
     },
     logger: {
@@ -85,12 +94,29 @@ const exited = (stdout: Buffer, code = 0, overflow = false): ThumbnailRun => ({
   stdout,
   overflow,
 });
-const file = (type: string, bytes: Uint8Array, size = bytes.length) => ({
-  id: 'f'.repeat(32),
-  type,
-  size,
-  read: () => Promise.resolve(bytes),
-});
+/**
+ * A file whose every `open` streams `bytes` in chunks of `chunk` bytes (the whole at once by default), counting the
+ * streams opened and the chunks each one was asked for.
+ */
+const file = (type: string, bytes: Uint8Array, size = bytes.length, chunk = Math.max(1, bytes.length)) => {
+  const pulled: number[] = [];
+  return {
+    id: 'f'.repeat(32),
+    type,
+    size,
+    pulled,
+    open: (): AsyncIterable<Uint8Array> => {
+      const stream = pulled.length;
+      pulled.push(0);
+      return (async function* () {
+        for (let at = 0; at < bytes.length; at += chunk) {
+          pulled[stream] = (pulled[stream] ?? 0) + 1;
+          yield await Promise.resolve(bytes.subarray(at, at + chunk));
+        }
+      })();
+    },
+  };
+};
 
 describe('R40: the host decides the format from the first 12 bytes, never the name', () => {
   it('accepts each signature for its own declared type, and nothing else', () => {
@@ -110,8 +136,8 @@ describe('R40: the host decides the format from the first 12 bytes, never the na
 });
 
 describe('R42 / A18: the container', () => {
-  it('is started with exactly the plan flags, the exact tag, and the chosen format and quality last', () => {
-    expect(containerArgs(TAG, 'asha-thumb-x', 'png', 80)).toEqual([
+  it("is started with exactly the plan flags, memory for the file's size, the exact tag, then the format, quality and size", () => {
+    expect(containerArgs(TAG, 'asha-thumb-x', 'png', 80, 15)).toEqual([
       'run',
       '--rm',
       '-i',
@@ -128,37 +154,81 @@ describe('R42 / A18: the container', () => {
       'ALL',
       '--security-opt',
       'no-new-privileges',
-      '--memory',
-      '256m',
-      '--memory-swap',
-      '256m',
       '--cpus',
       '1',
       '--pids-limit',
       '32',
+      '--memory',
+      '1281m',
+      '--memory-swap',
+      '1281m',
       TAG,
       'png',
       '80',
+      '15',
     ]);
     expect(
       THUMBNAIL_FLAGS.some((flag) => ['-v', '--volume', '--mount', '--privileged', '--cap-add'].includes(flag)),
     ).toBe(false);
   });
 
-  it('refuses a tag that is not the thumbnail image named by a digest', () => {
-    expect(() => containerArgs('asha-image-thumbnailer:latest', 'n', 'png', 80)).toThrow(/digest/);
-    expect(() => containerArgs(`asha-image-coding:${'d'.repeat(64)}`, 'n', 'png', 80)).toThrow(/digest/);
+  it('refuses a tag that is not the thumbnail image named by a digest, and a size that is not a whole number over 0', () => {
+    expect(() => containerArgs('asha-image-thumbnailer:latest', 'n', 'png', 80, 1)).toThrow(/digest/);
+    expect(() => containerArgs(`asha-image-coding:${'d'.repeat(64)}`, 'n', 'png', 80, 1)).toThrow(/digest/);
+    expect(() => containerArgs(TAG, 'n', 'png', 80, 0)).toThrow("a thumbnail's file must have a size, not 0");
+    expect(() => containerArgs(TAG, 'n', 'png', 80, 1.5)).toThrow("a thumbnail's file must have a size, not 1.5");
   });
 
-  it('gives the one file on stdin, reads at most 102,401 bytes, and bounds it at 10 seconds', async () => {
+  it("gives the container memory for the file's bytes on top of 1,280 MiB, and time for each whole MiB on top of 10 s", () => {
+    expect([1, 1_048_576, 1_048_577, 200_000_000].map((size) => thumbnailMemoryMiB(size))).toEqual([
+      1_281, 1_281, 1_282, 1_471,
+    ]);
+    // At most 3,072 MiB, a third of asha's 9 GiB VM, whatever the file (the short review of 2026-12-07, M1): a file of
+    // 1,792 MiB is the last to get its own size on top, and one of 8 GiB gets no more.
+    expect([1_879_048_192, 1_879_048_193, 8_589_934_591].map((size) => thumbnailMemoryMiB(size))).toEqual([
+      3_072, 3_072, 3_072,
+    ]);
+    expect(thumbnailMemoryMiB(1_879_048_192 - 1_048_576)).toBe(3_071);
+    expect([1, 1_048_575, 1_048_576, 200_000_000].map((size) => thumbnailTimeoutMs(size))).toEqual([
+      10_000, 10_000, 10_100, 29_000,
+    ]);
+  });
+
+  it('streams the one file to stdin, reads at most 102,401 bytes, and bounds it at 10 seconds', async () => {
     const { deps, calls } = world([exited(jpeg(320, 213, 700))]);
     const made = await makeThumbnail(deps, file('image/png', PNG));
     expect(made).toEqual({ kind: 'made', jpeg: jpeg(320, 213, 700) });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.input).toEqual(PNG);
+    expect(calls[0]?.input).toEqual(Buffer.from(PNG));
     expect(calls[0]?.maxStdoutBytes).toBe(102_401);
     expect(calls[0]?.timeoutMs).toBe(10_000);
-    expect(calls[0]?.args).toEqual(containerArgs(TAG, 'asha-thumb-0123456789ab', 'png', 80));
+    expect(calls[0]?.args).toEqual(containerArgs(TAG, 'asha-thumb-0123456789ab', 'png', 80, PNG.length));
+  });
+
+  it('reads the signature from a stream of its own, closed after 12 bytes, and gives the container a fresh stream of the whole file', async () => {
+    const { deps, calls } = world([exited(jpeg(320, 213, 700))]);
+    const input = file('image/png', PNG, PNG.length, 1);
+    expect(await makeThumbnail(deps, input)).toEqual({ kind: 'made', jpeg: jpeg(320, 213, 700) });
+    // The head's stream pulled 12 one-byte chunks and was closed; the container's pulled all 15.
+    expect(input.pulled).toEqual([12, 15]);
+    expect(calls.map((each) => each.input)).toEqual([Buffer.from(PNG)]);
+  });
+
+  it('tries a file of 200,000,000 bytes, with 1,471 MiB and 29 s, its size the last argument; each try a fresh stream', async () => {
+    const { deps, calls } = world([exited(jpeg(320, 213, 102_401), 0, true), exited(jpeg(320, 240))]);
+    const input = file('image/jpeg', JPEG_IN, 200_000_000);
+    expect(await makeThumbnail(deps, input)).toEqual({ kind: 'made', jpeg: jpeg(320, 240) });
+    expect(calls.map((each) => [each.args.at(-1), each.args.at(-2), each.timeoutMs, each.input.length])).toEqual([
+      ['200000000', '80', 29_000, JPEG_IN.length],
+      ['200000000', '50', 29_000, JPEG_IN.length],
+    ]);
+    expect(calls[0]?.args.slice(calls[0].args.indexOf('--memory'), calls[0].args.indexOf(TAG))).toEqual([
+      '--memory',
+      '1471m',
+      '--memory-swap',
+      '1471m',
+    ]);
+    expect(input.pulled).toEqual([1, 1, 1]);
   });
 
   it("never passes the agent's file name, extension or path", async () => {
@@ -171,6 +241,9 @@ describe('R42 / A18: the container', () => {
 describe('R30: what comes back, and every way it yields no thumbnail', () => {
   const cases: [string, ThumbnailRun, string][] = [
     ['a non-zero exit', exited(Buffer.alloc(0), 5), 'exit_5'],
+    ['an input not the size named', exited(Buffer.alloc(0), 3), 'size_mismatch'],
+    ['a picture of more than 268,435,456 pixels', exited(Buffer.alloc(0), 6), 'too_many_pixels'],
+    ['a container killed at its memory bound', exited(Buffer.alloc(0), 137), 'out_of_memory'],
     ['a timeout', { kind: 'timeout' }, 'timeout'],
     ['output that is not a JPEG', exited(Buffer.from('<html>')), 'not_jpeg'],
     ['a side over 320 pixels', exited(jpeg(321, 200)), 'over_side'],
@@ -194,7 +267,7 @@ describe('R30: what comes back, and every way it yields no thumbnail', () => {
       kind: 'made',
       jpeg: jpeg(320, 213, 9_000),
     });
-    expect(second.calls.map((c) => c.args.at(-1))).toEqual(['80', '50']);
+    expect(second.calls.map((c) => c.args.at(-2))).toEqual(['80', '50']);
     const third = world([big, big]);
     expect(await makeThumbnail(third.deps, file('image/webp', WEBP))).toEqual({ kind: 'none', code: 'over_size' });
     expect(third.calls).toHaveLength(2);
@@ -204,7 +277,7 @@ describe('R30: what comes back, and every way it yields no thumbnail', () => {
     const killed = exited(Buffer.alloc(102_401, 1), 137, true);
     const both = world([killed, killed]);
     expect(await makeThumbnail(both.deps, file('image/png', PNG))).toEqual({ kind: 'none', code: 'over_size' });
-    expect(both.calls.map((c) => c.args.at(-1))).toEqual(['80', '50']);
+    expect(both.calls.map((c) => c.args.at(-2))).toEqual(['80', '50']);
   });
 
   it('reads the width and height from the frame header (baseline and progressive) without decoding', () => {
@@ -223,7 +296,7 @@ describe('A3: which files start a container at all', () => {
     ['an HTML file declared image/png', file('image/png', HTML), 'signature_mismatch'],
     ['a JPEG declared image/png', file('image/png', JPEG_IN), 'signature_mismatch'],
     ['a truncated PNG signature', file('image/png', PNG.subarray(0, 5)), 'signature_mismatch'],
-    ['a file of 50 MB and one byte', file('image/png', PNG, 50 * 1024 * 1024 + 1), 'input_too_large'],
+    ['an empty file', file('image/png', new Uint8Array(), 0), 'signature_mismatch'],
   ];
   for (const [what, input, code] of none) {
     it(`${what} starts none and logs ${code}`, async () => {
@@ -234,10 +307,41 @@ describe('A3: which files start a container at all', () => {
     });
   }
 
-  it('a file of exactly 50 MB is tried', async () => {
+  it('a file of 50 MB and one byte, refused before 2026-12-07, is tried', async () => {
     const { deps, calls } = world([exited(jpeg(1, 1))]);
-    await makeThumbnail(deps, file('image/png', PNG, 50 * 1024 * 1024));
-    expect(calls).toHaveLength(1);
+    expect(await makeThumbnail(deps, file('image/png', PNG, 50 * 1024 * 1024 + 1))).toEqual({
+      kind: 'made',
+      jpeg: jpeg(1, 1),
+    });
+    expect(calls.map((each) => each.args.at(-1))).toEqual(['52428801']);
+  });
+
+  it("a file whose stream fails to the container is the runner's failure, logged, never a thrown upload", async () => {
+    const { deps, logged } = world([]);
+    const asked: string[][] = [];
+    const runner = deps.runner;
+    const counted = {
+      ...deps,
+      runner: { run: (...a: Parameters<typeof runner.run>) => (asked.push([...a[0]]), runner.run(...a)) },
+    };
+    let opened = 0;
+    const good = file('image/png', PNG);
+    const failing = {
+      ...good,
+      // The first stream, the signature's, reads; the second, the container's, fails.
+      open: (): AsyncIterable<Uint8Array> => {
+        opened += 1;
+        return opened === 1
+          ? good.open()
+          : { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('the file is gone')) }) };
+      },
+    };
+    expect(await makeThumbnail(counted, failing)).toEqual({ kind: 'none', code: 'runner_failed' });
+    expect([opened, asked.length]).toEqual([2, 1]);
+    expect(logged.map((l) => [l.event, (l.fields?.['error'] as Error | undefined)?.message])).toEqual([
+      ['cloud.thumbnail_runner_failed', 'the file is gone'],
+      ['cloud.thumbnail_none', undefined],
+    ]);
   });
 
   it('with the VM down or the image missing, no container is started', async () => {

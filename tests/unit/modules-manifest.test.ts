@@ -312,7 +312,7 @@ describe('module manifest (R2)', () => {
     // Every directory is a module, and one without a module.json fails here, but NOT_MODULES: the retired
     // Non-neural 3D Modeler's checker (docs/plans/nonneural-3d-modeler-removal.md R4) and each pack in progress
     // (tests/helpers/module-folders.ts), no modules, each asserted below to hold its exact contents. Those the public
-    // export ships; the ones it leaves out, the two packs and the film crew's suite variant, are
+    // export ships, image_generation among them from 0.2.11; the ones it leaves out, video_generation and its suite variant, are
     // tests/unit/modules-manifest-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     const wire = moduleWireNames(
       MODULES,
@@ -322,6 +322,9 @@ describe('module manifest (R2)', () => {
       'aws_cli__codepipeline_get_state',
       'aws_cli__codepipeline_retry_stage',
       'aws_cli__s3_upload',
+      'image_generation__generate',
+      'image_generation__edit',
+      'image_generation__crops',
       'suite_app_stage__ok',
       'suite_app_stage__fail',
       'suite_image_generation__generate',

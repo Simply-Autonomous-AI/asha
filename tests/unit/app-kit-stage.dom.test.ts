@@ -34,11 +34,62 @@ describe('the stage on a narrow host (the lead, 2026-12-04)', () => {
     win.resizeCallbacks.forEach((callback) => {
       callback();
     });
+    // In the observer's report the labels are freed at once; the host's own height waits for the next frame.
     expect([host.style.getPropertyValue('min-height'), models[0]?.style.getPropertyValue('max-width')]).toEqual([
-      '',
+      '218px',
       '',
     ]);
+    win.runFrames(16);
+    expect(host.style.getPropertyValue('min-height')).toBe('');
     stage.destroy();
+  });
+
+  // WebKit says a host that changes its own size inside its size report as a page error ("ResizeObserver loop
+  // completed with undelivered notifications"; the VM, 2026-12-07, a phone's width changed under a narrow stage).
+  it('never changes the host’s height inside the size observer’s report: it grows in the next frame', () => {
+    const { win, host, env } = rig();
+    host.rect = { width: 390, height: 200 };
+    const stage = createStage(asHtml(host), env);
+    stage.update(model());
+    win.runFrames(16);
+    host.style.setProperty('min-height', '');
+    const before = win.requested;
+    host.rect = { width: 320, height: 200 };
+    win.resizeCallbacks.forEach((callback) => {
+      callback();
+    });
+    expect([host.style.getPropertyValue('min-height'), win.requested - before]).toEqual(['', 1]);
+    win.runFrames(32);
+    expect(host.style.getPropertyValue('min-height')).toBe('218px');
+    stage.destroy();
+  });
+
+  it('drops a height that waits when a newer one is set outside a report, and on destroy', () => {
+    const { win, host, env } = rig({ reduced: true });
+    host.rect = { width: 390, height: 200 };
+    const stage = createStage(asHtml(host), env);
+    stage.update(model());
+    win.runFrames(16);
+    host.rect = { width: 1280, height: 470 };
+    win.resizeCallbacks.forEach((callback) => {
+      callback();
+    });
+    // Two frames wait: the wide stage's drawing and the height's removal.
+    expect([host.style.getPropertyValue('min-height'), win.frames.size]).toEqual(['218px', 2]);
+    host.rect = { width: 390, height: 200 };
+    stage.update(model());
+    expect([host.style.getPropertyValue('min-height'), win.frames.size]).toEqual(['218px', 1]);
+    win.runFrames(32);
+    expect(host.style.getPropertyValue('min-height')).toBe('218px');
+    host.rect = { width: 1280, height: 470 };
+    win.resizeCallbacks.forEach((callback) => {
+      callback();
+    });
+    expect(win.frames.size).toBe(2);
+    stage.destroy();
+    expect(win.frames.size).toBe(0);
+    win.runFrames(48);
+    expect(host.style.getPropertyValue('min-height')).toBe('218px');
   });
 });
 

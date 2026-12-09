@@ -58,6 +58,9 @@ import {
 import { agreeToLicences } from './licences.js';
 import { testModules } from './modules.js';
 import type { InstalledModule } from '../../src/daemon/modules/index.js';
+import { TeamNotesStore } from '../../src/daemon/notes/index.js';
+import { TeamNotesService } from '../../src/daemon/notes/service.js';
+import { TEAM_NOTE_SCOPES } from '../../src/shared/notes.js';
 
 /** The image a persisted memory recipe needs (R1, R12). */
 export const KEEPER_MANIFEST = { tools: [], keepsMemory: true, eraseUser: true, stateSchema: 1 };
@@ -164,6 +167,8 @@ export interface Harness {
   readonly modelServer: FakeModelServer;
   readonly fetch: FakeFetch;
   readonly state: StateStore;
+  /** The teams' notes store over the same state folder, when the options asked for it (team-notes R15, R16). */
+  readonly notes: TeamNotesStore | undefined;
   /** The filesystem the state store runs on: a test reads back what it holds through it. */
   readonly fs: StateFs;
   readonly supervisor: AgentSupervisor;
@@ -175,6 +180,8 @@ export interface Harness {
   readonly inbox: Map<string, Delivery[]>;
   /** Each container's token, by name. */
   readonly tokens: Map<string, string>;
+  /** What each container's connect answered, its welcome's source, by name (docs/plans/archive/team-notes.md R12). */
+  readonly welcomes: Map<string, OnlineAgent>;
   /** Each `bounds` event a container's stream was sent, by container name, in order (docs/plans/film-crew.md R32). */
   readonly boundsHeard: Map<string, SpaceBounds[]>;
   /** Every report to `sink` and `teamSink`: members, phases, announcements (with resumed), resent conversations, launched. */
@@ -264,6 +271,8 @@ export interface HarnessOptions {
   readonly packs?: readonly PackRoot[];
   /** A workspace team's install stops (coding-team R8, R36); none unless given. */
   readonly installs?: NonNullable<AgentSupervisorProps['installs']>;
+  /** The teams' notes, listed, reset and erased with saved state (docs/plans/archive/team-notes.md R15, R16); none unless true. */
+  readonly notes?: boolean;
 }
 
 /** A supervisor with persisted agents; see the file's comment. */
@@ -282,13 +291,19 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     record: () => undefined,
   });
   const fs = options.fs ?? nodeStateFs;
-  const state = new StateStore({
+  // The notes ask saved state's own git-tree check, as the daemon wires them (docs/plans/archive/team-notes.md R1).
+  const notes: TeamNotesStore | undefined =
+    options.notes === true
+      ? new TeamNotesStore({ dir: join(home, 'state'), fs, clock, logger, guard: () => state.guard() })
+      : undefined;
+  const state: StateStore = new StateStore({
     dir: join(home, 'state'),
     fs,
     logger,
     clock,
     insideGitTree: () => Promise.resolve(false),
     ...(options.transcripts === undefined ? {} : { transcripts: options.transcripts }),
+    ...(notes === undefined ? {} : { notes }),
   });
   const files = new ChannelFileSpaces({
     runtime,
@@ -334,6 +349,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     llamaServerVersion: () =>
       Promise.resolve({ ok: true, line: 'version: 0.7.0 (build 1, commit 0)', version: [0, 7, 0] }),
     ashaHome: home,
+    // The notes routes over the same store, as compose.ts builds them (docs/plans/archive/team-notes.md R4–R7).
+    ...(notes === undefined ? {} : { notes: new TeamNotesService({ store: notes, scopes: TEAM_NOTE_SCOPES, logger }) }),
   });
   let ids = 0;
   const channels = new Channels({
@@ -348,6 +365,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   });
   const inbox = new Map<string, Delivery[]>();
   const tokens = new Map<string, string>();
+  const welcomes = new Map<string, OnlineAgent>();
   const boundsHeard = new Map<string, SpaceBounds[]>();
   const { reports, sink, teamSink } = recordingSinks();
   const events: ConversationEvent[] = [];
@@ -358,12 +376,13 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
         tokens.set(spec.name, token);
         inbox.set(spec.name, []);
         boundsHeard.set(spec.name, []);
-        supervisor.connect(
+        const welcome = supervisor.connect(
           token,
           options.base ?? 'keep',
           (d) => present(inbox.get(spec.name), `the inbox entry for ${spec.name}`).push(d),
           (bounds) => present(boundsHeard.get(spec.name), `the bounds heard by ${spec.name}`).push(bounds),
         );
+        welcomes.set(spec.name, welcome);
         supervisor.post(token, { kind: 'status', text: 'Hi' });
       });
     };
@@ -378,6 +397,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     modelServer,
     fetch: fakeFetch,
     state,
+    notes,
     fs,
     supervisor,
     files,
@@ -385,6 +405,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     main,
     inbox,
     tokens,
+    welcomes,
     boundsHeard,
     reports,
     sink,

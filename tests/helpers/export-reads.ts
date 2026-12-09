@@ -54,6 +54,49 @@ export function recordedLeaks(record: TreeReads, manifest: Manifest): Leak[] {
     );
 }
 
+/**
+ * A relative module specifier in a source's text, its quote kept apart: `from '../x.js'`, `import '../x.js'`,
+ * `import('../x.js')` and `export … from './x.js'`. It matches "from '../helpers/a.js'", "import('./b.mjs')" and
+ * "import '../c.js'", and rejects "from 'node:fs'" and "from 'vitest'". Tester:
+ * https://regex101.com/?regex=%5Cb(%3F%3Afrom%7Cimport)%5B%5Cs(%5D*(%5B%27%22%5D)(%5C.%5C.%3F%5C%2F%5B%5E%27%22%5D%2B)%5C1&testString=from%20%27..%2Fhelpers%2Fa.js%27%0Aimport(%27.%2Fb.mjs%27)%0Aimport%20%27..%2Fc.js%27%0Afrom%20%27node%3Afs%27%0Afrom%20%27vitest%27&flags=g
+ */
+const RELATIVE_IMPORT = /\b(?:from|import)[\s(]*(['"])(\.\.?\/[^'"]+)\1/g;
+
+/** The files a relative specifier may name, in the order TypeScript and Node look: itself, then `.js` as `.ts`, `.tsx`
+ * or `.mts`, `.mjs` as `.mts`. */
+function candidates(path: string): string[] {
+  if (path.endsWith('.mjs')) return [path, `${path.slice(0, -'.mjs'.length)}.mts`];
+  if (path.endsWith('.js')) {
+    const stem = path.slice(0, -'.js'.length);
+    return [path, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`];
+  }
+  return [path];
+}
+
+/**
+ * Each relative import in a shipped source's `text` whose file, among the tree's `tracked` files, the export leaves out
+ * — a clone of the export cannot resolve it, so its lint and its tests fail there (the release 0.2.11's oss:check of
+ * da68802db: the shipped tests/integration/daemon-exit.test.ts imported tests/helpers/loopback-appsync.ts and the
+ * shipped tests/unit/suite-app-stage-tree.test.ts tools/stage-e2e/place-stub.mjs, both excluded, and none of the
+ * readers above looks at an import). A comment line is not read; a specifier naming no tracked file is left to the
+ * type check.
+ */
+export function importLeaks(file: string, text: string, manifest: Manifest, tracked: ReadonlySet<string>): Leak[] {
+  if (classify(manifest, file) !== 'ship') return [];
+  return text.split('\n').flatMap((line, i) => {
+    const code = line.trimStart();
+    if (code.startsWith('//') || code.startsWith('*')) return [];
+    return [...line.matchAll(RELATIVE_IMPORT)].flatMap((m) => {
+      const target = candidates(posix.normalize(posix.join(posix.dirname(file), m[2] ?? ''))).find((c) =>
+        tracked.has(c),
+      );
+      return target !== undefined && classify(manifest, target) === 'exclude'
+        ? [{ file, line: i + 1, path: target }]
+        : [];
+    });
+  });
+}
+
 /** The shipped unit tests whose line in `record` holds `.` or a folder that holds a path the export leaves out. */
 export function walkers(record: TreeReads, manifest: Manifest): string[] {
   const walks = (read: string): boolean =>

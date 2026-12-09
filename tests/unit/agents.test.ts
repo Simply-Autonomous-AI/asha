@@ -1773,15 +1773,17 @@ describe('AgentSupervisor.ensureOnline', () => {
 
 describe('AgentSupervisor lifecycle', () => {
   it.each([
-    ['names singleConsult', { ...FIXTURE_RECIPE, singleConsult: true as const }, true, false, false],
-    ['does not name it', FIXTURE_RECIPE, false, false, false],
+    ['names singleConsult', { ...FIXTURE_RECIPE, singleConsult: true as const }, true, false, false, undefined],
+    ['does not name it', FIXTURE_RECIPE, false, false, false, undefined],
     // docs/plans/film-crew.md R3a: the member record carries selfDelivery, as it carries singleConsult.
-    ['names selfDelivery', { ...FIXTURE_RECIPE, selfDelivery: true as const }, false, true, false],
+    ['names selfDelivery', { ...FIXTURE_RECIPE, selfDelivery: true as const }, false, true, false, undefined],
     // docs/plans/coding-team.md R27: and progressBound, so its statuses restart its bound.
-    ['names progressBound', { ...FIXTURE_RECIPE, progressBound: true as const }, false, false, true],
+    ['names progressBound', { ...FIXTURE_RECIPE, progressBound: true as const }, false, false, true, undefined],
+    // The teams audit's PAT-0: and maxConsultsPerCallee, which the channel counts its consults by; absent otherwise.
+    ['names maxConsultsPerCallee', { ...FIXTURE_RECIPE, maxConsultsPerCallee: 3 }, false, false, false, 3],
   ])(
     'joins an agent whose recipe %s as a channel member with that flag, beside nestedCalls, and describes it so (3d-modeler R15a)',
-    async (_, recipe, singleConsult, selfDelivery, progressBound) => {
+    async (_, recipe, singleConsult, selfDelivery, progressBound, maxConsultsPerCallee) => {
       const t = await setup(recipe);
       const join = vi.spyOn(t.main, 'join');
       t.connectOnStart();
@@ -1799,10 +1801,15 @@ describe('AgentSupervisor lifecycle', () => {
             selfDelivery,
             progressBound,
             noPass: false,
+            ...(maxConsultsPerCallee === undefined ? {} : { maxConsultsPerCallee }),
           },
           { held: false },
         ],
       ]);
+      // The cap is a key only when the recipe names one (toEqual alone would take an undefined one as absent).
+      expect('maxConsultsPerCallee' in present(join.mock.calls[0], 'the join')[1]).toBe(
+        maxConsultsPerCallee !== undefined,
+      );
       expect(agent.singleConsult).toBe(singleConsult ? true : undefined);
       expect('singleConsult' in agent).toBe(singleConsult);
     },
@@ -4552,6 +4559,122 @@ describe('launching a team (collaborating-agents R5, R11; A9)', () => {
     expect(t.runtime.starts).toEqual([]);
     expect(t.supervisor.list()).toEqual([]);
     expect(t.events.filter((e) => !e.startsWith('member '))).toEqual([]);
+  });
+
+  describe('team notes cloud (docs/plans/archive/team-notes.md R4, R12, R14; A17, A18)', () => {
+    const NOTES = { kinds: [{ kind: 'fact', scope: 'server', writers: ['memo'] }] };
+    /** memo and scout, scout granting a module that lists a host; team.json with `notes` when given. */
+    async function cloudTeam(notes: unknown) {
+      const home = await mkdtemp(join(tmpdir(), 'asha-notes-'));
+      const search = await installedModule(home, cloudToolManifest());
+      await storeSecrets(home, 'fixture_search', ['SEARCH_KEY']);
+      const members = [
+        { name: 'memo', recipe: 'memo.json' },
+        { name: 'scout', recipe: 'scout.json' },
+      ];
+      const t = await teamSetup(
+        members,
+        {
+          'memo.json': member('memo'),
+          'scout.json': member('scout', {
+            messageTimeoutMs: 5_000 + TURN_OVERHEAD_MS,
+            modules: ['fixture_search/search'],
+          }),
+        },
+        { installed: new Map([['fixture_search', search]]), home },
+      );
+      if (notes !== undefined)
+        await writeFile(
+          join(t.dir, 'team.json'),
+          JSON.stringify({ id: 'crew', description: 'A crew.', entry: 'memo', members, notes }),
+        );
+      t.connectOnStart();
+      return t;
+    }
+
+    it('a team with notes whose member grants a module listing a host is refused module_refused before any member starts', async () => {
+      const t = await cloudTeam(NOTES);
+      const error = await t.supervisor.launchTeam('crew', t.main, t.sink).catch((e: unknown) => e);
+      expect(error).toEqual(
+        new TeamLaunchFailed(
+          'crew',
+          'scout',
+          new ModuleRefused(
+            `${join(t.dir, 'scout.json')}: team crew keeps notes, and its member scout is cloud-granted (fixture_search): team notes never leave the machine (team-notes R14)`,
+          ),
+        ),
+      );
+      expect(classify(error)).toBe('module_refused');
+      expect(t.runtime.starts).toEqual([]);
+      expect(t.supervisor.list()).toEqual([]);
+    });
+
+    it("a team with notes whose member's launch grant names a hosted model is refused at its load: a launched recipe runs on its launcher's model", async () => {
+      const home = await mkdtemp(join(tmpdir(), 'asha-notes-'));
+      const provider = await installedModule(home, providerManifest());
+      await storeSecrets(home, 'fixture_provider', ['VENDOR_KEY']);
+      const members = [{ name: 'memo', recipe: 'memo.json' }];
+      const t = await teamSetup(
+        members,
+        {
+          'memo.json': member('memo', { launch: { recipes: ['scoutling'], maxPerConversation: 1 } }),
+          'scoutling.json': member('scoutling', { model: 'fixture_provider/small' }),
+        },
+        { installed: new Map([['fixture_provider', provider]]), home },
+      );
+      await writeFile(
+        join(t.dir, 'team.json'),
+        JSON.stringify({ id: 'crew', description: 'A crew.', entry: 'memo', members, notes: NOTES }),
+      );
+      t.connectOnStart();
+      const error = await t.supervisor.launchTeam('crew', t.main, t.sink).catch((e: unknown) => e);
+      expect(error).toEqual(
+        new TeamDefinitionError(
+          join(t.dir, 'team.json'),
+          'memo',
+          'launch names "scoutling": a launched recipe runs on the granting recipe\'s image "greeter-image" and model "tiny-model", not "greeter-image" and "fixture_provider/small"',
+        ),
+      );
+      expect(t.runtime.starts).toEqual([]);
+    });
+
+    it('the same team without notes launches', async () => {
+      const t = await cloudTeam(undefined);
+      const agents = await t.supervisor.launchTeam('crew', t.main, t.sink);
+      expect(agents.map((a) => [a.handle, 'notes' in a])).toEqual([
+        ['memo-1', false],
+        ['scout-1', false],
+      ]);
+    });
+
+    it("a team with notes and nothing cloud-granted launches, each member's welcome naming the kinds and whether it writes them", async () => {
+      const t = await teamSetup(
+        [
+          { name: 'memo', recipe: 'memo.json' },
+          { name: 'scout', recipe: 'scout.json' },
+        ],
+        { 'memo.json': member('memo'), 'scout.json': member('scout') },
+      );
+      await writeFile(
+        join(t.dir, 'team.json'),
+        JSON.stringify({
+          id: 'crew',
+          description: 'A crew.',
+          entry: 'memo',
+          members: [
+            { name: 'memo', recipe: 'memo.json' },
+            { name: 'scout', recipe: 'scout.json' },
+          ],
+          notes: NOTES,
+        }),
+      );
+      t.connectOnStart();
+      const agents = await t.supervisor.launchTeam('crew', t.main, t.sink);
+      expect(agents.map((a) => [a.handle, a.notes])).toEqual([
+        ['memo-1', { kinds: [{ kind: 'fact', scope: 'server', write: true }] }],
+        ['scout-1', { kinds: [{ kind: 'fact', scope: 'server', write: false }] }],
+      ]);
+    });
   });
 
   it('a failed team launch leaves no persistence behind: a solo launch after it gets no board entry (agent-persistence R1; the s1 review R1-DESIGN-008)', async () => {

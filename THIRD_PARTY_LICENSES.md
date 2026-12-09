@@ -132,7 +132,7 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `lcms2-2.19-r0.apk` | lcms2 | 2.19-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libattr-2.5.2-r2.apk` | libattr | 2.5.2-r2 | LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libbsd-0.12.2-r0.apk` | libbsd | 0.12.2-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `libcrypto3-3.5.9-r1.apk` | libcrypto3 | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libcrypto3-3.5.10-r0.apk` | libcrypto3 | 3.5.10-r0 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libgfortran-15.2.0-r5.apk` | libgfortran | 15.2.0-r5 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libimagequant-4.2.2-r0.apk` | libimagequant | 4.2.2-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
 | `libintl-1.0-r0.apk` | libintl | 1.0-r0 | LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
@@ -141,7 +141,7 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `libpng-1.6.59-r0.apk` | libpng | 1.6.59-r0 | Libpng | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libproc2-4.0.6-r0.apk` | libproc2 | 4.0.6-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libsharpyuv-1.6.0-r0.apk` | libsharpyuv | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `libssl3-3.5.9-r1.apk` | libssl3 | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libssl3-3.5.10-r0.apk` | libssl3 | 3.5.10-r0 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libwebp-1.6.0-r0.apk` | libwebp | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libwebpdemux-1.6.0-r0.apk` | libwebpdemux | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libwebpmux-1.6.0-r0.apk` | libwebpmux | 1.6.0-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
@@ -152,7 +152,7 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 | `oniguruma-6.9.10-r0.apk` | oniguruma | 6.9.10-r0 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `openblas-0.3.30-r2.apk` | openblas | 0.3.30-r2 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |
 | `openjpeg-2.5.4-r2.apk` | openjpeg | 2.5.4-r2 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `openssl-3.5.9-r1.apk` | openssl | 3.5.9-r1 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `openssl-3.5.10-r0.apk` | openssl | 3.5.10-r0 | Apache-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `perl-5.42.3-r0.apk` | perl | 5.42.3-r0 | Artistic-1.0-Perl OR GPL-1.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `procps-ng-4.0.6-r0.apk` | procps-ng | 4.0.6-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `py3-numpy-2.4.6-r0.apk` | py3-numpy | 2.4.6-r0 | BSD-3-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/APKINDEX.tar.gz> |

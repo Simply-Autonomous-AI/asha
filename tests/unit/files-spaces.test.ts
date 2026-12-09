@@ -21,8 +21,11 @@ import {
   spaceLockWaitMs,
   SpaceHoldsFiles,
   SpaceNotMade,
+  UPLOAD_DISK_HEADROOM_BYTES,
   UPLOAD_LOCK_WAIT_MS,
   WRITE_BACK_FINISH_MS,
+  drainBounds,
+  uploadCopyMs,
   type DownloadSink,
   type DrainOutcome,
   type SnapshotPlan,
@@ -79,8 +82,12 @@ const MEASURE = `listSpace ${VOLUME} "" 10000`;
  * `<type> <size> <mtimeMs> <name>` — then nothing vanished, nothing unnamed, a disk's free bytes and size, and `end`,
  * every line ended by a NUL.
  */
+/** The free bytes of asha's VM disk a faked listing reports: 100 GB, past any upload's headroom here. */
+const FREE = 100_000_000_000;
 const page = (...lines: string[]): string =>
-  [...lines, 'vanished 0', 'unnamed 0 0', 'free 1 2', 'end'].map((line) => `${line}\0`).join('');
+  [...lines, 'vanished 0', 'unnamed 0 0', `free ${String(FREE)} ${String(FREE * 2)}`, 'end']
+    .map((line) => `${line}\0`)
+    .join('');
 
 /** How a listing's one-shot ended, scripted: exit 0 with an empty standard output and standard error unless given. */
 const listed = (run: { code?: number; stdout?: string; stderr?: string }): ListSpaceRun => ({
@@ -1644,9 +1651,16 @@ describe('an upload (R3a, A4)', () => {
       1,
     ],
     [
-      'a size over 25,000,000',
-      JSON.stringify([{ name: 'x', size: 25_000_001, sha256: 'a'.repeat(64) }]),
-      "x's size is not a whole number of bytes from 0 to 25000000",
+      'a size that is not a whole number',
+      JSON.stringify([{ name: 'x', size: 1.5, sha256: 'a'.repeat(64) }]),
+      "x's size is not a whole number of bytes from 0",
+      'x',
+      1,
+    ],
+    [
+      'a size past the safe integers',
+      JSON.stringify([{ name: 'x', size: 2 ** 53, sha256: 'a'.repeat(64) }]),
+      "x's size is not a whole number of bytes from 0",
       'x',
       1,
     ],
@@ -2016,41 +2030,54 @@ describe('an upload (R3a, A4)', () => {
     ]);
   });
 
-  it('a space whose files would pass 256,000,000 bytes: 413 space_bytes; one they reach exactly is accepted', async () => {
+  it("an upload past the space's 256,000,000 bytes raises the space to hold it, logged; one that would leave asha's VM disk under a gigabyte free is 413 space_bytes, in plain words (2026-12-07)", async () => {
     const { runtime, spaces, logger } = await ready();
     // Each measurement's listing, scripted: one file of 255,999,995 bytes, which a listing names by its size alone, so
-    // no file of that size is held.
-    runtime.onListSpace = () => Promise.resolve(listed({ stdout: page('file 255999995 1 big') }));
+    // no file of that size is held; the disk 1 GiB and 6 bytes free, then a byte less.
+    let free = 1_073_741_830;
+    runtime.onListSpace = () =>
+      Promise.resolve(
+        listed({
+          stdout: ['file 255999995 1 big', 'vanished 0', 'unnamed 0 0', `free ${String(free)} 2000000000000`, 'end']
+            .map((line) => `${line}\0`)
+            .join(''),
+        }),
+      );
     expect(
       await spaces.upload({
         channel: 'lab',
         user: 'u',
         body: body([{ name: 'a', content: Buffer.alloc(6) }]).iterable,
       }),
-    ).toEqual({
-      ok: false,
-      status: 413,
-      reason: 'space_bytes',
-      detail: 'the space would hold 256000001 bytes, over its bound of 256000000',
-      drain: DRAIN,
-    });
+    ).toEqual(accepted(1, 2, [['a', Buffer.alloc(6)]]));
+    expect(spaces.boundsOf('lab').bytes).toBe(256_000_001);
+    free -= 1;
+    const detail =
+      "asha's VM disk has 1.07 GB free, and taking this 0.00 GB upload needs 1.07 GB: free some space in it and try again";
     expect(
       await spaces.upload({
         channel: 'lab',
         user: 'u',
-        body: body([{ name: 'a', content: Buffer.alloc(5) }]).iterable,
+        body: body([{ name: 'a', content: Buffer.alloc(6) }]).iterable,
       }),
-    ).toEqual(accepted(1, 2, [['a', Buffer.alloc(5)]]));
+    ).toEqual({ ok: false, status: 413, reason: 'space_bytes', detail, drain: DRAIN });
     expect(runtime.calls).toEqual([
-      MEASURE,
       MEASURE,
       `copyIn ${HOLDER}`,
       `copyIn ${HOLDER} input ended, end blocks present`,
       `copyIn ${HOLDER} exit 0`,
+      MEASURE,
     ]);
+    // The space's own copy at docker's bound, then the upload's: 60 s and its 6 bytes at half a megabyte a second.
+    expect(runtime.copyInBounds).toEqual([undefined, 60_001]);
     expect(logger.entries).toEqual([
       CREATED,
-      refusedRecord('space_bytes', 'the space would hold 256000001 bytes, over its bound of 256000000'),
+      {
+        level: 'info',
+        event: 'files.bounds_raised',
+        fields: { channel: 'lab', from: 256_000_000, to: 256_000_001, by: 'upload' },
+      },
+      refusedRecord('space_bytes', detail),
     ]);
   });
 
@@ -2251,7 +2278,16 @@ describe("a refused upload's drain (docs/plans/archive/portal.md R8b)", () => {
     },
   );
 
-  it('a body that keeps sending a byte every 25 s: the drain ends over_time at 60 s, having read 2 bytes', async () => {
+  it("sizes a drain by the bytes its manifest names, and an upload's copy by its own (2026-12-07: no largest upload)", () => {
+    expect([0, 300_000_000].map(drainBounds)).toEqual([
+      { maxTotal: 250_008_192, maxMs: 60_000 },
+      { maxTotal: 300_008_192, maxMs: 660_000 },
+    ]);
+    expect([0, 1, 200_000_000].map(uploadCopyMs)).toEqual([60_000, 60_001, 460_000]);
+    expect(UPLOAD_DISK_HEADROOM_BYTES).toBe(1_073_741_824);
+  });
+
+  it('a body that keeps sending a byte every 25 s: the drain ends over_time at 60 s and its 100 named bytes at half a megabyte a second (60,001 ms), having read 2 bytes', async () => {
     const { logger, drain } = await refused({
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(`${MANIFEST}\n`);
@@ -2263,7 +2299,7 @@ describe("a refused upload's drain (docs/plans/archive/portal.md R8b)", () => {
     });
     let outcome: DrainOutcome | undefined;
     void drain(new Promise(() => undefined)).then((o) => (outcome = o));
-    await vi.advanceTimersByTimeAsync(59_999);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome).toBe('over_time');
@@ -5959,19 +5995,11 @@ describe("a space's bounds, raised by an allowance (docs/plans/film-crew.md R32)
     });
   });
 
-  it('an upload into a space holding 256,000,000 bytes is refused space_bytes until a raise of the bytes, then accepted', async () => {
+  it('an upload into a space holding 256,000,000 bytes is taken with no raise, the space raised by the upload itself (2026-12-07)', async () => {
     const { spaces, runtime } = await ready();
     runtime.onListSpace = () => Promise.resolve(listed({ stdout: page('file 256000000 1 reel-1.mp4') }));
-    const upload = () => uploadOne(spaces);
-    expect(await upload()).toEqual({
-      ok: false,
-      status: 413,
-      reason: 'space_bytes',
-      detail: 'the space would hold 256000001 bytes, over its bound of 256000000',
-      drain: DRAIN,
-    });
-    spaces.raise('lab', SIZED);
-    expect(await upload()).toEqual(accepted(1, 2, [['a.txt', Buffer.from('a')]]));
+    expect(await uploadOne(spaces)).toEqual(accepted(1, 2, [['a.txt', Buffer.from('a')]]));
+    expect(spaces.boundsOf('lab').bytes).toBe(256_000_001);
   });
 
   it('a write-back into a space faked at 10 GB is admitted once the bytes are raised past it, and refused space_full naming the raised bound one byte over', async () => {

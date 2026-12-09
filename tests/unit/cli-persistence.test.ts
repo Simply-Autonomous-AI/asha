@@ -91,6 +91,9 @@ async function context(over: ContextOverride = {}) {
       throw new Error('dependencies not expected');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: () => Promise.reject(new Error('spawnServer not expected')),
     kill: () => undefined,
     isAlive: () => false,
@@ -1173,3 +1176,137 @@ describe('--list-state and --reset-state: the refusals and failures the cases ab
 
 /** ERASE_CLOSED (src/shared/state-lines.ts), written out: what a user reads when an erase's stream ends early. */
 const ERASE_CLOSED_LINE = '✗ the daemon closed the erase before it finished; see its log\n';
+
+// docs/plans/archive/team-notes.md R15, R16 (A19's CLI half, A21): `--reset-state notes=<team>`, and an erase whose user has
+// notes and no memory on the channel.
+describe('--reset-state and team notes (team-notes R15, R16)', () => {
+  const NOTE_FILE = {
+    kind: 'team' as const,
+    identity: 't1/user/main/94f4f131f1cc0de5',
+    asset: 'notes' as const,
+    bytes: 457,
+    savedAt: '2026-12-07T00:00:00.000Z',
+    full: false,
+    tainted: false,
+  };
+  const listing: StateListResponse = {
+    assets: [
+      NOTE_FILE,
+      { ...NOTE_FILE, identity: 't1/server', bytes: 239 },
+      { ...NOTE_FILE, identity: 't2/server', bytes: 240 },
+    ],
+    pending: [],
+    totalBytes: 936,
+  };
+
+  it('a user with only notes files on main is not refused nothing matches: the erase confirms them and runs', async () => {
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, listing);
+      return stream([
+        { type: 'notes_erased', team: 't1', channel: 'main', notes: 2, bytes: 457 },
+        { type: 'erase_done' },
+      ]);
+    });
+    const { ctx, home, out, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', 'channel=main', 'user=alice', '--yes'], ctx)).toBe(EXIT.ok);
+    expect(out).toEqual([
+      'team t1/user/main/94f4f131f1cc0de5 notes 457 2026-12-07T00:00:00.000Z\n',
+      'total 457 in 1 assets\n',
+      'erased user alice from team t1 notes (2 notes, 457 bytes)\n',
+    ]);
+    expect(err).toEqual([]);
+    // The daemon found, the listing the confirmation shows, then the one erase: {channel, user} alone.
+    expect(f.requests.map((r) => r.url)).toEqual([
+      'http://127.0.0.1:5555/v1/health',
+      'http://127.0.0.1:5555/v1/health',
+      'http://127.0.0.1:5555/v1/state',
+      'http://127.0.0.1:5555/v1/state/reset',
+    ]);
+    const erase = present(f.requests.at(-1), 'the erase request');
+    expect([erase.init?.method, JSON.parse(present(erase.init, 'erase.init').body as string)]).toEqual([
+      'POST',
+      { channel: 'main', user: 'alice' },
+    ]);
+  });
+
+  it('notes=t1 through a daemon: its files listed and confirmed, the request {notes: t1} alone, its removals printed', async () => {
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, listing);
+      return json(200, {
+        removed: [
+          { kind: 'team', identity: 't1/server', asset: 'notes', bytes: 239 },
+          { kind: 'team', identity: 't1/user/main/94f4f131f1cc0de5', asset: 'notes', bytes: 457 },
+        ],
+      });
+    });
+    const { ctx, home, out } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', 'notes=t1', '--yes'], ctx)).toBe(EXIT.ok);
+    const last = present(f.requests.at(-1), 'f.requests.at(-1)');
+    expect(last.url).toBe('http://127.0.0.1:5555/v1/state/reset');
+    expect(JSON.parse(present(last.init, 'last.init').body as string)).toEqual({ notes: 't1' });
+    expect(out).toEqual([
+      'team t1/user/main/94f4f131f1cc0de5 notes 457 2026-12-07T00:00:00.000Z\n',
+      'team t1/server notes 239 2026-12-07T00:00:00.000Z\n',
+      'total 696 in 2 assets\n',
+      'removed team t1/server notes (239 bytes)\n',
+      'removed team t1/user/main/94f4f131f1cc0de5 notes (457 bytes)\n',
+    ]);
+  });
+
+  it('notes=t1 refused online prints the detail; a team with no notes is nothing matches, no reset sent; exit 1', async () => {
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, listing);
+      return json(409, { error: 'team t1 is online on channel lab; stop it first (asha --stop)', reason: 'online' });
+    });
+    const { ctx, home, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', 'notes=t1', '--yes'], ctx)).toBe(EXIT.failed);
+    expect(await runCli(['--reset-state', 'notes=t9', '--yes'], ctx)).toBe(EXIT.failed);
+    expect(err).toEqual([
+      '✗ team t1 is online on channel lab; stop it first (asha --stop)\n',
+      '✗ nothing saved matches notes=t9\n',
+    ]);
+    const resets = f.requests.filter((r) => r.url.endsWith('/v1/state/reset'));
+    expect(resets.map((r) => JSON.parse(present(r.init, 'r.init').body as string) as unknown)).toEqual([
+      { notes: 't1' },
+    ]);
+  });
+
+  it('notes=t1 offline: the files removed under daemon.lock; then nothing matches', async () => {
+    const { ctx, home, out, err } = await context();
+    const dir = join(home, 'state', 'teams', 't1', 'notes');
+    await mkdir(dir, { recursive: true });
+    const file = JSON.stringify({ schema: 1, team: 't1', scope: 'server', written: 0, notes: [] });
+    await writeFile(join(dir, 'server.json'), file);
+    expect(await runCli(['--reset-state', 'notes=t1', '--yes'], ctx)).toBe(EXIT.ok);
+    expect(out).toEqual([
+      `team t1/server notes ${String(file.length)} unknown\n`,
+      `total ${String(file.length)} in 1 assets\n`,
+      `removed team t1/server notes (${String(file.length)} bytes)\n`,
+    ]);
+    await expect(access(join(home, 'state', 'teams', 't1'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await runCli(['--reset-state', 'notes=t1', '--yes'], ctx)).toBe(EXIT.failed);
+    expect(err).toEqual(['✗ nothing saved matches notes=t1\n']);
+  });
+
+  it.each([
+    [['notes=t1', 'all'], 'notes= names nothing else'],
+    [['notes=t1', 'channel=main'], 'notes= names nothing else'],
+    [['notes=../x'], 'notes: "../x" is not a team\'s id'],
+    [['notes=t1', 'notes=t2'], 'notes= given twice'],
+  ])('refuses %j with exit 2, touching nothing', async (args, problem) => {
+    const f = new FakeFetch(() => {
+      throw new Error('no request expected');
+    });
+    const { ctx, home, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', ...args], ctx)).toBe(EXIT.usage);
+    expect(err).toEqual([`✗ ${problem}\n`]);
+    expect(f.requests).toEqual([]);
+  });
+});

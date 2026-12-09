@@ -24,7 +24,7 @@ import type { ActivityModel, Artifact } from '../../../src/app-kit/activity.js';
 import type { ApplicationHost, Attached } from '../../../src/app-kit/contract.js';
 import { createAttach, ATTACH_WORDS } from './attach.js';
 import { pastImages, STAGES } from './board.js';
-import { NO_SAY, button, el, iconButton, scrollRegion, show, type PageContext } from './dom.js';
+import { NO_SAY, button, el, iconButton, show, stepHead, type PageContext } from './dom.js';
 import { EDIT_PRESETS } from './presets.js';
 import { pastGrid } from './result.js';
 
@@ -38,6 +38,8 @@ export interface HomeActions {
   readonly start: (request: StartRequest) => void;
   /** The host's `attach` and its limit, which the composer's upload calls at once, and where the page is. */
   readonly host: Pick<ApplicationHost, 'attach' | 'attachMaxBytes' | 'place'>;
+  /** The team's state pill, which the page keeps up to date: it stands at the end of the composer's first row. */
+  readonly state: HTMLElement;
 }
 
 export interface HomeView {
@@ -80,19 +82,29 @@ const PLAN_WORDS = {
 /** "The plan", and what colours its dots. */
 interface Plan {
   readonly element: HTMLElement;
-  /** Gives each stage's dot its member's colour, once the roster is read; a stage with no member there keeps none. */
+  /**
+   * Gives each stage's dots, the summary's and its step's, its member's colour, and the entry's step its member's
+   * name, once the roster is read; a stage with no member there keeps no colour.
+   */
   readonly colour: (model: ActivityModel | null) => void;
 }
 
-/** The colour of a stage's member on the roster, the entry's for the entry's own stage; '' where it has none. */
-function stageColour(model: ActivityModel | null, member: (typeof STAGES)[number]['member']): string {
-  const agent = model?.agents.find((a) => (member === 'entry' ? a.entry : a.member === member && !a.entry));
-  return agent?.colour ?? '';
+/** The entry's name in the plan until the roster names it: the team's entry is its director. */
+const ENTRY_NAME = 'director';
+
+/** A stage's member on the roster, the entry for the entry's own stage; undefined where it has none. */
+function stageAgent(
+  model: ActivityModel | null,
+  member: (typeof STAGES)[number]['member'],
+): ActivityModel['agents'][number] | undefined {
+  return model?.agents.find((a) => (member === 'entry' ? a.entry : a.member === member && !a.entry));
 }
 
 /**
  * "The plan" (R86; in the composer since R44 (d)): a disclosure, closed until the person opens it, its summary the title, and
- * in it how the page works (R43 (b)) and the five stages in order. The browser's own `details`, so the keyboard opens it and a screen reader says
+ * in it how the page works (R43 (b)) and the five stages in order, each numbered and in its member's colour as a step
+ * of the Results view's "How it was made" is (`stepHead`, the one drawing of both; the owner, 2026-12-07): its number
+ * in a badge, its member's dot and name, and what the member does. The browser's own `details`, so the keyboard opens it and a screen reader says
  * whether it is open; its state lasts for the page's life and is kept in no browser storage (R73). The summary's count
  * is a dot a stage (low-text-round R12), never read out: a screen reader is told the count in words.
  */
@@ -105,28 +117,33 @@ function createPlan(doc: Document): Plan {
   const stageDots = STAGES.map(() => el(doc, 'i'));
   dots.append(...stageDots);
   summary.append(title, dots, el(doc, 'span', 'asha-sr', PLAN_WORDS.count));
-  const board = el(doc, 'div', 'board plan');
-  board.append(
-    ...STAGES.map((stage) => {
-      const column = el(doc, 'div', 'col');
-      // Not a heading: the plan is above the views' own, and a heading here would come before the page's first.
-      const head = el(doc, 'p', 'col-head', stage.title);
-      head.append(el(doc, 'small', '', stage.member === 'entry' ? 'by the director' : `by the ${stage.member}`));
-      const card = el(doc, 'div', 'unit todo');
-      card.append(el(doc, 'span', 'u-top', stage.step));
-      column.append(head, card);
-      return column;
-    }),
-  );
-  scrollRegion(board, title, 'asha-plan-title');
-  plan.append(summary, el(doc, 'p', 'notice', PLAN_WORDS.how), el(doc, 'p', 'notice', PLAN_WORDS.about), board);
+  // The steps: a list in the stages' order, named by the title. Each is the head of a step of "How it was made",
+  // with no disclosure, since nothing has been done yet to show.
+  const steps = el(doc, 'ol', 'made plan-steps');
+  title.setAttribute('id', 'asha-plan-title');
+  steps.setAttribute('aria-labelledby', 'asha-plan-title');
+  const heads = STAGES.map((stage, n) => {
+    const member = stage.member === 'entry' ? ENTRY_NAME : stage.member;
+    const [badge, mark, name, words] = stepHead(doc, n + 1, { colour: '', member, words: stage.step });
+    const head = el(doc, 'div', 'made-head');
+    head.append(badge, mark, name, words);
+    const item = el(doc, 'li', 'made-step');
+    item.append(head);
+    steps.append(item);
+    return { stage, mark, name };
+  });
+  plan.append(summary, el(doc, 'p', 'notice', PLAN_WORDS.how), el(doc, 'p', 'notice', PLAN_WORDS.about), steps);
   return {
     element: plan,
     colour(model: ActivityModel | null): void {
-      STAGES.forEach((stage, n) => {
-        const colour = stageColour(model, stage.member);
-        // Until the roster names the member the dot has no colour of its own, and the stylesheet draws the outline's.
-        if (colour !== '') stageDots[n]?.style.setProperty('--c', colour);
+      heads.forEach(({ stage, mark, name }, n) => {
+        const agent = stageAgent(model, stage.member);
+        if (agent === undefined) return;
+        // Until the roster names the member a dot has no colour of its own, and the stylesheet draws the outline's.
+        stageDots[n]?.style.setProperty('--c', agent.colour);
+        mark.style.setProperty('--c', agent.colour);
+        // The entry's step reads the entry's own name, as its step of "How it was made" does.
+        if (stage.member === 'entry') name.textContent = agent.member;
       });
     },
   };
@@ -199,6 +216,9 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
     setKind('edit');
   });
   kinds.append(newKind, editKind);
+  // The composer's first row: the kind at its start and the team's state at its end (the owner, 2026-12-07).
+  const top = el(doc, 'div', 'cmp-top');
+  top.append(kinds, actions.state);
 
   // What is being edited, above the field: a past image's card here, an upload's in attach.ts's; with neither, a line.
   const sourceLine = el(doc, 'p', 'cmp-source', SENTENCES.pick);
@@ -273,7 +293,7 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
   notices.setAttribute('role', 'status');
   notices.setAttribute('aria-live', 'polite');
   composer.append(
-    kinds,
+    top,
     plan.element,
     sourceLine,
     pickedCard,

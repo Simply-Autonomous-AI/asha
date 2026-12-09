@@ -261,13 +261,14 @@ describe('a message send names its user (cli-interactive R16, A15)', () => {
       expect((await stat(file)).mode & 0o777).toBe(0o600);
       const known = await knownItems(REPO, new Map());
       const lists = everyKnownItem(known);
-      // What the shipped tree makes known today: its catalogue's apache-2.0 and MIT models, and no pack's notice but the
-      // harness's own, the thumbnail container's (R11). The items of the packs the public export leaves out are
-      // asserted by the internal agent-transcript-tree.test.ts.
+      // What the shipped tree makes known today: its catalogue's and the Image Generation pack's apache-2.0 and MIT
+      // models, Llama 3.1's own licence (the HiDream rungs' text encoder, docs/plans/image-generation.md R7), the image
+      // pack's notice (shipped from 0.2.11) and the harness's own, the thumbnail container's (R11). The items of the
+      // pack the public export leaves out are asserted by the internal agent-transcript-tree.test.ts.
       const shipped = knownListsWhere(REPO, known, false);
       expect([shipped.licences.map((l) => l.id), shipped.notices.map((n) => n.pack)]).toEqual([
-        ['apache-2.0', 'mit'],
-        ['thumbnailer'],
+        ['apache-2.0', 'llama3.1', 'mit'],
+        ['image_generation', 'thumbnailer'],
       ]);
       expect(await readLicenceAgreement(file)).toEqual({
         agreements: [{ agreedAt: '2026-11-04T00:00:00.000Z', how: 'flag', harnessVersion: 'test', ...lists }],

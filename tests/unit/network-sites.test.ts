@@ -82,6 +82,12 @@ const SITES: readonly (NetworkSite & {
   },
   {
     file: 'src/agent-sdk/index.ts',
+    symbol: 'HarnessClient.notesCall',
+    call: 'fetch',
+    why: "the agent to its harness's notes routes, bounded at requestTimeoutMs (team-notes R12)",
+  },
+  {
+    file: 'src/agent-sdk/index.ts',
     symbol: 'HarnessClient.moduleCall',
     call: 'fetch',
     why: "the agent to its harness's module-call route (R8)",
@@ -164,6 +170,12 @@ const SITES: readonly (NetworkSite & {
     call: 'fetch',
     why: "the CLI to the loopback daemon: `asha --cloud status`'s models in use, GET /v1/models-in-use, bounded at 10,000 ms (cloud-connect-wake-telemetry R28)",
   },
+  {
+    file: 'src/cli/notes.ts',
+    symbol: 'listedNotes',
+    call: 'fetch',
+    why: 'the CLI to the loopback daemon: `asha --notes`, GET /v1/notes, bounded at streamIdleMs (team-notes R17)',
+  },
   { file: 'src/cli/files.ts', symbol: 'prepareSpace', call: 'fetch', why: 'the CLI to the loopback daemon' },
   { file: 'src/cli/files.ts', symbol: 'saveReturned', call: 'fetch', why: 'the CLI to the loopback daemon' },
   { file: 'src/cli/files.ts', symbol: 'upload', call: 'fetch', why: 'the CLI to the loopback daemon' },
@@ -215,10 +227,16 @@ const SITES: readonly (NetworkSite & {
     why: 'the daemon to its loopback llama-server',
   },
   {
-    file: 'src/daemon/cloud/index.ts',
-    symbol: 'openRelaySocket',
-    call: 'new WebSocket',
-    why: "the one place an AppSync socket is made: the relay's one connection and the connector's session (`asha --connector serve`), each to the AppSync Event API the mint names, refused outside us-west-2 (the web plan cloud-connect-wake-telemetry, R17, R23; the web plan cloud-connect-inference, R35)",
+    file: 'src/daemon/cloud/relay-websocket.ts',
+    symbol: 'BoundedWebSocket.constructor',
+    call: 'http httpsRequest',
+    why: "the one place an AppSync socket is made (cloud/index.ts's openRelaySocket): the relay's one connection and the connector's session (`asha --connector serve`), each to the AppSync Event API the mint names, refused outside us-west-2 (the web plan cloud-connect-wake-telemetry, R17, R23; the web plan cloud-connect-inference, R35); its close ends the socket within 2 s (debt D385)",
+  },
+  {
+    file: 'src/daemon/cloud/relay-websocket.ts',
+    symbol: 'BoundedWebSocket.constructor',
+    call: 'http httpRequest',
+    why: "the same socket to a `ws://` address: only the tests' loopback Event API stand-in, which the integration tiers substitute for the mint's `wss://` name (tests/helpers/daemon-exit-child.ts)",
   },
   {
     file: 'src/daemon/cloud/relay-api.ts',
@@ -245,6 +263,12 @@ const SITES: readonly (NetworkSite & {
     why: "Cloud Connect 4's uploader reading a returned file from its own daemon's file route on loopback, with the control credential (cloud-connect-artifacts, Harness)",
   },
   {
+    file: 'src/daemon/cloud/artifacts-wiring.ts',
+    symbol: 'loopbackHeld',
+    call: 'fetch',
+    why: "the uploader's HEAD of a returned file on its own daemon's file route on loopback, with the control credential, bounded at 10 s: whether the list says it gone (web files-tab-redesign R4, Q8)",
+  },
+  {
     file: 'src/daemon/cloud/upload-proxy.ts',
     symbol: 'ProxyTunnelAgent.constructor',
     call: 'node:net tlsConnect',
@@ -255,6 +279,24 @@ const SITES: readonly (NetworkSite & {
     symbol: 'ProxyTunnelAgent.createConnection',
     call: 'http httpRequest',
     why: "Cloud Connect 4's one CONNECT to the http:// proxy the daemon's https_proxy names, for the bucket's name and port, bounded at 30 s (cloud-connect-artifacts, A12)",
+  },
+  {
+    file: 'src/daemon/cloud/uploads-cloud.ts',
+    symbol: 'HttpsUploadsCloud.call',
+    call: 'fetch',
+    why: "a direct upload's signed POST /hosts/uploads/fetch and /hosts/uploads/done to the bound cloud, bounded at 30 s, no redirect followed (the web repository's plan direct-uploads.md, R12, R13)",
+  },
+  {
+    file: 'src/daemon/cloud/uploads-cloud.ts',
+    symbol: 'HttpsObjectGet.get',
+    call: 'http request',
+    why: "a direct upload's GET of the object from the pre-signed address, over HTTPS to the one bucket host the relay's mint named only (checked first by addressProblem), through the environment's proxy where it names one, no redirect followed, ended by 60 s without a byte (direct-uploads R11, R12)",
+  },
+  {
+    file: 'src/daemon/cloud/app-uploads-s3.ts',
+    symbol: 'DirectUploads.tryOnce',
+    call: 'fetch',
+    why: "the injected UploadsCloud's fetch, the fetch route's address asked for (HttpsUploadsCloud.call above, 30 s), within the whole fetch's bound of 10 minutes and a minute a 10 MiB (direct-uploads R12)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',

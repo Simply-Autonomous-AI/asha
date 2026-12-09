@@ -48,9 +48,9 @@ pinned by revision and checked by sha256 before it is used.
 - The models the agents name, downloaded the first time one is needed: `pico-v2-q8_0` (9,028,871,552 bytes; the
   quickstart, and the sub-agents of 18 demo teams) and `qwen3-8b-q4_k_m` (5,027,783,488 bytes; the demos' routers and
   the rest); the memory agents' embedding model, `qwen3-embedding-0.6b-q8_0`, is 639,150,592 bytes more.
-- Homebrew's Python 3.14 (`brew install python@3.14`): the daemon's start installs the Image Generation team's pack
-  with it, the first time building its venv and downloading its model, 35.2 GB; until then, only that team's
-  launch waits.
+- Homebrew's Python 3.14 (`brew install python@3.14`; asha's Homebrew formula brings it from 0.2.11): the daemon's
+  start installs the Image Generation pack with it (and, in the internal tree, the Video Generation pack), the first
+  time building its venv and downloading its model, 35.2 GB; until then, only that team's launch waits.
 - For the tests only: gitleaks 8.30.1 or later below 9 (`brew install gitleaks`), numpy and Pillow in Homebrew's
   Python 3.14's own site-packages (`brew install numpy pillow`), a model cache already holding the Image Generation
   pack (`./asha --install-module path=modules/image_generation --yes` fills it), and Playwright's pinned browsers
@@ -326,9 +326,29 @@ Business licence's line (which counts affiliated organizations), requires a sepa
 SimplyAutonomous.AI, LLC (admin@simplyautonomous.ai). All rights not granted are reserved. The reference modules
 under `modules/` are Apache-2.0, each as its `module.json` declares.
 
+**What the public release includes.** The published repository and the Homebrew formula carry the harness, the CLI and portal, the 25 pattern demos, the
+reference modules under `modules/`, and the Image Generation team (`modules/image_generation/`, from 0.2.11) with its
+application, Image Generation, which the portal and a Cloud Connect browser open. The Video Generation team and its
+film crew are not published yet.
+
+**Licences and the image team's notice.** The first launch in a home that uses a model or a pack asks you, where you
+launched — the portal's dialog, or a question at the terminal — to agree to each model licence and pack notice it
+needs; your yes is saved in `ASHA_HOME/licence-agreement.json` and never asked again, and a licence or notice added or
+changed later is asked once, alone, at the first launch that uses it. `--accept-all-licenses` agrees without asking.
+A launch from a Cloud Connect browser is refused until you have agreed on the server itself (`asha --app
+image-generation`, or a launch from the portal or the terminal). The Image Generation pack's notice, shown in full
+there:
+
+> The image_generation pack does not screen what it makes. No classifier checks your prompt, an edit's instruction or
+> its input image before the model draws, or the image before it is written to the channel. You are responsible for
+> what you ask it to make and for how you use what it makes.
+
 **Credits.** The models are their makers', each under its own licence, downloaded to your machine from Hugging Face
 and never redistributed here: Qwen3 and Qwen3 Embedding (the Qwen team, Apache-2.0), Pico V2 (a tool-calling fine-tune
-of Mistral AI's Ministral 3 8B, Apache-2.0) and the Strands decider (Apache-2.0). Every model, package and tool with
-its licence: [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md). The portal's robot crew is adapted from the robots
+of Mistral AI's Ministral 3 8B, Apache-2.0) and the Strands decider (Apache-2.0); the Image Generation pack's image
+models are Apache-2.0 or MIT, but for one text encoder under the Llama 3.1 Community License (Built with Llama), each
+named with its licence in the pack's `catalogue/` and [NOTICE](./modules/image_generation/NOTICE), which also credits
+its vendored code. Every other model, package and tool with its licence:
+[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md). The portal's robot crew is adapted from the robots
 of the SimplyAutonomous.AI website (its `site/sim.js` and `site/robots.js`), by the same holder under the same
 licences.

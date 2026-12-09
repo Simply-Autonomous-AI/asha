@@ -50,6 +50,7 @@ export const PORTAL_MODULES = [
   'shared/order.js',
   'shared/protocol.js',
   'shared/recipient.js',
+  'shared/sha256.js',
   'shared/sse.js',
   'shared/state-lines.js',
   'shared/timing.js',

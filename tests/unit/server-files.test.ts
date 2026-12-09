@@ -787,6 +787,10 @@ describe('the download route (R12a, A6)', () => {
         },
         delete: () => Promise.reject(new Error('no delete is asked here')),
         recordLive: () => Promise.reject(new Error('no delete is asked here')),
+        knows: (id: string) => {
+          asked.push(`knows ${id}`);
+          return Promise.resolve(answer !== 'unknown');
+        },
       };
       return { asked, savedFiles };
     }
@@ -841,6 +845,96 @@ describe('the download route (R12a, A6)', () => {
     expect(present(h, 'h').runtime.calls).toEqual([]);
     expect(present(h, 'h').logger.entries).toEqual([created('lab', VOLUME), RETURNED]);
   });
+
+  // files-tab-redesign R4, Q8: the cloud's list asks whether the daemon still holds a returned file, reading no byte.
+  describe('HEAD of a returned file', () => {
+    const head = (id: string) => present(h, 'h').request(`${Routes.channelFiles}/${id}`, { method: 'HEAD' });
+
+    it("answers 200 for a space's file with no body, copying nothing and logging nothing", async () => {
+      await returned();
+      const response = await head(FILE_ID);
+      expect([response.status, response.headers.get('cache-control'), await response.text()]).toEqual([
+        200,
+        'no-store',
+        '',
+      ]);
+      expect(present(h, 'h').runtime.calls).toEqual([]);
+      expect(present(h, 'h').logger.entries).toEqual([created('lab', VOLUME), RETURNED]);
+    });
+
+    it('answers 404 for an id neither a space nor the saved files hold, asking the saved files once', async () => {
+      const stub = { asked: [] as string[] };
+      await returned({
+        savedFiles: {
+          download: () => Promise.reject(new Error('no download is asked here')),
+          delete: () => Promise.reject(new Error('no delete is asked here')),
+          recordLive: () => Promise.reject(new Error('no delete is asked here')),
+          knows: (id) => {
+            stub.asked.push(id);
+            return Promise.resolve(false);
+          },
+        },
+      });
+      const id = '0'.repeat(32);
+      const response = await head(id);
+      expect([response.status, response.headers.get('cache-control'), await response.text()]).toEqual([
+        404,
+        'no-store',
+        '',
+      ]);
+      expect(stub.asked).toEqual([id]);
+      expect(present(h, 'h').runtime.calls).toEqual([]);
+      expect(present(h, 'h').logger.entries).toEqual([created('lab', VOLUME), RETURNED]);
+    });
+
+    it('answers 200 for an id only the saved files hold, and 404 for one they do not, asking them each once', async () => {
+      const asked: string[] = [];
+      await returned({
+        savedFiles: {
+          download: () => Promise.reject(new Error('no download is asked here')),
+          delete: () => Promise.reject(new Error('no delete is asked here')),
+          recordLive: () => Promise.reject(new Error('no delete is asked here')),
+          knows: (id) => {
+            asked.push(id);
+            return Promise.resolve(id === '1'.repeat(32));
+          },
+        },
+      });
+      const answered = async (id: string) => {
+        const response = await head(id);
+        return [response.status, response.headers.get('cache-control'), await response.text()];
+      };
+      expect([await answered('1'.repeat(32)), await answered('2'.repeat(32))]).toEqual([
+        [200, 'no-store', ''],
+        [404, 'no-store', ''],
+      ]);
+      expect(asked).toEqual(['1'.repeat(32), '2'.repeat(32)]);
+      expect(present(h, 'h').runtime.calls).toEqual([]);
+      expect(present(h, 'h').logger.entries).toEqual([created('lab', VOLUME), RETURNED]);
+    });
+
+    it('answers 500 when the saved files cannot say, never 404: a list must not take it for gone (review C4)', async () => {
+      const failure = new Error('the saved files of aaa did not read');
+      await returned({
+        savedFiles: {
+          download: () => Promise.reject(new Error('no download is asked here')),
+          delete: () => Promise.reject(new Error('no delete is asked here')),
+          recordLive: () => Promise.reject(new Error('no delete is asked here')),
+          knows: () => Promise.reject(failure),
+        },
+      });
+      const response = await head('3'.repeat(32));
+      expect(response.status).toBe(500);
+      expect(present(h, 'h').runtime.calls).toEqual([]);
+      expect(present(h, 'h').logger.entries.slice(2)).toEqual([
+        {
+          level: 'error',
+          event: 'http.handler_failed',
+          fields: { method: 'HEAD', url: `${Routes.channelFiles}/${'3'.repeat(32)}`, error: failure },
+        },
+      ]);
+    });
+  });
 });
 
 describe('the delete route (docs/plans/files-delete-rename.md R14, R17, R18, R20; A8)', () => {
@@ -875,6 +969,7 @@ describe('the delete route (docs/plans/files-delete-rename.md R14, R17, R18, R20
         live.push([deleted, persisting]);
         return recordLive();
       },
+      knows: () => Promise.reject(new Error('no HEAD is asked here')),
     };
     return { deletes, live, savedFiles };
   }

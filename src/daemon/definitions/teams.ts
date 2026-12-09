@@ -12,7 +12,8 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { allowanceProblem, type Allowance } from '../../shared/allowance.js';
+import { allowanceProblem, sizesSpace, type Allowance } from '../../shared/allowance.js';
+import { NOTE_KIND_PATTERN, NOTE_KINDS_MAX, NOTE_WRITERS_MAX, TEAM_NOTE_SCOPES } from '../../shared/notes.js';
 import { EVERYONE } from '../../shared/recipient.js';
 import {
   CHANNEL_ASSETS,
@@ -22,6 +23,7 @@ import {
   USER_BASE,
   agentBaseNameProblem,
   type ChannelAsset,
+  type NoteScope,
 } from '../../shared/protocol.js';
 import { DefinitionError, parseRecipe, parseRoots, type ParsedRecipe, type RootSpec } from './index.js';
 
@@ -117,6 +119,23 @@ export interface Team {
    * it, and its launch needs one. Only `true`; undefined when absent.
    */
   readonly dataFolder?: true;
+  /**
+   * The kinds of notes its members keep (docs/plans/archive/team-notes.md R3): each kind's name, scope and writers. Undefined
+   * when absent: its members are refused every notes route (`no_notes`).
+   */
+  readonly notes?: TeamNotes;
+}
+
+/** A team's `notes` (team-notes R3): 1 to 16 kinds, each `{kind, scope, writers}`. */
+export interface TeamNotes {
+  readonly kinds: readonly TeamNoteKind[];
+}
+
+/** One declared kind (R3): its name, its scope, and the 1 to 20 members that write it. */
+interface TeamNoteKind {
+  readonly kind: string;
+  readonly scope: NoteScope;
+  readonly writers: readonly string[];
 }
 
 /**
@@ -258,8 +277,15 @@ async function loadMember(props: {
   return { ...member, recipeFile, recipe, launchable };
 }
 
-/** Reads, checks and returns the team in `<teamsDir>/<name>/`, with every member's recipe parsed. Starts nothing. */
-export async function loadTeam(teamsDir: string, name: string): Promise<Team> {
+/**
+ * Reads, checks and returns the team in `<teamsDir>/<name>/`, with every member's recipe parsed. Starts nothing.
+ * `scopes` are the note scopes offered (docs/plans/archive/team-notes.md R2).
+ */
+export async function loadTeam(
+  teamsDir: string,
+  name: string,
+  scopes: readonly NoteScope[] = TEAM_NOTE_SCOPES,
+): Promise<Team> {
   if (!TEAM_ID.test(name)) throw new UnknownTeam(name);
   const dir = join(teamsDir, name);
   const file = join(dir, 'team.json');
@@ -276,7 +302,7 @@ export async function loadTeam(teamsDir: string, name: string): Promise<Team> {
   } catch (error) {
     throw new TeamDefinitionError(file, null, `not valid JSON: ${(error as Error).message}`);
   }
-  const team = parseTeam(raw, file, name);
+  const team = parseTeam(raw, file, name, scopes);
   const realDir = await realpath(dir);
   const members: TeamMember[] = [];
   for (const member of team.members) members.push(await loadMember({ file, dir, realDir, member }));
@@ -295,6 +321,7 @@ export async function loadTeam(teamsDir: string, name: string): Promise<Team> {
     spaces: team.spaces,
     ...(team.workspace === undefined ? {} : { workspace: team.workspace }),
     ...(team.dataFolder === undefined ? {} : { dataFolder: team.dataFolder }),
+    ...(team.notes === undefined ? {} : { notes: team.notes }),
   };
 }
 
@@ -412,12 +439,18 @@ const TEAM_KEYS: readonly string[] = [
   'spaces',
   'workspace',
   'dataFolder',
+  'notes',
 ];
 
+/**
+ * team.json parsed and checked. `scopes` are the note scopes the owner's answer offers (docs/plans/archive/team-notes.md R2):
+ * a kind declaring another is refused.
+ */
 export function parseTeam(
   raw: unknown,
   file: string,
   folder: string,
+  scopes: readonly NoteScope[] = TEAM_NOTE_SCOPES,
 ): {
   id: string;
   description: string;
@@ -431,6 +464,7 @@ export function parseTeam(
   spaces: TeamSpace[];
   workspace?: TeamWorkspace;
   dataFolder?: true;
+  notes?: TeamNotes;
 } {
   const bad = (rule: string, member: string | null = null): TeamDefinitionError =>
     new TeamDefinitionError(file, member, rule);
@@ -458,6 +492,7 @@ export function parseTeam(
   );
   const persist = o['persist'] === undefined ? [] : teamPersist(o['persist'], bad);
   const dataFolder = teamDataFolder(o['dataFolder'], bad);
+  const allowance = teamAllowance(o['allowance'], bad);
   return {
     id: folder,
     description: o['description'],
@@ -465,8 +500,8 @@ export function parseTeam(
     entry,
     persist,
     roots: o['roots'] === undefined ? [] : parseRoots(o['roots'], (rule) => bad(rule)),
-    ...(o['allowance'] === undefined ? {} : { allowance: teamAllowance(o['allowance'], bad) }),
-    ...teamEvict(o['evict'], o['allowance'] !== undefined, bad),
+    ...(allowance === undefined ? {} : { allowance }),
+    ...teamEvict(o['evict'], allowance, bad),
     ...(o['resume'] === undefined ? {} : { resume: teamResume(o['resume'], { entry, persist }, bad) }),
     spaces:
       o['spaces'] === undefined
@@ -478,21 +513,116 @@ export function parseTeam(
           ),
     ...(workspace === undefined ? {} : { workspace }),
     ...dataFolder,
+    ...teamNotesField(
+      o['notes'],
+      members.map((m) => m.name),
+      scopes,
+      bad,
+    ),
   };
 }
 
+/** A team's `notes` when given (team-notes R3), as parseTeam spreads it: `{}` when absent. */
+function teamNotesField(
+  raw: unknown,
+  names: readonly string[],
+  scopes: readonly NoteScope[],
+  bad: (rule: string) => TeamDefinitionError,
+): { readonly notes?: TeamNotes } {
+  return raw === undefined ? {} : { notes: teamNotes(raw, names, scopes, bad) };
+}
+
+/** A kind's three keys (team-notes R3), closed. */
+const NOTE_KIND_KEYS = ['kind', 'scope', 'writers'];
+
 /**
- * A team's `evict` (image-generation R40): only `"oldest"`, kept; absent, nothing. Refused beside an allowance, under
- * which no returned file is ever dropped (film-crew R32a).
+ * A team's `notes` (docs/plans/archive/team-notes.md R3): a closed object `{kinds}`, 1 to 16 closed objects `{kind, scope,
+ * writers}`, each kind's name matching NOTE_KIND_PATTERN and given once, its scope one of `scopes`, its writers 1 to 20
+ * distinct names of the team's members ("everyone" is no member's). Anything else fails the load naming the rule.
+ */
+function teamNotes(
+  raw: unknown,
+  names: readonly string[],
+  scopes: readonly NoteScope[],
+  bad: (rule: string) => TeamDefinitionError,
+): TeamNotes {
+  const list =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw) && Object.keys(raw).every((k) => k === 'kinds')
+      ? (raw as Record<string, unknown>)['kinds']
+      : undefined;
+  if (!Array.isArray(list) || list.length < 1 || list.length > NOTE_KINDS_MAX)
+    throw bad(`notes.kinds must be a list of 1 to ${String(NOTE_KINDS_MAX)} kinds`);
+  const seen = new Set<string>();
+  return { kinds: list.map((entry: unknown, i) => noteKind(entry, i, { names, scopes, seen }, bad)) };
+}
+
+/** One of a team's note kinds (R3), checked: a closed object `{kind, scope, writers}`. */
+function noteKind(
+  entry: unknown,
+  i: number,
+  team: { readonly names: readonly string[]; readonly scopes: readonly NoteScope[]; readonly seen: Set<string> },
+  bad: (rule: string) => TeamDefinitionError,
+): TeamNoteKind {
+  const { names, scopes, seen } = team;
+  const at = `notes.kinds[${String(i)}]`;
+  if (
+    typeof entry !== 'object' ||
+    entry === null ||
+    Array.isArray(entry) ||
+    Object.keys(entry).length !== NOTE_KIND_KEYS.length ||
+    !NOTE_KIND_KEYS.every((k) => k in entry)
+  )
+    throw bad(`${at} must be an object {"kind", "scope", "writers"}`);
+  const { kind, scope, writers } = entry as Record<string, unknown>;
+  if (typeof kind !== 'string' || !NOTE_KIND_PATTERN.test(kind) || seen.has(kind))
+    throw bad(
+      `${at}.kind ${JSON.stringify(kind)} must be 1 to 32 lowercase letters, digits and hyphens, starting with a letter, and unique`,
+    );
+  seen.add(kind);
+  if (!(scopes as readonly unknown[]).includes(scope)) {
+    // Under the owner's `per-user` answer a server kind is refused, saying why (R2).
+    const why = scopes.includes('server') ? '' : ": the owner's answer to team-notes-scope keeps every note per user";
+    throw bad(`${at}.scope ${JSON.stringify(scope)} must be one of ${scopes.join(', ')}${why}`);
+  }
+  return { kind, scope: scope as NoteScope, writers: noteWriters(writers, names, at, bad) };
+}
+
+/** A kind's `writers` (R3): 1 to NOTE_WRITERS_MAX distinct names of the team's members. */
+function noteWriters(
+  raw: unknown,
+  names: readonly string[],
+  at: string,
+  bad: (rule: string) => TeamDefinitionError,
+): string[] {
+  const rule = (what: unknown): TeamDefinitionError =>
+    bad(
+      `${at}.writers must name 1 to ${String(NOTE_WRITERS_MAX)} of the team's members: ${JSON.stringify(what)} is not one`,
+    );
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > NOTE_WRITERS_MAX) throw rule(raw);
+  const seen = new Set<unknown>();
+  for (const writer of raw) {
+    if (typeof writer !== 'string' || !names.includes(writer) || seen.has(writer)) throw rule(writer);
+    seen.add(writer);
+  }
+  return raw as string[];
+}
+
+/**
+ * A team's `evict` (image-generation R40): only `"oldest"`, kept; absent, nothing. Refused beside an allowance that
+ * sizes the space, under which no returned file is ever dropped (film-crew R32a); an allowance of posts alone, every
+ * space figure 0, leaves the space to the eviction (the image team's builds, release 0.2.11's gate, 2026-12-08).
  */
 function teamEvict(
   raw: unknown,
-  allowance: boolean,
+  allowance: Allowance | undefined,
   bad: (rule: string) => TeamDefinitionError,
 ): { readonly evict?: 'oldest' } {
   if (raw === undefined) return {};
   if (raw !== 'oldest') throw bad(`evict must be "oldest" when given, not ${JSON.stringify(raw)}`);
-  if (allowance) throw bad('evict and allowance are refused together: under an allowance no returned file is dropped');
+  if (allowance !== undefined && sizesSpace(allowance))
+    throw bad(
+      'evict and an allowance that sizes the space are refused together: under such an allowance no returned file is dropped',
+    );
   return { evict: 'oldest' };
 }
 
@@ -670,7 +800,8 @@ function teamResume(
 }
 
 /** A team's `allowance` (docs/plans/film-crew.md R32): `{base, units}` as allowanceProblem rules it, or the load fails naming the figure. */
-function teamAllowance(raw: unknown, bad: (rule: string) => TeamDefinitionError): Allowance {
+function teamAllowance(raw: unknown, bad: (rule: string) => TeamDefinitionError): Allowance | undefined {
+  if (raw === undefined) return undefined;
   const problem = allowanceProblem(raw);
   if (problem !== undefined) throw bad(problem);
   return raw as Allowance;

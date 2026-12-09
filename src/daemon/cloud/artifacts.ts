@@ -250,6 +250,11 @@ export interface UploaderDeps {
   readonly grants: () => readonly Grant[];
   /** A returned file's bytes by the daemon's id, through its file-serving function; FileGone when it holds none. */
   readonly read: (fileId: string, signal: AbortSignal) => AsyncIterable<Uint8Array>;
+  /**
+   * Whether the daemon still holds a returned file by its id, reading no byte (files-tab-redesign R4, Q8): the list
+   * says `gone` for one it no longer holds. A rejection is a failure, never an answer.
+   */
+  readonly held: (fileId: string) => Promise<boolean>;
   readonly thumbnail: (input: ThumbnailInput) => Promise<ThumbnailResult>;
   readonly records: RecordStore;
   /** The bound host's id, or undefined when unbound. */
@@ -314,6 +319,8 @@ export class Uploader {
   /** Every failure and skip, by its code (R6, R8). */
   readonly counts = new Map<string, number>();
   private records: ArtifactRecord[] = [];
+  /** The daemon file ids a list found it no longer holds (files-tab-redesign Q8): `gone` for good, not asked again. */
+  private readonly lost = new Set<string>();
   private loaded: string | undefined;
   private saving: Promise<void> = Promise.resolve();
   private on = false;
@@ -658,23 +665,11 @@ export class Uploader {
       id: job.ask.id,
       type: job.ask.type,
       size: job.ask.size,
-      read: () => this.readAll(job),
+      // Streamed from the daemon's file-serving function at each call, never held whole here.
+      open: () => this.deps.read(job.fileId, job.abort.signal),
     });
     if (made.kind !== 'made') return null;
     return { bytes: made.jpeg, sha256: createHash('sha256').update(made.jpeg).digest('hex') };
-  }
-
-  private async readAll(job: Job): Promise<Uint8Array> {
-    const chunks: Uint8Array[] = [];
-    const iterator = this.deps.read(job.fileId, job.abort.signal)[Symbol.asyncIterator]();
-    const take = async (): Promise<void> => {
-      const next = await iterator.next();
-      if (next.done === true) return;
-      chunks.push(next.value);
-      await take();
-    };
-    await take();
-    return Buffer.concat(chunks);
   }
 
   /** Tries until stored, refused, given up or `busy`: `tried` failed tries so far, `slows` 429s in a row. */
@@ -864,7 +859,7 @@ export class Uploader {
     const own = this.visible(viewer);
     if (request.form === 'list') {
       if (!listRoom) answer({ why: 'busy' });
-      else answer({ form: 'list', ...this.page(own, request.page) });
+      else answer({ form: 'list', ...(await this.page(own, request.page)) });
       return;
     }
     if (request.form === 'delete' || request.form === 'rename') {
@@ -1002,19 +997,29 @@ export class Uploader {
     answer({ form: 'rename', name });
   }
 
-  private state(record: ArtifactRecord): 'stored' | 'server' | 'gone' {
+  /**
+   * A record's list state (files-tab-redesign R4, Q8): `stored` while its online copy is the cloud's, whether or not the
+   * daemon still holds its bytes (a stored copy is a real file while it is readable: for 7 days, cloud-connect-artifacts R17);
+   * `server` while the daemon holds them; `gone` once it holds them no longer. A file the daemon no longer holds never
+   * comes back under its id, so `gone` is remembered and not asked again.
+   */
+  private async state(record: ArtifactRecord): Promise<'stored' | 'server' | 'gone'> {
     if (record.outcome === 'stored') return 'stored';
-    return 'server';
+    if (this.lost.has(record.fileId)) return 'gone';
+    if (await this.deps.held(record.fileId)) return 'server';
+    this.lost.add(record.fileId);
+    return 'gone';
   }
 
   /** One page, newest first, of at most 100 entries and 60 KB. */
-  private page(
+  private async page(
     records: readonly ArtifactRecord[],
     page: number,
-  ): { readonly entries: unknown[]; readonly more: boolean } {
+  ): Promise<{ readonly entries: unknown[]; readonly more: boolean }> {
     const newest = [...records].reverse();
     const slice = newest.slice(page * LIST_ENTRIES, (page + 1) * LIST_ENTRIES);
-    const entries = slice.map((each) => ({
+    const states = await Promise.all(slice.map((each) => this.state(each)));
+    const entries = slice.map((each, index) => ({
       rid: each.rid,
       stored: each.stored,
       name: each.name,
@@ -1023,7 +1028,7 @@ export class Uploader {
       sha256: each.sha256,
       channel: each.channel,
       at: each.at,
-      state: this.state(each),
+      state: states[index],
     }));
     const fits = (count: number): boolean =>
       Buffer.byteLength(

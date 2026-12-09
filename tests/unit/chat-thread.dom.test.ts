@@ -284,7 +284,7 @@ describe('the chat thread (portal-scene-chat R8)', () => {
   });
 
   it("gives every reason's words, and none for another status, a reason with none, or the table's inherited keys", () => {
-    // Every reason of CALL_REFUSAL_REASONS: the twelve a consult can be refused for, each in its words (R8), and the
+    // Every reason of CALL_REFUSAL_REASONS: the thirteen a consult can be refused for, each in its words (R8), and the
     // four only an answer or a callee's post is refused for, which no `consult refused:` status carries — no words.
     expect(
       Object.fromEntries(
@@ -311,6 +311,8 @@ describe('the chat thread (portal-scene-chat R8)', () => {
       conversation_ended:
         'a could not ask: the harness has already ended this conversation (consult refused: conversation_ended)',
       ask_open: 'a could not ask: a question to the user is already waiting (consult refused: ask_open)',
+      consult_cap:
+        'a could not ask: it has asked that agent as many times as its recipe allows in this conversation (consult refused: consult_cap)',
     });
     for (const text of [
       'thinking',

@@ -13,10 +13,11 @@
 // 2026-11-05 (image-generation R32): a new picture, then "try it with another model" — read as that build made again
 // on another model with no change, drawn on fixture-small (the fitting rung nearest fixture-default, the lower of the
 // two as near, fixture-big never fitting) with the same caption, shape and seed, no writer consulted, and the reply's
-// second line saying the switch; then "try it again with a better model" (R36) — the director fills the CHANGE, the
-// real writer answers QUALITY: higher to it, and that build runs on fixture-default, the rung above its base's
-// fixture-small, on the base's seed. Then: each image is the fixture's own bytes, and the channel root holds only the
-// commands' files.
+// second line saying the switch; then "try it again with a better model" (R36) — the director fills the CHANGE, from
+// none, a model word or the analyst's "a better picture" alike (its words vary with the history it reads), the real
+// writer answers QUALITY: higher to it, and that build runs on fixture-default, the rung above its base's fixture-small, on the
+// base's seed. Then: each image is the fixture's own bytes, and the channel root holds only the commands' files and
+// the director's shown notes.
 
 import { createHash } from 'node:crypto';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -37,9 +38,10 @@ import {
 } from './image-generation-support.js';
 
 const TEAM = 'suite_image_generation';
-/** The most one build may take: the analyst's, writer's and critic's 300 s each, the fixture commands' 60 s each in the
- * artist's two turns and the 4,445 s margin (image-generation R37 (g); the director's own message bound until then). */
-const BUILD_MS = 5_465_000;
+/** The most one build may take: the analyst's and writer's 300 s each, the critic's 900 s (R48 (j), its 27B), the fixture
+ * commands' 60 s each in the artist's two turns and the 4,445 s margin (image-generation R37 (g); the director's own
+ * message bound until then; 5,465,000 until 2026-12-08, the critic's 300 s). */
+const BUILD_MS = 6_065_000;
 /** A case's bound: its build's, and a minute for the reads after it. */
 const CASE_MS = BUILD_MS + 60_000;
 /** The install's bound (the imagesfx image built), the launch's, and the setup's for both. */
@@ -244,7 +246,10 @@ describe('the Image Generation team on fixtures (R9; image-generation R17, A27, 
         reading: { case: 'edit-upload', image: UPLOADED },
         files: [JPEG],
       });
-      expect(await channelRoot(suite), 'the channel root holds only the commands’ files').toEqual(commandFiles(builds));
+      expect(
+        await channelRoot(suite),
+        'the channel root holds only the commands’ files and the director’s shown notes',
+      ).toEqual(commandFiles(builds));
     },
     CASE_MS,
   );
@@ -347,7 +352,10 @@ describe('the Image Generation team on fixtures (R9; image-generation R17, A27, 
         expect: PLAIN,
         reading: { case: 'redo-edit', base: 'b4', on: '/channel/b1.png' },
       });
-      expect(await channelRoot(suite), 'the channel root holds only the commands’ files').toEqual(commandFiles(builds));
+      expect(
+        await channelRoot(suite),
+        'the channel root holds only the commands’ files and the director’s shown notes',
+      ).toEqual(commandFiles(builds));
     },
     CASE_MS,
   );
@@ -395,7 +403,10 @@ describe('the Image Generation team on fixtures (R9; image-generation R17, A27, 
         'redo-generate',
         'b11',
       ]);
-      expect(await channelRoot(suite), 'the channel root holds only the commands’ files').toEqual(commandFiles(builds));
+      expect(
+        await channelRoot(suite),
+        'the channel root holds only the commands’ files and the director’s shown notes',
+      ).toEqual(commandFiles(builds));
     },
     CASE_MS,
   );
@@ -428,7 +439,10 @@ describe('the Image Generation team on fixtures (R9; image-generation R17, A27, 
         'redo-generate',
         'b12',
       ]);
-      expect(await channelRoot(suite), 'the channel root holds only the commands’ files').toEqual(commandFiles(builds));
+      expect(
+        await channelRoot(suite),
+        'the channel root holds only the commands’ files and the director’s shown notes',
+      ).toEqual(commandFiles(builds));
     },
     CASE_MS,
   );

@@ -228,7 +228,7 @@ export function reduce(model: ActivityModel, event: RunEvent): ActivityModel {
         ? callEnd(namedAtEnd(tick(model), event), event.call, event.outcome, 'thinking')
         : modelEnded(tick(model), event);
     case 'tool_start':
-      return toolStart(tick(model), event);
+      return toolHeard(model, event);
     case 'tool_progress':
       return toolProgress(tick(model), event);
     case 'tool_done':
@@ -528,6 +528,18 @@ function modelEnded(model: ActivityModel, event: Extract<RunEvent, { type: 'mode
     m.id === chat ? { ...m, inFlight: m.inFlight.filter((f) => f.call !== event.call) } : m,
   );
   return working({ ...held, calls, models });
+}
+
+/**
+ * A pack command's start: a new call, or one the page knows heard of again. A host sends a page that comes back while a
+ * call runs its start again (the web plan live-reconnect.md R7): a call a gap presumed ended opens once more, and one
+ * still open, truly ended or ended by its member's leaving is left as it is, so no call is held twice and a member that
+ * left is never drawn back.
+ */
+function toolHeard(model: ActivityModel, event: Extract<RunEvent, { type: 'tool_start' }>): ActivityModel {
+  const known = model.calls.find((c) => c.call === event.call);
+  if (known === undefined) return toolStart(tick(model), event);
+  return known.end !== null && known.outcome === GAP ? reopen(tick(model), known) : model;
 }
 
 /** A pack command's call, on the rung its `tool_start` names, else on no model (R45). */

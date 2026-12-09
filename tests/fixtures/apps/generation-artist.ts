@@ -131,3 +131,51 @@ export const ARTIST_AFTER_MID_GENERATE: readonly RunEvent[] = [
 
 /** The whole generation. */
 export const ARTIST_GENERATION: readonly RunEvent[] = [...ARTIST_UNTIL_MID_GENERATE, ...ARTIST_AFTER_MID_GENERATE];
+
+/** An edit's steps on qwen-image-edit-2511-lightning, the correction's rung. */
+const EDIT_STEPS = 4;
+
+/**
+ * A generation whose first look is REVISE, corrected once (image-generation R37 (c) as amended 2026-12-07): the writer
+ * consulted again, the artist's edit b1e, the critic's second look, ACCEPT, then the finish and the reply.
+ */
+export const ARTIST_CORRECTED: readonly RunEvent[] = [
+  ...ARTIST_UNTIL_MID_GENERATE,
+  { type: 'tool_done', handle: 'artist-1', call: 't-generate', at: at(), outcome: 'ok' },
+  message('m-0107', 'artist-1', 'director-1', 'internal', `drew b1 ${RUNGS}`),
+  message('m-0108', 'director-1', 'critic-1', 'internal', `look b1 ${RUNGS}\n/channel/b1-preview.png`),
+  message('m-0109', 'critic-1', 'director-1', 'internal', 'SEEN: a mug, no steam.\nITEM 1: not met\nREVISE: add steam'),
+  message(
+    'm-0110',
+    'director-1',
+    'writer-1',
+    'internal',
+    `correct b1 ${RUNGS}\nCorrect the picture for this request: a blue mug`,
+  ),
+  message('m-0111', 'writer-1', 'director-1', 'internal', 'KIND: other\nMOVE: edit\nWHY: add it\nAdd steam.'),
+  message('m-0112', 'director-1', 'artist-1', 'internal', 'correct b1'),
+  {
+    type: 'tool_start',
+    handle: 'artist-1',
+    call: 't-edit',
+    module: 'image_generation',
+    tool: 'edit',
+    summary: 'edit name=b1e pipeline=qwen-image-edit-2511-lightning seed=11',
+    at: at(),
+    rung: 'qwen-image-edit-2511-lightning',
+  },
+  { type: 'tool_progress', handle: 'artist-1', call: 't-edit', step: FIRST, total: EDIT_STEPS, at: at() },
+  { type: 'tool_done', handle: 'artist-1', call: 't-edit', at: at(), outcome: 'ok' },
+  message(
+    'm-0113',
+    'artist-1',
+    'director-1',
+    'internal',
+    'edited b1e edit=qwen-image-edit-2511-lightning s=30 seed=11',
+  ),
+  message('m-0114', 'director-1', 'critic-1', 'internal', `look b1 ${RUNGS}\n/channel/b1e-preview.png`),
+  message('m-0115', 'critic-1', 'director-1', 'internal', 'SEEN: a mug with steam.\nITEM 1: met\nACCEPT'),
+  message('m-0116', 'director-1', 'artist-1', 'internal', `finish b1 ${RUNGS}\nVerdict: accept`),
+  message('m-0117', 'artist-1', 'director-1', 'internal', `kept b1\n${REPORT}`),
+  message('m-0118', 'director-1', USER, 'output', REPLY_TEXT, [B1_PNG, B1_JSON]),
+];

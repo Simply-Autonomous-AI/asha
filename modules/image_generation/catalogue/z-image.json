@@ -1,0 +1,52 @@
+{
+  "kind": "hosted",
+  "id": "z-image",
+  "repo": "Tongyi-MAI/Z-Image",
+  "revision": "04cc4abb7c5069926f75c9bfde9ef43d49423021",
+  "weights": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 6015,
+      "sha256": "c81937fd3861492e5f343efd68eff5d1ed412f46ed8ac676a33044970d901ab7"
+    },
+    {
+      "path": "model_index.json",
+      "size": 467,
+      "sha256": "1dbd162955866394e55e1964aee83b367aaaf9304e0591bbb9c9e58c4ddfce32"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 173,
+      "sha256": "79bd98cddf1a60d365f3072d713ffad832239f57c837bba0e9da3cff40bfafc5"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 500,
+      "sha256": "2cf1166cbc4a597de70c8f6ee9bc5e792a43a3eceb0ec0a2a3cd30591142443c"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+      "size": 9973727144,
+      "sha256": "ecd5df7768856215812af84d5cc785ba9d84c6d8c84e6939c7ccf30a2e0d2425"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+      "size": 2336146728,
+      "sha256": "e2d5fb75ca504b2d669a33af9380b68e0c1632ecddbfca85f82631958a4b81b1"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "size": 48969,
+      "sha256": "8edf79f7a11cc6dbc5f080f1f8bce44bfcd3c1d9a472d6724ff76b65b359fea4"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/Tongyi-MAI/Z-Image/blob/04cc4abb7c5069926f75c9bfde9ef43d49423021/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

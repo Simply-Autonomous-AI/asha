@@ -205,8 +205,8 @@ describe('the plan’s count is five dots (low-text-round R12)', () => {
     expect(summary(root).textContent).toBe('The plan, 5 steps');
     expect(one(root, 'plan-dots').getAttribute('aria-hidden')).toBe('true');
     expect(root.textContent).not.toContain('The plan: 5 steps');
-    // The steps' region is still named by the title.
-    const board = one(root, 'plan').byClass('board')[0];
+    // The steps' list is still named by the title.
+    const board = one(root, 'plan').byClass('plan-steps')[0];
     expect([one(root, 'plan-title').getAttribute('id'), board?.getAttribute('aria-labelledby')]).toEqual([
       'asha-plan-title',
       'asha-plan-title',

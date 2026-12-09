@@ -3,7 +3,7 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "analyst.json": "f6e17f518618ebf7bd7b493d7772182ae5f7a408f34a01d86bff02eb721cf487",
+    "analyst.json": "b4a6f96bf3eb53cbbb4a451d977c2e07f577acc2f58fc0326083402932ff17c2",
     "artist.json": "08dbf7581d45112eb0a5d336f47fe9cea11d5f7cf31da5f1e0e98b7153547161",
     "checks/fixture-crop.jpg": "30f9cb43d383dea6a6ac799920c59e9d1610d1ac75566ad19669c741144be41b",
     "checks/fixture-landscape-preview.png": "ed30c5f3d848b0e04314f88dd5d6a7ddbb28b7d2278f47444ec18ba4bca46429",
@@ -13,13 +13,13 @@
     "checks/fixture-preview.png": "80d2a3f2619ea78e23d0639dd57aaaf4b3410071f855d3d1a4df1843106ec817",
     "checks/fixture.jpg": "13552bd85710a23841defe737dbc528689d9951e1965610e087988e997ae7b55",
     "checks/fixture.png": "9027abf8b6c5c16a89b00236db7eda157b1ec60a7bfa102990ec16602cf39ff3",
-    "checks/fixture.py": "4edb9ba5358b5f82f172c1dc09509f4348fbec9ab92eea3512b5a1a5f817b7e5",
-    "critic.json": "68c0611f855fd7cf7433bf4c28dbfd41c2e1845ceb6ea270184df50c0d576495",
-    "director.json": "fe528dab1856d0e36dce11bef35622f7c63c6263609c22de624083186719e97d",
+    "checks/fixture.py": "4801ace130d7f1e997756e429e9d7b6943c73d8df884f57c7b0fbcc70ff61e50",
+    "critic.json": "df99399b42b742bace24db2a165203e91a5a6a43ddeddb6ee114980c9146539b",
+    "director.json": "4b491b6d914e94d97736758d2fb3ea7e403d9a1cd54da650438576185d4b4f99",
     "python/imagesfx/licences.json": "e995be5663407117cd0f2a1ecd4360dac6a8a5839e08b54891e2bac2f50e2940",
     "python/imagesfx/requirements.lock": "e9a62adcdbdab86c6d0531f510aa476c55d9ab8814a169888395104b2c607458",
-    "team.json": "9188a749bffa63bc64243bf917eff6bc05eb15de93f1d4baa82374d3e30d6753",
-    "writer.json": "d09d5f49ab8f27cb266e30d6b23d5245dbdb74e9ec447d1a9644e9beb5666357"
+    "team.json": "a65c3460eaec1d13b6ebee7a03b27a8a5033f3e827b508f466637161fc3c1d29",
+    "writer.json": "44fec1c7ff45ef13d0d7250e6803089fb3beb8ce4a661bc1d8a59b663fbd6374"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -89,7 +89,7 @@
         "name": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]{0,15}$",
-          "description": "The files' name: b<n> for a build's image, b<n>e for its edit"
+          "description": "The files' name: b<n> for a build's image, b<n>e to b<n>e5 for its corrections"
         },
         "pipeline": {
           "type": "enum",
@@ -121,9 +121,15 @@
         },
         "base": {
           "type": "string",
-          "pattern": "^b[1-9][0-9]{0,14}e?$",
+          "pattern": "^b[1-9][0-9e]{0,16}$",
           "option": "--base",
-          "description": "For the record alone: a redo's earlier build, b<n> or b<n>e"
+          "description": "For the record alone: a redo's earlier build, b<n> or a correction of it, b<n>e to b<n>e5"
+        },
+        "correction": {
+          "type": "string",
+          "pattern": "^\\{[\\s\\S]{0,1999}$",
+          "option": "--correction",
+          "description": "For the record alone: a correction's facts as one JSON object: its number, the build, the writer's approach, rung, kind and why, and the critic's marks (image-generation R37 (c))"
         }
       },
       "required": [
@@ -214,7 +220,7 @@
         "name": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]{0,15}$",
-          "description": "The files' name: b<n> for a build's image, b<n>e for its edit"
+          "description": "The files' name: b<n> for a build's image, b<n>e to b<n>e5 for its corrections"
         },
         "pipeline": {
           "type": "enum",
@@ -256,9 +262,15 @@
         },
         "base": {
           "type": "string",
-          "pattern": "^b[1-9][0-9]{0,14}e?$",
+          "pattern": "^b[1-9][0-9e]{0,16}$",
           "option": "--base",
-          "description": "For the record alone: a redo's earlier build, b<n> or b<n>e"
+          "description": "For the record alone: a redo's earlier build, b<n> or a correction of it, b<n>e to b<n>e5"
+        },
+        "correction": {
+          "type": "string",
+          "pattern": "^\\{[\\s\\S]{0,1999}$",
+          "option": "--correction",
+          "description": "For the record alone: a correction's facts as one JSON object: its number, the build, the writer's approach, rung, kind and why, and the critic's marks (image-generation R37 (c))"
         }
       },
       "required": [

@@ -1,0 +1,6 @@
+{
+  "recipes": ["modules/image_generation/critic.json"],
+  "cases": 16,
+  "repeats": 3,
+  "inputs": ["evals/image-correction/fixtures", "images/image-generation-director/src"]
+}

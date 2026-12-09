@@ -153,7 +153,7 @@ const UNIT_SUITE_PROGRAMS: readonly (readonly [string, string, RegExp])[] = [
   ['zsh', 'zsh --version', /^zsh 5\.9 /],
   ['curl', 'curl --version | head -n 1', /^curl 8\.23\.0 /],
   ['jq', 'jq --version', /^jq-1\.8\.2\n$/],
-  ['openssl', 'openssl version', /^OpenSSL 3\.5\.9 /],
+  ['openssl', 'openssl version', /^OpenSSL 3\.5\.10 /],
   ['perl', `perl -e 'print "perl $^V\\n"'`, /^perl v5\.42\.3\n$/],
   ["lsof, not busybox's", 'lsof -v 2>&1 | grep revision', /revision: +4\.99\.6/],
   ["procps-ng's ps", 'ps --version', /^ps from procps-ng 4\.0\.6\n$/],

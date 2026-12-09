@@ -157,6 +157,11 @@ export class Relay {
     return this.grant?.artifacts === true;
   }
 
+  /** The web plan direct-uploads.md R1: the last mint answer offered this account direct uploads. */
+  get uploadsGranted(): boolean {
+    return this.grant?.uploads === true;
+  }
+
   /**
    * The stage's data bucket's host name, as the last mint answer named it: the one host a file's `PUT` may go to (CC4 R5,
    * debt D280). Undefined while no token is held, or when the mint named none.

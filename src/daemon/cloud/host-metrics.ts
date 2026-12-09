@@ -2,6 +2,7 @@
 // because `src/daemon/telemetry/` is the portal's agent telemetry. A sample holds exactly CPU load (the one-minute load
 // average), memory used and total, disk free under `ASHA_HOME`, the number of running agents and the loaded models, each
 // by its catalogue id, and each of those again with its name, kind, peak and pack (`loaded`, R28 as amended 2026-12-06),
+// and the model servers on the machine this daemon does not own (`others`, R28 as amended 2026-12-07, other-models.ts),
 // and never a file name, a path, a user name or an agent's name. On macOS memory comes from the
 // harness's own reader (`src/daemon/resources/reader.ts`, `vm_stat`: wired, anonymous and compressed pages as used); on
 // any other platform from Node's `os.totalmem()` and `os.freemem()`; the `caps` frame says which. A sample is taken
@@ -12,6 +13,7 @@ import type { Logger } from '../log.js';
 import type { CommandRunner } from '../process/index.js';
 import { BYTES_PER_GIB, measuredFreeGiB, SystemMemoryReader, type MemoryReader } from '../resources/reader.js';
 import { loadedListOk, wireLoaded, type LoadedChange, type LoadedModel } from './loaded-models.js';
+import { othersListOk, type OtherModel } from './other-models.js';
 import { sampleFits, TELEMETRY_BYTES, type Sample } from './relay-frames.js';
 import type { RelayClock } from './relay-socket.js';
 
@@ -38,6 +40,11 @@ export interface MetricSources {
   readonly agents: () => number;
   /** Every model loaded now (`loadedModels`): the chat models llama.cpp serves and each pack's pipeline. */
   readonly models: () => readonly LoadedModel[];
+  /**
+   * The model servers on this machine that this daemon does not own (`OtherModels.read`): bounded on its own and never
+   * rejecting, so it never fails a sample.
+   */
+  readonly others: () => Promise<readonly OtherModel[]>;
 }
 
 /**
@@ -137,13 +144,19 @@ export class HostMetrics {
   }
 
   private async read(): Promise<Sample> {
-    const [memory, diskFree] = await Promise.all([this.sources.memory(), this.sources.diskFree()]);
+    const [memory, diskFree, others] = await Promise.all([
+      this.sources.memory(),
+      this.sources.diskFree(),
+      this.sources.others(),
+    ]);
     // An entry the wire rules refuse costs that entry, never the sample (review M1 of 00b42c194).
     const { loaded, changes } = wireLoaded(this.sources.models());
     changes.forEach((change) => {
       this.changed(change);
     });
     if (!loadedListOk(loaded)) throw new Error('the loaded models are not of their form');
+    // The other programs' servers never cost the sample: a list the wire would refuse is sent empty, logged.
+    const sent = othersListOk(others) ? others : this.refusedOthers();
     const sample: Sample = {
       cpuLoad: count('cpuLoad', this.sources.cpuLoad()),
       memUsed: count('memUsed', memory.usedBytes),
@@ -152,8 +165,29 @@ export class HostMetrics {
       agents: count('agents', this.sources.agents()),
       models: loaded.map((model) => model.id),
       loaded: [...loaded],
+      others: [...sent],
     };
-    return this.fitted(sample, loaded.length);
+    return this.fitted(this.othersFitted(sample, sent.length), loaded.length);
+  }
+
+  /**
+   * `sample` with its last `others` entries left out, each logged once, until it fits its frame with the widest usage
+   * figures; another program's server goes before any model this daemon holds.
+   */
+  private othersFitted(sample: Sample, kept: number): Sample {
+    const others = sample.others ?? [];
+    const fits = { ...sample, others: others.slice(0, kept) };
+    if (kept === 0 || sampleFits(fits)) return fits;
+    const last = others[kept - 1];
+    if (last !== undefined) {
+      const why = `the sample would be over its ${String(TELEMETRY_BYTES)} bytes`;
+      const key = JSON.stringify({ other: last, why });
+      if (!this.said.has(key)) {
+        this.said.add(key);
+        this.logger.warn('cloud.others_dropped', { program: last.program, name: last.name, why });
+      }
+    }
+    return this.othersFitted(sample, kept - 1);
   }
 
   /**
@@ -169,6 +203,18 @@ export class HostMetrics {
     if (last !== undefined)
       this.changed({ id: last.id, dropped: `the sample would be over its ${String(TELEMETRY_BYTES)} bytes` });
     return this.fitted(sample, kept - 1);
+  }
+
+  /** No other programs' servers, logged once a daemon: the scan gave a list the wire would refuse. */
+  private refusedOthers(): readonly OtherModel[] {
+    const key = 'others refused';
+    if (!this.said.has(key)) {
+      this.said.add(key);
+      this.logger.error('cloud.others_dropped', {
+        error: new Error('the other model servers are not of their form, so none is sent'),
+      });
+    }
+    return [];
   }
 
   /** A change {@link wireLoaded} or the frame's size made to `loaded`: logged once a daemon for each entry and change. */

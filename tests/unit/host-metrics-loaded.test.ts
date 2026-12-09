@@ -37,6 +37,7 @@ function sampler(models: () => readonly LoadedModel[]): { metrics: HostMetrics; 
       diskFree: () => Promise.resolve(FIGURES.diskFree),
       agents: () => FIGURES.agents,
       models,
+      others: () => Promise.resolve([]),
     },
     { now: () => 0, elapsed: () => 0, schedule: () => () => undefined },
     logger,
@@ -66,7 +67,7 @@ describe("the sample's loaded list, held to the wire rules where it is built (re
       image('blank', 'blank'),
       ...six.map((each) => image(each.rung, each.name)),
     ];
-    expect(sample).toEqual({ ...FIGURES, models: kept.map((each) => each.id), loaded: kept });
+    expect(sample).toEqual({ ...FIGURES, models: kept.map((each) => each.id), loaded: kept, others: [] });
     expect(loadedListOk(sample?.loaded)).toBe(true);
     const logged = logger.entries.map((entry) => [entry.level, entry.event, entry.fields]);
     const dropped = [
@@ -86,7 +87,7 @@ describe("the sample's loaded list, held to the wire rules where it is built (re
     const models: LoadedModel[] = [{ id, name: '', kind: 'image', gib: 12, module: null }];
     const { metrics, logger } = sampler(() => models);
     const named = { ...present(models[0], 'the model'), name: 'a'.repeat(64) };
-    expect(await metrics.take()).toEqual({ ...FIGURES, models: [id], loaded: [named] });
+    expect(await metrics.take()).toEqual({ ...FIGURES, models: [id], loaded: [named], others: [] });
     expect(logger.entries.map((entry) => [entry.level, entry.event, entry.fields])).toEqual([
       ['warn', 'cloud.loaded_renamed', { id, from: '', to: 'a'.repeat(64) }],
     ]);
@@ -99,7 +100,7 @@ describe("the sample's loaded list, held to the wire rules where it is built (re
       { id: 'c', name: 'C', kind: 'chat', gib: 4_096, module: null },
     ];
     const { metrics, logger } = sampler(() => models);
-    expect(await metrics.take()).toEqual({ ...FIGURES, models: ['c'], loaded: [models[2]] });
+    expect(await metrics.take()).toEqual({ ...FIGURES, models: ['c'], loaded: [models[2]], others: [] });
     expect(logger.entries.map((entry) => entry.fields)).toEqual([
       { id: 'a', why: 'its pack is not a pack id' },
       { id: 'b', why: 'its peak is not a number of GiB from 0 to 4096' },

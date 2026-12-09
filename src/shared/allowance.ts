@@ -102,6 +102,21 @@ export interface AllowanceFigures {
   readonly returned: number;
 }
 
+/**
+ * Whether an allowance sizes the channel's space: any bytes, entries, returned files or largest file its base or a unit
+ * counts. One of posts alone (the image team's builds, release 0.2.11's gate, 2026-12-08) sizes only conversations, so
+ * it neither puts the space under R32a's keep-every-file rule nor refuses a team that evicts (image-generation R40).
+ */
+export function sizesSpace(allowance: Allowance): boolean {
+  return [allowance.base, ...Object.values(allowance.units)].some(
+    (figures) =>
+      figures.bytes > 0 ||
+      figures.entries > 0 ||
+      figures.returned > 0 ||
+      ('fileBytes' in figures && figures.fileBytes !== undefined),
+  );
+}
+
 /** One unit of a team's allowance: its four figures, and the largest file it returns when that can pass 25,000,000 bytes. */
 interface AllowanceUnit extends AllowanceFigures {
   /** The largest file a unit of this kind returns; absent, R32's floor of 25,000,000 covers it. */

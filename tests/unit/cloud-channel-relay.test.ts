@@ -95,7 +95,10 @@ class FakeDaemon implements ControlApi {
   readonly entries = new Map<string, string>();
   readonly requests: string[] = [];
   readonly bodies: SayBody[] = [];
-  readonly watches = new Map<string, { onEvent: (event: WatchEvent) => void; open: boolean }>();
+  readonly watches = new Map<
+    string,
+    { onEvent: (event: WatchEvent) => void; onEnd: ((error?: unknown) => void) | undefined; open: boolean }
+  >();
   readonly posts: { onEvent: (event: ConversationEvent) => void; onEnd: (end: PostEnd) => void; open: boolean }[] = [];
   stopAnswer: { ok: true } | { ok: false; detail: string } = { ok: true };
   /** A list read held unanswered until the test settles `until`: the security review's M2 race. */
@@ -115,9 +118,9 @@ class FakeDaemon implements ControlApi {
     return this.hold?.route === route ? this.hold.until : Promise.resolve();
   }
 
-  watch(channel: string, onEvent: (event: WatchEvent) => void): () => void {
+  watch(channel: string, onEvent: (event: WatchEvent) => void, onEnd?: (error?: unknown) => void): () => void {
     this.requests.push(`watch ${channel}`);
-    const held = { onEvent, open: true };
+    const held = { onEvent, onEnd, open: true };
     this.watches.set(channel, held);
     return () => {
       held.open = false;
@@ -144,6 +147,14 @@ class FakeDaemon implements ControlApi {
     const held = this.watches.get(channel);
     if (held === undefined || !held.open) throw new Error(`no watch on ${channel}`);
     held.onEvent(event);
+  }
+
+  /** The daemon's stream of `channel` ends, as a dropped connection does: the relay is told, and reopens it later. */
+  end(channel: string, error?: unknown): void {
+    const held = this.watches.get(channel);
+    if (held === undefined || !held.open) throw new Error(`no watch on ${channel}`);
+    held.open = false;
+    held.onEnd?.(error);
   }
 }
 
@@ -277,6 +288,10 @@ const ACTIONS: ChannelAction[] = [
   { a: 'answer', channel: 'chat', conversation: 'm-1', text: 'yes' },
   { a: 'stop', channel: 'chat' },
 ];
+
+/** An operator's account (CC5): its `cal`, and the stored user its own `say` made (R46). */
+const OPERATOR_CAL = 'b'.repeat(40);
+const OPERATOR_USER = `c${'b'.repeat(31)}`;
 
 describe('relay off (R2, A1)', () => {
   it.each([
@@ -488,6 +503,41 @@ describe('the list (R8, A4)', () => {
     await w.clock.advance(5_000);
     expect(w.frames('s1', 'ch_list')).toHaveLength(2);
   });
+
+  it("keeps the newer of two reads when an action's older read lands last, so a list sent after names the launched channel (R30)", async () => {
+    const w = world();
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'list' });
+    const before = [...w.daemon.agents];
+    const health = w.daemon.health.bind(w.daemon);
+    let release: () => void = () => undefined;
+    // The say's read waits on its health answer, which is the agents of before the launch.
+    w.daemon.health = () => {
+      w.daemon.health = health;
+      w.daemon.requests.push('health');
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(before);
+        };
+      });
+    };
+    await w.act('s1', 2, { a: 'say', channel: 'chat', text: 'hi' });
+    w.daemon.agents = [...before, { handle: 'artist-1', channel: 'art', recipe: 'a', image: 'i' }];
+    // The list's next read begins after the say's and lands first, naming the launched channel.
+    await w.clock.advance(5_000);
+    release();
+    await w.clock.advance(0);
+    w.open('s2');
+    await w.act('s2', 3, { a: 'list' });
+    const names = (frame: Record<string, unknown> | undefined): string[] =>
+      ((frame?.['channels'] ?? []) as { name: string }[]).map((each) => each.name);
+    expect(names(w.frames('s1', 'ch_list').at(-1))).toEqual(['art', 'chat', 'work']);
+    expect(names(w.frames('s2', 'ch_list').at(-1))).toEqual(['art', 'chat', 'work']);
+    expect(w.daemon.bodies.map((each) => each.message)).toEqual(['hi']);
+    // The first list's, the say's, the 5 s list's, and s2's list served from that newest read.
+    expect(w.daemon.requests.filter((each) => each === 'health')).toEqual(['health', 'health', 'health']);
+  });
 });
 
 describe('subscribing and history (R5, R9, R10, R11, A3, A4)', () => {
@@ -515,6 +565,135 @@ describe('subscribing and history (R5, R9, R10, R11, A3, A4)', () => {
     expect(events.every((each) => each['history'] === true && each['type'] === 'message')).toBe(true);
     expect((events[0]?.['message'] as Record<string, unknown>)['id']).toBe('h-10');
     expect(JSON.stringify(w.frames('s1'))).not.toContain('secret prompt');
+  });
+
+  it("sends a tab that subscribes to a watched channel each open tool call's start and newest progress after the history, and none once it is done (live-reconnect R7)", async () => {
+    const w = world();
+    w.history.set('chat', [{ type: 'message', ...message({ id: 'm-1' }) }]);
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(1_000);
+    const ids = { handle: 'hewo-1', conversation: 'm-1', module: 'image', tool: 'generate' };
+    const start = {
+      type: 'tool_start',
+      ...ids,
+      call: 't1',
+      summary: 'a cat',
+      at: '2026-11-28T12:00:01.000Z',
+      rung: 'r1',
+    };
+    const progress = (step: number): WatchEvent => ({
+      type: 'tool_progress',
+      ...ids,
+      call: 't1',
+      step,
+      total: 9,
+      elapsedMs: step * 1_000,
+      at: '2026-11-28T12:00:02.000Z',
+    });
+    w.daemon.emit('chat', start as WatchEvent);
+    w.daemon.emit('chat', progress(1));
+    w.daemon.emit('chat', progress(2));
+    // An ended call is not open: its start is not sent to a tab that comes later.
+    w.daemon.emit('chat', { ...start, call: 't0' } as WatchEvent);
+    w.daemon.emit('chat', { type: 'tool_done', ...ids, call: 't0', at: 'x', durationMs: 5, outcome: 'ok' });
+    await w.clock.advance(5_000);
+    // The tab's new session subscribes while its old one, not yet ended at the host, still holds the watch.
+    w.open('s2');
+    await w.act('s2', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(5_000);
+    expect(w.daemon.requests.filter((each) => each.startsWith('watch'))).toEqual(['watch chat']);
+    expect(
+      w.events('s2').map((each) => [each['type'], each['call'] ?? null, each['step'] ?? null, each['history']]),
+    ).toEqual([
+      ['message', null, null, true],
+      ['tool_start', 't1', null, false],
+      ['tool_progress', 't1', 2, false],
+    ]);
+    // Each sent whole, as the daemon published it: live, after the history's one event.
+    expect(w.events('s2').slice(1)).toEqual([
+      { ...start, history: false, seq: 1 },
+      { ...progress(2), history: false, seq: 2 },
+    ]);
+    w.daemon.emit('chat', { type: 'tool_done', ...ids, call: 't1', at: 'x', durationMs: 9_000, outcome: 'ok' });
+    await w.clock.advance(5_000);
+    w.open('s3');
+    await w.act('s3', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(5_000);
+    expect(w.events('s3').map((each) => each['type'])).toEqual(['message']);
+    expect(w.events('s2').at(-1)).toMatchObject({ type: 'tool_done', call: 't1' });
+  });
+
+  it('sends a running call only to a session that may see its conversation, and none of an unknown one (live-reconnect R7; R37)', async () => {
+    const w = world();
+    w.grants = [{ cal: OPERATOR_CAL, role: 'operator', userName: 'Bea' }];
+    w.started.saved.set('h', [{ conversation: 'm-bea', user: OPERATOR_USER, at: '2026-11-28T11:00:00.000Z' }]);
+    w.history.set('chat', [
+      { type: 'message', ...message({ id: 'm-1' }) },
+      { type: 'message', ...message({ id: 'm-bea', conversation: 'm-bea', user: OPERATOR_USER, from: 'Bea' }) },
+    ]);
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(1_000);
+    const call = (conversation: string, id: string): WatchEvent => ({
+      type: 'tool_start',
+      handle: 'hewo-1',
+      conversation,
+      call: id,
+      module: 'image',
+      tool: 'generate',
+      summary: `for ${conversation}`,
+      at: '2026-11-28T12:00:01.000Z',
+    });
+    // The owner's local conversation, the operator's own, and one the relay never heard of.
+    w.daemon.emit('chat', call('m-1', 't-owner'));
+    w.daemon.emit('chat', call('m-bea', 't-bea'));
+    w.daemon.emit('chat', call('m-unknown', 't-unknown'));
+    await w.clock.advance(1_000);
+    w.open('s2');
+    await w.act('s2', 1, { a: 'subscribe', channel: 'chat', details: false });
+    w.open('s3', { role: 'operator', cal: OPERATOR_CAL });
+    await w.act('s3', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(5_000);
+    const running = (sid: string): unknown[] =>
+      w
+        .events(sid)
+        .filter((each) => each['type'] === 'tool_start')
+        .map((each) => each['call']);
+    expect(running('s2')).toEqual(['t-owner']);
+    expect(running('s3')).toEqual(['t-bea']);
+  });
+
+  it("forgets the running calls when the daemon's stream ends, so a call that ended meanwhile is never sent as running (live-reconnect R7)", async () => {
+    const w = world();
+    w.history.set('chat', [{ type: 'message', ...message({ id: 'm-1' }) }]);
+    await w.relay.start();
+    w.open('s1');
+    await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(1_000);
+    const start = {
+      type: 'tool_start',
+      handle: 'hewo-1',
+      conversation: 'm-1',
+      call: 't1',
+      module: 'image',
+      tool: 'generate',
+      summary: 'a cat',
+      at: '2026-11-28T12:00:01.000Z',
+    } as WatchEvent;
+    w.daemon.emit('chat', start);
+    // The stream drops; the call ends while it is down; the stream reopens and says nothing of it.
+    w.daemon.end('chat', new Error('reset'));
+    await w.clock.advance(30_000);
+    expect(w.daemon.requests.filter((each) => each === 'watch chat')).toEqual(['watch chat', 'watch chat']);
+    w.open('s2');
+    await w.act('s2', 1, { a: 'subscribe', channel: 'chat', details: false });
+    await w.clock.advance(5_000);
+    expect(w.events('s2').map((each) => each['type'])).toEqual(['message']);
+    // Before the drop, the same subscribe is sent the call: the record is what was cleared.
+    expect(w.events('s1').map((each) => each['type'])).toEqual(['message', 'tool_start', 'gap']);
   });
 
   it('sends a message that arrives while history is read exactly once', async () => {
@@ -641,6 +820,106 @@ describe('say, answer and stop (R12, R13, R27, R30, R31, A5, A13)', () => {
       { k: 'ch_reply', id: 3, ok: false, why: 'too_long' },
     ]);
     expect(w.daemon.bodies).toEqual([]);
+  });
+
+  it('decides each action on a list read for it: a channel launched a moment before is posted to, one stopped a moment before refused (R30; the stage suite run 14, S8)', async () => {
+    // The list is read before the launch, the launched channel not yet on it.
+    await w.act('s1', 1, { a: 'say', channel: 'chat', text: 'hello' });
+    w.daemon.agents = [
+      ...w.daemon.agents,
+      { handle: 'artist-1', channel: 'app-image-generation', recipe: 'a', image: 'i' },
+    ];
+    await w.clock.advance(1);
+    await w.act('s1', 2, { a: 'say', channel: 'app-image-generation', text: 'a red kite' });
+    w.daemon.agents = w.daemon.agents.filter((each) => each.handle !== 'artist-1');
+    await w.clock.advance(1);
+    await w.act('s1', 3, { a: 'say', channel: 'app-image-generation', text: 'a blue kite' });
+    expect(w.daemon.bodies.map((each) => [each.channel, each.message])).toEqual([
+      ['chat', 'hello'],
+      ['app-image-generation', 'a red kite'],
+    ]);
+    expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 3, ok: false, why: 'unknown_channel' }]);
+    expect(w.daemon.requests.filter((each) => each === 'health')).toEqual(['health', 'health', 'health']);
+  });
+
+  it("applies a session's actions in the order the tab sent them while the first waits on its read (R30; the short review of 2026-12-08, M1)", async () => {
+    const health = w.daemon.health.bind(w.daemon);
+    let release: () => void = () => undefined;
+    w.daemon.health = () => {
+      w.daemon.health = health;
+      w.daemon.requests.push('health');
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(w.daemon.agents);
+        };
+      });
+    };
+    await w.act('s1', 1, { a: 'say', channel: 'chat', text: 'first' });
+    await w.act('s1', 2, { a: 'say', channel: 'chat', text: 'second' });
+    await w.act('s1', 3, { a: 'subscribe', channel: 'work', details: false });
+    await w.act('s1', 4, { a: 'unsubscribe', channel: 'work' });
+    expect(w.daemon.bodies).toEqual([]);
+    release();
+    await w.clock.advance(0);
+    expect(w.daemon.bodies.map((each) => each.message)).toEqual(['first', 'second']);
+    expect(w.frames('s1', 'ch_reply')).toEqual([
+      { k: 'ch_reply', id: 3, ok: true },
+      { k: 'ch_reply', id: 4, ok: true },
+    ]);
+    expect(w.daemon.requests.filter((each) => each !== 'post' && !each.startsWith('telemetry'))).toEqual([
+      'health',
+      'health',
+      'health',
+      'watch work',
+      'unwatch work',
+    ]);
+  });
+
+  it('shares one read among the actions of other sessions that arrive while a read is in flight, each begun after they arrived (R30)', async () => {
+    w.open('s2');
+    w.open('s3');
+    const health = w.daemon.health.bind(w.daemon);
+    let release: () => void = () => undefined;
+    const before = [...w.daemon.agents];
+    w.daemon.health = () => {
+      w.daemon.health = health;
+      w.daemon.requests.push('health');
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(before);
+        };
+      });
+    };
+    await w.act('s1', 1, { a: 'say', channel: 'art', text: 'too soon' });
+    // The channel is launched after s1's read began and before s2's and s3's actions arrive.
+    w.daemon.agents = [...before, { handle: 'artist-1', channel: 'art', recipe: 'a', image: 'i' }];
+    await w.act('s2', 2, { a: 'say', channel: 'art', text: 'from s2' });
+    await w.act('s3', 3, { a: 'say', channel: 'art', text: 'from s3' });
+    release();
+    await w.clock.advance(0);
+    expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 1, ok: false, why: 'unknown_channel' }]);
+    expect(w.daemon.bodies.map((each) => each.message)).toEqual(['from s2', 'from s3']);
+    expect(w.daemon.requests.filter((each) => each === 'health')).toEqual(['health', 'health']);
+  });
+
+  it("answers failed, logged, when an action's list read fails, posts nothing, and posts the next once the read succeeds", async () => {
+    const health = w.daemon.health.bind(w.daemon);
+    w.daemon.health = () => {
+      w.daemon.health = health;
+      w.daemon.requests.push('health');
+      return Promise.reject(new Error('/v1/health answered 500'));
+    };
+    await w.act('s1', 1, { a: 'say', channel: 'chat', text: 'lost' });
+    await w.act('s1', 2, { a: 'say', channel: 'chat', text: 'kept' });
+    expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 1, ok: false, why: 'failed' }]);
+    expect(w.daemon.bodies.map((each) => each.message)).toEqual(['kept']);
+    expect(w.logger.entries.filter((each) => each.event === 'cloud.channel_action_failed')).toEqual([
+      {
+        level: 'error',
+        event: 'cloud.channel_action_failed',
+        fields: { action: 'say', error: new Error('/v1/health answered 500') },
+      },
+    ]);
   });
 
   it('answers as the asker the relay saw, and refuses a conversation with no question on record', async () => {
@@ -1354,6 +1633,7 @@ function filesWorld(w: World): UploadRequest[] {
     read: () => {
       throw new Error('no read is expected');
     },
+    held: () => Promise.reject(new Error('no HEAD is expected')),
     thumbnail: () => Promise.resolve({ kind: 'none', code: 'not_image_type' }),
     records: { load: () => Promise.resolve([]), save: () => Promise.resolve() },
     hostId: () => Promise.resolve('h'),
@@ -1669,16 +1949,24 @@ describe('LoopbackControl (R12, R28)', () => {
     const control = new LoopbackControl({
       port: () => 7300,
       credential: 'cred',
-      fetch: (input, init) => {
+      fetch: async (input, init) => {
         seen.push({
           url: input instanceof Request ? input.url : input.toString(),
           type: new Headers(init?.headers).get('content-type'),
-          body: Buffer.from(init?.body as Uint8Array),
+          // The streamed body, read as the daemon reads it (2026-12-07: never held whole by the relay).
+          body: Buffer.from(await new Response(init?.body).arrayBuffer()),
         });
-        return Promise.resolve(answers.shift() ?? Response.error());
+        return answers.shift() ?? Response.error();
       },
     });
-    const file = { name: 'mug.png', size: 3, sha256: 'b'.repeat(64), bytes: Buffer.from([1, 2, 3]) };
+    const file = {
+      name: 'mug.png',
+      size: 3,
+      sha256: 'b'.repeat(64),
+      bytes: async function* () {
+        yield await Promise.resolve(Buffer.from([1, 2, 3]));
+      },
+    };
     expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: true, upload: 'a'.repeat(32) });
     expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: false, reason: 'space_bytes' });
     expect(seen[0]).toEqual({
@@ -1689,6 +1977,54 @@ describe('LoopbackControl (R12, R28)', () => {
         Buffer.from([1, 2, 3]),
       ]),
     });
+  });
+
+  it("streams an upload's body half-duplex under its bound, and a fetch that stops reading it ends the file's reading", async () => {
+    const read: string[] = [];
+    const seen: { duplex: unknown; signal: boolean; first: string; second: number[] }[] = [];
+    const control = new LoopbackControl({
+      port: () => 7300,
+      credential: 'cred',
+      fetch: async (_input, init) => {
+        const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
+        const first = await reader.read();
+        const second = await reader.read();
+        // The daemon refuses after the first chunk of bytes: the request's body is cancelled, not read on.
+        await reader.cancel();
+        seen.push({
+          duplex: (init as { duplex?: unknown } | undefined)?.duplex,
+          signal: init?.signal instanceof AbortSignal,
+          first: Buffer.from(first.value ?? []).toString('utf8'),
+          second: [...(second.value ?? [])],
+        });
+        return Response.json({ error: 'the space is full', reason: 'space_bytes' }, { status: 413 });
+      },
+    });
+    const file = {
+      name: 'mug.png',
+      size: 6,
+      sha256: 'b'.repeat(64),
+      bytes: async function* () {
+        try {
+          read.push('chunk 1');
+          yield await Promise.resolve(Buffer.from([1, 2, 3]));
+          read.push('chunk 2');
+          yield await Promise.resolve(Buffer.from([4, 5, 6]));
+        } finally {
+          read.push('closed');
+        }
+      },
+    };
+    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: false, reason: 'space_bytes' });
+    expect(seen).toEqual([
+      {
+        duplex: 'half',
+        signal: true,
+        first: `[{"name":"mug.png","size":6,"sha256":"${'b'.repeat(64)}"}]\n`,
+        second: [1, 2, 3],
+      },
+    ]);
+    expect(read).toEqual(['chunk 1', 'closed']);
   });
 
   it('reads health and the working handles', async () => {

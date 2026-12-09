@@ -5,26 +5,28 @@
 // piece, a cancel, the session's end and 120 s without a piece leaving; the relay's pacing of the pieces inside the
 // minute's budget; and the log record, which holds the size and never a name. Since applications Version 1.7 (R124,
 // the website's plan files-tab-redesign R29, A23), a thumbnail read of a host record: made by an injected maker from
-// the file the daemon gives, kept by sha256, and answered as a read.
+// the file the daemon gives, kept by sha256, and answered as a read. Since 2026-12-07 (R94 as amended: no size is
+// refused), a file of any size is read through the spool, its file there removed when the read ends, and the host's
+// disk too full to hold it is the one refusal a size meets.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   AppReads,
   NOTED_MAX,
   READ_CALL_MS,
   READ_IDLE_MS,
-  READ_MAX_BYTES,
   READ_PART_BYTES,
   THUMB_MAKES_MAX,
-  THUMB_SOURCE_MAX_BYTES,
   THUMB_WAIT_MS,
   THUMBS_KEPT,
   partsOf,
+  readCallMs,
+  readInfoOk,
   viewAllowed,
   type FileRead,
   type Reader,
@@ -42,11 +44,10 @@ import { message, world, type World } from '../helpers/channel-relay-world.js';
 
 const VECTORS_PATH = join(import.meta.dirname, '..', 'fixtures', 'cloud', 'app-read-vectors.json');
 /** The shared file's own sha256: the website's test pins the same, so the two copies are one. */
-const VECTORS_SHA256 = 'f4ee8cba9b40852799421c023bef757f89c183ee87c8b9ac1fca3861597e35b0';
+const VECTORS_SHA256 = '044dc22653891a77feb57919cb371746b2b6e4323cebb34b1f3d33643f589092';
 
 interface Vectors {
   readonly partBytes: number;
-  readonly maxBytes: number;
   readonly fileInfoBytes: number;
   readonly file: { readonly size: number; readonly sha256: string };
   readonly request: Record<string, unknown>;
@@ -106,9 +107,10 @@ function sha256(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** The vectors' file: byte i is (i * 31 + 7) mod 256. */
+/** The vectors' file: byte i is (i * 31 + 7) mod 256, a pattern of 256 bytes repeated (so a 50 MB file is quick to make). */
+const PATTERN = Buffer.from(Array.from({ length: 256 }, (_, i) => (i * 31 + 7) % 256));
 function filled(size: number): Buffer {
-  return Buffer.from(Array.from({ length: size }, (_, i) => (i * 31 + 7) % 256));
+  return Buffer.alloc(size, PATTERN);
 }
 
 const FILE = filled(VECTORS.file.size);
@@ -142,15 +144,29 @@ class FakeControl implements ReadsControl {
     maxBytes: number,
     boundMs: number,
   ): Promise<
-    | { readonly ok: true; readonly bytes: Buffer }
+    | { readonly ok: true; readonly body: AsyncIterable<Uint8Array> }
     | { readonly ok: false; readonly gone: boolean; readonly status: number }
   > {
     this.calls.push(`file ${id} ${String(maxBytes)} ${String(boundMs)}`);
     await this.gate;
     if (this.fails) throw new Error('the daemon did not answer');
     const bytes = this.files.get(id);
-    return bytes === undefined ? { ok: false, gone: this.status === 404, status: this.status } : { ok: true, bytes };
+    return bytes === undefined
+      ? { ok: false, gone: this.status === 404, status: this.status }
+      : { ok: true, body: chunksOf(bytes) };
   }
+}
+
+/** `bytes` as a body arrives: in chunks of 64 KiB. */
+async function* chunksOf(bytes: Buffer): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < bytes.length; at += 65_536) yield await Promise.resolve(bytes.subarray(at, at + 65_536));
+}
+
+/** A body read whole, as a test reads what `LoopbackControl.file` gave. */
+async function whole(body: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of body) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
 }
 
 interface Rig {
@@ -221,6 +237,7 @@ function rig(): Rig {
       logger,
       schedule: w.clock.schedule,
       control,
+      spool: w.spool,
       appChannel: (channel) => Promise.resolve(t.ready && channel === CHANNEL),
     }),
   });
@@ -237,11 +254,11 @@ function outcomes(logger: RecordingLogger): unknown[] {
 }
 
 describe('the registry with a picture read to the website (R92)', () => {
-  it('adds no kind: the tab sends at most 7.32 frames a second, as before, and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
-    expect(FRAME_KINDS).toHaveLength(21);
-    expect(FRAME_KINDS.slice(-2).map((each) => each.kind)).toEqual(['up_part', 'switches']);
+  it('adds no kind: the tab sends at most 8.33 frames a second with up_s3 (direct-uploads R3) and reads (cloud-relay.md, Telemetry) added since, and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
+    expect(FRAME_KINDS).toHaveLength(23);
+    expect(FRAME_KINDS.slice(-4).map((each) => each.kind)).toEqual(['up_part', 'up_s3', 'switches', 'reads']);
     expect(rate('host>tab')).toBeCloseTo(11.9916666667, 9);
-    expect(rate('tab>host')).toBeCloseTo(7.3166666667, 9);
+    expect(rate('tab>host')).toBeCloseTo(8.3333333333, 9);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
@@ -285,12 +302,24 @@ describe('the shared vectors (R92)', () => {
   it('are the file the website holds, byte for byte, with the figures of this module', () => {
     expect(sha256(readFileSync(VECTORS_PATH))).toBe(VECTORS_SHA256);
     expect(VECTORS.partBytes).toBe(READ_PART_BYTES);
-    expect(VECTORS.maxBytes).toBe(READ_MAX_BYTES);
     expect(VECTORS.fileInfoBytes).toBe(FILE_INFO_BYTES);
     expect(sha256(FILE)).toBe(VECTORS.file.sha256);
-    expect([READ_PART_BYTES, READ_MAX_BYTES, READ_CALL_MS, READ_IDLE_MS, NOTED_MAX]).toEqual([
-      45_000, 8_388_608, 30_000, 120_000, 256,
+    expect([READ_PART_BYTES, READ_CALL_MS, READ_IDLE_MS, NOTED_MAX]).toEqual([45_000, 30_000, 120_000, 256]);
+  });
+
+  it('bounds the daemon call at 30 s and a second for each whole megabyte (R96 as amended 2026-12-07)', () => {
+    expect([1, 999_999, 1_000_000, 8_388_609, 200_000_000].map(readCallMs)).toEqual([
+      30_000, 30_000, 31_000, 38_000, 230_000,
     ]);
+  });
+
+  it('takes a head and a piece of a file of any size: 200,000,000 bytes in 4,445 pieces, its last seq 4,444', () => {
+    const data = FILE.subarray(0, 45_000).toString('base64');
+    expect(readInfoOk({ k: 'file_info', id: ID, form: 'read', size: 8_388_609, parts: 187 })).toBe(true);
+    expect(readInfoOk({ k: 'file_info', id: ID, form: 'read', size: 200_000_000, parts: 4_445 })).toBe(true);
+    expect(readInfoOk({ k: 'file_info', id: ID, form: 'read', size: 200_000_000, parts: 4_444 })).toBe(false);
+    expect(readInfoOk({ k: 'file_info', id: ID, form: 'part', seq: 4_444, data })).toBe(true);
+    expect(readInfoOk({ k: 'file_info', id: ID, form: 'part', seq: 1.5, data })).toBe(false);
   });
 
   it("decides files.view and the read by the vectors' switches: never file storage alone (Version 1.3, R105)", () => {
@@ -345,8 +374,10 @@ describe('the shared vectors (R92)', () => {
     });
   });
 
-  it('counts the pieces of a size: 1 for one byte, 2 past 45,000, 187 for 8 MiB', () => {
-    expect([1, 45_000, 45_001, 90_007, 823_495, READ_MAX_BYTES].map(partsOf)).toEqual([1, 1, 2, 3, 19, 187]);
+  it('counts the pieces of a size: 1 for one byte, 2 past 45,000, 187 for 8 MiB, 4,445 for 200 MB', () => {
+    expect([1, 45_000, 45_001, 90_007, 823_495, 8_388_608, 200_000_000].map(partsOf)).toEqual([
+      1, 1, 2, 3, 19, 187, 4_445,
+    ]);
   });
 
   it("writes the largest piece inside file_info's 61,440 bytes: 60,067 of plaintext, 61,440 once padded", () => {
@@ -456,33 +487,90 @@ describe("the host's reads (R93 to R97)", () => {
     expect(t.answers).toEqual([VECTORS.head]);
   });
 
-  it('refuses a file over 8 MiB too_large and an empty one failed, asking the daemon nothing', async () => {
+  it('refuses an empty file failed, asking the daemon nothing', async () => {
     const t = rig();
-    t.reads.note(CHANNEL, [{ id: FILE_ID, name: 'big.png', size: READ_MAX_BYTES + 1, sha256: 'b'.repeat(64) }], null);
     t.reads.note(CHANNEL, [{ id: FILE_ID, name: 'none.png', size: 0, sha256: 'c'.repeat(64) }], null);
-    await t.ask({ ...VECTORS.request, sha256: 'b'.repeat(64) });
     await t.ask({ ...VECTORS.request, sha256: 'c'.repeat(64) });
-    expect(t.answers).toEqual([
-      { k: 'file_info', id: ID, why: 'too_large' },
-      { k: 'file_info', id: ID, why: 'failed' },
-    ]);
+    expect(t.answers).toEqual([{ k: 'file_info', id: ID, why: 'failed' }]);
     expect(t.control.calls).toEqual([]);
     expect(t.logger.entries.map((each) => each.fields)).toEqual([
-      { cal: 'cal-s1', app: APP, size: 8_388_609, outcome: 'too_large' },
       { cal: 'cal-s1', app: APP, size: 0, outcome: 'failed' },
     ]);
   });
 
-  it('reads a file of exactly 8 MiB in 187 pieces', async () => {
+  it('reads a file one byte over 8 MiB in 187 pieces, through the spool, and removes its spooled file at the last', async () => {
     const t = rig();
-    const big = filled(READ_MAX_BYTES);
+    const big = filled(8_388_609);
     t.control.files.set(FILE_ID, big);
     t.reads.note(CHANNEL, [{ id: FILE_ID, name: 'big.png', size: big.length, sha256: sha256(big) }], null);
     await t.ask({ ...VECTORS.request, sha256: sha256(big) });
-    expect(t.answers).toEqual([{ k: 'file_info', id: ID, form: 'read', size: 8_388_608, parts: 187 }]);
+    expect(t.answers).toEqual([{ k: 'file_info', id: ID, form: 'read', size: 8_388_609, parts: 187 }]);
+    expect(t.control.calls).toEqual([`file ${FILE_ID} 8388609 38000`]);
+    expect([t.reads.held(), t.w.spooled()]).toEqual([8_388_609, 1]);
     const pieces = t.drain();
     expect(pieces).toHaveLength(187);
-    expect(Buffer.from(String(pieces.at(-1)?.['data']), 'base64')).toHaveLength(8_388_608 - 186 * 45_000);
+    expect(Buffer.from(String(pieces.at(-1)?.['data']), 'base64')).toHaveLength(8_388_609 - 186 * 45_000);
+    expect(sha256(Buffer.concat(pieces.map((each) => Buffer.from(String(each['data']), 'base64'))))).toBe(sha256(big));
+    expect([t.reads.held(), t.w.spooled(), outcomes(t.logger)]).toEqual([0, 0, ['ok']]);
+  });
+
+  it("answers failed after the head when the host's disk cannot hold the file, logged disk-full, asking the daemon nothing", async () => {
+    const t = rig();
+    t.w.diskFree = 1_073_741_824 + 90_007 - 1;
+    await t.ask(VECTORS.request);
+    expect(t.answers).toEqual([VECTORS.head, { k: 'file_info', id: ID, why: 'failed' }]);
+    expect([t.control.calls, t.reads.held(), t.w.spooled(), t.reads.open('s1')]).toEqual([[], 0, 0, false]);
+    expect(t.logger.entries.map((each) => each.fields)).toEqual([
+      { cal: 'cal-s1', app: APP, size: 90_007, outcome: 'disk-full' },
+    ]);
+    t.w.diskFree = 1_073_741_824 + 90_007;
+    await t.ask(VECTORS.request);
+    expect(t.answers.at(-1)).toEqual(VECTORS.head);
+    expect(t.drain()).toHaveLength(3);
+  });
+
+  it('ends the read failed, logged, when the spool cannot give a piece, and frees its file', async () => {
+    const t = rig();
+    const create = t.w.spool.create.bind(t.w.spool);
+    vi.spyOn(t.w.spool, 'create').mockImplementation((size) => {
+      const made = create(size);
+      if (!made.ok) return made;
+      return {
+        ok: true,
+        file: Object.assign(Object.create(made.file) as typeof made.file, {
+          append: (bytes: Uint8Array) => {
+            made.file.append(bytes);
+          },
+          discard: () => {
+            made.file.discard();
+          },
+          read: () => {
+            throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+          },
+        }),
+      };
+    });
+    await t.ask(VECTORS.request);
+    expect(t.drain()).toEqual([]);
+    expect(t.answers).toEqual([VECTORS.head, { k: 'file_info', id: ID, why: 'failed' }]);
+    expect(t.logger.entries.map((each) => [each.event, each.fields['step'] ?? each.fields['outcome']])).toEqual([
+      ['cloud.app_read_failed', 'piece'],
+      ['cloud.app_read', 'failed'],
+    ]);
+    expect([t.reads.held(), t.w.spooled(), t.reads.open('s1')]).toEqual([0, 0, false]);
+  });
+
+  it('removes the spooled file of a read whose session ended while the daemon gave it', async () => {
+    const t = rig();
+    let open: () => void = () => undefined;
+    t.control.gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    await t.ask(VECTORS.request);
+    t.reads.closed('s1');
+    open();
+    await t.w.clock.advance(0);
+    expect([t.answers, t.reads.held(), t.w.spooled(), t.wakes]).toEqual([[VECTORS.head], 0, 0, []]);
   });
 
   it('answers gone after the head when the daemon no longer holds the file, logging no error', async () => {
@@ -862,7 +950,7 @@ describe('a read through the relay (R93, R94, R96)', () => {
     ]);
     expect([m.calls, t.control.calls]).toEqual([
       [{ id: FILE_ID, type: 'image/png', size: 90_007, sha256: VECTORS.file.sha256 }],
-      [`file ${FILE_ID} 52428800 30000`],
+      [`file ${FILE_ID} 90007 30000`],
     ]);
   });
 
@@ -938,9 +1026,10 @@ describe("the relay's client of the daemon's file route (R93)", () => {
     };
   }
 
-  it('asks GET /v1/channel/files/<id> with the credential and gives the bytes', async () => {
+  it('asks GET /v1/channel/files/<id> with the credential and gives the body as it arrives', async () => {
     const { control, calls } = client(() => new Response(new Uint8Array(FILE)));
-    expect(await control.file(FILE_ID, FILE.length, READ_CALL_MS)).toEqual({ ok: true, bytes: FILE });
+    const got = await control.file(FILE_ID, FILE.length, READ_CALL_MS);
+    expect(got.ok && (await whole(got.body))).toEqual(FILE);
     expect(calls).toEqual([`GET http://127.0.0.1:7300/v1/channel/files/${FILE_ID} Bearer cred`]);
   });
 
@@ -996,7 +1085,7 @@ describe("the relay's client of the daemon's file route (R93)", () => {
     });
     const { control } = client(() => new Response(endless));
     const got = await control.file(FILE_ID, 2_500, READ_CALL_MS);
-    expect(got.ok && got.bytes.length).toBe(3_000);
+    expect(got.ok && (await whole(got.body)).length).toBe(3_000);
     expect(pulled).toBeLessThan(10);
   });
 });
@@ -1076,12 +1165,37 @@ function jpegOf(size: number, fill = 1): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size - 4, fill)]);
 }
 
-/** A maker that gives `result` for each file and records what it was given, the file's bytes read. */
-function maker(result: (input: ThumbnailInput) => ThumbnailResult = () => ({ kind: 'made', jpeg: jpegOf(20_000) })) {
-  const calls: { readonly id: string; readonly type: string; readonly size: number; readonly sha256: string }[] = [];
+/** A thumbnail input's bytes, read whole from a fresh stream of it. */
+async function drain(input: ThumbnailInput): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of input.open()) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/**
+ * A maker that gives `result` for each file and records what it was given, the file's bytes read from its stream, and
+ * how many files the spool held while it made.
+ */
+function maker(
+  result: (input: ThumbnailInput) => ThumbnailResult = () => ({ kind: 'made', jpeg: jpegOf(20_000) }),
+  spooled?: () => number,
+) {
+  const calls: {
+    readonly id: string;
+    readonly type: string;
+    readonly size: number;
+    readonly sha256: string;
+    readonly spooled?: number;
+  }[] = [];
   const make = async (input: ThumbnailInput): Promise<ThumbnailResult> => {
-    const bytes = Buffer.from(await input.read());
-    calls.push({ id: input.id, type: input.type, size: input.size, sha256: sha256(bytes) });
+    const bytes = await drain(input);
+    calls.push({
+      id: input.id,
+      type: input.type,
+      size: input.size,
+      sha256: sha256(bytes),
+      ...(spooled === undefined ? {} : { spooled: spooled() }),
+    });
     return result(input);
   };
   return { make, calls };
@@ -1128,19 +1242,23 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
         why: 'malformed',
       });
     });
-    expect([THUMB_SOURCE_MAX_BYTES, THUMBS_KEPT]).toEqual([52_428_800, 200]);
+    expect(THUMBS_KEPT).toBe(200);
   });
 
   it("makes the thumbnail of the record's file and answers it as a read: the head of its 20,000 bytes, one piece, logged thumb true and no name", async () => {
     const t = rig();
-    const m = maker();
+    const m = maker(undefined, () => t.w.spooled());
     await t.ask(request, { record: record(), thumbnail: m.make });
     expect([t.answers, t.control.calls, t.wakes]).toEqual([
       [{ k: 'file_info', id: 7, form: 'read', size: 20_000, parts: 1 }],
-      [`file ${FILE_ID} 52428800 30000`],
+      [`file ${FILE_ID} 90007 30000`],
       ['s1'],
     ]);
-    expect(m.calls).toEqual([{ id: FILE_ID, type: 'image/png', size: 90_007, sha256: VECTORS.file.sha256 }]);
+    // The file was streamed to the maker from the spool, and its spooled file removed once the thumbnail was made.
+    expect(m.calls).toEqual([
+      { id: FILE_ID, type: 'image/png', size: 90_007, sha256: VECTORS.file.sha256, spooled: 1 },
+    ]);
+    expect(t.w.spooled()).toBe(0);
     const pieces = t.drain();
     expect(pieces.map((each) => [each['form'], each['seq']])).toEqual([['part', 0]]);
     expect(Buffer.from(String(pieces[0]?.['data']), 'base64').equals(jpegOf(20_000))).toBe(true);
@@ -1154,16 +1272,72 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     ]);
   });
 
-  it('refuses a source of 52,428,801 bytes too_large, asking the daemon and the maker nothing, and takes one of 52,428,800', async () => {
+  it('makes the thumbnail of a file over 50 MB, refused too_large before 2026-12-07: fetched into the spool, streamed to the maker, then removed', async () => {
+    const t = rig();
+    const big = filled(52_428_801);
+    t.control.files.set(FILE_ID, big);
+    const bigRecord: NonNullable<Reader['record']> = (rid) =>
+      Promise.resolve(
+        rid === RECORD
+          ? { id: FILE_ID, size: big.length, sha256: sha256(big), user: 'local-user', type: 'image/png' }
+          : undefined,
+      );
+    const m = maker(undefined, () => t.w.spooled());
+    await t.ask(request, { record: bigRecord, thumbnail: m.make });
+    expect(t.answers).toEqual([{ k: 'file_info', id: 7, form: 'read', size: 20_000, parts: 1 }]);
+    // Bounded at readCallMs of its 52,428,801 bytes: 30 s and 52 s more.
+    expect(t.control.calls).toEqual([`file ${FILE_ID} 52428801 82000`]);
+    expect(m.calls).toEqual([{ id: FILE_ID, type: 'image/png', size: 52_428_801, sha256: sha256(big), spooled: 1 }]);
+    // The source's spooled file is gone once the thumbnail is made; only the thumbnail's 20,000 bytes are held to send.
+    expect([t.w.spooled(), t.reads.held()]).toEqual([0, 20_000]);
+    expect(t.drain()).toEqual([
+      { k: 'file_info', id: 7, form: 'part', seq: 0, data: jpegOf(20_000).toString('base64') },
+    ]);
+    expect([t.w.spooled(), t.reads.held(), outcomes(t.logger)]).toEqual([0, 0, ['ok']]);
+  });
+
+  it("refuses failed, logged disk-full, a thumbnail whose file the host's disk cannot hold, asking the daemon and the maker nothing", async () => {
     const t = rig();
     const m = maker();
-    await t.ask(request, { record: record(52_428_801), thumbnail: m.make });
-    expect([t.answers, t.control.calls, m.calls]).toEqual([[{ k: 'file_info', id: 7, why: 'too_large' }], [], []]);
-    await t.ask(request, { sid: 's2', record: record(52_428_800), thumbnail: m.make });
-    // The daemon holds the vectors' file, not one of 50 MB: the size its record named is not what it gave.
-    expect(t.answers.at(-1)).toEqual({ k: 'file_info', id: 7, why: 'failed' });
-    expect(t.control.calls).toEqual([`file ${FILE_ID} 52428800 30000`]);
-    expect(outcomes(t.logger)).toEqual(['too_large', 'failed']);
+    t.w.diskFree = 1_073_741_824 + 90_007 - 1;
+    await t.ask(request, { record: record(), thumbnail: m.make });
+    expect([t.answers, t.control.calls, m.calls, t.w.spooled()]).toEqual([
+      [{ k: 'file_info', id: 7, why: 'failed' }],
+      [],
+      [],
+      0,
+    ]);
+    expect(t.logger.entries.map((each) => each.fields)).toEqual([
+      { cal: 'cal-s1', app: 'files', size: 90_007, outcome: 'disk-full', thumb: true },
+    ]);
+    // A disk with room again: the next read makes it.
+    t.w.diskFree = 1_073_741_824 + 90_007;
+    await t.ask(request, { sid: 's2', record: record(), thumbnail: m.make });
+    expect([t.answers.at(-1), m.calls.length]).toEqual([
+      { k: 'file_info', id: 7, form: 'read', size: 20_000, parts: 1 },
+      1,
+    ]);
+  });
+
+  it('removes the spooled file when the maker throws, logged once', async () => {
+    const t = rig();
+    const failure = new Error('the thumbnail container could not start');
+    await t.ask(request, {
+      record: record(),
+      thumbnail: async (input) => {
+        await drain(input);
+        throw failure;
+      },
+    });
+    expect([t.answers, t.w.spooled()]).toEqual([[{ k: 'file_info', id: 7, why: 'failed' }], 0]);
+    expect(t.logger.entries).toEqual([
+      { level: 'error', event: 'cloud.app_read_failed', fields: { app: 'files', error: failure } },
+      {
+        level: 'info',
+        event: 'cloud.app_read',
+        fields: { cal: 'cal-s1', app: 'files', size: 90_007, outcome: 'failed', thumb: true },
+      },
+    ]);
   });
 
   it('answers failed when the maker makes none, holding nothing after it', async () => {
@@ -1249,7 +1423,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
       change(t);
       await t.ask(request, { record: record(), thumbnail: m.make });
       expect(t.answers).toEqual([{ k: 'file_info', id: 7, why: 'failed' }]);
-      expect([t.control.calls, m.calls]).toEqual([[`file ${FILE_ID} 52428800 30000`], []]);
+      expect([t.control.calls, m.calls]).toEqual([[`file ${FILE_ID} 90007 30000`], []]);
       expect(t.logger.entries).toEqual([
         { level: 'error', event: 'cloud.app_read_failed', fields: { app: 'files', error: new Error(message) } },
         {
@@ -1265,7 +1439,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     const t = rig();
     const release: (() => void)[] = [];
     const slow = async (input: ThumbnailInput): Promise<ThumbnailResult> => {
-      await input.read();
+      await drain(input);
       await new Promise<void>((resolve) => release.push(resolve));
       return { kind: 'made', jpeg: jpegOf(1_000) };
     };
@@ -1315,7 +1489,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
         });
       },
       make: async (input: ThumbnailInput): Promise<ThumbnailResult> => {
-        await input.read();
+        await drain(input);
         m.calls += 1;
         return new Promise<ThumbnailResult>((resolve, reject) => held.push({ resolve, reject }));
       },
@@ -1332,7 +1506,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     await t.w.clock.advance(0);
     await t.ask({ ...request, id: 8 }, { record: record(), thumbnail: m.make });
     expect(t.answers).toEqual([{ k: 'file_info', id: 8, form: 'read', size: 1_000, parts: 1 }]);
-    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 52428800 30000`], 1, ['s1']]);
+    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 90007 30000`], 1, ['s1']]);
     expect(Buffer.from(String(t.drain()[0]?.['data']), 'base64').equals(jpegOf(1_000))).toBe(true);
     expect(outcomes(t.logger)).toEqual(['cancelled', 'ok']);
   });
@@ -1350,10 +1524,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     m.release();
     await t.w.clock.advance(0);
     expect(t.answers).toEqual([{ k: 'file_info', id: 8, form: 'read', size: 1_000, parts: 1 }]);
-    expect([t.control.calls, m.calls]).toEqual([
-      [`file ${FILE_ID} 52428800 30000`, `file ${FILE_ID} 52428800 30000`],
-      2,
-    ]);
+    expect([t.control.calls, m.calls]).toEqual([[`file ${FILE_ID} 90007 30000`, `file ${FILE_ID} 90007 30000`], 2]);
   });
 
   it('forgets the notes of a deleted file id on every channel: a read of its sha256 is then unknown (files-delete-rename R11)', async () => {
@@ -1377,7 +1548,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     m.release();
     await t.w.clock.advance(0);
     expect(t.answers).toEqual([{ k: 'file_info', id: 8, form: 'read', size: 1_000, parts: 1 }]);
-    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 52428800 30000`], 1, ['s1']]);
+    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 90007 30000`], 1, ['s1']]);
   });
 
   it('makes one thumbnail for two sessions that ask for the same file at once, and answers both', async () => {
@@ -1391,7 +1562,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
       { k: 'file_info', id: 7, form: 'read', size: 1_000, parts: 1 },
       { k: 'file_info', id: 9, form: 'read', size: 1_000, parts: 1 },
     ]);
-    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 52428800 30000`], 1, ['s1', 's2']]);
+    expect([t.control.calls, m.calls, t.wakes]).toEqual([[`file ${FILE_ID} 90007 30000`], 1, ['s1', 's2']]);
     expect([t.drain('s1').length, t.drain('s2').length, t.reads.held()]).toEqual([1, 1, 0]);
     expect(outcomes(t.logger)).toEqual(['ok', 'ok']);
   });
@@ -1456,7 +1627,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
         });
       },
       make: async (input: ThumbnailInput): Promise<ThumbnailResult> => {
-        await input.read();
+        await drain(input);
         m.made.push({ id: input.id, type: input.type });
         return new Promise<ThumbnailResult>((resolve) => held.push({ input, resolve }));
       },
@@ -1481,7 +1652,8 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
       { k: 'file_info', id: 7, form: 'read', size: 100, parts: 1 },
       { k: 'file_info', id: 9, form: 'read', size: 100, parts: 1 },
     ]);
-    expect(t.control.calls).toEqual([`file ${one.id} 52428800 30000`, `file ${two.id} 52428800 30000`]);
+    // Each fetched into the spool at its own size: 11 and 12 bytes.
+    expect(t.control.calls).toEqual([`file ${one.id} 11 30000`, `file ${two.id} 12 30000`]);
     expect(t.drain('s1')).toEqual([{ k: 'file_info', id: 7, form: 'part', seq: 0, data: one.jpeg.toString('base64') }]);
     expect(t.drain('s2')).toEqual([{ k: 'file_info', id: 9, form: 'part', seq: 0, data: two.jpeg.toString('base64') }]);
   });
@@ -1535,7 +1707,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     expect([t.control.calls.length, m.made.map((each) => each.id)]).toEqual([2, [files[0]?.id, files[1]?.id]]);
     m.release();
     await t.w.clock.advance(0);
-    expect(t.control.calls).toEqual(files.map((file) => `file ${file.id} 52428800 30000`));
+    expect(t.control.calls).toEqual(files.map((file, n) => `file ${file.id} ${String(11 + n)} 30000`));
     expect(m.made.map((each) => each.id)).toEqual(files.map((file) => file.id));
     m.release();
     await t.w.clock.advance(0);
@@ -1569,7 +1741,7 @@ describe("the Files tab's thumbnail read of a host record (applications Version 
     m.release();
     await t.w.clock.advance(0);
     expect(m.made.map((each) => each.id)).toEqual([files[0]?.id, files[1]?.id, files[3]?.id]);
-    expect(t.control.calls).toEqual([0, 1, 3].map((n) => `file ${files[n]?.id ?? ''} 52428800 30000`));
+    expect(t.control.calls).toEqual([0, 1, 3].map((n) => `file ${files[n]?.id ?? ''} ${String(11 + n)} 30000`));
     m.release();
     await t.w.clock.advance(THUMB_WAIT_MS);
     expect(t.answers.slice(1)).toEqual(

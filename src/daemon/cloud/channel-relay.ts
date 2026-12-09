@@ -8,8 +8,10 @@
 //   token's `channels`): `off` with a reason answers every action `relay_off` and names nothing (R2); `watch` refuses
 //   `say`, `answer` and `stop` with `input_off` (R27). A drop to `off` is sent to every session at once as a `ch_list`
 //   of mode `off` and no channels, and every subscription and stream is dropped with it.
-// - `subscribe`, `say`, `answer` and `stop` act only on a channel of the list computed from `GET /v1/health` within
-//   5 s, so no frame makes the daemon create a channel (R30); request bodies are built anew from checked fields, and
+// - `subscribe`, `say`, `answer` and `stop` act only on a channel of the list computed from `GET /v1/health` read after
+//   the action arrived, never a cached one, so no frame makes the daemon create a channel (R30), a channel launched a
+//   moment before is acted on and one stopped a moment before is refused; request bodies are built anew from checked
+//   fields, and
 //   the daemon user is never a frame's (R31).
 // - Per session: at most 4 subscribed channels, each with its sequence numbers; a queue of at most 256 frames and 2 MB;
 //   each kind at its registered rate; at most 1 MB of padded plaintext a minute; model output batched every 250 ms
@@ -35,6 +37,9 @@
 //   `file_info` pieces, one a second at most, after every other frame that may leave now. A read's frames are not
 //   counted against the minute's 1 MB and never wait for it (the owner, 2026-12-05: "That limit should not apply to
 //   files."; applications Version 1.3, R108).
+// - Direct uploads (the web repository's plan direct-uploads.md, R2 to R5, R25): an owner's `up_s3` is handed to
+//   app-uploads-s3.ts with the session's user, its answers an `app_res` from the same queue, where the daemon gives the
+//   relay the direct path's parts; a `say` may carry the daemon's id of an upload either path answered this session.
 // - The Files tab's files with file storage off (applications Version 1.6, R121; the owner, 2026-12-05: "I don't see any
 //   of the generated images ... I should see them"): before a list's first page every listed channel's and ready
 //   application's history is read, at most once in 5 s, and its returned files recorded without an upload; an owner's
@@ -65,6 +70,9 @@ import type { AppEntry } from './app-frames.js';
 import { AppReads, viewAllowed, type FileRead, type Noted, type ReadsControl, type ViewSwitches } from './app-reads.js';
 import { AppRequests, appChannel, appResBody, type AppRequest, type AppsControl } from './app-requests.js';
 import { AppUploads, type UploadsControl, type UpPart } from './app-uploads.js';
+import { DirectUploads, type UpS3 } from './app-uploads-s3.js';
+import type { ObjectGet, UploadsCloud } from './uploads-cloud.js';
+import type { Spool } from './spool.js';
 import { AppJobs, type AppJob, type JobView } from './app-jobs.js';
 import type { ControlApi, PostEnd, SayBody } from './channel-control.js';
 import {
@@ -171,6 +179,18 @@ export interface ApplicationsHook {
   readonly filesOn: () => Promise<boolean>;
   /** The daemon's thumbnail maker, for a host record's thumbnail read (Version 1.7, R124); absent, such a read is `off`. */
   readonly thumbnail?: ThumbnailMaker;
+  /** Where an upload's parts and a read's file are held on the host's disk while they cross the session (spool.ts). */
+  readonly spool: Spool;
+  /** The direct path's host routes, its GET and the pinned bucket (the web plan direct-uploads.md); absent, it is off. */
+  readonly direct?: DirectHook;
+}
+
+/** What the direct uploads take from the daemon (direct-uploads R5, R11, R12). */
+interface DirectHook {
+  readonly cloud: UploadsCloud;
+  readonly get: ObjectGet;
+  /** The bucket host the mint named while it also granted `uploads`, else undefined (R1, R11). */
+  readonly bucket: () => string | undefined;
 }
 
 /** What the relay reads of the daemon's applications (console-live-fields R1, R2, R4). */
@@ -294,6 +314,11 @@ interface State {
    * past {@link OWED_JOBS}.
    */
   readonly owed: Map<string, AppJob>;
+  /**
+   * The session's `ch_action`s, each begun once the one before it has ended, so they are applied in the order the tab
+   * sent them though each now waits on a read of the list (R30; the short review of 2026-12-08, M1).
+   */
+  actions: Promise<void>;
 }
 
 interface Watch {
@@ -306,6 +331,28 @@ interface Watch {
   /** Events of a conversation whose user is being looked up in the transcript. */
   readonly pending: Map<string, WatchEvent[]>;
   reopen: (() => void) | undefined;
+  /**
+   * Each module tool call open on the stream, by call: its start and newest progress, dropped at its end (the web plan
+   * live-reconnect.md R7). A tab that subscribes to a watch already open is sent them after its history, so a page that
+   * comes back while a call runs shows it running, at its step, and not waiting. A watch opened anew has them from the
+   * daemon, which sends a new watcher its open calls right after `watching`.
+   */
+  readonly tools: Map<string, OpenTool>;
+}
+
+/** A module tool call open on a channel's stream: its start, and its newest progress once one came. */
+interface OpenTool {
+  readonly start: Extract<WatchEvent, { type: 'tool_start' }>;
+  readonly progress: Extract<WatchEvent, { type: 'tool_progress' }> | undefined;
+}
+
+/** Keeps a watch's open tool calls as its stream tells them (live-reconnect R7). */
+function trackTool(tools: Map<string, OpenTool>, event: WatchEvent): void {
+  if (event.type === 'tool_start') tools.set(event.call, { start: event, progress: undefined });
+  else if (event.type === 'tool_progress') {
+    const open = tools.get(event.call);
+    if (open !== undefined) tools.set(event.call, { start: open.start, progress: event });
+  } else if (event.type === 'tool_done') tools.delete(event.call);
 }
 
 interface ListedChannel {
@@ -315,6 +362,13 @@ interface ListedChannel {
   readonly lastAt: string | null;
   /** The agent a message that names none is for, one of `agents`, or null for none (team-default-recipient R9). */
   readonly entry: string | null;
+}
+
+/** A read of the list (R8, R30): its number among the reads begun, when it landed, and its channels. */
+interface Listed {
+  readonly read: number;
+  readonly at: number;
+  readonly channels: readonly ListedChannel[];
 }
 
 /**
@@ -344,8 +398,19 @@ export class ChannelRelay implements ChannelHook {
   private readonly watches = new Map<string, Watch>();
   private settings: ChannelSettings | undefined;
   private current: Mode = { mode: 'off', reason: 'off' };
-  private list: { readonly at: number; readonly channels: readonly ListedChannel[] } | undefined;
-  private listing: Promise<void> | undefined;
+  /** The newest list read, `read` its read's number: a read that lands after a later one's is not kept. */
+  private list: Listed | undefined;
+  private listing: Promise<unknown> | undefined;
+  /** How many reads of the list have begun: each read's number. */
+  private readsBegun = 0;
+  /** The number of the newest read kept as `list`, never reset, so a read that lands after a newer one is not kept. */
+  private keptRead = 0;
+  /**
+   * The newest read of the list that actions wait on, and whether it has begun. An action joins one not yet begun, so
+   * every action is decided on a read begun after it arrived, at most one such read is in flight, and actions waiting
+   * on one read resume in the order they arrived (R30).
+   */
+  private actionRead: { readonly read: Promise<Listed>; readonly flag: { begun: boolean } } | undefined;
   private last: ChannelReport['last'] = null;
   private stopped = false;
   private readonly timers = new Map<string, () => void>();
@@ -369,10 +434,10 @@ export class ChannelRelay implements ChannelHook {
   private readonly appRequests: AppRequests | undefined;
   /** An application's uploads from the website (applications R81), where the daemon serves applications. */
   private readonly appUploads: AppUploads | undefined;
+  /** An application's direct uploads (the web plan direct-uploads.md), where the daemon gives their parts. */
+  private readonly directUploads: DirectUploads | undefined;
   /** An application's pictures read to the website (applications Version 1.1, R92), where the daemon serves applications. */
   private readonly appReads: AppReads | undefined;
-  /** The channels of the `ready` applications (R78), read from `GET /v1/apps` within 5 s, as the list is. */
-  private appChannels: { readonly at: number; readonly names: ReadonlySet<string> } | undefined;
   /** When the channels' histories were last read for their returned files (R121). */
   private recalledAt: number | undefined;
 
@@ -400,7 +465,27 @@ export class ChannelRelay implements ChannelHook {
     this.appUploads =
       applications === undefined
         ? undefined
-        : new AppUploads({ logger: deps.logger, schedule: deps.clock.schedule, control: applications.control });
+        : new AppUploads({
+            logger: deps.logger,
+            schedule: deps.clock.schedule,
+            control: applications.control,
+            spool: applications.spool,
+          });
+    const direct = applications?.direct;
+    const upParts = this.appUploads;
+    this.directUploads =
+      applications === undefined || direct === undefined
+        ? undefined
+        : new DirectUploads({
+            logger: deps.logger,
+            schedule: deps.clock.schedule,
+            control: applications.control,
+            spool: applications.spool,
+            cloud: direct.cloud,
+            get: direct.get,
+            bucket: direct.bucket,
+            upPartOpen: (sid) => upParts?.isOpen(sid) === true,
+          });
     this.appReads =
       applications === undefined
         ? undefined
@@ -408,6 +493,7 @@ export class ChannelRelay implements ChannelHook {
             logger: deps.logger,
             schedule: deps.clock.schedule,
             control: applications.control,
+            spool: applications.spool,
             appChannel: (channel) => this.appChannel(channel),
           });
   }
@@ -590,6 +676,7 @@ export class ChannelRelay implements ChannelHook {
       streams: new Set(),
       wantsList: false,
       lastList: undefined,
+      actions: Promise.resolve(),
       heardAt: this.deps.clock.now(),
       quiet: false,
       sentWhileQuiet: 0,
@@ -631,6 +718,7 @@ export class ChannelRelay implements ChannelHook {
     this.dropAll(state);
     state.pumping?.();
     this.appUploads?.closed(sid);
+    this.directUploads?.closed(sid);
     this.appReads?.closed(sid);
     this.report();
   }
@@ -642,7 +730,8 @@ export class ChannelRelay implements ChannelHook {
       | ({ readonly kind: 'ch_action' } & ActionFrame)
       | ({ readonly kind: 'file_req' } & (FileRequest | FileRead))
       | ({ readonly kind: 'app_req' } & AppRequest)
-      | { readonly kind: 'up_part'; readonly part: UpPart },
+      | { readonly kind: 'up_part'; readonly part: UpPart }
+      | { readonly kind: 'up_s3'; readonly up: UpS3 },
   ): void {
     const state = this.states.get(sid);
     if (state === undefined) {
@@ -658,12 +747,17 @@ export class ChannelRelay implements ChannelHook {
       this.upPart(state, frame.part);
       return;
     }
+    if (frame.kind === 'up_s3') {
+      this.upS3(state, frame.up);
+      return;
+    }
     if (frame.kind === 'file_req') {
       if (frame.form === 'read') void this.fileRead(state, frame);
       else void this.fileRequest(state, frame);
       return;
     }
-    void this.actSafely(state, frame.id, frame.action);
+    // actSafely answers and logs its own failure, so the chain never rejects.
+    state.actions = state.actions.then(() => this.actSafely(state, frame.id, frame.action));
   }
 
   // ------------------------------------------------------------------ an application's requests (applications R62, R63)
@@ -697,6 +791,23 @@ export class ChannelRelay implements ChannelHook {
     }
     const { sid, cal, role } = state.session;
     uploads.part({ sid, cal, role, user: this.userOf(state), relayOn: this.current.mode === 'on' }, part, (answer) => {
+      this.enqueue(state, 'app_res', appResBody(answer));
+    });
+  }
+
+  /**
+   * An `up_s3` (the web plan direct-uploads.md R3 to R5): handed to the direct uploads with the session's user, its
+   * answers `app_res` frames from the session's queue. One that arrives where the daemon gives no direct path is dropped
+   * and counted.
+   */
+  private upS3(state: State, up: UpS3): void {
+    const uploads = this.directUploads;
+    if (uploads === undefined) {
+      this.count('no-direct-uploads', { cal: state.session.cal });
+      return;
+    }
+    const { sid, cal, role } = state.session;
+    uploads.frame({ sid, cal, role, user: this.userOf(state), relayOn: this.current.mode === 'on' }, up, (answer) => {
       this.enqueue(state, 'app_res', appResBody(answer));
     });
   }
@@ -767,19 +878,16 @@ export class ChannelRelay implements ChannelHook {
     return { filesOn, appsOn, mode: this.current.mode };
   }
 
-  /** R78: whether `channel` is the channel of a `ready` application, read from `GET /v1/apps` within 5 s. */
+  /**
+   * R78: whether `channel` is the channel of a `ready` application, read from `GET /v1/apps` (bounded at 3 s) for each
+   * ask, never a cached answer, as the list is (R30): an application made ready a moment before is subscribed to. Asked
+   * by an owner's `subscribe` to a channel with no agent on it, and by every picture read (`AppReads`, R92).
+   */
   private async appChannel(channel: string): Promise<boolean> {
     const applications = this.deps.applications;
     if (applications === undefined) return false;
-    const now = this.deps.clock.now();
-    if (this.appChannels === undefined || now - this.appChannels.at >= LIST_EVERY_MS) {
-      const answer = await applications.control.apps(APPS_READ_MS);
-      this.appChannels = {
-        at: now,
-        names: new Set(answer.apps.filter((each) => each.state === 'ready').map((each) => appChannel(each.slug))),
-      };
-    }
-    return this.appChannels.names.has(channel);
+    const answer = await applications.control.apps(APPS_READ_MS);
+    return answer.apps.some((each) => each.state === 'ready' && appChannel(each.slug) === channel);
   }
 
   // ------------------------------------------------------------------ Cloud Connect 4's files (its R7, R29, R39)
@@ -1208,11 +1316,15 @@ export class ChannelRelay implements ChannelHook {
     }
   }
 
-  private async readList(): Promise<void> {
+  /** The list read now, kept as the relay's list unless a read begun later has already landed. */
+  private async readList(): Promise<Listed> {
+    this.readsBegun += 1;
+    const read = this.readsBegun;
     const agents = await this.deps.api.health();
     const names = [...new Set(agents.map((each) => each.channel))].sort(byCodeUnit);
     const online = await Promise.all(names.map((name) => this.deps.api.online(name)));
-    this.list = {
+    const list: Listed = {
+      read,
       at: this.deps.clock.now(),
       channels: names.map((name, index) => ({
         name,
@@ -1227,10 +1339,33 @@ export class ChannelRelay implements ChannelHook {
         entry: listedEntry(online[index]?.entry ?? null, name, agents),
       })),
     };
+    if (read > this.keptRead) {
+      this.keptRead = read;
+      this.list = list;
+    }
+    return list;
   }
 
-  private listed(channel: string): ListedChannel | undefined {
-    return this.list?.channels.find((each) => each.name === channel);
+  /**
+   * R30: the list an action is decided on, read after the action arrived and never a cached one: the read not yet
+   * begun that earlier arrivals wait on, else one begun now, or once the read in flight lands. A read's failure reaches
+   * each action that waits on it (`actSafely`), so the next one begins whether the one before it landed or failed.
+   */
+  private listForAction(): Promise<Listed> {
+    const newest = this.actionRead;
+    if (newest !== undefined && !newest.flag.begun) return newest.read;
+    const flag = { begun: false };
+    const begin = (): Promise<Listed> => {
+      flag.begun = true;
+      return this.readList();
+    };
+    const slot = { read: newest === undefined ? begin() : newest.read.then(begin, begin), flag };
+    this.actionRead = slot;
+    const done = (): void => {
+      if (this.actionRead === slot) this.actionRead = undefined;
+    };
+    void slot.read.then(done, done);
+    return slot.read;
   }
 
   private async sendList(state: State): Promise<void> {
@@ -1291,9 +1426,12 @@ export class ChannelRelay implements ChannelHook {
       this.reply(state, id);
       return;
     }
-    await this.refreshList();
+    // R30: decided on a list read for this action, never a cached one, so a channel launched a moment before is acted
+    // on and one stopped a moment before is refused (the stage suite's run 14 against Beta, 2026-12-08: a `say` 1.2 s
+    // after its application's launch was refused `unknown_channel` on a list read up to 5 s before it).
+    const list = await this.listForAction();
     if (!this.live(state) || this.refusedNow(state, id, action)) return;
-    const listed = this.listed(action.channel);
+    const listed = list.channels.find((each) => each.name === action.channel);
     if (listed === undefined) {
       // R78: an owner may subscribe to a ready application's channel with no agent on it; nothing else changes.
       if (action.a === 'subscribe' && state.session.role === 'owner' && (await this.appChannel(action.channel))) {
@@ -1412,8 +1550,12 @@ export class ChannelRelay implements ChannelHook {
       this.refuse(state, id, action, 'relay_off', { reason: 'not_agreed' });
       return undefined;
     }
-    // R82: an upload only this session finished and has not yet sent, spent here; any other is a bad frame.
-    if (action.upload !== undefined && this.appUploads?.spend(state.session.sid, action.upload) !== true) {
+    // R82: an upload only this session finished and has not yet sent, spent here; any other is a bad frame. Either path's
+    // (direct-uploads R25).
+    const sid = state.session.sid;
+    const spent = (upload: string): boolean =>
+      this.appUploads?.spend(sid, upload) === true || this.directUploads?.spend(sid, upload) === true;
+    if (action.upload !== undefined && !spent(action.upload)) {
       this.count('bad-upload', { cal: state.session.cal, channel: action.channel });
       return undefined;
     }
@@ -1526,7 +1668,15 @@ export class ChannelRelay implements ChannelHook {
     this.reply(state, id);
     const sub: Sub = { details, seq: 0, holding: [], historyIds: new Set() };
     state.subs.set(channel, sub);
+    // live-reconnect R7: a watch already open has the calls running now; a new one is sent them by the daemon, held below.
+    const reused = this.watches.has(channel);
     const watch = this.watch(channel);
+    const running = reused
+      ? [...watch.tools.values()].flatMap((open) => [
+          open.start,
+          ...(open.progress === undefined ? [] : [open.progress]),
+        ])
+      : [];
     const records = await this.deps.history(channel);
     if (state.subs.get(channel) !== sub || !this.live(state)) return;
     // M2: a drop while the history was read has dropped this subscription already; the mode is asked here as well.
@@ -1541,6 +1691,9 @@ export class ChannelRelay implements ChannelHook {
       sent.add(each.id);
       this.sendEvent(state, channel, { type: 'message', message: each.message }, true);
     });
+    running.forEach((event) => {
+      this.sendRunning(state, channel, watch, event);
+    });
     const held = sub.holding;
     sub.holding = null;
     (held ?? [])
@@ -1548,6 +1701,19 @@ export class ChannelRelay implements ChannelHook {
       .forEach((each) => {
         this.sendEvent(state, channel, each.event, false);
       });
+  }
+
+  /**
+   * A tool call running when a tab subscribed (live-reconnect R7), to that tab alone and by the rules a live event of it
+   * meets: a conversation the relay knows the user of, that the relay may relay, and that the session may see.
+   */
+  private sendRunning(state: State, channel: string, watch: Watch, event: WatchEvent): void {
+    const conversation = 'conversation' in event ? event.conversation : null;
+    const user = conversation === null ? null : watch.users.get(conversation);
+    if (user === undefined || this.unstarted(user, conversation)) return;
+    if (user !== null && !this.mayReach(state.session, user, conversation)) return;
+    const relayed = relayEvent(event, this.clean);
+    if (relayed !== undefined) this.sendEvent(state, channel, relayed.event, false);
   }
 
   /** Applications Version 1.1, R93: the returned files of a channel's history, as a live message's are noted. */
@@ -1631,6 +1797,7 @@ export class ChannelRelay implements ChannelHook {
       redactor: new PieceRedactor(this.deps.secrets),
       pending: new Map(),
       reopen: undefined,
+      tools: new Map(),
     };
     this.watches.set(channel, watch);
     this.openWatch(channel, watch);
@@ -1641,7 +1808,9 @@ export class ChannelRelay implements ChannelHook {
     watch.hangUp = this.deps.api.watch(
       channel,
       (event) => {
-        if (this.watches.get(channel) === watch) this.dispatch(channel, watch, event);
+        if (this.watches.get(channel) !== watch) return;
+        trackTool(watch.tools, event);
+        this.dispatch(channel, watch, event);
       },
       (error) => {
         if (this.watches.get(channel) !== watch) return;
@@ -1653,6 +1822,8 @@ export class ChannelRelay implements ChannelHook {
         watch.reopen = this.deps.clock.schedule(() => {
           watch.reopen = undefined;
           if (this.watches.get(channel) !== watch) return;
+          // A call may have ended while the stream was down: the new stream says again which are open (R7).
+          watch.tools.clear();
           this.openWatch(channel, watch);
           this.subscribers(channel).forEach((state) => {
             this.sendEvent(state, channel, { type: 'gap' }, false);

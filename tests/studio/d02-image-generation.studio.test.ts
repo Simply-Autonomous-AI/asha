@@ -10,10 +10,11 @@
 // d02-c, the page's one command its block cannot carry (the portal cannot send a file), b1's image uploaded as mug.png
 // and edited (b4); d02-d b1 drawn again with a change, on b1's seed (b5); d02-e b3's edit made again with a change, on
 // the image b3 edited (b6). Each reply's first line, `Read as: …`, is asserted exactly, and d02-f's second, the switch. Then: each build's record names the pipeline the reply's third line names, an
-// edit's its source; the image is the size its record sampled, a generate's the shape the writer chose. The team's one
-// chat model (image-generation R33): this home's llama-servers sampled by `ps` from the launch on, the results' d02-e
-// proof holding their memory after the launch, after the last scenario and at the peak, against the catalogue's 19 GiB;
-// the suite fails unless the launch holds exactly one, on the instruct model's weights, and no sample holds another. Run:
+// edit's its source; the image is the size its record sampled, a generate's the shape the writer chose. The team's
+// chat models (image-generation R33, and the critic's 27B since R48 (j)): this home's llama-servers sampled by `ps`
+// from the launch on, the results' d02-e proof holding their memory after the launch, after the last scenario and at
+// the peak, against the catalogue's 19 and 41 GiB; the suite fails unless the launch holds exactly the two, on the
+// instruct model's and the 27B's weights, and no sample holds another. Run:
 // npm run eval:studio -- d02 (on the studio).
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -44,9 +45,10 @@ import {
 } from '../agents/image-generation-support.js';
 
 const block = readRunBlock('docs/patterns/d02-image-generation.md', REPO);
-/** One build's most (image-generation R37 (g): the director's own message bound until the artist took the commands),
- * and a minute's reads. */
-const DIRECTOR_MS = 8_945_000;
+/** One build's most (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
+ * writer's six turns at 300,000 and the critic's six at 900,000, the artist's six commands at 1,800,000 and the 4,445,000 margin; a minute's reads
+ * follow. */
+const DIRECTOR_MS = 22_745_000;
 const READS_MS = 60_000;
 const CASE_MS = DIRECTOR_MS + READS_MS;
 /** The launch's bound, and the setup's: the launch waits for the host pack's install in this home. */
@@ -66,8 +68,9 @@ const UPLOAD_MESSAGE = 'add steam rising from it';
  * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2Fupload-%5B0-9a-f%5D%7B16%7D%5C%2Fmug%5C.png%24&testString=%2Fchannel%2Fupload-0123456789abcdef%2Fmug.png%0A%2Fchannel%2Fb1.png */
 const UPLOADED = /^\/channel\/upload-[0-9a-f]{16}\/mug\.png$/;
 const AGENTS = ['director-1', 'artist-1', 'analyst-1', 'writer-1', 'critic-1'];
-/** The team's one chat model's weights (catalogue/qwen3-vl-8b-instruct-q4_k_m.json; R33). */
-const TEAM_WEIGHTS = 'Qwen3VL-8B-Instruct-Q4_K_M.gguf';
+/** The team's two chat models' weights, sorted: the instruct model's, four members' (catalogue/qwen3-vl-8b-instruct-q4_k_m.json;
+ * R33), and the 27B's, the critic's since R48 (j) (catalogue/qwen3.8-27b-q8_0.json). */
+const TEAM_WEIGHTS = ['Qwen3.8-27B-Q8_0.gguf', 'Qwen3VL-8B-Instruct-Q4_K_M.gguf'];
 /** How often this home's llama-servers are sampled through the run. */
 const SAMPLE_MS = 5000;
 
@@ -282,16 +285,19 @@ describe('D2 · the Image Generation team, on six scenarios, one per case of the
       samples.push(atEnd);
       const peak = peakResident(samples);
       suite.prove(context, [
-        { claim: 'The team holds one chat model, 19 GiB in the catalogue (R33)', evidence: JSON.stringify({ peak }) },
+        {
+          claim: 'The team holds two chat models, 19 and 41 GiB in the catalogue (R33, R48 (j))',
+          evidence: JSON.stringify({ peak }),
+        },
         { claim: 'Its memory after the launch', evidence: JSON.stringify(afterLaunch) },
         { claim: 'Its memory after the last scenario', evidence: JSON.stringify(atEnd) },
       ]);
       expect(
-        afterLaunch.map((s) => s.weights),
-        'the launch holds one chat model',
-      ).toEqual([TEAM_WEIGHTS]);
+        afterLaunch.map((s) => s.weights).sort((a, b) => a.localeCompare(b)),
+        'the launch holds the two chat models',
+      ).toEqual(TEAM_WEIGHTS);
       expect(
-        peak.filter((s) => s.weights !== TEAM_WEIGHTS),
+        peak.filter((s) => !TEAM_WEIGHTS.includes(s.weights)),
         'no sample holds another',
       ).toEqual([]);
     },

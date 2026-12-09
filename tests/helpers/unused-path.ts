@@ -169,6 +169,7 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
       throw new Error('not used');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => undefined,
     spawnServer: () => Promise.reject(new Error('not used')),
     kill: () => undefined,
     isAlive: () => true,

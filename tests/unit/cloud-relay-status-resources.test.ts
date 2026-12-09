@@ -639,6 +639,7 @@ describe('the memory, read as the telemetry sampler reads it (machineMemory)', (
         diskFree: () => Promise.resolve(1),
         agents: () => 0,
         models: () => [],
+        others: () => Promise.resolve([]),
       },
       { now: () => START, elapsed: () => START, schedule: () => () => undefined },
       new RecordingLogger(),

@@ -2,8 +2,9 @@
 // A57), the same on both hosts: an attach button opening a visually hidden picker, the composer box as a drop target,
 // the upload started at once through `host.attach` with its progress and a cancelling signal, and a card showing the
 // person's own file, its size, a determinate bar and Cancel; then Remove, or on a refusal the reason, Try again and
-// Remove. One image at a time. Each file is checked before a byte is sent: its first bytes (PNG, JPEG or WebP), its
-// size against the host's `attachMaxBytes`, and that it is not empty. A polite live region says what happened.
+// Remove. One image at a time. Each file is checked before a byte is sent: its first bytes (PNG, JPEG or WebP) and that
+// it is not empty. An image has no largest size (the owner, 2026-12-07: "it should not have any such limit. Some phones
+// take photos at up to 200 MBs."): both hosts state `attachMaxBytes` as Infinity, and the size is never a refusal here. A polite live region says what happened.
 // An upload is good for one message (the daemon's src/daemon/files/index.ts, `claim` and `used`): once a message has
 // named it, `renew` sends the kept file again, quietly, so the card stays usable for another edit of the same picture
 // (review CR-M1 of 5d0635aa3).
@@ -38,14 +39,12 @@ const HEAD_BYTES = 12;
 const PERCENT = 100;
 /** The live region speaks at each quarter of an upload. */
 const QUARTER = 25;
-const MEGABYTE = 1_000_000;
 
 export const ATTACH_WORDS = {
   label: 'Attach an image',
   busy: 'One image at a time. Wait for this one or cancel it.',
   notImage: 'Only PNG, JPEG or WebP images can be attached.',
   empty: 'That file is empty.',
-  large: (max: number): string => `That image is larger than ${String(Math.floor(max / MEGABYTE))} MB.`,
   attached: (name: string): string => `Image attached: ${name}`,
   uploading: (percent: number): string => `Uploading, ${String(percent)} percent`,
   failed: (reason: string): string => `Upload failed: ${reason}`,
@@ -70,9 +69,8 @@ export function isImageHead(bytes: Uint8Array): boolean {
 }
 
 /** Why a file may not be attached, or null: checked before a byte is sent. */
-async function refusalOf(file: Blob, maxBytes: number): Promise<string | null> {
+async function refusalOf(file: Blob): Promise<string | null> {
   if (file.size === 0) return ATTACH_WORDS.empty;
-  if (file.size > maxBytes) return ATTACH_WORDS.large(maxBytes);
   const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
   return isImageHead(head) ? null : ATTACH_WORDS.notImage;
 }
@@ -92,7 +90,7 @@ type Upload =
 
 export interface AttachOptions {
   readonly doc: Document;
-  readonly host: Pick<ApplicationHost, 'attach' | 'attachMaxBytes'>;
+  readonly host: Pick<ApplicationHost, 'attach'>;
   /** Whether the host states `files.attach` now. */
   readonly allowed: () => boolean;
   /** Called after every change of the upload's state. */
@@ -182,7 +180,7 @@ export function createAttach(options: AttachOptions): AttachControl {
     }
     const before = upload;
     upload = { kind: 'checking' };
-    const reasons = await Promise.all(files.map((f) => refusalOf(f, host.attachMaxBytes)));
+    const reasons = await Promise.all(files.map((f) => refusalOf(f)));
     if (!live()) return;
     const at = reasons.indexOf(null);
     const file = files[at];

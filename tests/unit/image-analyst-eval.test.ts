@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { analysisLines, analystAsk, recordLine } from '../../images/image-generation-director/src/protocol.js';
 import { present } from '../../src/shared/assert-present.js';
 import {
+  itemsScore,
   casesOf,
   consultOf,
   scoreOf,
@@ -38,7 +39,9 @@ const AMBIGUOUS_N = 10;
 /** R32's family, written out: its cases and its ambiguous ones; with A26's, the file's whole, the bar (R33). */
 const ANOTHER_N = 8;
 const ANOTHER_AMBIGUOUS_N = 6;
-const FILE_N = ALL + ANOTHER_N;
+/** R28's placement family (as amended 2026-12-07), written out: three requests of several parts, each scored by items. */
+const PLACEMENT_N = 3;
+const FILE_N = ALL + ANOTHER_N + PLACEMENT_N;
 const SECOND = 1;
 
 /** A scoring case's channel: b1 drawn, b2 the user's edit of it, b2e the critic's correction of b2. */
@@ -174,7 +177,15 @@ describe('the cases file (A26)', () => {
       [withCase(SECOND, { id: 'new-1' }), 'the case id new-1 is given twice'],
       [{ cases: FILE.cases.slice(SECOND) }, 'the file does not hold 6 cases of new'],
       [withCase(0, { ambiguous: 'why' }), 'the file holds 11 ambiguous cases, not 10'],
-      [withCase(0, { family: 'other' }), 'new-1: its family is not another-model'],
+      [withCase(0, { family: 'other' }), 'new-1: its family is none of another-model, placement'],
+      [withCase(0, { family: 'placement' }), 'new-1: a placement case names no items'],
+      [withCase(0, { items: [] }), 'new-1: its items are not a list of word groups'],
+      [withCase(0, { items: [[]] }), 'new-1: an item group of no words'],
+      [withCase(0, { items: [['fox']] }), 'new-1: its expected items do not hold its word groups'],
+      [
+        { cases: FILE.cases.filter((c) => c['id'] !== 'placement-2') },
+        'the file holds 2 placement cases, fewer than 3',
+      ],
       [
         {
           cases: FILE.cases.filter(
@@ -273,7 +284,7 @@ describe('the scoring (A26), as the user gets it', () => {
         {
           id: 'n',
           parsed: false,
-          why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE or MODEL: It is a new picture.",
+          why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE, MODEL or ITEM: It is a new picture.",
           case: false,
         },
       ].map((s, i) => ({ ...s, answer: answers[i]?.[1] })),
@@ -305,6 +316,27 @@ describe('the scoring (A26), as the user gets it', () => {
         { id: 'redo-edit-2', base: true, model: true },
       ].map((s, i) => ({ ...s, answer: misses[i]?.[1], parsed: true, case: true, change: true })),
     );
+  });
+
+  // Release 0.2.11's gate at c437a922f: the fixture suite's analyst wrote a build's picture into an upload's folder.
+  it('scores an upload named as a history build’s picture no upload holds as that build, logging director.upload_named_build', () => {
+    const c = casesOf(FILE).find((k) => k.id === 'edit-build-6') as AnalystCase;
+    const answers = [
+      'CASE: edit-upload\nIMAGE: /channel/upload-0123456789abcdef/b2.png\nCHANGE: steam rising from the mug',
+      'CASE: edit-upload\nIMAGE: /channel/upload-0123456789abcdef/b3.png\nCHANGE: steam rising from the mug',
+    ];
+    expect(answers.map((answer) => scoreOf(c, answer))).toEqual([
+      {
+        id: 'edit-build-6',
+        answer: answers[0],
+        parsed: true,
+        corrected: ['director.upload_named_build'],
+        case: true,
+        image: true,
+        change: true,
+      },
+      { id: 'edit-build-6', answer: answers[1], parsed: true, case: false },
+    ]);
   });
 
   // The studio's six misses at ea2023b8 (evals/image-analyst/results/ea2023b8…/results.json, CASE 35 of 38), each
@@ -491,7 +523,7 @@ describe('the scoring (A26), as the user gets it', () => {
       id: 'n',
       answer: 'REASON: Step 4.\nIt draws a new thing.\nCASE: new',
       parsed: false,
-      why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE or MODEL: It draws a new thing.",
+      why: "the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE, MODEL or ITEM: It draws a new thing.",
       case: false,
     });
   });
@@ -550,11 +582,57 @@ describe('R32’s cases of another model (A29), scored as the user gets them', (
     );
   });
 
-  it('holds the bar over the whole file: 38 of its 38 (R33)', () => {
+  it('holds the bar over the whole file: 41 of its 41 (R33)', () => {
     const scores = cases.map((c) => scoreOf(c, analysisLines(c.expect).join('\n')));
     expect(totalsOf(scores)).toMatchObject({ cases: FILE_N, caseRight: FILE_N, bar: FILE_N, misses: [], passed: true });
     expect(totalsOf([...scores.slice(SECOND), { ...present(scores[0], 'the first score'), case: false }]).passed).toBe(
       false,
     );
+  });
+});
+
+describe('the placement family: each request of several parts scored by its items too (R28 as amended 2026-12-07)', () => {
+  it('holds three: the UFO request of 2026-12-07, a new picture with a corner, an edit with two sides', () => {
+    const placement = casesOf(FILE).filter((c) => c.family === 'placement');
+    expect(placement.map((c) => [c.id, c.expect.case, c.items])).toEqual([
+      [
+        'placement-1',
+        'edit-build',
+        [['ufo', 'farther'], ['ufo', 'side'], ['needle', 'side'], ['photorealistic'], ['dirty'], ['focus']],
+      ],
+      [
+        'placement-2',
+        'new',
+        [
+          ['ball', 'bottom-left|bottom left|lower left|lower-left'],
+          ['white', 'room'],
+        ],
+      ],
+      ['placement-3', 'edit-build', [['cat', 'left'], ['dog', 'right'], ['sunset']]],
+    ]);
+  });
+
+  it('scores the items: every group in one item, any case, each word by any alternative; a dropped placement fails it', () => {
+    const [ufo, ball] = casesOf(FILE).filter((c) => c.family === 'placement');
+    if (ufo === undefined || ball === undefined) throw new Error('the placement cases are missing');
+    const lines = (items: readonly string[]): string =>
+      ['CASE: edit-build', 'IMAGE: b18', 'CHANGE: x', ...items.map((t, i) => `ITEM ${String(i + 1)}: ${t}`)].join('\n');
+    const whole = [
+      'the UFO farther away, off to the side',
+      'the Space Needle off to the side',
+      'more photorealistic',
+      'dirty',
+      'not perfectly focused',
+    ];
+    // The investigation's own miss: the UFO's "off the side" dropped.
+    const dropped = ['the UFO farther away', ...whole.slice(1)];
+    expect([
+      scoreOf(ufo, lines(whole)).items,
+      scoreOf(ufo, lines(dropped)).items,
+      scoreOf(ufo, 'CASE: edit-build\nIMAGE: b18\nCHANGE: x').items,
+      scoreOf(ball, 'CASE: new\nITEM 1: a red ball in the Lower Left corner\nITEM 2: an empty white room').items,
+      itemsScore(casesOf(FILE)[0] ?? ufo, ['anything']),
+    ]).toEqual([true, false, false, true, undefined]);
+    expect(totalsOf([scoreOf(ufo, lines(dropped))]).misses).toEqual(['placement-1 ITEMS']);
   });
 });

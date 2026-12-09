@@ -1,23 +1,28 @@
 // The gate's handling of the repository's host packs (docs/plans/host-pack-auto-install.md R10, R11), over the real
 // tree and a scratch model cache: what a cold cache lacks, named with the one command that fills it, and nothing for a
-// warm one, for the packs the public export ships; the run's cache and kept homes; and no venv, no bundle. The
-// image_generation and video_generation packs' lines of that answer, and a suite home's bundle removed from the shared
-// venv (image_generation's), are in the internal host-packs-helper-tree.test.ts (docs/plans/oss-release.md R12).
+// warm one, for the packs the public export ships, image_generation among them from 0.2.11; the run's cache and kept
+// homes; and no venv, no bundle. The video_generation pack's lines of that answer, and a suite home's bundle removed
+// from the shared venv (image_generation's), are in the internal host-packs-helper-tree.test.ts
+// (docs/plans/oss-release.md R12).
 
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { parseCatalogueEntry } from '../../src/daemon/definitions/index.js';
 import { treeDigest } from '../../src/daemon/model-store/index.js';
+import { hostCatalogueEntries } from '../../src/daemon/modules/host-catalogue.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { aboutInternalPack } from '../helpers/cold-cache-lines.js';
 import { bundlesNow, coldHostCache, runHostCache } from '../helpers/host-packs.js';
 import { internalOnly } from '../helpers/oss-tree.js';
 
 const REPO = join(import.meta.dirname, '..', '..');
+/** The Image Generation pack, shipped from 0.2.11 (its notice shown by the licence agreement). */
+const IMAGE_PACK = join(REPO, 'modules', 'image_generation');
 /** The jobs suite's pack: its jobs and sandbox environments share one lock that pins nothing, gpu's and ladder's one that pins MLX; no model (resource-scheduler A21, step 6). */
 const JOBS_PACK = join(REPO, 'modules', 'suite_jobs');
 /** A venv's folder name holds this many hex of its lock's sha256 (nonneural-3d-modeler R7). */
@@ -29,6 +34,8 @@ let jobsVenv: string;
 /** The stage stub's job environment, whose lock pins nothing (the web plan stage-e2e.md, R12). */
 let stageVenv: string;
 let gpuVenv: string;
+/** The Image Generation pack's environment's venv. */
+let imageVenv: string;
 
 /** The venv folder a lock's environment gets in the scratch cache. */
 async function venvOf(lockFile: string): Promise<string> {
@@ -61,6 +68,7 @@ beforeEach(async () => {
   // Step 6's GPU job's environment, its MLX lock its own (resource-scheduler step 6).
   gpuVenv = await venvOf(join(JOBS_PACK, 'python', 'gpu', 'requirements.lock'));
   stageVenv = await venvOf(join(REPO, 'modules', 'suite_app_stage', 'python', 'jobs', 'requirements.lock'));
+  imageVenv = await venvOf(join(IMAGE_PACK, 'python', 'images', 'requirements.lock'));
 });
 
 afterEach(async () => {
@@ -100,12 +108,18 @@ describe('coldHostCache (R11)', () => {
       budgets.push(`${packDir} ${manifest.id}`);
       return Promise.resolve(30);
     });
-    // Only the laddered packs are asked a budget; of those the export ships, suite_jobs alone, since its ladder
-    // environment (step 6's laddered call, Answered 28), whose rungs load no model.
-    expect(budgets.filter((b) => !internalOnly(`modules/${b.slice(b.lastIndexOf(' ') + 1)}/`))).toEqual([
-      `${JOBS_PACK} suite_jobs`,
-    ]);
+    // Only the laddered packs are asked a budget; of those the export ships, image_generation and suite_jobs, since its
+    // ladder environment (step 6's laddered call, Answered 28), whose rungs load no model. Of image_generation's:
+    // generate's flux-2-klein-4b (26.3) and hidream-o1 (26.1); edit's omnigen-v1 (25.2) and hidream-o1 (28.6): every
+    // other rung's peak is over 30; and birefnet, which no rung names, so it is always taken (P2's method (c)).
+    expect(
+      budgets.filter((b) => !internalOnly(`modules/${b.slice(b.lastIndexOf(' ') + 1)}/`)).toSorted(byCodeUnit),
+    ).toEqual([`${IMAGE_PACK} image_generation`, `${JOBS_PACK} suite_jobs`]);
     expect(shippedLines(cold)).toEqual([
+      `pack image_generation's environment images has no venv at ${imageVenv}`,
+      ...['birefnet', 'flux-2-klein-4b', 'hidream-o1-image', 'omnigen-v1'].map(
+        (id) => `pack image_generation's model ${id} is not whole in ${modelsDir}`,
+      ),
       // The stage stub's job-only environment (the web plan stage-e2e.md, R12).
       `pack suite_app_stage's environment jobs has no venv at ${stageVenv}`,
       `pack suite_jobs's environment jobs has no venv at ${jobsVenv}`,
@@ -118,6 +132,7 @@ describe('coldHostCache (R11)', () => {
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
       // The model the twin's environment declares, which its served case's quantise copies (Answered 93).
       `pack suite_model_training's model qwen3-8b-q4_k_m is not whole in ${modelsDir}`,
+      `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/image_generation --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_app_stage --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_model_training --yes`,
@@ -125,7 +140,13 @@ describe('coldHostCache (R11)', () => {
   });
 
   it('names the venv and each model a cold cache lacks, then the command that fills it; nothing once warm', async () => {
+    // Every one of image_generation's twenty-three entries (docs/plans/image-generation.md R7, and birefnet), in its
+    // catalogue's order.
+    const imageEntries = await hostCatalogueEntries(join(IMAGE_PACK, 'catalogue'), 'images');
+    expect(imageEntries).toHaveLength(23);
     expect(shippedLines(await coldHostCache(REPO, modelsDir, ALL))).toEqual([
+      `pack image_generation's environment images has no venv at ${imageVenv}`,
+      ...imageEntries.map((entry) => `pack image_generation's model ${entry.id} is not whole in ${modelsDir}`),
       `pack suite_app_stage's environment jobs has no venv at ${stageVenv}`,
       `pack suite_jobs's environment jobs has no venv at ${jobsVenv}`,
       `pack suite_jobs's environment gpu has no venv at ${gpuVenv}`,
@@ -137,10 +158,22 @@ describe('coldHostCache (R11)', () => {
       `pack suite_model_training's environment twin has no venv at ${jobsVenv}`,
       // The model the twin's environment declares, which its served case's quantise copies (Answered 93).
       `pack suite_model_training's model qwen3-8b-q4_k_m is not whole in ${modelsDir}`,
+      `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/image_generation --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_app_stage --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_jobs --yes`,
       `fill it first: ASHA_MODELS_DIR=${modelsDir} ./asha --install-module path=modules/suite_model_training --yes`,
     ]);
+    await mkdir(imageVenv);
+    for (const entry of imageEntries) {
+      const dir = join(modelsDir, `sha256-${treeDigest(entry.files)}`);
+      await Promise.all(
+        entry.files.map(async (file) => {
+          await mkdir(dirname(join(dir, file.path)), { recursive: true });
+          await writeFile(join(dir, file.path), '');
+          await truncate(join(dir, file.path), file.size);
+        }),
+      );
+    }
     await mkdir(jobsVenv);
     await mkdir(gpuVenv);
     await mkdir(stageVenv);

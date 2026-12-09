@@ -26,6 +26,8 @@ import {
   type AgentLaunchResponse,
   type AgentSummary,
   BLACKBOARD_REFUSALS,
+  NOTES_REFUSALS,
+  type NotesRefused,
   type BlackboardPostResponse,
   type BlackboardReadResponse,
   type CallAnswerResponse,
@@ -98,6 +100,8 @@ import {
   type PortalFiles,
 } from './portal/index.js';
 import type { Logger } from './log.js';
+import { NOTES_TEAM_ID } from './notes/index.js';
+import { NotesBodyUnparsed, notesQueryProblem, type NotesAnswer } from './notes/service.js';
 import type { AppsServer } from './apps/index.js';
 import { appChannel, type AppRuns } from './apps/run.js';
 import { LicencesNotAgreed, LicencesRequestInvalid, parseLicencesRequest } from './licences/index.js';
@@ -118,7 +122,7 @@ export interface DaemonServerProps {
    * docs/plans/image-generation.md R39): what `GET /v1/channel/files/<id>` answers from once the spaces know no such id,
    * and what `DELETE` of it deletes from, or records a live delete in (docs/plans/files-delete-rename.md R17).
    */
-  readonly savedFiles: Pick<SavedDownloads, 'download' | 'delete' | 'recordLive'>;
+  readonly savedFiles: Pick<SavedDownloads, 'download' | 'delete' | 'recordLive' | 'knows'>;
   readonly logger: Logger;
   readonly version: string;
   /** Fingerprint of the compiled code this daemon runs. */
@@ -388,16 +392,7 @@ async function route(props: DaemonServerProps, req: IncomingMessage, res: Server
     return;
   }
 
-  if (req.method === 'GET' && url.pathname.startsWith(`${Routes.channelFiles}/`)) {
-    await download(props, res, url.pathname.slice(Routes.channelFiles.length + 1));
-    return;
-  }
-
-  if (req.method === 'DELETE' && url.pathname.startsWith(`${Routes.channelFiles}/`)) {
-    // Never decoded, as the GET's is not: an id is 32 hex, and a malformed escape is a 404, not a 500 (CR-L4).
-    await deleteFile(props, res, url.pathname.slice(Routes.channelFiles.length + 1));
-    return;
-  }
+  if (url.pathname.startsWith(`${Routes.channelFiles}/`) && (await fileRoute(props, req, res, url.pathname))) return;
 
   // Every route below whose key is an exact "<method> <path>" match is mutually exclusive by construction (each
   // Routes value names a distinct path), so one lookup replaces what was a chain of ~20 sibling `if`s — itself
@@ -874,6 +869,7 @@ const V1_ROUTES: Readonly<Record<string, V1Handler>> = {
   [`POST ${Routes.channelSpace}`]: handleChannelSpaceRoute,
   [`POST ${Routes.channelFiles}`]: handleChannelFilesUpload,
   [`GET ${Routes.state}`]: handleStateList,
+  [`GET ${Routes.notes}`]: handleNotesList,
   [`POST ${Routes.stateReset}`]: handleStateResetRoute,
   [`GET ${Routes.channel}`]: handleChannelWatch,
   [`GET ${Routes.apps}`]: handleApps,
@@ -1329,6 +1325,57 @@ async function handleAgentBlackboardPost(
   }
 }
 
+/**
+ * `POST /agent/v1/notes/read` and `/write` (docs/plans/archive/team-notes.md R6): the supervisor's answer at 200, or its refusal
+ * at NOTES_REFUSALS[reason] as `{error, detail}`, as the blackboard's are; a body that does not parse is the service's
+ * `invalid_arguments` (`body: <the parser's message>`), never the generic 400.
+ */
+async function handleAgentNotes(
+  props: DaemonServerProps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string,
+  route: 'read' | 'write',
+): Promise<void> {
+  let body: unknown;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    if (!(error instanceof BadRequest)) throw error;
+    body = new NotesBodyUnparsed(error.message);
+  }
+  const answer: NotesAnswer<unknown> =
+    route === 'read' ? await props.supervisor.notesRead(token, body) : await props.supervisor.notesWrite(token, body);
+  if (answer.ok) sendJson(res, 200, answer.value);
+  else {
+    const refused: NotesRefused = { error: answer.reason, detail: answer.detail };
+    sendJson(res, NOTES_REFUSALS[answer.reason], refused);
+  }
+}
+
+/** `GET /v1/notes?team=&kind=&channel=&user=` (team-notes R17): each argument checked before any path is formed. */
+async function handleNotesList(
+  props: DaemonServerProps,
+  _req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const arg = (name: string): string | undefined => url.searchParams.get(name) ?? undefined;
+  const query = { team: arg('team'), kind: arg('kind'), channel: arg('channel'), user: arg('user') };
+  const problem = notesQueryProblem(query);
+  if (problem !== undefined) throw new BadRequest(problem);
+  sendJson(
+    res,
+    200,
+    await props.supervisor.notesList({
+      team: present(query.team, 'team, checked by notesQueryProblem'),
+      ...(query.kind === undefined ? {} : { kind: query.kind }),
+      ...(query.channel === undefined ? {} : { channel: query.channel }),
+      ...(query.user === undefined ? {} : { user: query.user }),
+    }),
+  );
+}
+
 /** `POST /agent/v1/traces` (otel-traces R9). */
 async function handleAgentTraces(
   props: DaemonServerProps,
@@ -1368,6 +1415,8 @@ const AGENT_ROUTES: Readonly<Record<string, AgentHandler>> = {
   [`POST ${Routes.agentEmbed}`]: handleAgentEmbed,
   [`GET ${Routes.agentBlackboard}`]: handleAgentBlackboardRead,
   [`POST ${Routes.agentBlackboard}`]: handleAgentBlackboardPost,
+  [`POST ${Routes.agentNotesRead}`]: (props, req, res, token) => handleAgentNotes(props, req, res, token, 'read'),
+  [`POST ${Routes.agentNotesWrite}`]: (props, req, res, token) => handleAgentNotes(props, req, res, token, 'write'),
   [`POST ${Routes.agentTraces}`]: handleAgentTraces,
   [`POST ${Routes.agentRunModels}`]: (props, req, res, token) => agentRunModel(props, req, res, token, 'post'),
   [`DELETE ${Routes.agentRunModels}`]: (props, req, res, token) => agentRunModel(props, req, res, token, 'delete'),
@@ -2285,6 +2334,35 @@ export async function drainOrClose(res: EventEmitter): Promise<void> {
   }
 }
 
+/**
+ * A returned file's own routes, by method: `HEAD` whether it is held, `GET` its bytes, `DELETE` it. The id is never
+ * decoded: an id is 32 hex, and a malformed escape is a 404, not a 500 (CR-L4). False for any other method.
+ */
+async function fileRoute(
+  props: DaemonServerProps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+): Promise<boolean> {
+  const id = path.slice(Routes.channelFiles.length + 1);
+  if (req.method === 'HEAD') await held(props, res, id);
+  else if (req.method === 'GET') await download(props, res, id);
+  else if (req.method === 'DELETE') await deleteFile(props, res, id);
+  else return false;
+  return true;
+}
+
+/**
+ * `HEAD` of a returned file: 200 when a space or the saved files hold its record, the same 404 a `GET` would answer
+ * otherwise, and no body either way (files-tab-redesign R4, Q8: the cloud's list says `gone` for a file the daemon no
+ * longer has, asked without reading a byte).
+ */
+async function held(props: DaemonServerProps, res: ServerResponse, id: string): Promise<void> {
+  const known = props.files.knows(id) || (await props.savedFiles.knows(id));
+  res.writeHead(known ? 200 : 404, { 'cache-control': 'no-store' });
+  res.end();
+}
+
 async function download(props: DaemonServerProps, res: ServerResponse, id: string): Promise<void> {
   // An object, not a `let`: TypeScript's narrowing cannot see this flag set inside the `begin` callback across the
   // `await` below, and otherwise treats `!begun.value` as always true (a false positive, confirmed with a minimal
@@ -2396,7 +2474,11 @@ async function deleteFile(props: DaemonServerProps, res: ServerResponse, id: str
  * per-user erase, refused 409 the same way before it begins, else answered as a stream of StateEraseEvent.
  */
 async function stateReset(props: DaemonServerProps, res: ServerResponse, raw: unknown): Promise<void> {
-  const body = closedBody(raw, ['all', 'channel', 'name', 'team', 'user']);
+  const body = closedBody(raw, ['all', 'channel', 'name', 'team', 'user', 'notes']);
+  if (body['notes'] !== undefined) {
+    await notesResetJson(props, res, body);
+    return;
+  }
   const { selector, channel, user } = stateResetSelector(body);
   if (user === undefined) {
     await stateResetJson(props, res, selector);
@@ -2452,6 +2534,28 @@ function checkStateResetCombination(
   if (all === (channel !== undefined)) throw new BadRequest('a reset names exactly one of all and channel');
   if (all && (name !== undefined || team !== undefined)) throw new BadRequest('all names nothing else');
   if (team !== undefined && name === undefined) throw new BadRequest('team= needs name=');
+}
+
+/**
+ * `POST /v1/state/reset` with `notes` (docs/plans/archive/team-notes.md R15): alone, a team's id checked before any path is
+ * formed; answered as a reset is — 200 with what it removed, or 409 `online` or `nothing_matches`.
+ */
+async function notesResetJson(
+  props: DaemonServerProps,
+  res: ServerResponse,
+  body: { readonly [key: string]: unknown },
+): Promise<void> {
+  if (Object.keys(body).length !== 1) throw new BadRequest('notes names nothing else');
+  const team = body['notes'];
+  if (typeof team !== 'string' || !NOTES_TEAM_ID.test(team))
+    throw new BadRequest(`notes: ${JSON.stringify(team)} is not a team's id`);
+  const reset = await props.supervisor.state.resetNotes(team);
+  if (!reset.ok) {
+    sendJson(res, 409, { error: reset.detail, reason: reset.reason });
+    return;
+  }
+  const answer: StateResetResponse = { removed: reset.removed };
+  sendJson(res, 200, answer);
 }
 
 /** `POST /v1/state/reset` without `user` (R5): a whole reset, answered as JSON — 200 with what it removed, or 409. */
@@ -2562,6 +2666,20 @@ function watchChannel(props: DaemonServerProps, res: ServerResponse, channel: Ch
   );
   unwatch.fn = channel.watchAll(stream.write);
   stream.write({ type: 'watching', channel: channel.name, agents: channel.handles() });
+  // The tool calls running now, in this same turn so no event of theirs comes between (the web plan live-reconnect.md R7).
+  for (const event of channel.openTools()) stream.write(event);
+}
+
+/**
+ * The welcome's team fields: its team's spaces mounted in its container (model-training-team R29), only for a member
+ * of one; and its team's note kinds (docs/plans/archive/team-notes.md R12), only for a member launched with a team that
+ * declares them.
+ */
+function teamWelcome(agent: OnlineAgent): Pick<OnlineAgent, 'spaces' | 'notes'> {
+  return {
+    ...(agent.spaces === undefined ? {} : { spaces: agent.spaces }),
+    ...(agent.notes === undefined ? {} : { notes: agent.notes }),
+  };
 }
 
 /** An agent's long-lived channel stream: its welcome, then deliveries and heartbeats. */
@@ -2625,8 +2743,7 @@ function agentStream(props: DaemonServerProps, res: ServerResponse, token: strin
     // A coding team member's session bounds (docs/plans/coding-team.md R34), for its sessions. Missed here when R34's
     // welcome field landed: every member session then failed at its first consult (A29's first studio run, 2026-11-27).
     ...(agent.memberTask === undefined ? {} : { memberTask: agent.memberTask }),
-    // Its team's spaces mounted in its container (model-training-team R29), only for a member of one.
-    ...(agent.spaces === undefined ? {} : { spaces: agent.spaces }),
+    ...teamWelcome(agent),
     // Its channel file space's bounds as it joins (docs/plans/film-crew.md R32): the defaults until a `size` call.
     bounds: props.supervisor.boundsFor(token),
   });

@@ -1,5 +1,5 @@
 {
-  "about": "Cloud Connect 3's six frame kinds (the web repository's plan cloud-connect-live-channels, Frames and The frames' fields): the registry entries and plaintexts of each kind that both sides must accept or refuse. Byte-identical in harness tests/fixtures/cloud/ and web tests/unit/fixtures/. receiveTolerance is the frames of burst a receiver of any kind holds beyond its registered burst (R20; the plan's A10, 2026-11-29): the website's RECEIVE_TOLERANCE and the harness's, never more than the sender keeps. The console's live fields (the harness plan console-live-fields, R1 to R9, 2026-12-02) add lastAt to every ch_list channel and two host kinds, apps and app_job, whose registry entries are appKinds; app_job's end (the plan review's M6, 2026-12-04) is null while a job runs and its terminal state in its last frame, and a frame without it was never released and is refused. The harness plan host-facts (R13, 2026-12-02) adds three optional telemetry fields, cpuCores (1 to 1024), cpuPercent and gpuPercent (whole percents from 0 to 100), each present only when read and agreed to; the six of Cloud Connect 2 stay exactly as they were. The chat's recipient (the harness plan team-default-recipient, R9, 2026-12-05) adds entry to every ch_list channel: the handle of the agent a message that names none is for, one of the channel's own agents, or null for none. legacy holds frames an older harness sends, a channel without lastAt and one with lastAt and no entry: the website still accepts them, and this harness never writes one.",
+  "about": "Cloud Connect 3's six frame kinds (the web repository's plan cloud-connect-live-channels, Frames and The frames' fields): the registry entries and plaintexts of each kind that both sides must accept or refuse. Byte-identical in harness tests/fixtures/cloud/ and web tests/unit/fixtures/. receiveTolerance is the frames of burst a receiver of any kind holds beyond its registered burst (R20; the plan's A10, 2026-11-29): the website's RECEIVE_TOLERANCE and the harness's, never more than the sender keeps. The console's live fields (the harness plan console-live-fields, R1 to R9, 2026-12-02) add lastAt to every ch_list channel and two host kinds, apps and app_job, whose registry entries are appKinds; app_job's end (the plan review's M6, 2026-12-04) is null while a job runs and its terminal state in its last frame, and a frame without it was never released and is refused. The harness plan host-facts (R13, 2026-12-02) adds three optional telemetry fields, cpuCores (1 to 1024), cpuPercent and gpuPercent (whole percents from 0 to 100), each present only when read and agreed to; the six of Cloud Connect 2 stay exactly as they were. The chat's recipient (the harness plan team-default-recipient, R9, 2026-12-05) adds entry to every ch_list channel: the handle of the agent a message that names none is for, one of the channel's own agents, or null for none. The servers card's other programs (the web plan cloud-connect-wake-telemetry R28 as amended 2026-12-07) add others, optional: at most 4 model servers on the machine that this harness does not own, each exactly its name (a display name, or null where unknown), its program (llama-server, ollama, mlx or asha) and its resident GiB from 0 to 4096. legacy holds frames an older harness sends, a channel without lastAt and one with lastAt and no entry: the website still accepts them, and this harness never writes one.",
   "receiveTolerance": 1,
   "kinds": [
     { "kind": "ch_action", "direction": "tab>host", "burst": 2, "everySeconds": 0.5, "maxBytes": 69632, "whenFull": "drop-oldest", "roles": ["owner", "operator"] },
@@ -15,12 +15,19 @@
   ],
   "appRequestKinds": [
     { "kind": "app_req", "direction": "tab>host", "burst": 2, "everySeconds": 30, "maxBytes": 512, "whenFull": "drop-oldest", "roles": ["owner"] },
-    { "kind": "app_res", "direction": "host>tab", "burst": 3, "everySeconds": 30, "maxBytes": 3000, "whenFull": "drop-oldest", "roles": null }
+    { "kind": "app_res", "direction": "host>tab", "burst": 5, "everySeconds": 30, "maxBytes": 3000, "whenFull": "drop-oldest", "roles": null }
   ],
   "uploadKinds": [
-    { "kind": "up_part", "direction": "tab>host", "burst": 4, "everySeconds": 0.25, "maxBytes": 110000, "whenFull": "drop-oldest", "roles": ["owner"] }
+    { "kind": "up_part", "direction": "tab>host", "burst": 4, "everySeconds": 0.25, "maxBytes": 110000, "whenFull": "drop-oldest", "roles": ["owner"] },
+    { "kind": "up_s3", "direction": "tab>host", "burst": 2, "everySeconds": 1, "maxBytes": 2048, "whenFull": "drop-oldest", "roles": ["owner"] }
+  ],
+  "readsKinds": [
+    { "kind": "reads", "direction": "tab>host", "burst": 1, "everySeconds": 60, "maxBytes": 512, "whenFull": "drop-oldest", "roles": ["owner", "operator"] }
   ],
   "valid": [
+    { "k": "reads", "sample": ["others"] },
+    { "k": "reads", "sample": ["others", "later"] },
+    { "k": "reads", "sample": ["a", "b", "c", "d", "e", "f", "g", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] },
     { "k": "ch_action", "id": 0, "a": "list" },
     { "k": "ch_action", "id": 2147483647, "a": "subscribe", "channel": "chat", "details": false },
     { "k": "ch_action", "id": 7, "a": "unsubscribe", "channel": "chat" },
@@ -52,9 +59,20 @@
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["qwen3-8b-q4_k_m"], "cpuCores": 1024, "cpuPercent": 0, "gpuPercent": 100 },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["qwen3-vl-8b-instruct-q4_k_m", "hidream-i1-fast", "qwen-image-edit-2511-lightning"], "loaded": [{ "id": "qwen3-vl-8b-instruct-q4_k_m", "name": "Qwen3-VL-8B-Instruct", "kind": "chat", "gib": 19, "module": null }, { "id": "hidream-i1-fast", "name": "HiDream-I1 Fast", "kind": "image", "gib": 75.2, "module": "image_generation" }, { "id": "qwen-image-edit-2511-lightning", "name": "Qwen-Image-Edit 2511 Lightning", "kind": "edit", "gib": 82.6, "module": "image_generation" }], "cpuCores": 32, "cpuPercent": 3, "gpuPercent": 0 },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": "Qwen3-VL-8B-Instruct", "program": "llama-server", "gib": 21 }, { "name": null, "program": "llama-server", "gib": 380.5 }, { "name": "image_generation", "program": "asha", "gib": 8.1 }, { "name": null, "program": "ollama", "gib": 0 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "mlx", "gib": 4096 }] },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "m2", "m3", "m4", "m5", "m6", "m7", "m8"], "loaded": [{ "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN", "kind": "image", "gib": 4096, "module": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp" }, { "id": "m2", "name": "Model 2", "kind": "chat", "gib": 0, "module": null }, { "id": "m3", "name": "Model 3", "kind": "embedding", "gib": 12, "module": "pack_x" }, { "id": "m4", "name": "Model 4", "kind": "edit", "gib": 12, "module": "pack_x" }, { "id": "m5", "name": "Model 5", "kind": "video", "gib": 12, "module": "pack_x" }, { "id": "m6", "name": "Model 6", "kind": "image", "gib": 12, "module": "pack_x" }, { "id": "m7", "name": "Model 7", "kind": "image", "gib": 12, "module": "pack_x" }, { "id": "m8", "name": "x", "kind": "image", "gib": 12, "module": "pack_x" }] }
   ],
   "invalid": [
+    { "k": "reads" },
+    { "k": "reads", "sample": "others" },
+    { "k": "reads", "sample": [] },
+    { "k": "reads", "sample": ["others", "others"] },
+    { "k": "reads", "sample": ["Others"] },
+    { "k": "reads", "sample": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] },
+    { "k": "reads", "sample": ["a", "b", "c", "d", "e", "f", "g", "h", "others"] },
+    { "k": "reads", "sample": ["others"], "all": true },
     { "k": "ch_action", "id": -1, "a": "list" },
     { "k": "ch_action", "id": 1.5, "a": "list" },
     { "k": "ch_action", "id": 2147483648, "a": "list" },
@@ -116,6 +134,15 @@
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "cpuPercent": 25 },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["hidream-i1-fast"], "loaded": [{ "id": "hidream-i1-fast", "name": "a/b", "kind": "image", "gib": 75.2, "module": "image_generation" }] },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["hidream-i1-fast"], "loaded": [{ "id": "hidream-i1-fast", "name": "HiDream-I1 Fast", "kind": "audio", "gib": 75.2, "module": "image_generation" }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "comfyui", "gib": 2 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": "models/a.gguf", "program": "llama-server", "gib": 2 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": "", "program": "llama-server", "gib": 2 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "llama-server", "gib": 2, "pid": 83729 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "llama-server" }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "llama-server", "gib": 4097 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "llama-server", "gib": -1 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": [{ "name": null, "program": "ollama", "gib": 1 }, { "name": null, "program": "ollama", "gib": 1 }, { "name": null, "program": "ollama", "gib": 1 }, { "name": null, "program": "ollama", "gib": 1 }, { "name": null, "program": "ollama", "gib": 1 }] },
+    { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": [], "loaded": [], "others": { "name": null, "program": "ollama", "gib": 1 } },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["hidream-i1-fast"], "loaded": [{ "id": "hidream-i1-fast", "name": "HiDream-I1 Fast", "kind": "image", "gib": 75.2, "module": "image_generation", "prompt": "a cat" }] },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["hidream-i1-fast"], "loaded": [{ "id": "models/a.gguf", "name": "HiDream-I1 Fast", "kind": "image", "gib": 75.2, "module": "image_generation" }] },
     { "k": "telemetry", "cpuLoad": 1.5, "memUsed": 17179869184, "memTotal": 68719476736, "diskFree": 107374182400, "agents": 2, "models": ["hidream-i1-fast"], "loaded": { "id": "hidream-i1-fast", "name": "HiDream-I1 Fast", "kind": "image", "gib": 75.2, "module": "image_generation" } },

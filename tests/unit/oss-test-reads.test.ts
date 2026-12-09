@@ -2,7 +2,8 @@
 // PRINCIPLES §21): each shipped unit test's observed reads in tests/unit/tree-reads.json, the text of each that walks
 // the tree from its root, and the text of every shipped integration and agent test file are checked against the
 // manifest, so that a case reading an excluded path is moved to an internal `*-tree` twin before `npm run oss:check`'s
-// clone meets it. Each exception is listed with its reason.
+// clone meets it; and every shipped source's relative imports (src/, tools/ and the tests alike) are resolved against
+// it, so that none imports an excluded file. Each exception is listed with its reason.
 
 // The detail (tests/helpers/export-reads.ts holds the readers): the clone of the export of 36f1385c1 failed 13 unit
 // files and that of 53a39eba3 the integration test cloud-relay-paths, each reading a path the manifest excludes, found
@@ -21,7 +22,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseTreeReads } from '../../tools/affected/tree-reads.mjs';
 import { classify, parseManifest, readManifest } from '../../tools/oss/manifest.mjs';
-import { namedLeaks, recordedLeaks, walkers, type Leak } from '../helpers/export-reads.js';
+import { importLeaks, namedLeaks, recordedLeaks, walkers, type Leak } from '../helpers/export-reads.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MANIFEST = readManifest(ROOT);
@@ -39,6 +40,11 @@ const MIN_WHY = 20;
  * https://regex101.com/?regex=%5C.m%3Fts%24&testString=tests%2Fagents%2Fsupport.ts%0Ax.mts%0Atests%2Fagents%2Frun-1.json
  */
 const SOURCE = /\.m?ts$/;
+/**
+ * A source that imports: it matches "src/cli/main.ts", "x.mts", "x.mjs" and "a.dom.tsx", and rejects "x.json" and
+ * "x.d.json". https://regex101.com/?regex=%5C.(%3F%3Am%3Fts%7Ctsx%7Cmjs)%24&testString=src%2Fcli%2Fmain.ts%0Ax.mts%0Ax.mjs%0Aa.dom.tsx%0Ax.json%0Ax.d.json
+ */
+const IMPORTER = /\.(?:m?ts|tsx|mjs)$/;
 
 /** A path a shipped test reads or names that the export leaves out, and why that is not a leak. */
 interface Allowed {
@@ -122,6 +128,20 @@ describe('no shipped test reads a path the export leaves out (oss-release R12)',
     expect(named(tiers)).toEqual([]);
   });
 
+  it('no shipped source imports a file the export leaves out (the release 0.2.11 oss:check of da68802db)', () => {
+    const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8', maxBuffer: LISTING_BYTES })
+      .split('\n')
+      .filter((f) => f.length > 0);
+    const sources = tracked.filter((f) => IMPORTER.test(f) && classify(MANIFEST, f) === 'ship');
+    expect(sources).toEqual(expect.arrayContaining(['tests/integration/daemon.test.ts', 'src/cli/main.ts']));
+    const all = new Set(tracked);
+    expect(
+      sources
+        .flatMap((f) => importLeaks(f, text(f), MANIFEST, all))
+        .map((l) => `${l.file}:${String(l.line)}: ${l.path}`),
+    ).toEqual([]);
+  });
+
   it('every allowed entry is still met, and says why', () => {
     const met = [...recorded, ...rooted, ...tiers];
     expect(ALLOWED.filter((a) => !met.some((l) => l.file === a.file && l.path === a.path))).toEqual([]);
@@ -147,6 +167,40 @@ describe('the readers, on a manifest and files of their own', () => {
     expect(recordedLeaks(record, manifest)).toEqual([
       { file: 'tests/unit/a.test.ts', line: 0, path: 'modules/hidden/module.json' },
       { file: 'tests/unit/b.test.ts', line: 0, path: 'docs/plans' },
+    ]);
+  });
+
+  it("importLeaks names a shipped source's relative import of an excluded file, by .js, .mjs or its own name", () => {
+    const tracked = new Set([
+      'tests/unit/a.test.ts',
+      'tests/unit/inner-tree.test.ts',
+      'tests/helpers/shown.ts',
+      'modules/hidden/run.mts',
+      'modules/hidden/x.mjs',
+      'modules/shown/y.ts',
+      'evals/probes/p.ts',
+    ]);
+    const source = [
+      "import { a } from '../helpers/shown.js';",
+      "import { b } from '../../modules/hidden/run.mjs';",
+      "import '../../modules/hidden/x.mjs';",
+      "const c = await import('../../evals/probes/p.js');",
+      "export { d } from '../../modules/shown/y.js';",
+      "// import { e } from '../../modules/hidden/run.mjs';",
+      "import { f } from '../../modules/hidden/gone.js';",
+      "import { g } from 'node:fs';",
+      "const h = reimport('../../modules/hidden/x.mjs');",
+    ].join('\n');
+    expect([
+      importLeaks('tests/unit/a.test.ts', source, manifest, tracked),
+      importLeaks('tests/unit/inner-tree.test.ts', source, manifest, tracked),
+    ]).toEqual([
+      [
+        { file: 'tests/unit/a.test.ts', line: 2, path: 'modules/hidden/run.mts' },
+        { file: 'tests/unit/a.test.ts', line: 3, path: 'modules/hidden/x.mjs' },
+        { file: 'tests/unit/a.test.ts', line: 4, path: 'evals/probes/p.ts' },
+      ],
+      [],
     ]);
   });
 

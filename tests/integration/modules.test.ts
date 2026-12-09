@@ -356,6 +356,7 @@ async function start(
         throw new Error('not used');
       },
       shutdownSignals: () => () => undefined,
+      exitWhenHeld: () => undefined,
       spawnServer: () => Promise.reject(new Error('the daemon is already running')),
       kill: () => undefined,
       isAlive: () => true,

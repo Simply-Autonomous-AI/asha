@@ -5,7 +5,7 @@
 // `attach`, so a launch refused for licences not agreed makes the space, the upload and the message once more.
 
 import { deniedName } from '../shared/credentials.js';
-import { MAX_ATTACHMENT_BYTES, MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
+import { MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
 import {
   attachedLine,
   cloudWarning,
@@ -57,13 +57,12 @@ export interface AttachFilesProps {
   readonly signal?: AbortSignal;
 }
 
-/** The first rule one of `files[i]` breaks, in the CLI's own order: its name, the deny list, its size, the count (R8a). */
+/** The first rule one of `files[i]` breaks, in the CLI's own order: its name, the deny list, the count (R8a); no size. */
 function fileNameRule(file: File, i: number): string | undefined {
   const denied = deniedName(file.name);
   return (
     fileNameProblem(file.name, { returned: false }) ??
     (denied === undefined ? undefined : `on the credential deny list (${denied})`) ??
-    (file.size > MAX_ATTACHMENT_BYTES ? `over ${MAX_ATTACHMENT_BYTES.toLocaleString('en-US')} bytes` : undefined) ??
     (i >= MAX_FILES_PER_MESSAGE ? `more than ${String(MAX_FILES_PER_MESSAGE)} files` : undefined)
   );
 }

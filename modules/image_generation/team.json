@@ -1,0 +1,47 @@
+{
+  "id": "image_generation",
+  "description": "The Image Generation team: a director script turns your message into one image, or edits one you attach or name, directing four members — the analyst reads which of five cases your message is (a new picture, an edit of a build or of an upload, or an earlier picture or edit made again with a change) and says it first in the reply, the writer writes the caption or the edit's instruction, the artist picks the pipeline that fits this machine from each command's ladder (a better one when you ask for quality, a faster one when you ask for speed) and draws or edits the image, the critic looks at it and, while it finds something asked for missing, the writer chooses a correction, the artist makes it and the critic looks again, up to five corrections — and replies with every picture the build drew, the accepted one (else the closest) last with its record, the pipeline it used and the others' time and memory.",
+  "entry": "director",
+  "persist": [
+    "files"
+  ],
+  "evict": "oldest",
+  "members": [
+    {
+      "name": "director",
+      "recipe": "director.json"
+    },
+    {
+      "name": "artist",
+      "recipe": "artist.json"
+    },
+    {
+      "name": "analyst",
+      "recipe": "analyst.json"
+    },
+    {
+      "name": "writer",
+      "recipe": "writer.json"
+    },
+    {
+      "name": "critic",
+      "recipe": "critic.json"
+    }
+  ],
+  "allowance": {
+    "base": {
+      "posts": 0,
+      "bytes": 0,
+      "entries": 0,
+      "returned": 0
+    },
+    "units": {
+      "build": {
+        "posts": 41,
+        "bytes": 0,
+        "entries": 0,
+        "returned": 0
+      }
+    }
+  }
+}

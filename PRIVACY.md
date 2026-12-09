@@ -28,6 +28,15 @@ asha runs on your own computer: its daemon, its agents (in containers on your ma
 your machine). The messages you send, what agents write, their memory, the files you give them, the logs and traces,
 the secrets you enter and the downloaded models are all kept on your machine, under `~/.simplyautonomous/harness`
 unless you set another folder. You can remove saved state with `asha --reset-state`, or delete that folder.
+A team of agents can keep notes there, kept by asha itself, not by the agents: facts it learned on your server (such
+as which model missed which kind of request), shared by that team with every user of your server, so they shape how it serves each of them, and written only
+as short `name=value` tokens, which the team's own code fills from what it measured, never from the words of
+anyone's request; and each user's preferences, kept for that user
+on that channel alone. asha never sends the notes themselves off your machine, and a team that keeps them cannot
+include an agent that can send data to a cloud service; what an agent then writes in a reply is a message like any
+other (below). `asha --notes team=<team>` shows them; `asha --reset-state notes=<team>`
+removes a team's notes, and `asha --reset-state channel=<channel> user=<id>` erases that user's notes with their
+other saved data.
 If you turn on Cloud Connect's file storage, copies of the files agents return in conversations relayed to the
 website also leave it (below); the originals stay, and asha keeps a record of each such file (its name, type, size,
 checksum, channel, conversation, user, date and outcome, the newest 10,000) in `cloud/artifact-records.json`, readable
@@ -77,8 +86,10 @@ Company, and only if you turn them on:
   the Company, which carries no content, so that its account's signed-in browser can open a session with it;
   `asha --cloud live off` turns it off. While a session is open, and only then, asha sends that browser every 15
   seconds its load: CPU load, memory used and total, free disk, the number of running agents and the models in use,
-  each by its catalogue id, and, where you agreed to the text that names them, its CPU core count, CPU use and GPU
-  use; never a channel name, a message, a prompt, a file name, a path, a user name or an agent's
+  each by its catalogue id; up to four model servers of other programs on the same computer (another asha, llama.cpp,
+  Ollama or MLX), each by that kind of program, its memory and, only where asha's own catalogue names its model, that
+  model's name or the asha pack's id, read from the computer's process list and nothing of the program's memory or
+  files; and, where you agreed to the text that names them, its CPU core count, CPU use and GPU use; never a channel name, a message, a prompt, a file name, a path, a user name or an agent's
   name. It is on when you agree at `asha --login`'s last question, or give the word `agree`; `asha --cloud telemetry
   off` turns it off. The Company counts how many live messages each server, each account's servers and each account's
   browser sessions send in a day, a number and nothing of their content, with how many times a server connected that
@@ -118,15 +129,16 @@ Company, and only if you turn them on:
   request names the application and nothing else, and the server starts only that application's own team, on the
   channel the server names for it. Each request is logged on the server with the account that asked and its outcome,
   never with any of your text. Such an application may also send your server one image you pick, to edit: it travels
-  encrypted, in pieces, over the same session, straight to your server, which keeps it only in its memory until it
-  has the whole and then stores it in that application's channel as any file you attach locally; nothing of it is
-  stored by the Company. Only the server's owner may send one; the server logs its size and outcome, never its name.
+  encrypted, in pieces, over the same session, straight to your server, which writes the pieces to a private folder
+  under your asha home until it has the whole and then stores it in that application's channel as any file you attach
+  locally, removing the pieces; it has no size limit, but is refused if it would leave the disk with less than 1 GiB
+  free. Nothing of it is stored by the Company. Only the server's owner may send one; the server logs its size and outcome, never its name.
 - **File storage, if you agree to it.** Where the Company offers it, `asha --login` shows the files text after the
   channels' and asks you to agree, and `asha --cloud artifacts on` does the same on a server bound earlier; it works
   only while channels are `on` or `watch`. While it is on, asha uploads each file an agent returns in a reply it relays
   to the website, as the agent returned it, with its name, its type, its size, its SHA-256 and its channel's name, and,
-  for a PNG, JPEG, GIF or WebP image of at most 50 MB, a JPEG thumbnail of at most 320 pixels and 100 KB, made in a
-  sealed container in asha's VM with no network. It goes over HTTPS, straight to the Company's storage, not in a live
+  for a PNG, JPEG, GIF or WebP image of any file size and at most 268,435,456 pixels, a JPEG thumbnail of at most 320
+  pixels and 100 KB, made in a sealed container in asha's VM with no network. It goes over HTTPS, straight to the Company's storage, not in a live
   session, and is not covered by that session's encryption. The Company stores it readable: its systems, and the
   people who administer them, can read it; it is protected by access controls and by encryption of the disks, not by a
   key only you hold. It is kept 7 days and deleted, normally within about two days after; the account's signed-in

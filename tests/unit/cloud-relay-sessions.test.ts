@@ -893,6 +893,173 @@ describe('an open session (R12, R19, R20, R28)', () => {
   });
 });
 
+/**
+ * The keys a sample may carry to a page that sent no `reads` (cloud-relay.md, Telemetry): the website's reader before
+ * web feb13dd (Prod's d437a26, `auth-src/console/live/frames.ts` line 442) takes exactly these and refuses a sample
+ * with any other key whole, so its card's dials read "no sample".
+ */
+const OLDER_PAGE_KEYS = [
+  'k',
+  'cpuLoad',
+  'memUsed',
+  'memTotal',
+  'diskFree',
+  'agents',
+  'models',
+  'cpuCores',
+  'cpuPercent',
+  'gpuPercent',
+  'loaded',
+];
+
+/** The sample the stage run stg-mxeh4nwg-072543's daemon sent at 09:07:58 UTC, 2026-12-08, field for field. */
+const STAGE_SAMPLE: Sample = {
+  cpuLoad: 3.77783203125,
+  memUsed: 26_093_977_600,
+  memTotal: 51_539_607_552,
+  diskFree: 439_724_122_112,
+  agents: 1,
+  models: [],
+  loaded: [],
+  others: [{ name: 'image_generation', program: 'asha', gib: 0 }],
+};
+const { others: STAGE_OTHERS, ...STAGE_WITHOUT_OTHERS } = STAGE_SAMPLE;
+
+describe("a sample's others, only to a page that said it reads them (cloud-relay.md, Telemetry; the reads frame)", () => {
+  it('sends a page that sent no reads the sample without others, which the older reader takes', async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE];
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    const sent = tab.frames().filter((frame) => frame['k'] === 'telemetry');
+    expect(sent).toEqual([{ k: 'telemetry', ...STAGE_WITHOUT_OTHERS }]);
+    expect(Object.keys(sent[0] ?? {}).filter((key) => !OLDER_PAGE_KEYS.includes(key))).toEqual([]);
+    expect(w.logger.entries.find((entry) => entry.event === 'cloud.frame_sent')?.fields['frame']).toEqual(
+      STAGE_WITHOUT_OTHERS,
+    );
+  });
+
+  it("sends others in a sample at once when the page's reads names them, an unknown name beside it ignored, then every 15 s", async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE, STAGE_SAMPLE, STAGE_SAMPLE];
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(1);
+    tab.send({ k: 'reads', sample: ['others', 'later'] });
+    await w.clock.advance(0);
+    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(2);
+    await w.clock.advance(SAMPLE_EVERY_MS - 1);
+    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(2);
+    await w.clock.advance(1);
+    expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS, others: STAGE_OTHERS },
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS, others: STAGE_OTHERS },
+    ]);
+    expect(w.sessions.counts.size).toBe(0);
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.session_reads')).toEqual([
+      { level: 'info', event: 'cloud.session_reads', fields: { sample: ['others', 'later'], cal: CAL } },
+    ]);
+  });
+
+  it('sends a reads before the first sample no extra one: the first, when due, carries others', async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE];
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'reads', sample: ['others'] });
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS - 1);
+    expect(w.calls.filter((call) => call === 'sample')).toEqual([]);
+    await w.clock.advance(1);
+    expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([{ k: 'telemetry', ...STAGE_SAMPLE }]);
+  });
+
+  it('lets the newest reads stand: one without others a minute later stops them', async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE, STAGE_SAMPLE];
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'reads', sample: ['others'] });
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(60_000 - FIRST_SAMPLE_AFTER_HELLO_MS);
+    w.samples = [STAGE_SAMPLE];
+    tab.send({ k: 'reads', sample: ['later'] });
+    await w.clock.advance(SAMPLE_EVERY_MS);
+    expect(
+      tab
+        .frames()
+        .filter((frame) => frame['k'] === 'telemetry')
+        .at(-1),
+    ).toEqual({
+      k: 'telemetry',
+      ...STAGE_WITHOUT_OTHERS,
+    });
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.session_reads').map((entry) => entry.fields['sample']),
+    ).toEqual([['others'], ['later']]);
+  });
+
+  it('sends no others to a page whose reads names none of them', async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE];
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'reads', sample: ['later'] });
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
+    ]);
+  });
+
+  it.each([
+    ['a reads before the open', undefined, 'before-open'],
+    ['a list that is not one', { k: 'reads', sample: 'others' }, 'bad-frame'],
+    ['an empty list', { k: 'reads', sample: [] }, 'bad-frame'],
+    ['a name twice', { k: 'reads', sample: ['others', 'others'] }, 'bad-frame'],
+    ['a name not of its form', { k: 'reads', sample: ['Others'] }, 'bad-frame'],
+    ['nine names', { k: 'reads', sample: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'others'] }, 'bad-frame'],
+    ['a key more', { k: 'reads', sample: ['others'], all: true }, 'bad-frame'],
+  ] as const)('drops and counts %s, and sends no others', async (_name, frame, reason) => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE];
+    const tab = await started(w);
+    if (frame === undefined) tab.send({ k: 'reads', sample: ['others'] });
+    tab.open();
+    if (frame !== undefined) tab.send(frame);
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    expect(w.sessions.counts.get(reason)).toBe(1);
+    expect(tab.frames().filter((each) => each['k'] === 'telemetry')).toEqual([
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
+    ]);
+  });
+
+  it("keeps one session's reads to that session: another page that sent none gets no others", async () => {
+    const w = world();
+    w.telemetry = true;
+    w.samples = [STAGE_SAMPLE, STAGE_SAMPLE];
+    const reader = await started(w);
+    reader.open();
+    reader.send({ k: 'reads', sample: ['others'] });
+    const older = await started(w);
+    older.open();
+    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    expect(reader.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
+      { k: 'telemetry', ...STAGE_SAMPLE },
+    ]);
+    expect(older.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
+      { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
+    ]);
+  });
+});
+
 describe('a publish refused other than capped (R49)', () => {
   it.each(['queue_full', 'throttled', 'unauthorized'] as const)(
     'closes the session for %s and asks the mint for nothing',
@@ -1147,6 +1314,7 @@ class OrderedChannels implements ChannelHook {
   }
   frame(_sid: string, frame: Parameters<ChannelHook['frame']>[1]): void {
     if (frame.kind === 'up_part') this.told.push(`up_part ${'seq' in frame.part ? String(frame.part.seq) : 'cancel'}`);
+    else if (frame.kind === 'up_s3') this.told.push(`up_s3 ${frame.up.form}`);
     else if (frame.kind === 'file_req') this.told.push(`file_req ${String(frame.id)}`);
     else this.told.push(frame.kind);
   }
@@ -1784,5 +1952,48 @@ describe('an inference request held over its rate keeps its own pieces and cance
     expect(asked.slice(0, 3)).toEqual(['A', 'B', 'C']);
     expect(itemsFor(tab, rid(3)).some((item) => item['head'] !== undefined)).toBe(true);
     expect(itemsFor(tab, rid(4)).some((item) => item['head'] !== undefined)).toBe(false);
+  });
+});
+
+describe("a direct upload's frame from the owner's tab (the web plan direct-uploads.md R3; A2)", () => {
+  const head = {
+    k: 'up_s3',
+    uid: 'u7Kq2Zr9',
+    app: 'image-generation',
+    name: 'mug.png',
+    size: 200_000_000,
+    sha256: 'a'.repeat(64),
+  };
+  const ready = {
+    ...head,
+    form: 'ready',
+    upload: '0123456789abcdef0123456789abcdef',
+    key: Buffer.alloc(32, 0x5a).toString('base64'),
+    partBytes: 8_388_608,
+  };
+
+  it('hands each of its three forms to the channels, and drops and counts each malformed one', async () => {
+    const channels = new OrderedChannels();
+    const w = world(channels);
+    const tab = await started(w);
+    tab.open();
+    tab.send({ ...head, form: 'check' });
+    tab.send(ready);
+    await w.clock.advance(DRAINED_MS);
+    tab.send({ k: 'up_s3', uid: 'u7Kq2Zr9', form: 'cancel' });
+    await w.clock.advance(DRAINED_MS);
+    [
+      { ...ready, extra: 1 },
+      { ...ready, key: Buffer.alloc(31, 0x5a).toString('base64') },
+      { ...ready, partBytes: 8_388_609 },
+      { ...ready, size: 53_676_605_440_001, partBytes: 5_367_660_544 },
+      { ...ready, upload: ready.upload.toUpperCase() },
+    ].forEach((bad) => {
+      tab.send(bad);
+    });
+    await w.clock.advance(DRAINED_MS);
+    expect(channels.told.slice(1)).toEqual(['up_s3 check', 'up_s3 ready', 'up_s3 cancel']);
+    expect(w.sessions.counts.get('bad-frame')).toBe(5);
+    expect(w.sessions.size).toBe(1);
   });
 });

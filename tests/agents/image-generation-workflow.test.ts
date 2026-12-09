@@ -19,8 +19,9 @@ import { assertBuild } from './image-generation-support.js';
 
 const WORKFLOW = 'image-generation-fx';
 const PACK = 'suite_image_generation';
-/** The director's own message bound (modules/suite_image_generation/director.json), plus the launch's and the stop's. */
-const RUN_MS = 5_465_000 + 300_000;
+/** One build's bound, as image-generation-fixture.test.ts sums it (the critic's 900 s since R48 (j); 5,465,000 until
+ * 2026-12-08), plus the launch's and the stop's. */
+const RUN_MS = 6_065_000 + 300_000;
 
 let suite: AgentSuite;
 let work: string;

@@ -65,17 +65,49 @@ export interface Column {
   readonly done: number;
 }
 
-/** The critic's verdict: REVISE wins over an ACCEPT beside it, as the director reads it. */
-// Accepts "REVISE: add steam" and "ACCEPT"; rejects "REVISED" and "ACCEPTED".
-// Tester: https://regex101.com/?regex=%5CbREVISE%3A&testString=REVISE%3A%20add%20steam%0AREVISED
-const REVISE = /\bREVISE:/;
+/** The critic's verdict from its words (images/image-generation-director/src/protocol.ts verdictOf and judgementOf;
+ * copied, not imported): REVISE or REDRAW wins over an ACCEPT beside it, and an ACCEPT beside an item the critic marked
+ * not met is a revise (image-generation R37 (c) as amended 2026-12-07). Since R48 (j) the director also marks each
+ * placement from the critic's box, which its words alone do not show: the board takes the director's own verdict from
+ * its next consult when there is one (directorVerdict), and these words only until then. */
+// Accepts "REVISE: add steam" and "REDRAW: put the ball left"; rejects "REVISED" and "REDRAWN".
+// Tester: https://regex101.com/?regex=%5Cb(%3F%3AREVISE%7CREDRAW)%3A&testString=REVISE%3A%20add%20steam%0AREDRAW%3A%20put%20the%20ball%20left%0AREVISED%0AREDRAWN
+const REJECT = /\b(?:REVISE|REDRAW):/;
 // The critic's acceptance: accepts "ACCEPT"; rejects "ACCEPTED".
 // Tester: https://regex101.com/?regex=%5CbACCEPT%5Cb&testString=ACCEPT%0AACCEPTED
 const ACCEPT = /\bACCEPT\b/;
+// An item marked not met, the director's ITEM_MARK form, on its own line or after other words: accepts
+// "ITEM 2: not met — centred", "- **Item 2:** NOT MET" and "centred. ITEM 2: not met"; rejects "ITEM 1: met",
+// "ITEM 1: mostly met" and "problem 2: not met".
+// Tester: https://regex101.com/?regex=%28%3F%3C%21%5Cw%29item%5B%20_%5D%3F%5Cd%7B1%2C2%7D%5B%20%5Ct%2A_%60%5D%2A%3A%5B%20%5Ct%2A_%60%5D%2Anot%20met%5Cb&testString=ITEM%202%3A%20not%20met%20%E2%80%94%20centred%0A-%20**Item%202%3A**%20NOT%20MET%0Acentred.%20ITEM%202%3A%20not%20met%0AITEM%201%3A%20met%0AITEM%201%3A%20mostly%20met%0Aproblem%202%3A%20not%20met&flags=i
+const NOT_MET = /(?<!\w)item[ _]?\d{1,2}[ \t*_`]*:[ \t*_`]*not met\b/i;
 
 export function verdictOf(text: string): Verdict | null {
-  if (REVISE.test(text)) return 'revise';
+  if (REJECT.test(text) || (ACCEPT.test(text) && NOT_MET.test(text))) return 'revise';
   return ACCEPT.test(text) ? 'accept' : null;
+}
+
+// The finish consult's verdict line, the director's own (protocol.ts finishAsk): accepts "Verdict: accept",
+// "Verdict: revise", "Verdict: redraw" and "Verdict: none"; rejects "Verdict: ACCEPT" and "verdict: revise".
+// Tester: https://regex101.com/?regex=%5EVerdict%3A%20%28accept%7Crevise%7Credraw%7Cnone%29%24&testString=Verdict%3A%20accept%0AVerdict%3A%20revise%0AVerdict%3A%20redraw%0AVerdict%3A%20none%0AVerdict%3A%20ACCEPT%0Averdict%3A%20revise&flags=m
+const FINISH_VERDICT = /^Verdict: (accept|revise|redraw|none)$/m;
+/** The director's next consults after a look: the writer's correction follows only a REVISE or REDRAW. */
+const CORRECT_STEP = 'correct b';
+const FINISH_STEP = 'finish b';
+
+/** The director's verdict on the critic's look (R48 (j)), read from its next consult after the critic's answer: the
+ * writer asked `correct b<n>` is a revise; the artist asked `finish b<n>` carries `Verdict: accept|revise|redraw|none`
+ * (a redraw is a revise, as verdictOf reads it; none is no verdict); undefined until either is seen. */
+function directorVerdict(after: readonly Link[], entry: string): Verdict | null | undefined {
+  const next = after.find(
+    (l) => l.from === entry && (l.text.startsWith(CORRECT_STEP) || l.text.startsWith(FINISH_STEP)),
+  );
+  if (next === undefined) return undefined;
+  if (next.text.startsWith(CORRECT_STEP)) return 'revise';
+  const word = FINISH_VERDICT.exec(next.text)?.[1];
+  if (word === undefined) return undefined;
+  if (word === 'none') return null;
+  return word === 'accept' ? 'accept' : 'revise';
 }
 
 /** The member a stage names, the entry's own name for `entry`. */
@@ -90,21 +122,30 @@ function notStarted(request: Request): CardState {
   return request.state === 'failed' ? 'failed' : 'waiting';
 }
 
-/** A consult step: working from the entry's message to the member, done at the member's answer. */
+/** A consult step: working from the entry's newest message to the member, done at the member's answer to it — so a
+ * member consulted again for a correction is in work again, and the critic's verdict is its newest look's
+ * (image-generation R37 (c) as amended 2026-12-07: the critic looks again after every correction). */
 function consultCard(
   links: readonly Link[],
   entry: string,
   member: string,
   request: Request,
+  critic: boolean,
 ): Pick<Card, 'state' | 'verdict'> {
-  const asked = links.findIndex((l) => l.from === entry && l.to === member);
-  const answer = asked === -1 ? undefined : links.slice(asked + 1).find((l) => l.from === member && l.to === entry);
-  if (answer !== undefined) return { state: 'done', verdict: verdictOf(answer.text) };
+  const asked = links.findLastIndex((l) => l.from === entry && l.to === member);
+  const answerAt = asked === -1 ? -1 : links.findIndex((l, i) => i > asked && l.from === member && l.to === entry);
+  const answer = links[answerAt];
+  if (answer !== undefined) {
+    const director = critic ? directorVerdict(links.slice(answerAt + 1), entry) : undefined;
+    return { state: 'done', verdict: director === undefined ? verdictOf(answer.text) : director };
+  }
   if (asked === -1) return { state: notStarted(request), verdict: null };
   return { state: request.state === 'failed' ? 'failed' : 'working', verdict: null };
 }
 
-/** The Draw step: the artist's newest generate or edit; done once the critic has been asked, or the reply is in. */
+/** The Draw step: the artist's newest generate or edit; done once the critic has been asked to look at it (an ask per
+ * picture drawn: the first and each correction's, image-generation R37 (c) as amended 2026-12-07), or the reply is
+ * in. */
 function drawCard(
   model: ActivityModel,
   links: readonly Link[],
@@ -112,11 +153,14 @@ function drawCard(
   artist: string,
   request: Request,
 ): Pick<Card, 'state' | 'step' | 'total'> {
-  const call = model.calls.findLast(
+  const calls = model.calls.filter(
     (c) =>
       c.conversation === request.conversation && c.agent === artist && (c.tool === 'generate' || c.tool === 'edit'),
   );
-  const looked = links.some((l) => l.from === entry && l.to === 'critic');
+  const call = calls.at(-1);
+  const asks = links.filter((l) => l.from === entry && l.to === 'critic').length;
+  // Looked at the newest picture: a history the page rejoined holds no calls, and then any ask is the last one's.
+  const looked = asks > 0 && asks >= calls.length;
   // The step is over once the critic is asked or the request is: whatever the page then knows of the call.
   const over = looked || request.state === 'done';
   // A call the page lost track of at a gap is not done: it stays in work, at the step it had, until it is heard of.
@@ -149,7 +193,7 @@ function cardOf(model: ActivityModel, stage: Stage, request: Request): Card {
     const replied = request.reply !== null && request.reply.to === PERSON;
     return { ...base, state: replied ? 'done' : notStarted(request) };
   }
-  return { ...base, ...consultCard(links, entry, member, request) };
+  return { ...base, ...consultCard(links, entry, member, request, stage.id === 'look') };
 }
 
 /** The board's five columns, a card a request in each, newest first (R71). */

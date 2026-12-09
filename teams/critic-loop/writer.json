@@ -6,6 +6,7 @@
   "model": "qwen3-8b-q4_k_m",
   "startupTimeoutMs": 60000,
   "messageTimeoutMs": 60000,
+  "maxConsultsPerCallee": 3,
   "chat": {
     "temperature": 0
   },

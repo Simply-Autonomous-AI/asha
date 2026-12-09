@@ -25,6 +25,10 @@ import {
   type ApprovedCall,
   CALL_MAX_ADDRESSEES,
   CALL_MAX_ANSWER_CHARS,
+  CONSULT_CAP_FINISH,
+  consultCapExchange,
+  GATHER_EARLIER_ASKED_CHARS,
+  consultCapText,
   RESTART_LINE,
   RETRY_LINE,
   type AgentInfo,
@@ -683,18 +687,41 @@ export function approvedFrame(approved: ApprovedCall): string {
  */
 function answerLine(answer: GatherAnswer, asked?: string): string {
   const who = asked === undefined ? answer.from : `${answer.from} (asked ${asked})`;
+  return answer.outcome === 'passed' ? `- ${who} ${answerBody(answer)}` : `- ${who}: ${answerBody(answer)}`;
+}
+
+/** An answer's outcome in words: its text, or why there is none. */
+function answerBody(answer: GatherAnswer): string {
   switch (answer.outcome) {
     case 'answered':
-      return `- ${who}: ${answer.text ?? ''}`;
+      return answer.text ?? '';
     case 'passed':
-      return `- ${who} passed: ${answer.reason ?? ''}`;
+      return `passed: ${answer.reason ?? ''}`;
     case 'timed_out':
-      return `- ${who}: no answer (timed out)`;
+      return 'no answer (timed out)';
     case 'left':
-      return `- ${who}: no answer (left: ${answer.detail ?? ''})`;
+      return `no answer (left: ${answer.detail ?? ''})`;
     case 'unanswered':
-      return `- ${who}: no answer`;
+      return 'no answer';
   }
+}
+
+type Gather = Extract<ConversationMessage['call'], { role: 'gather' }>;
+
+/**
+ * A capped addressee's last exchange the gather holds (PAT-0, the lead's decision (b) of 2026-12-08): the latest request
+ * to it among the gather's earlier calls and its own, and that call's answer from it, as consultCapExchange's lines —
+ * none when neither holds both: it was reached in a call the gather does not carry (the caller is not singleConsult,
+ * or the call fell out of the last GATHER_EARLIER_MAX), or that call holds no answer from it. An earlier call's request
+ * as long as GATHER_EARLIER_ASKED_CHARS is quoted as possibly cut.
+ */
+function cappedExchange(call: Gather, callee: string): readonly string[] {
+  const last = [...(call.earlier ?? []), call].findLast((c) => c.requests.some((r) => r.to === callee));
+  const sent = last?.requests.find((r) => r.to === callee);
+  const answer = last?.answers.find((a) => a.from === callee);
+  if (sent === undefined || answer === undefined) return [];
+  const cut = last !== call && sent.text.length >= GATHER_EARLIER_ASKED_CHARS;
+  return consultCapExchange(callee, sent.text, answerBody(answer), cut);
 }
 
 /**
@@ -703,7 +730,7 @@ function answerLine(answer: GatherAnswer, asked?: string): string {
  * what it asked — one line per request, or one line when every text is the
  * same — and every answer in request order.
  */
-function gatherFrame(call: Extract<ConversationMessage['call'], { role: 'gather' }>, user: string): string {
+function gatherFrame(call: Gather, user: string): string {
   const n = call.requests.length;
   const who = call.context.from === user ? 'the user' : `agent ${call.context.from}`;
   const same = call.requests.every((r) => r.text === present(call.requests[0], "the gather's first request").text);
@@ -743,6 +770,17 @@ function gatherFrame(call: Extract<ConversationMessage['call'], { role: 'gather'
     'Their answers:',
     ...call.answers.map((a) => answerLine(a)),
     ...soFar,
+    // PAT-0: the addressees the caller's recipe lets it consult no more in this conversation, each one's last exchange
+    // and the instruction to finish on reviewed work (the lead's decision (b) of 2026-12-08: told only that it may not
+    // consult again, P8's writer on qwen3-8b-q4_k_m replied with a new draft its critic never saw).
+    ...(call.capped === undefined
+      ? []
+      : [
+          `The consult limit is reached: you may not consult ${call.capped.handles.join(', ')} again in this conversation; your recipe allows ${String(call.capped.limit)} ${call.capped.limit === 1 ? 'consult' : 'consults'} of each.`,
+          ...call.capped.handles.flatMap((h) => cappedExchange(call, h)),
+          // Finish only when every addressee of this call is capped: a caller still free to consult one is not told to stop.
+          ...(call.requests.every((r) => call.capped?.handles.includes(r.to) === true) ? [CONSULT_CAP_FINISH] : []),
+        ]),
   ].join('\n');
 }
 
@@ -969,6 +1007,7 @@ function problemsFor(
         filesProblem(c) ??
         askProblem(c) ??
         relayProblem(c, props.message) ??
+        cappedProblem(c, props.message) ??
         combinationProblem(c, response.toolCalls, callTurn);
       return problem === null ? [] : [[c.id, problem] as const];
     }),
@@ -1411,6 +1450,22 @@ function consultProblem(call: ToolCall, others: readonly string[], singleConsult
     if (typeof text !== 'string' || text.trim() === '') return `error: the request to ${to} has no text.`;
   }
   return null;
+}
+
+/**
+ * Why a consult names an addressee the caller's recipe's `maxConsultsPerCallee` no longer lets it consult in this
+ * conversation (PAT-0): the gather in hand names them, and the daemon would refuse the consult `consult_cap`, ending the
+ * turn with nothing said — so the model is told now, in consultCapText's words, and can reply instead.
+ */
+function cappedProblem(call: ToolCall, message: ConversationMessage): string | null {
+  if (call.name !== CONSULT || message.call?.role !== 'gather' || message.call.capped === undefined) return null;
+  const { limit, handles } = message.call.capped;
+  const requests = call.arguments['requests'];
+  const named = (Array.isArray(requests) ? (requests as unknown[]) : []).map((r) =>
+    typeof r === 'object' && r !== null ? (r as Record<string, unknown>)['to'] : undefined,
+  );
+  const reached = handles.find((h) => named.includes(h));
+  return reached === undefined ? null : consultCapText(reached, limit, cappedExchange(message.call, reached));
 }
 
 /** A reply or send_message call reduced to what gets posted: `to` is "user" for a reply. */

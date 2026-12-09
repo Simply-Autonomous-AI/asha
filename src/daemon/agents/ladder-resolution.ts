@@ -15,6 +15,7 @@ import {
 } from '../definitions/index.js';
 import type { Logger } from '../log.js';
 import type { MachineMemory, MemoryContributor } from '../modules/ladder.js';
+import { hostEnvironments, recipeGrants } from '../modules/host-catalogue.js';
 import { ModuleRefused } from '../modules/index.js';
 import type { InstalledModule } from '../modules/images.js';
 import {
@@ -50,34 +51,6 @@ export interface LadderResolutionProps {
   readonly phase: (phase: OnlinePhase, detail: string) => void;
 }
 
-/**
- * The host environments a recipe's grants would run, each at its declared memory (docs/plans/nonneural-3d-modeler.md
- * R11): the reads `residentContributors` makes, shared with the ladder's budget (model-ladder R4). A grant whose module
- * is not installed, or is not a pack, or whose command runs in a container, holds nothing here.
- */
-export function hostEnvironments(
-  installed: ReadonlyMap<string, InstalledModule>,
-  grants: readonly { readonly module: string; readonly command: string }[],
-): MemoryContributor[] {
-  return grants.flatMap((grant) => {
-    const manifest = installed.get(grant.module)?.manifest;
-    if (manifest?.kind !== 'TeamPack') return [];
-    const declared = manifest.commands.find((c) => c.name === grant.command);
-    const env = manifest.python.find((e) => e.id === declared?.env);
-    return env?.mode === 'host' && env.memoryGiB !== undefined
-      ? [{ name: `${manifest.id}/${env.id}`, peakGiB: env.memoryGiB }]
-      : [];
-  });
-}
-
-/** A recipe's `modules` as grants, `<module>/<tool>` split at its first `/`. */
-function grantsOf(recipe: ParsedRecipe): { module: string; command: string }[] {
-  return recipe.modules.map((g) => {
-    const at = g.indexOf('/');
-    return { module: g.slice(0, at), command: g.slice(at + 1) };
-  });
-}
-
 /** The ladders of a launch in the order of first appearance among its recipes (R4), each with the first recipe naming it. */
 function laddersNamed(recipes: readonly LaunchRecipe[]): Map<string, LaunchRecipe> {
   const first = recipes.filter(
@@ -111,7 +84,7 @@ async function fixedContributors(
       const peak = (await props.chatModel(recipe.model)).serve.residentPeakGiB;
       byName.set(recipe.model, { name: recipe.model, peakGiB: peak });
     }
-    for (const env of hostEnvironments(props.installed, grantsOf(recipe))) byName.set(env.name, env);
+    for (const env of hostEnvironments(props.installed, recipeGrants(recipe))) byName.set(env.name, env);
   }
   return [...byName.values()];
 }

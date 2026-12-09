@@ -64,8 +64,9 @@ export interface AppRequest {
 }
 
 /**
- * Why an `app_req` or an upload is refused (R62, R80): a closed set, the website's words for each. The last four are an
- * upload's (app-uploads.ts).
+ * Why an `app_req` or an upload is refused (R62, R80): a closed set, the website's words for each. `too-large`,
+ * `not-an-image`, `incomplete` and `mismatch` are an upload's (app-uploads.ts); `fetch-failed` and `gone` a direct
+ * upload's (app-uploads-s3.ts; the web plan direct-uploads.md R5).
  */
 const APP_REFUSALS = [
   'unknown-app',
@@ -79,6 +80,8 @@ const APP_REFUSALS = [
   'not-an-image',
   'incomplete',
   'mismatch',
+  'fetch-failed',
+  'gone',
 ] as const;
 type AppRefusal = (typeof APP_REFUSALS)[number];
 
@@ -99,6 +102,8 @@ export type AppAnswer =
     }
   /** An upload's answer (R80): `rid` the upload's `uid`, `upload` the daemon's id for it, `name` the file's. */
   | { readonly rid: string; readonly ok: true; readonly upload: string; readonly name: string }
+  /** A direct upload's `check` passed (the web plan direct-uploads.md R4): the page may begin its upload to S3. */
+  | { readonly rid: string; readonly ok: true; readonly go: true }
   | { readonly rid: string; readonly ok: false; readonly reason: AppRefusal; readonly detail: string };
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -186,6 +191,7 @@ export function appResOk(body: Fields): boolean {
       APP_REFUSALS.some((each) => each === body['reason']) &&
       textOk(body['detail'], DETAIL_MAX)
     );
+  if (body['ok'] === true && keysAre(body, ['k', 'rid', 'ok', 'go'])) return body['go'] === true;
   if (body['ok'] === true && keysAre(body, ['k', 'rid', 'ok', 'upload', 'name']))
     return (
       typeof body['upload'] === 'string' && UPLOAD_ID.test(body['upload']) && textOk(body['name'], UPLOAD_NAME_MAX)

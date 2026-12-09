@@ -8,6 +8,7 @@
 // stop view's health; a report's answers; and the fixed parts a report's detail is built from.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 
 import {
   DaemonClient,
@@ -575,14 +576,21 @@ describe('upload (agent-files R8a): one body under UPLOAD_ANSWER_MS', () => {
     expect(await upload(client())).toEqual({ ok: false, line: '✗ upload to channel lobby: 503 stopping: other\n' });
   });
 
-  it('an answer whose body stalls past UPLOAD_ANSWER_MS: a timeout naming the bound', async () => {
+  it('an answer whose body stalls past UPLOAD_ANSWER_MS and its bytes at half a megabyte a second (2026-12-07): a timeout naming the bound', async () => {
     stubFetch(live(200, () => undefined));
     const p = outcome(upload(client()));
-    await vi.advanceTimersByTimeAsync(UPLOAD_ANSWER_MS);
+    // 260 s, and the files' 6 bytes at half a megabyte a second: a millisecond more.
+    expect(UPLOAD_ANSWER_MS).toBe(260_000);
+    await vi.advanceTimersByTimeAsync(260_000);
+    let settled = false;
+    void p.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     const got = await p;
     expect(got.ok ? got : failure(got.error)).toEqual({
       kind: 'report',
-      line: `✗ timeout: ${Routes.channelFiles} did not answer in ${String(UPLOAD_ANSWER_MS)} ms\n`,
+      line: `✗ timeout: ${Routes.channelFiles} did not answer in 260001 ms\n`,
       reason: 'timeout',
       detail: Routes.channelFiles,
     });
@@ -863,5 +871,18 @@ describe('a report’s detail: fixed parts only (R6)', () => {
 
   it('sha256Hex: the digest in lowercase hex', async () => {
     expect(await sha256Hex(new Blob(['']))).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  });
+
+  it('sha256Hex: a file past one 4 MiB slice, 9,000,001 bytes, hashed in three slices to the whole digest', async () => {
+    const bytes = new Uint8Array(9_000_001);
+    for (let at = 0; at < bytes.length; at += 1) bytes[at] = (at * 31) % 256;
+    const blob = new Blob([bytes]);
+    const slice = vi.spyOn(blob, 'slice');
+    expect(await sha256Hex(blob)).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(slice.mock.calls).toEqual([
+      [0, 4_194_304],
+      [4_194_304, 8_388_608],
+      [8_388_608, 12_582_912],
+    ]);
   });
 });

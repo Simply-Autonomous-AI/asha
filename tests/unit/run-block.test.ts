@@ -262,7 +262,8 @@ describe('the run-command block (orchestration-patterns A1)', () => {
       throw new Error(`${page} parsed`);
     };
     const PATTERN = 'docs/patterns/p01-delegation.md';
-    const DEMO = 'docs/patterns/d02-image-generation.md';
+    // A demo page at its kind's cap: D5's (D2's has its own since 2026-12-07).
+    const DEMO = 'docs/patterns/d05-coding-team.md';
 
     it('takes each kind at its cap', () => {
       expect([
@@ -290,6 +291,16 @@ describe('the run-command block (orchestration-patterns A1)', () => {
       );
     });
 
+    it("takes D2's page at its own bound, six builds of up to five corrections each, 136,470,000, and refuses the next millisecond naming it (image-generation R37 (g) as amended 2026-12-07, and R48 (j))", () => {
+      const D2 = 'docs/patterns/d02-image-generation.md';
+      // A build: the analyst's 300,000, six writer turns at 300,000 and six critic turns at 900,000 (R48 (j)), six
+      // artist commands at 1,800,000 and the 4,445,000 margin, 22,745,000; six builds.
+      expect(parseRunBlock(D2, block(136_470_000, 'd02-a')).boundMs).toBe(136_470_000);
+      expect(refusal(D2, block(136_470_001, 'd02-a'))).toBe(
+        `${D2}: its second line must be "# bound: <ms> ms", at most 136470000, not: # bound: 136470001 ms`,
+      );
+    });
+
     it("holds D4's page at its own bound, 35,700,000 until three studio runs are recorded, and refuses the next millisecond naming it (film-crew R54)", () => {
       const D4 = 'docs/patterns/d04-film-crew.md';
       // Where 35,700,000 comes from, the crew's studio file, is tests/unit/run-block-tree.test.ts's (R12).
@@ -299,12 +310,13 @@ describe('the run-command block (orchestration-patterns A1)', () => {
       );
     });
 
-    it('keeps every other demo page at 54,000,000: another page, a near name and a D3 page under another slug', () => {
+    it('keeps every other demo page at 54,000,000: another page, a near name, a D3 page under another slug and a D2 page under another', () => {
       for (const page of [
         DEMO,
         'docs/patterns/d03-video-generation-2.md',
         'docs/patterns/d03-video.md',
         'docs/patterns/d04-video-generation.md',
+        'docs/patterns/d02-image-generation-2.md',
       ])
         expect(refusal(page, block(54_000_001, 'd03-a'))).toBe(
           `${page}: its second line must be "# bound: <ms> ms", at most 54000000, not: # bound: 54000001 ms`,

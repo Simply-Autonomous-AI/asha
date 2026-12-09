@@ -1,0 +1,27 @@
+{
+  "kind": "hosted",
+  "id": "qwen-image-edit-2511-lightning",
+  "repo": "lightx2v/Qwen-Image-Edit-2511-Lightning",
+  "revision": "d74eba145674fd7e31b949324e148e21e7118abd",
+  "weights": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+  "files": [
+    {
+      "path": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+      "size": 849608296,
+      "sha256": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+    },
+    {
+      "path": "README.md",
+      "size": 2680,
+      "sha256": "fdb059ee8ebd0fcc91c7ccf7f190f88fe4d231be57f3ed801abf584015b1562d"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/blob/d74eba145674fd7e31b949324e148e21e7118abd/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

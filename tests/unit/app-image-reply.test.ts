@@ -21,13 +21,12 @@ const EDIT_REPLY = [
   `- hidream-o1: 50 steps, about 28.6 GiB, ${BENCH(797)} — available`,
   `- joyai-image-edit: 40 steps, about 95.9 GiB, ${BENCH(921)} — available`,
   `- firered-image-edit-1-1: 40 steps, about 81.4 GiB, ${BENCH(646)} — available`,
-  `- hidream-e1-1: 28 steps, about 76.1 GiB, ${BENCH(433)} — available`,
   `- qwen-image-edit-2511: 50 steps, about 81.1 GiB, ${BENCH(869)} — available`,
   'Say "higher quality" or "faster", or name one, to use another.',
 ].join('\n');
 
 describe('replyParts (the Results card)', () => {
-  it('reads an edit’s reply: the reading, the sentence and verdict, the rung, and the seven others in order', () => {
+  it('reads an edit’s reply: the reading, the sentence and verdict, the rung, and the six others in order', () => {
     expect(replyParts(EDIT_REPLY, TOOLS)).toEqual({
       readAs: 'Read as: an edit of b1.png.',
       seen: 'A boat is on a calm lake at sunrise, surrounded by mountains, with the boat colored bright yellow.',
@@ -39,7 +38,6 @@ describe('replyParts (the Results card)', () => {
         { model: 'hidream-o1', detail: `50 steps, about 28.6 GiB, ${BENCH(797)} — available` },
         { model: 'joyai-image-edit', detail: `40 steps, about 95.9 GiB, ${BENCH(921)} — available` },
         { model: 'firered-image-edit-1-1', detail: `40 steps, about 81.4 GiB, ${BENCH(646)} — available` },
-        { model: 'hidream-e1-1', detail: `28 steps, about 76.1 GiB, ${BENCH(433)} — available` },
         { model: 'qwen-image-edit-2511', detail: `50 steps, about 81.1 GiB, ${BENCH(869)} — available` },
       ],
       rest: [],
@@ -58,7 +56,6 @@ describe('replyParts (the Results card)', () => {
     expect(parts.others.map((o) => o.model)).toEqual([
       'flux-2-klein-4b',
       'z-image-turbo',
-      'ovis-image-7b',
       'z-image',
       'chroma1-hd',
       'qwen-image-2512',

@@ -234,13 +234,13 @@ export interface ChannelHook {
   /** Any frame was accepted from the session's tab (R33's 30 seconds). */
   heard(sid: string): void;
   /**
-   * A `ch_action`, `ch_ack`, `file_req`, or an application's `app_req` or `up_part` (docs/plans/applications.md R62,
-   * R80), decrypted on the session's own `in`, of its exact form and its role checked (R6), at its turn in the
-   * session's hold (R20 as amended 2026-12-06).
+   * A `ch_action`, `ch_ack`, `file_req`, or an application's `app_req`, `up_part` or `up_s3` (docs/plans/applications.md
+   * R62, R80; the web plan direct-uploads.md R3), decrypted on the session's own `in`, of its exact form and its role
+   * checked (R6), at its turn in the session's hold (R20 as amended 2026-12-06).
    */
   frame(
     sid: string,
-    frame: Extract<TabFrame, { readonly kind: 'ch_action' | 'ch_ack' | 'file_req' | 'app_req' | 'up_part' }>,
+    frame: Extract<TabFrame, { readonly kind: 'ch_action' | 'ch_ack' | 'file_req' | 'app_req' | 'up_part' | 'up_s3' }>,
   ): void;
   /** The session closed, whatever closed it: its state goes in the same step (R5, R35). */
   closed(sid: string): void;
@@ -329,6 +329,11 @@ interface Session {
   hooked: boolean;
   /** When its `hello` was queued (the clock's `elapsed`), where the usage hook was told of it, so must be of its close. */
   heldAt: number | undefined;
+  /**
+   * Whether its page named `others` in a `reads` (cloud-relay.md, Telemetry): only then do its samples carry them, as
+   * a website before that refuses a sample with a key it does not know whole.
+   */
+  readsOthers: boolean;
 }
 
 type RoledRing = Ring & { readonly srol: Role };
@@ -336,6 +341,17 @@ type RoledRing = Ring & { readonly srol: Role };
 /** CC5's R11 and R43: a grants entry for `cal` with the role `operator`, never one for the owner's `ocal`. */
 function granted(own: { readonly grants: readonly Grant[]; readonly ocal: string }, cal: string): boolean {
   return cal !== own.ocal && own.grants.some((each) => each.cal === cal && each.role === 'operator');
+}
+
+/**
+ * A sample as a session's page takes it (cloud-relay.md, Telemetry): `others` only where its page named them in a
+ * `reads`; to any other page the sample a harness before `others` sent, which the website then read.
+ */
+function forPage(sample: Sample, readsOthers: boolean): Sample {
+  if (readsOthers) return sample;
+  const older: { -readonly [K in keyof Sample]: Sample[K] } = { ...sample };
+  delete older.others;
+  return older;
 }
 
 /** A host frame's registered kind: every kind `HostFrame` names is registered, so a missing one is a defect. */
@@ -577,6 +593,7 @@ export class HostSessions {
       counter: 0,
       authFailures: 0,
       opened: false,
+      readsOthers: false,
       subscribed: false,
       purpose: ring.spur ?? 'console',
       hooked: false,
@@ -673,14 +690,16 @@ export class HostSessions {
       this.close(session, 'bye');
       return;
     }
-    // An `app_req` and an `up_part` have a branch of their own, here with the channel relay's kinds, so they never reach
-    // the token check below, where every kind this method does not name goes (docs/plans/applications.md, build notes).
+    // An `app_req`, an `up_part` and an `up_s3` have a branch of their own, here with the channel relay's kinds, so they
+    // never reach the token check below, where every kind this method does not name goes (docs/plans/applications.md,
+    // build notes).
     if (
       frame.kind === 'ch_action' ||
       frame.kind === 'ch_ack' ||
       frame.kind === 'file_req' ||
       frame.kind === 'app_req' ||
-      frame.kind === 'up_part'
+      frame.kind === 'up_part' ||
+      frame.kind === 'up_s3'
     ) {
       if (!session.opened) {
         this.count('before-open', frame.kind, session.cal);
@@ -692,6 +711,10 @@ export class HostSessions {
     }
     if (frame.kind === 'inf_req' || frame.kind === 'inf_part' || frame.kind === 'inf_cancel') {
       this.actInference(session, frame);
+      return;
+    }
+    if (frame.kind === 'reads') {
+      this.actReads(session, frame.sample);
       return;
     }
     if (frame.kind === 'open' && session.opened) {
@@ -727,6 +750,19 @@ export class HostSessions {
       role: session.role,
       send: (sent) => this.sessions.get(session.sid) === session && this.send(session, sent),
     });
+  }
+
+  /**
+   * A page's `reads` (cloud-relay.md, Telemetry), acted on only once its open was accepted (the check where it was
+   * read); the newest word stands.
+   */
+  private actReads(session: Session, sample: readonly string[]): void {
+    const before = session.readsOthers;
+    session.readsOthers = sample.includes('others');
+    this.deps.logger.info('cloud.session_reads', { sample: [...sample], cal: session.cal });
+    // A page that now reads others is sent them at once, not a sample later (review M1): the next sample is taken
+    // now, or when the first is due if it has not gone yet; telemetry's burst of 3 holds it.
+    if (!before && session.readsOthers) this.scheduleSample(session, this.firstSampleIn(session));
   }
 
   /** Read only in an inference session (CC6's R36); acted on only once its `open` was accepted with inference on. */
@@ -819,7 +855,7 @@ export class HostSessions {
     ]);
     if (this.sessions.get(session.sid) !== session) return;
     if (sample !== undefined && this.deps.telemetry())
-      this.send(session, { kind: 'telemetry', sample: { ...sample, ...usage } });
+      this.send(session, { kind: 'telemetry', sample: { ...forPage(sample, session.readsOthers), ...usage } });
     this.scheduleSample(session);
   }
 

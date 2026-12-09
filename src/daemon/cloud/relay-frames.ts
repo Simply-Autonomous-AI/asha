@@ -29,6 +29,10 @@
 // `{k, uid, seq, data}` (the first also `app`, `name`, `size`, `sha256`) or `{k, uid, cancel: true}`, read and checked
 // in app-uploads.ts, stating its own size (110,000 bytes); its answer is an `app_res`.
 //
+// Direct uploads (the web repository's plan direct-uploads.md R3) add one more from the tab, after `up_part`: `up_s3`,
+// the owner's alone, at most 2,048 bytes, a burst of 2 then one a second, in exactly three forms (`check`, `ready`,
+// `cancel`), read and checked in app-uploads-s3.ts; its answers are `app_res`, whose burst rises from 3 to 5 for them.
+//
 // A picture read to the website (docs/plans/applications.md, Version 1.1, R92) adds no kind: the host's kinds add up to
 // 11.98 of R41's 12 frames a second, so its request is a form of `file_req` and its answers forms of `file_info`, read
 // and checked in app-reads.ts.
@@ -43,8 +47,10 @@ import { APP_JOB_BYTES, APPS_BYTES } from './app-frames.js';
 import { readFileRead, type FileRead } from './app-reads.js';
 import { APP_REQ_BYTES, APP_RES_BYTES, readAppRequest, type AppRequest } from './app-requests.js';
 import { readUpPart, UP_PART_BYTES, type UpPart } from './app-uploads.js';
+import { readUpS3, UP_S3_BYTES, type UpS3 } from './app-uploads-s3.js';
 import { hostBodyOk, readChannelFrame, type ActionFrame, type HostChannelKind } from './channel-frames.js';
 import { loadedListOk, type LoadedModel } from './loaded-models.js';
+import { othersListOk, type OtherModel } from './other-models.js';
 import { paddedSize, type SessionRole } from './relay-crypto.js';
 import { FILE_INFO_BYTES, readFileRequest, type FileRequest } from './artifacts-frames.js';
 import {
@@ -231,17 +237,20 @@ const APP_KINDS: readonly FrameKind[] = [
 
 /** An application's request and answer: a burst, then one every 30 s (R62). */
 const APP_REQUEST_EVERY_SECONDS = 30;
-/** An answer is owed three times a visit: a state, a launch and an upload (R62, R80). */
-const APP_RES_BURST = 3;
+/**
+ * An answer is owed five times a visit: a state, a launch, and an upload's two on the direct path, its `check` and its
+ * `ready` (R62, R80; the web plan direct-uploads.md R3), with one to spare.
+ */
+const APP_RES_BURST = 5;
 /** An upload's parts: a burst of 4, then one every 0.25 s (R80). */
 const UP_PART_BURST = 4;
 const UP_PART_EVERY_SECONDS = 0.25;
 
 /**
  * The applications' kinds (docs/plans/applications.md R62, R80): `app_req` from the tab, the owner's alone, at most 512
- * bytes; `app_res` from the host, at most 3,000, a burst of 3 (a state, a launch and an upload a visit) then one every
+ * bytes; `app_res` from the host, at most 3,000, a burst of 5 (direct-uploads R3; 3 until 2026-12-07) then one every
  * 30 s; and `up_part` from the tab, the owner's alone, at most 110,000 bytes, a burst of 4 then one every 0.25 s. The
- * host then sends at most 11.98 frames a second and the tab 7.32, inside R41's 12.
+ * host then sends at most 11.98 frames a second and the tab 7.32, and 8.32 with `up_s3`'s one a second, inside R41's 12.
  */
 const APP_REQUEST_KINDS: readonly FrameKind[] = [
   {
@@ -264,7 +273,11 @@ const APP_REQUEST_KINDS: readonly FrameKind[] = [
   },
 ];
 
-/** The upload's one kind (R80), last in the registry. */
+/** A direct upload's frames: a burst of 2 (a `check` and its `ready`), then one a second (direct-uploads R3). */
+const UP_S3_BURST = 2;
+const UP_S3_EVERY_SECONDS = 1;
+
+/** The upload's two kinds (R80; direct-uploads R3), before the switches. */
 const UPLOAD_KINDS: readonly FrameKind[] = [
   {
     kind: 'up_part',
@@ -272,6 +285,15 @@ const UPLOAD_KINDS: readonly FrameKind[] = [
     burst: UP_PART_BURST,
     everySeconds: UP_PART_EVERY_SECONDS,
     maxBytes: UP_PART_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ['owner'],
+  },
+  {
+    kind: 'up_s3',
+    direction: 'tab>host',
+    burst: UP_S3_BURST,
+    everySeconds: UP_S3_EVERY_SECONDS,
+    maxBytes: UP_S3_BYTES,
     whenFull: 'drop-oldest',
     roles: ['owner'],
   },
@@ -297,10 +319,34 @@ const SWITCHES_KINDS: readonly FrameKind[] = [
   },
 ];
 
+/** The most names a `reads` frame lists, and its largest plaintext: eight names of at most 32 characters fit. */
+const READS_MOST_NAMES = 8;
+const READS_BYTES = 512;
+
+/**
+ * The page's word of what it reads beyond the sample the website first read (docs/architecture/cloud-relay.md,
+ * Telemetry): `reads` from the tab, `{k, sample}`, once a session, after its `open` was accepted. `sample` names the
+ * optional sample fields the page takes; a host sends such a field only to a session whose page named it, since a
+ * website before it refuses a sample with a key it does not know whole (web feb13dd; Prod's d437a26 read every sample
+ * from a harness that sent `others` as malformed, and its dials said "no sample"). A name this host does not know is
+ * ignored, so a newer page may name more; a host before it drops the kind as unknown and sends what it always sent.
+ */
+const READS_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'reads',
+    direction: 'tab>host',
+    burst: 1,
+    everySeconds: ONCE_A_SESSION_SECONDS,
+    maxBytes: READS_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ALL_ROLES,
+  },
+];
+
 /**
  * Every kind a session carries, as the website registers them: this project's six (R20: the three a tab sends and the
  * three a host sends), then Cloud Connect 3's, Cloud Connect 4's, Cloud Connect 5's, the console's two, the
- * applications' two and the upload's one.
+ * applications' two and the upload's two.
  */
 export const FRAME_KINDS: readonly FrameKind[] = [
   {
@@ -364,6 +410,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
   ...APP_REQUEST_KINDS,
   ...UPLOAD_KINDS,
   ...SWITCHES_KINDS,
+  ...READS_KINDS,
 ];
 
 /** The most frames a second a session's kinds may add up to in one direction (R41). */
@@ -467,15 +514,30 @@ export interface Switches {
    * (docs/plans/files-delete-rename.md R8). A website that does not know the field ignores it.
    */
   readonly manage: boolean;
+  /**
+   * Whether the host takes a direct upload (the web repository's plan direct-uploads.md R2): the mint's answer offered
+   * `uploads` and named the bucket, and the channels' mode is `on`. A website that does not know the field ignores it.
+   */
+  readonly s3up: boolean;
   /** The channels' mode in force. */
   readonly channels: 'off' | 'watch' | 'on';
 }
 
-const SWITCH_FLAGS = ['live', 'telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage'] as const;
+const SWITCH_FLAGS = [
+  'live',
+  'telemetry',
+  'sharing',
+  'files',
+  'apps',
+  'inference',
+  'thumbs',
+  'manage',
+  's3up',
+] as const;
 const SWITCHES_KEYS = [...SWITCH_FLAGS, 'channels', 'k'].sort(byCodeUnit).join(',');
 const CHANNEL_MODES: ReadonlySet<unknown> = new Set(['off', 'watch', 'on']);
 
-/** Whether a `switches` frame's body is of its form: `k`, the eight flags and `channels`, and nothing else. */
+/** Whether a `switches` frame's body is of its form: `k`, the nine flags and `channels`, and nothing else. */
 export function switchesBodyOk(body: Readonly<Record<string, unknown>>): boolean {
   return (
     body['k'] === 'switches' &&
@@ -516,6 +578,12 @@ export interface Sample extends UsageFigures {
    * in an older harness's sample, which a reader still takes.
    */
   readonly loaded?: readonly LoadedModel[];
+  /**
+   * The model servers on this machine that this daemon does not own (R28 as amended 2026-12-07): another asha daemon's,
+   * or another program's, each by its program, its model's catalogue name where known, and its resident GiB. Absent
+   * only in an older harness's sample.
+   */
+  readonly others?: readonly OtherModel[];
 }
 
 /** The usage figures at their widest: what a session adds to a sample after the sampler took it (host-facts R13). */
@@ -543,10 +611,11 @@ const USAGE_BOUNDS: Readonly<Record<keyof UsageFigures, readonly [number, number
 };
 
 /**
- * Whether a `telemetry` frame's body is of its form: `k`, the six, any of the three usage figures and `loaded`, and
- * nothing else; the six finite numbers from 0 (`agents` whole) and `models` a list of strings, each usage figure a whole
- * number in its bounds, and `loaded`, when present, a list `loadedListOk` takes. The writer holds every sample to it,
- * and the shared vectors test it as the website's reader does.
+ * Whether a `telemetry` frame's body is of its form: `k`, the six, any of the three usage figures, `loaded` and
+ * `others`, and nothing else; the six finite numbers from 0 (`agents` whole) and `models` a list of strings, each usage
+ * figure a whole number in its bounds, `loaded`, when present, a list `loadedListOk` takes, and `others` one
+ * `othersListOk` takes. The writer holds every sample to it, and the shared vectors test it as the website's reader
+ * does.
  */
 export function telemetryBodyOk(body: Readonly<Record<string, unknown>>): boolean {
   const usage = Object.keys(USAGE_BOUNDS);
@@ -554,11 +623,17 @@ export function telemetryBodyOk(body: Readonly<Record<string, unknown>>): boolea
   if (body['k'] !== 'telemetry' || !SAMPLE_KEYS.every((key) => key in body)) return false;
   if (
     !keys.every(
-      (key) => key === 'k' || key === 'loaded' || SAMPLE_KEYS.some((each) => each === key) || usage.includes(key),
+      (key) =>
+        key === 'k' ||
+        key === 'loaded' ||
+        key === 'others' ||
+        SAMPLE_KEYS.some((each) => each === key) ||
+        usage.includes(key),
     )
   )
     return false;
   if ('loaded' in body && !loadedListOk(body['loaded'])) return false;
+  if ('others' in body && !othersListOk(body['others'])) return false;
   const counts = SAMPLE_KEYS.filter((key) => key !== 'models').map((key) => body[key]);
   if (!counts.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return false;
   const models = body['models'];
@@ -590,6 +665,8 @@ export type TabFrame =
   | ({ readonly kind: 'file_req' } & (FileRequest | FileRead))
   | ({ readonly kind: 'app_req' } & AppRequest)
   | { readonly kind: 'up_part'; readonly part: UpPart }
+  | { readonly kind: 'up_s3'; readonly up: UpS3 }
+  | { readonly kind: 'reads'; readonly sample: readonly string[] }
   | InferenceTabFrame;
 
 /** Why a frame from the tab was dropped and counted (R20). */
@@ -613,6 +690,24 @@ function nonEmpty(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
 }
 
+/**
+ * A sample field's name as `reads` lists it: a lower-case letter, then letters, 32 at most.
+ * Matches "others" and "loadedBy"; rejects "Others", "a-b" and "".
+ * https://regex101.com/?regex=%5E%5Ba-z%5D%5BA-Za-z%5D%7B0%2C31%7D%24&testString=others%0AloadedBy%0AOthers%0Aa-b
+ */
+const READS_NAME = /^[a-z][A-Za-z]{0,31}$/;
+
+/** A `reads` frame's `sample`: one to eight names, each of its form, none twice. */
+function readsNamesOk(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= READS_MOST_NAMES &&
+    new Set(value).size === value.length &&
+    value.every((name) => typeof name === 'string' && READS_NAME.test(name))
+  );
+}
+
 /** The readers of the kinds a later project added, each of its own module (applications R62, R80; CC4). */
 const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unknown>>) => TabFrame | undefined>> = {
   app_req: (value) => {
@@ -622,6 +717,14 @@ const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unk
   up_part: (value) => {
     const part = readUpPart(value);
     return part === undefined ? undefined : { kind: 'up_part', part };
+  },
+  up_s3: (value) => {
+    const up = readUpS3(value);
+    return up === undefined ? undefined : { kind: 'up_s3', up };
+  },
+  reads: (value) => {
+    const sample = value['sample'];
+    return hasExactly(value, ['k', 'sample']) && readsNamesOk(sample) ? { kind: 'reads', sample } : undefined;
   },
   file_req: (value) => {
     const request = value['form'] === 'read' ? readFileRead(value) : readFileRequest(value);

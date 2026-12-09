@@ -1,0 +1,67 @@
+{
+  "kind": "hosted",
+  "id": "omnigen-v1",
+  "repo": "Shitao/OmniGen-v1-diffusers",
+  "revision": "016e2f61d12a98303f6bbdf122687694d7984268",
+  "weights": "transformer/diffusion_pytorch_model.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 24,
+      "sha256": "d8d7a46d41a1a37fe4f0a5f637bf55c649310185329127d8a2204632e480be17"
+    },
+    {
+      "path": "model_index.json",
+      "size": 348,
+      "sha256": "3dffe1dfbed6afdde8b94079afd614c1c735862c362e7d498879da46a64b09fa"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 389,
+      "sha256": "9576c1255183b951a6704239a1574f12e70b6a4351850d0a969dd19ec84e2916"
+    },
+    {
+      "path": "tokenizer/special_tokens_map.json",
+      "size": 670,
+      "sha256": "f9535fada19315e0d8eb89521cebe111c008fee98d16e7c6744acfb50505d8c3"
+    },
+    {
+      "path": "tokenizer/tokenizer.json",
+      "size": 3628342,
+      "sha256": "5858ff02a80bbcc98d0d480da6508cbfa5dce50965da32c161e6a2a637549656"
+    },
+    {
+      "path": "tokenizer/tokenizer_config.json",
+      "size": 10124,
+      "sha256": "3fe4a437810ff08f3e8ecff6cbf24657e358a929a59e8f056701a187692e4439"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 3017,
+      "sha256": "a498588f3bc753b2434ff7138c244ef86e7082392ee8b7e530ad5bc041b37a5d"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors",
+      "size": 7750667816,
+      "sha256": "da89cdbea388e9019c74cff11421cbbef62be172176295fb69590d54c1420b7e"
+    },
+    {
+      "path": "vae/config.json",
+      "size": 907,
+      "sha256": "f7e98fd875de04b277e5ccb4171c77d676020fd9b062f3ead16d78942e8a542d"
+    },
+    {
+      "path": "vae/diffusion_pytorch_model.safetensors",
+      "size": 334643268,
+      "sha256": "1598f3d24932bcfe6634e8b618ea1e30ab1d57f5aad13a6d2de446d2199f2341"
+    }
+  ],
+  "license": {
+    "id": "mit",
+    "source": "https://huggingface.co/Shitao/OmniGen-v1-diffusers/blob/016e2f61d12a98303f6bbdf122687694d7984268/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

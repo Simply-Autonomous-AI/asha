@@ -1,0 +1,157 @@
+{
+  "kind": "hosted",
+  "id": "longcat-image-edit",
+  "repo": "meituan-longcat/LongCat-Image-Edit",
+  "revision": "7b54ef423aa7854be7861600024be5c56ab7875a",
+  "weights": "transformer/diffusion_pytorch_model.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 4636,
+      "sha256": "977e014461940d1e461f24f6091a907b4daa9b831a35382e3f05a5b2a2e054d5"
+    },
+    {
+      "path": "model_index.json",
+      "size": 509,
+      "sha256": "14646e8b31fc66dd1e6c8e2b589a3b43ef8da73e9da9f55c5aeb94af01496d7c"
+    },
+    {
+      "path": "text_encoder/config.json",
+      "size": 1374,
+      "sha256": "77d9ec7321cc572e3579e2c84799c9cadaded63c49ce93b101733349fc330c43"
+    },
+    {
+      "path": "text_encoder/generation_config.json",
+      "size": 244,
+      "sha256": "ee519655686f42fee1560c63107ef1e1b40e7a98084c16733f7a5716b5d17a04"
+    },
+    {
+      "path": "text_encoder/model-00001-of-00005.safetensors",
+      "size": 3900233256,
+      "sha256": "e97b877e47fde53a6c6e77aafb36e58e91ee9d95c4a3eeac6f1b5c0e6a1c986e"
+    },
+    {
+      "path": "text_encoder/model-00002-of-00005.safetensors",
+      "size": 3864726320,
+      "sha256": "a9a300a43b4724eee2abe7c18ceb26768d0ab011eb0cad19d9bfd2476a24d024"
+    },
+    {
+      "path": "text_encoder/model-00003-of-00005.safetensors",
+      "size": 3864726424,
+      "sha256": "111223d173e00bbee81cba1216fad28668df3476706b7fd26f4d5b50f8b3a507"
+    },
+    {
+      "path": "text_encoder/model-00004-of-00005.safetensors",
+      "size": 3864733680,
+      "sha256": "ef47f634fa57d46ee134edcc09f34085a47da1e16c12a2abe0d67118be6d72ed"
+    },
+    {
+      "path": "text_encoder/model-00005-of-00005.safetensors",
+      "size": 1089994880,
+      "sha256": "0c859795ad3a627a9b95bcb762e059d5b768a4a36fdd4affeff269d93fdecc67"
+    },
+    {
+      "path": "text_encoder/model.safetensors.index.json",
+      "size": 57619,
+      "sha256": "73b333b0b16e5286ddba615d2caebcd495cf7e616f52eb217a81781393d79de9"
+    },
+    {
+      "path": "text_encoder/preprocessor_config.json",
+      "size": 351,
+      "sha256": "b768ac359f15303a500de73a5f218c266969156ed9822e86cdeb26fe4b690f2b"
+    },
+    {
+      "path": "text_processor/chat_template.json",
+      "size": 1050,
+      "sha256": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96"
+    },
+    {
+      "path": "text_processor/config.json",
+      "size": 1374,
+      "sha256": "77d9ec7321cc572e3579e2c84799c9cadaded63c49ce93b101733349fc330c43"
+    },
+    {
+      "path": "text_processor/merges.txt",
+      "size": 1671839,
+      "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+    },
+    {
+      "path": "text_processor/preprocessor_config.json",
+      "size": 351,
+      "sha256": "b768ac359f15303a500de73a5f218c266969156ed9822e86cdeb26fe4b690f2b"
+    },
+    {
+      "path": "text_processor/special_tokens_map.json",
+      "size": 613,
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "path": "text_processor/tokenizer.json",
+      "size": 7031645,
+      "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+    },
+    {
+      "path": "text_processor/tokenizer_config.json",
+      "size": 7226,
+      "sha256": "7d0fc4691628c9f6b0c77f8138a80517896a307e074dd5ac87e279ea85515774"
+    },
+    {
+      "path": "text_processor/vocab.json",
+      "size": 2776833,
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    {
+      "path": "tokenizer/chat_template.json",
+      "size": 1050,
+      "sha256": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96"
+    },
+    {
+      "path": "tokenizer/config.json",
+      "size": 1374,
+      "sha256": "77d9ec7321cc572e3579e2c84799c9cadaded63c49ce93b101733349fc330c43"
+    },
+    {
+      "path": "tokenizer/merges.txt",
+      "size": 1671839,
+      "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+    },
+    {
+      "path": "tokenizer/preprocessor_config.json",
+      "size": 351,
+      "sha256": "b768ac359f15303a500de73a5f218c266969156ed9822e86cdeb26fe4b690f2b"
+    },
+    {
+      "path": "tokenizer/tokenizer.json",
+      "size": 7031645,
+      "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+    },
+    {
+      "path": "tokenizer/tokenizer_config.json",
+      "size": 7226,
+      "sha256": "7d0fc4691628c9f6b0c77f8138a80517896a307e074dd5ac87e279ea85515774"
+    },
+    {
+      "path": "tokenizer/vocab.json",
+      "size": 2776833,
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 356,
+      "sha256": "f9986407ca52128116822b9d07730d680d336d90ec1c792f6cf064b132b03686"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors",
+      "size": 12541410152,
+      "sha256": "7ad9bfe2ca5f32ec85a01c8860d1bc4f472682bc30c9f63c45fd2a61c0804fcd"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/meituan-longcat/LongCat-Image-Edit/blob/7b54ef423aa7854be7861600024be5c56ab7875a/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

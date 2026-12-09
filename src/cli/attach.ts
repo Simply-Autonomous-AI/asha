@@ -10,7 +10,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { present } from '../shared/assert-present.js';
 import { deniedBy } from '../shared/credentials.js';
 import { hasErrno } from '../shared/errno.js';
-import { MAX_ATTACHMENT_BYTES, MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
+import { MAX_FILES_PER_MESSAGE, fileNameProblem } from '../shared/files.js';
 
 /** Characters rule 4 tries off the end of a word, and off its start. */
 const TRAILING = `.,;:!?)]}'"`;
@@ -173,21 +173,13 @@ async function resolveAshaHome(ashaHome: string): Promise<string> {
   }
 }
 
-/**
- * Hashes up to `limit + 1` bytes of `handle` from offset 0, chunked: the sha256 and the bytes actually read, which
- * exceeds `limit` only enough to signal the file is too large, without hashing the rest of it.
- */
-async function hashUpTo(
-  handle: FileHandle,
-  limit: number,
-): Promise<{ readonly size: number; readonly sha256: string }> {
+/** Hashes `handle` from offset 0 to its end, a chunk at a time: the sha256 and the bytes read. */
+async function hashWhole(handle: FileHandle): Promise<{ readonly size: number; readonly sha256: string }> {
   const hash = createHash('sha256');
   const buffer = Buffer.alloc(CHUNK);
   let size = 0;
   for (;;) {
-    const want = Math.min(CHUNK, limit + 1 - size);
-    if (want === 0) break;
-    const { bytesRead } = await handle.read(buffer, 0, want, size);
+    const { bytesRead } = await handle.read(buffer, 0, CHUNK, size);
     if (bytesRead === 0) break;
     hash.update(buffer.subarray(0, bytesRead));
     size += bytesRead;
@@ -269,11 +261,8 @@ export async function readAttachment(path: string, shown: string, context: PathC
     if (!stats.isFile()) return { ok: false, rule: 'not a regular file' };
     if (stats.dev !== named.dev || stats.ino !== named.ino) return { ok: false, rule: CHANGED };
     if (stats.nlink !== 1) return { ok: false, rule: 'has more than one name (a hard link)' };
-    if (stats.size > MAX_ATTACHMENT_BYTES)
-      return { ok: false, rule: `over ${MAX_ATTACHMENT_BYTES.toLocaleString('en-US')} bytes` };
-    const { size, sha256 } = await hashUpTo(handle, MAX_ATTACHMENT_BYTES);
-    if (size > MAX_ATTACHMENT_BYTES)
-      return { ok: false, rule: `over ${MAX_ATTACHMENT_BYTES.toLocaleString('en-US')} bytes` };
+    // No largest size (2026-12-07): the file is hashed to its end, and sent as it was measured.
+    const { size, sha256 } = await hashWhole(handle);
     kept = true;
     return {
       ok: true,

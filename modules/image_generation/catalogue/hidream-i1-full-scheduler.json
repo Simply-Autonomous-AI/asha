@@ -1,0 +1,27 @@
+{
+  "kind": "hosted",
+  "id": "hidream-i1-full-scheduler",
+  "repo": "HiDream-ai/HiDream-I1-Full",
+  "revision": "8ccbbfb270ccdae26d6bb0081df67dc81e4033bf",
+  "weights": "scheduler/scheduler_config.json",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 7454,
+      "sha256": "02e2e1b845f6fa3b61fe0a2e9b8f8d89559877e943e1a74a5c49217958116665"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 750,
+      "sha256": "8508d023ce65787971c928e400b37ed70144aaf88fe07cb2771e7cce49bdaa9c"
+    }
+  ],
+  "license": {
+    "id": "mit",
+    "source": "https://huggingface.co/HiDream-ai/HiDream-I1-Full/blob/8ccbbfb270ccdae26d6bb0081df67dc81e4033bf/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

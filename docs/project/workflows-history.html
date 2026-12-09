@@ -1,0 +1,381 @@
+<!doctype html>
+<!-- Generated from docs/project/workflows-history.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow History</title>
+<meta name="description" content="The dated notes behind the rules and checklist items of the asha workflows, moved off the Workflows page, saying when each was added or sharpened and what escaped to earn it.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="project">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Project Details</a> / Workflow History</nav>
+<h1>Workflow history</h1>
+<p class="lede">The dated notes that used to sit inside the rules of <a href="workflows.html">Workflows</a>: when a rule or a checklist item was added or sharpened, and the defect, review finding or owner answer that earned it. The rule itself is on the Workflows page and holds without its note; this page is the evidence behind it (PRINCIPLES §12, §21).</p>
+<div class="facts"><span>moved 2026-12-07</span><span>from: <a href="workflows.html">workflows.md</a></span><span>notes: 125</span><span>sources: the commits and reviews each note names</span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>Every note is the dated text that stood in a rule's parenthesis or closing note on the Workflows page, moved here; the rule reads the same without it.</li>
+<li>Notes are grouped under the workflow or checklist they came from, in the order of its items; an item is named by its opening words.</li>
+<li>A new escaped defect sharpens the item on the Workflows page; its dated note goes here, not into the rule (PRINCIPLES §21).</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#coding">Coding workflow</a></li>
+<li><a href="#testing">Testing workflow</a></li>
+<li><a href="#review">Adversarial review workflow</a></li>
+<li><a href="#completion-prompt">Completion-review prompt template</a></li>
+<li><a href="#decisions">Decision workflow</a></li>
+<li><a href="#debt">Debt workflow</a></li>
+<li><a href="#check-plan">Plan ready checklist</a></li>
+<li><a href="#check-code">Code change checklist</a></li>
+<li><a href="#check-test">Test checklist</a></li>
+<li><a href="#check-docs">Documentation checklist</a></li>
+<li><a href="#check-review">Review checklist</a></li>
+<li><a href="#check-done">Definition of done</a></li>
+</ol>
+</nav>
+<section id="coding">
+<h2>Coding workflow</h2>
+<p>From <a href="workflows.html#coding">Coding workflow</a>.</p>
+<ul>
+<li><strong>Item 6, &quot;Commit on main at every checkpoint, never branching or rewriting history (§1; the owner, …&quot;</strong><ul>
+<li>from 2026-09-26 to 2026-09-29 the lead had run parallel agents on local branches without the owner's consent</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="testing">
+<h2>Testing workflow</h2>
+<p>From <a href="workflows.html#testing">Testing workflow</a>.</p>
+<ul>
+<li><strong>&quot;npm run scan:secrets&quot;</strong><ul>
+<li>added 2026-11-30: the CC6 builder's tests held a sha256 hex as <code>keyHash</code> and a base64 <code>privateKey</code>, nobody ran the scan before pushing, gitleaks' generic-api-key turned the shared gate red at this step and cost the studio's GPU slot about 40 minutes; the lead computed both values in <code>6a7f76998</code>; <code>npm run test:affected</code> runs the scan from the same day, so a builder who runs the affected tests runs it</li>
+</ul>
+</li>
+<li><strong>&quot;npm run test:integration&quot;</strong><ul>
+<li>added 2026-10-03: debt-paydown-2 added a start step and ran only the unit suite; the gate's integration run failed on two call lists</li>
+</ul>
+</li>
+<li><strong>&quot;Agent and eval tests are bounded at 20 minutes; hitting it is a failure, not a flake …&quot;</strong><ul>
+<li>added 2026-10-09: demo-model-pico's first recorded runs went on through a closed lid's sleep, a model call stretched to 277 s</li>
+<li>added 2026-10-09: the portal fixes' first gate run failed one time-bounded test while a live demo served the owner's demos beside it</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="review">
+<h2>Adversarial review workflow</h2>
+<p>From <a href="workflows.html#review">Adversarial review workflow</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;Who: a fresh, isolated agent given the diff and the charter — never one sharing the …&quot;</strong><ul>
+<li>amended 2026-10-12, the owner: &quot;Adversarial reviews are agentic workflows, not human reviews.&quot;; this allowed &quot;or a person&quot;</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="completion-prompt">
+<h2>Completion-review prompt template</h2>
+<p>From <a href="workflows.html#completion-prompt">Completion-review prompt template</a>.</p>
+<ul>
+<li><strong>&quot;the closing note under the completion-review block&quot;</strong><ul>
+<li>added 2026-09-29: patterns-phase-2's remedies moved P8's round bound from the writer to the strict critic and P24-b's later choices from the manager to the answers, each labelled a guidance change, until its completion review read the catalogue rows.</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="decisions">
+<h2>Decision workflow</h2>
+<p>From <a href="workflows.html#decisions">Decision workflow</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;One self-contained record per decision, with any list it depends on in its details: the …&quot;</strong><ul>
+<li>added 2026-10-08: record <code>demo-model-pico-next</code> first offered keeping failing demos on another model without stating orchestration-patterns R6, which forbids it</li>
+<li>added 2026-09-27: record <code>plugin-bundled-licences</code> listed &quot;the repository redistributes LGPL and GPL-licensed files&quot; under option (a) only, though the plan made it true of (c), the option chosen; widened 2026-10-23, below</li>
+<li>added 2026-10-02: a record citing an anchor in an unrendered <code>evals/</code> README passed <code>validateQueue</code>, and was committed and pushed with the test red, <code>7f81afc</code>, fixed in <code>8e8df26</code></li>
+<li>added 2026-10-23: record <code>workflow-schedule-runner</code> said a scheduled run's daemon exits when idle, though a launched team keeps it up, settled the time zone and missed runs in its context and scored its options unevenly; the owner answered it before its review found all three</li>
+</ul>
+</li>
+<li><strong>Item 3, &quot;Commit answered records unchanged first (§13), then apply each (status: answered): …&quot;</strong><ul>
+<li>added 2026-10-11: <code>first-live-vendor-run</code>, answered 2026-10-02 and committed with unrelated work, sat unapplied for nine days, and its budget-scope correction and its two blank values were then missed in the first application</li>
+<li>added 2026-10-10: <code>demo-videos-size</code>'s 125 MB folder was first split into 75 and 100 MB of the agent's own</li>
+<li>added 2026-09-29: <code>agent-calls-forged-identity</code>'s &quot;Not clear there is any value in that test case&quot; was first written up as &quot;the owner removed the case&quot;</li>
+<li>added 2026-09-28: the lead extended <code>prompt-prefix-routing</code>, whose option named prompt-prefix's routing rule, to agent-calls' R14, A6 and R18 in <code>c6a9c8d</code></li>
+<li>widening added 2026-09-28: applying <code>resume-reply-where</code>, whose option named the <code>asha --launch</code> that resumes an agent and one message, extended it as the owner's answer to message commands, interactive sessions, one line per message and a new exit code; narrowing added 2026-09-28: applying <code>login-name-refused</code> left cli-interactive A2 expecting <code>Olga</code> to be refused after the conversion made it <code>olga</code>, and made the answer's unconditional &quot;a line telling you the ID that was used&quot; <code>--verbose</code>-only</li>
+</ul>
+</li>
+<li><strong>Item 4, &quot;Mark it applied in the commit that applies it: status: applied, appliedNote naming where …&quot;</strong><ul>
+<li>added 2026-10-10: three answers applied in <code>1627ef3</code> were left <code>answered</code>, so the page could still change them</li>
+<li>added 2026-10-10: portal-demo-stop's server stop was first presented as the owner's suggestion</li>
+</ul>
+</li>
+<li><strong>&quot;Two writers, one file: the server writes answers, an agent writes records. An agent edits …&quot;</strong><ul>
+<li>added 2026-09-29: a <code>pkill -f</code> meant for the harness's server also stopped another repo's</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="debt">
+<h2>Debt workflow</h2>
+<p>From <a href="workflows.html#debt">Debt workflow</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;Register it in the same commit — a commit recording a FAILED run under a remedy rule …&quot;</strong><ul>
+<li>added 2026-09-29: the rainbow's failing A11 runs were committed without one, D37; sharpened the same day after patterns-phase-2's eight FAILED runs were committed with their results file alone, three of them after D39 existed; the entry names the run instead, as D39 does</li>
+<li>added 2026-09-29: model-streaming registered D38 without the index line, and the docs guard went red on the commit that recorded its gate</li>
+<li>extended 2026-10-08: the demo-model-pico probe called a planner's 17 identical calls, stopped by the post budget, a budget overrun rather than a loop; added 2026-09-29: D31 accepted a routing behaviour and did not say that it failed the agent suite's <code>off-role</code>; D30 described one task-shaped case as a hand-off when its recorded rounds end the turn <code>ToolCallInvalid</code>, which takes an agent off its channel</li>
+</ul>
+</li>
+<li><strong>Item 2, &quot;Pay it off through a plan naming the ids under &quot;Debt retired&quot;; its completing commit …&quot;</strong><ul>
+<li>added 2026-09-29: agent-calls proposed D24 paid while the model still relayed first, and D24 said the routing step was not added after it was</li>
+</ul>
+</li>
+<li><strong>Item 3, &quot;An undeclared shortcut found in review is material: fix it or register it. A trade-off a …&quot;</strong><ul>
+<li>added 2026-10-08: the portal's report hold stated its Firefox cases only in <code>client.ts</code>; found by its second review</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-plan">
+<h2>Plan ready checklist</h2>
+<p>From <a href="workflows.html#check-plan">Plan ready checklist</a>.</p>
+<ul>
+<li><strong>Item 3, &quot;Every retention, size, time or rate word has a number and a criterion that crosses it; a …&quot;</strong><ul>
+<li>added 2026-09-29: patterns-phase-2's first draft left the sum to its completion review, though its own estimates crossed it</li>
+<li>added 2026-10-09: portal-scene-chat R5c was swept only at roomy canvases, and on the portal's stacked 300 px canvas its robots raced through each other for the whole watch</li>
+<li>added 2026-10-10: portal-demo-stop's R1 answered one JSON body after a stop of up to about 70 s</li>
+<li>added 2026-09-28: agent-persistence R10's post-checkpoint grace, the whole seconds left, was 0 s after an ack at 64.9 s — a SIGKILL logged as a loss — and its 65 s ack wait was shorter than the memory recipe's 120 s turns</li>
+<li>added 2026-10-01 by portal's plan review</li>
+<li><code>stopContainer</code> added 2026-10-01: extension-modules' re-read listed the callers of <code>stopRecord</code> and missed <code>disconnect</code>, which calls <code>stopContainer</code> directly</li>
+<li>added 2026-09-28: agent-persistence R10 put a 30 s ack wait in front of an agent drain that was already 65 s, past the CLI's 90 s, and against persistent-macos R20's schedule; callers added 2026-09-29: its amendment missed <code>disconnect</code>'s stop of one agent and a team rollback racing the daemon's stop</li>
+</ul>
+</li>
+<li><strong>Item 4, &quot;Every requirement named by a criterion, and every MUST in it mapped to an assertion of a …&quot;</strong><ul>
+<li>added 2026-09-29: agent-persistence's bounded-stop MUSTs were tested only by a draft plan's criterion</li>
+<li>added 2026-09-28: agent-persistence R10's &quot;stop delivering&quot; had none, and hid a second turn started during the stop</li>
+<li>added 2026-10-11: two plans were set ready with no such record</li>
+<li>added 2026-09-28: agent-persistence A8 expected a <code>settled</code> event nothing defined, and R8 read a <code>previousHandle</code> no record held</li>
+<li>added 2026-09-28: a <code>settled</code> <code>ConversationEvent</code> crashed <code>ConversationTracker.handle</code>, and every older CLI's</li>
+<li>added 2026-10-02: decider-tool's launch refusal would have reached users as <code>✗ internal: …</code>, found by its amendment's review</li>
+</ul>
+</li>
+<li><strong>Item 5, &quot;Every agent scenario a plan specifies is traced turn by turn: an agent's turn sees one …&quot;</strong><ul>
+<li>added 2026-10-02: patterns-phase-3's probe offered P15's clerk and P22's helper their extra tools without the four file tools, found only when the folders were built</li>
+<li>added 2026-10-03: patterns-phase-4's draft said its members acted on the board's state, which its own control C2 contradicted, found by its plan review</li>
+<li>both added 2026-10-02: patterns-phase-3's answer turns were first probed on asks the probe wrote, and its departures were unmapped, found by its plan review</li>
+<li>added 2026-09-29: patterns-phase-2 built P10 with its no-majority turn 0/3 and no entry, found by its completion review</li>
+<li>added 2026-09-29: agent-persistence's p20-b was checked against the 1,200 s test bound and sent its four messages at once</li>
+<li>added 2026-09-28: orchestration-patterns' first demo drafts asked a manager to report a price its last turn could not see, a clerk to post text it could not see, a writer to count rounds across turns, and a lead to consult a handle launched in the same turn</li>
+<li>added 2026-10-03: patterns-phase-5's draft withheld the no-reply at a stop expecting the closed-stream line; the CLI would have printed a daemon-defect line, found by its plan review</li>
+<li>added 2026-10-03: the same draft's p20-a would have given p20-b's checker four <code>daemon.started</code> and its container prefix to another team's member</li>
+<li>added 2026-09-30: agent-files' folder per upload left a binary attachment unreturnable</li>
+<li>added 2026-09-29: the rainbow's checker read only the guidance, and A11's nine orders were rotations of the rainbow that left out the handle order the supervisor really asks in</li>
+</ul>
+</li>
+<li><strong>Item 6, &quot;Every new refusal: at start, a criterion with the feature unused (the refusal must not …&quot;</strong><ul>
+<li>added 2026-09-30: agent-files' upload could answer 429, which the CLI's list left out</li>
+<li>added 2026-10-01: portal's draft expected a second <code>POST /v1/stop</code> to be logged by its handler</li>
+<li>added 2026-09-28: agent-persistence refused every daemon start inside a git tree with persistence off, and answered a full record with HTTP 409 on a message stream that had already sent 200</li>
+</ul>
+</li>
+<li><strong>Item 7, &quot;Behaviour of a third-party library or tool is backed by a short probe against the pinned …&quot;</strong><ul>
+<li>added 2026-10-10: portal-restart's step 2b probed only the first and applied it to a message's stream</li>
+<li>added 2026-10-11: re-read figures rested on a temporary folder; a script's default form never ran; a NaN time was written as null</li>
+<li>added 2026-10-11: demo-videos' thread starting over at each restart</li>
+<li>added 2026-10-01: portal's P5 probed only a body part read, and the plan first generalised the result to every refusal</li>
+<li>added 2026-10-03: debt-paydown-2's prune read <code>colima ssh</code>'s own exit 1 as the lock script's, so every busy prune failed; its probe Q2 had used <code>exit 1</code> itself and could not see it — found by A6's first trial, probe Q4</li>
+<li>the same plan's container inspect failed when a churned container vanished, found by A6's second trial</li>
+<li>added 2026-09-29: demo-selector's git probe logged <code>tr</code>'s status, and a <code>git diff</code> against a missing tree exits 128 with empty output</li>
+<li>added 2026-09-30: agent-files' R3a rollback, run as written, started the agent image's entrypoint instead of <code>rm</code> and removed nothing; its first correction had no <code>asha.home</code> label; and R10's label read-back was amended in without running</li>
+<li>added 2026-09-28: prompt-prefix's review found <code>--cache-reuse</code> forbidden only as a flag, its env variable and per-request field open; exact replies not re-proved though cached prompts already changed a temperature-0 reason in the routing eval; and a fan-out baseline from before the current server flags; routing added 2026-09-28: prompt-prefix's premise probes proved the cache and the templates but not routing, and the build found at step 8 that no shared-prefix request keeps the routing eval's <code>claim</code> case, after steps 3–7 had been built</li>
+<li>added 2026-10-01: portal R8b specified a content scan of uploads without naming agent-files R2's planned one</li>
+<li>added 2026-09-28: agent-persistence cited an SDK stop path and an <code>asha.memory=true</code> label that other commits had replaced</li>
+</ul>
+</li>
+<li><strong>Item 8, &quot;A field added to a record that several code paths create (a conversation's state: its …&quot;</strong><ul>
+<li>added 2026-10-02: patterns-phase-3's budget was left at its default on a re-sent message, found by its completion review</li>
+<li>added 2026-11-01: agent-calls R4's <code>noPass</code> reached the recipes, the member options, the SDK persona and the protocol type but not the daemon's streamed welcome (<code>agentStream</code>), so the modeler's step members ran with the pass tool offered; the seam had no test below a real daemon-and-image run — the integration welcome test now asserts the flag, and it fails without the fix</li>
+<li>added 2026-10-11: demo-videos' R3 made the thread start over, and R5's scan still read the last document only</li>
+<li>added 2026-10-10: portal-demo-stop's R3 counted online agents only, while a launch holds its model server's endpoint before its agent is online</li>
+</ul>
+</li>
+<li><strong>Item 9, &quot;A new persistent record lists its fields as an allow-list, with a canary test proving …&quot;</strong><ul>
+<li>added 2026-10-01 by portal's plan review</li>
+<li>added 2026-10-01: extension-modules' <code>tavily-search</code> passed its id pattern and could never have been granted, since <code>moduleToolWireName</code> refuses <code>-</code></li>
+<li>added 2026-09-28: extension-modules R28 took an archive's file name from its manifest and copied to it unchecked</li>
+<li>added 2026-10-03: debt-paydown-2's prune was first said never to run beside a build, while the installed 0.1.1 builds without its lock, found by its plan review</li>
+<li>added 2026-10-02: decider-tool's removal first deleted in place, and its install held the model cache's lock through a 30-minute pip bound, found by its amendment's review</li>
+</ul>
+</li>
+<li><strong>Item 10, &quot;A change to the launch path or to every message's path (a write, an fsync, a hold, the …&quot;</strong><ul>
+<li>added 2026-09-29: prompt-prefix measured memory-crowd and the fan-out only, and model-streaming's A8 named single-agent replies only, while a warm reply to two agents had been over R1's 4 s since prompt-prefix's gate, D44</li>
+</ul>
+</li>
+<li><strong>Item 11, &quot;No open question: owner decisions dated, the rest with the planning agent's reason; a …&quot;</strong><ul>
+<li>added 2026-09-29: patterns-phase-2 called a drafted record handed over while no queue held it</li>
+<li>added 2026-09-30: agent-files never named D20, whose entry says it must be paid before that plan</li>
+</ul>
+</li>
+<li><strong>Item 12, &quot;A plan amended during its build, or after it is done: a requirement added after done is …&quot;</strong><ul>
+<li>added 2026-10-09: portal-scene-chat R5c was built first and its figures fitted to the code's own sweep</li>
+<li>added 2026-09-30: agent-files left a 200 s bound in its durable-docs list and a superseded verdict in a probe README</li>
+<li>added 2026-09-29: prompt-prefix's amendment left R1, R5 and A11 contradicting it, and cited step-7 and latency evidence from before it</li>
+</ul>
+</li>
+<li><strong>Item 13, &quot;The plan review is done, its outcome on the plan page; no status row, step or amendment …&quot;</strong><ul>
+<li>added 2026-10-01: portal's question-6 amendment said its review was recorded before it ran, as its plan review had already found once</li>
+</ul>
+</li>
+<li><strong>Item 14, &quot;A criterion is ticked only when its stated command's output is its Expected, literally: a …&quot;</strong><ul>
+<li>added 2026-11-15, by the one-round review of the bookkeeping of nonneural-3d-modeler-removal and openai-compatible-endpoint: eleven criteria were ticked at a stand-in <code>&lt;end&gt;</code> while step 9's rounds 2–3 were neither run nor deferred, and A3 was ticked with its foreign-Host case in a file its command did not run</li>
+<li>added the same day: D78's correction said the decider package was used by nothing, though the licences and host packs import its constants</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-code">
+<h2>Code change checklist</h2>
+<p>From <a href="workflows.html#check-code">Code change checklist</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;Tests first for every added, changed or deleted logic; each new guard seen to fail naming …&quot;</strong><ul>
+<li>added 2026-09-30: agent-files' completion review, finding 3, a 242-byte returned name crashed the CLI</li>
+<li>added 2026-09-28: cli-interactive's <code>/watch on</code> waited for a reply on the channel view with no bound, since the view's heartbeats kept it alive</li>
+<li>added 2026-09-29: model-streaming's gateway re-armed its idle bound on every network read, so llama-server's <code>:</code> pings every 30 s could hold a stalled call forever</li>
+<li>finding 1 of the same review: a claimed upload still expired</li>
+</ul>
+</li>
+<li><strong>Item 2, &quot;Every failure through src/daemon/log.ts (tools outside the daemon log structured lines to …&quot;</strong><ul>
+<li>added 2026-10-08: the portal's first fix of a reload's false report stopped every report once <code>beforeunload</code> fired, and a page that stays after it — a navigation answered 204 — never reported again; found by its review</li>
+</ul>
+</li>
+<li><strong>Item 4, &quot;An explicit timeout on every call leaving the process; streams bounded by inactivity. …&quot;</strong><ul>
+<li>added 2026-09-29: D44's prompt-store request could hold a stop 55 s</li>
+</ul>
+</li>
+<li><strong>Item 5, &quot;A check that selects or filters files by what git reports is tested against every way git …&quot;</strong><ul>
+<li>added 2026-09-29: demo-selector's code review found four of these that selected a changed demo once</li>
+</ul>
+</li>
+<li><strong>Item 6, &quot;A script that edits, records and commits stops at its first failing step (&amp;&amp; or set -e, …&quot;</strong><ul>
+<li>added 2026-10-02: patterns-phase-3's <code>b0c349a</code> was committed after a failed step, with a page test red</li>
+<li>added 2026-10-10: demo-model-pico's move left P20's checker bound and the demo selector's model list red until the gate</li>
+<li>added 2026-10-02: a planning probe's leftover kill loop killed a later run's container an hour on</li>
+</ul>
+</li>
+<li><strong>Item 7, &quot;A mechanical sweep (a rename, a move, a mass re-pin) is fail-loud and its coverage is …&quot;</strong><ul>
+<li>added 2026-11-01: the modeler rename's recipe grep died on a shell error after the first file class, the spec writer's prompt kept <code>&quot;engines&quot;: [&quot;csg&quot;]</code>, and the gap was invisible in the truncated output</li>
+<li>added 2026-12-07: web <code>0147e6b</code> removed a card's <code>.host-state</code> chip and its short review diffed <code>tests/e2e/local</code> and <code>tests/unit</code> alone, so Beta's <code>hosts.spec.ts</code> case b still read it and would have stopped the gated push after Beta's deploy; found by the completion review of <code>97b7610..88c2692</code>, H1</li>
+<li>added 2026-11-01, same escape: the commit said &quot;every live reference follows&quot; from a sweep that had stopped early</li>
+</ul>
+</li>
+<li><strong>Item 8, &quot;A change to what an agent says or is told — a team pack's recipes, prompts, member names, …&quot;</strong><ul>
+<li>added 2026-11-01: the modeler rename's spec writer answered <code>&quot;engines&quot;: [&quot;csg&quot;]</code> exactly as its prompt still said, refusal-retry included, temperature 0 — every unit test green, the first user build dead</li>
+</ul>
+</li>
+<li><strong>Item 9, &quot;No fallback for an impossible case, no defaulted environment or endpoint: a missing …&quot;</strong><ul>
+<li>added 2026-09-30: agent-files' completion review, finding 2, a persisted team's saved files dropped when the space existed</li>
+</ul>
+</li>
+<li><strong>Item 11, &quot;A claim about how llama-server treats a request — slot choice, prompt cache, tokenization …&quot;</strong><ul>
+<li>added 2026-09-29: D44's first store request, a text prompt, worked on Qwen 3 and took the warm slot on Ministral 3</li>
+<li>added the same day: the store request's routes reached the gate unanswered, and eight integration tests failed at <code>a272af1</code></li>
+<li>the next gate, at <code>fef014a</code>, failed there: 4 tasks served, 3 chats</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-test">
+<h2>Test checklist</h2>
+<p>From <a href="workflows.html#check-test">Test checklist</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;Asserts values, shapes and exact mock calls: which collaborator, how many times, which …&quot;</strong><ul>
+<li>added 2026-11-30: the gate at <code>6a7f76998</code> refused the model-training director's post of <code>/channel/card/release</code>, <code>file_refused</code>, which the one-process twin runner had accepted with no rule; and the agent SDK's <code>createHarnessFetch</code> sent a <code>DELETE</code> body with neither <code>Content-Length</code> nor chunking, which node:http's server answered with a bare 400, a case no test sent</li>
+</ul>
+</li>
+<li><strong>Item 2, &quot;Proven to fail, test by test, not file by file, and in each browser or environment it …&quot;</strong><ul>
+<li>added 2026-10-08: a portal test run in Chromium and Firefox failed before its fix only in Firefox, and the commit said both</li>
+<li>added to: 2026-10-02, patterns-phase-3's completion review found three tests green with their property removed, in files whose other tests had been proven; clauses added 2026-10-03: patterns-phase-4's completion review removed six clauses of P11's checkers with every fixture still green</li>
+<li>added 2026-10-23: the update workflows forbade every such edit until the one-round review of 5fab2cb6, its finding 11</li>
+<li>added 2026-10-03: <code>modules-sandbox.test.ts</code> read the egress proxy's <code>egress.connection</code> the moment the module's call returned, and patterns-phase-5's gate at <code>f158f6f</code> failed there</li>
+<li>added 2026-09-29: <code>measure.mjs</code>'s new checks were marked fixed before they had run</li>
+<li>added 2026-10-01: extension-modules' P6 loosened its check between runs 1 and 2 and credited the pass to its frame change alone, found by the amendment's review</li>
+</ul>
+</li>
+<li><strong>Item 3, &quot;Deterministic: no unpinned clock, shared fixture, unmocked network or leaked global; a …&quot;</strong><ul>
+<li>added 2026-10-23, by the one-round review of <code>4a4d532e</code>: three rows registered a time-out with neither</li>
+<li>added 2026-09-29: <code>agent-exit.test.ts</code> failed on <code>images/.DS_Store</code> on main while every gate passed</li>
+<li>added 2026-10-08: the portal's scene drew only a page's first watch, though Run demo's test ran a demo twice in one page and checked its notes alone; found by the owner</li>
+<li>added 2026-10-09: the launch view's Choose set a form 900 px above the list, so it seemed dead, while its test read the form's values; found by the owner — and its first fix, focusing Launch, let a double click or a held Return launch, found by its review</li>
+</ul>
+</li>
+<li><strong>Item 4, &quot;In a suite the gate runs (table above); deleted logic takes its tests with it. A test the …&quot;</strong><ul>
+<li>added 2026-12-06: the clone of <code>36f1385c1</code>'s export failed 13 shipped unit tests, and of <code>53a39eba3</code>'s an integration test reading <code>join(REPO, &#39;modules&#39;, PACK)</code>, found only by <code>oss:check</code></li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-docs">
+<h2>Documentation checklist</h2>
+<p>From <a href="workflows.html#check-docs">Documentation checklist</a>.</p>
+<ul>
+<li><strong>Item 2, &quot;Every claim true now and checked in the code — an API or event row read against its type …&quot;</strong><ul>
+<li>added 2026-09-30: agent-files' completion review, finding 6, a route described as doing what its handler does not</li>
+<li>added 2026-09-29: agent-calls' variant 2 left D24, Testing and Models calling variant 0 the shipped text</li>
+<li>added 2026-09-29: the login-name ID line, printed without <code>--verbose</code>, left both saying stderr held only <code>✗</code> and <code>⚠</code> without it</li>
+<li>added 2026-09-29: model-streaming's deltas on <code>--verbose</code> stderr left the eval's two-agent test expecting stderr without them, found only by review</li>
+<li>added 2026-09-27: staging and failure-rate figures from an uncommitted investigation were stated as fact; sharpened 2026-09-29: prompt-prefix's step-9 and gate records cited logs the repo ignored</li>
+</ul>
+</li>
+<li><strong>Item 3, &quot;A change that adds or removes a test keeps its file's header comment true to what the …&quot;</strong><ul>
+<li>added 2026-10-08: the portal's fixes added five tests across two files and left both rows stale; found by their second review; the row generated from the header since 2026-12-06</li>
+<li>added 2026-10-03: patterns-phase-4's completion review found two counts of built demos and the latest-results table three gates stale</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-review">
+<h2>Review checklist</h2>
+<p>From <a href="workflows.html#check-review">Review checklist</a>.</p>
+<ul>
+<li><strong>Item 2, &quot;Every finding has one disposition, none open, none declined on correctness, security, …&quot;</strong><ul>
+<li>added 2026-10-23, by the one-round review of <code>4a4d532e</code>: a new entry, D84, split the code review's round-2 lows from D82, the run's entry, and listed three that commits had fixed without naming them, and one the review had closed as a duplicate; and, the same day before that, a local model's run reported 426 of 469 findings resolved, which was false; and D79 listed 47 ids as the s2 code review's deferred lows, of which 41 were among the review's 88 open lows and 6 were findings it had closed, 2 as duplicates and 4 refuted; the review's other 47 open lows were not in D79, which was corrected the same day to hold all 88. <em>Corrected 2026-10-23: this said D79 &quot;registered 47 of the 96 lows it deferred&quot;, a count by hand that took the 96 lows of every status for the deferred ones, and every id in D79 for a deferred low;</em> counted with <code>jq -r &#39;.findings[]|select(.severity==&quot;low&quot;)|.status&#39; &quot;$f&quot; | sort | uniq -c</code> and <code>awk &#39;/^### D79 /,/^### D80 /&#39; docs/plans/debt.md | grep -oE &#39;^\| R1-[A-Z]+-[0-9]+&#39; | cut -c3- | while read -r id; do jq -r --arg id &quot;$id&quot; &#39;.findings[]|select(.id==$id)|.status&#39; &quot;$f&quot;; done | sort | uniq -c</code>, with <code>f</code> the s2 run's <code>.qa/code-review/20261017T0416Z-s2-modules/round-1/review/findings.json</code></li>
+</ul>
+</li>
+<li><strong>Item 3, &quot;A change to sdlc/ has every rule it adds or alters checked as sdlc/README.md's &quot;Changing …&quot;</strong><ul>
+<li>added 2026-10-23: 5fab2cb6 amended both update workflows, named no run, and forbade the break that proves a new test can fail</li>
+</ul>
+</li>
+<li><strong>Item 6, &quot;Third-party code, network egress or actions with external effects come with a threat …&quot;</strong><ul>
+<li>added 2026-10-02, extension-modules R22</li>
+</ul>
+</li>
+<li><strong>Item 8, &quot;Every decision record is decidable alone: no bare identifier, every term explained, every …&quot;</strong><ul>
+<li>added 2026-10-01: portal's <code>portal-attachments</code> draft explained the credential deny list without the owner's &quot;it can't upload any local credential files&quot;</li>
+<li>added 2026-10-23, from the one-round review of the V1.0 records: record <code>workflow-schedule-runner</code> said a scheduled run's daemon exits when idle, though a launched team keeps it up, settled the time zone and missed runs in its context and scored its options unevenly, and its answer was then withdrawn while record <code>workflow-name</code> was pending; the <a href="workflows.html#decisions">decision workflow</a>, rule 1</li>
+</ul>
+</li>
+</ul>
+</section>
+<section id="check-done">
+<h2>Definition of done</h2>
+<p>From <a href="workflows.html#check-done">Definition of done</a>.</p>
+<ul>
+<li><strong>Item 1, &quot;npm run check is green, with its counts (tests passed per suite) in the completing commit …&quot;</strong><ul>
+<li>the cap added 2026-11-03, by the owner's direction; the rest added 2026-10-23: the same run reported a unit-test loop converged on rounds it graded itself; the <code>sdlc/</code> update workflows now check a PASS before they stop. *Amended the same day by the one-round review of 5fab2cb6, its findings 14 and 20: this said &quot;a PASS another session wrote, at that commit&quot;, which shut out the sub-agent the workflows start, could not be checked from <code>findings.json</code>, and could not hold for the commit that completes the change.</li>
+</ul>
+</li>
+<li><strong>Item 2, &quot;The docs are true (documentation checklist); a completed plan is checked off with its …&quot;</strong><ul>
+<li>added 2026-09-29: cli-interactive's A8 was checked off still labelled &quot;partial&quot;, found by its completion review</li>
+<li>added 2026-09-29: prompt-prefix reached its completion review with two answered records never marked applied</li>
+<li>added 2026-10-23: v0.2.7 shipped <code>decider/</code> on 2026-10-18, <code>146b71c9</code>, below the bar the owner's answer to <code>decider-release</code> set, while that record was answered but unapplied</li>
+</ul>
+</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/project/workflows-history.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

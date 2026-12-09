@@ -9,12 +9,14 @@
 // dispatched by the recipe id its handle carries: the director, which only directs — it consults the analyst, the
 // writer, the artist and the critic and assembles the reply, holding no image command and no ladder — and the artist,
 // which alone holds `generate` and `edit`, the ladders, the pipeline choice and the build number. The director asks
-// the artist for a build (`generate` or `edit`, artistAsk) after the writer, and to `finish` it (finishAsk) after the
-// critic: the critic's one edit goes through the artist too. The artist answers `drew b<n> <rungs>` or `failed: <line>`,
-// and to a finish `kept`, `edited` or `unedited` with the edit's refusals and the user's command's ladder as data
-// (finishAnswer), from which the director writes the reply's pipeline lines (reportLines) after its own: a call's answer
-// is at most CALL_MAX_ANSWER_CHARS, 1,000, and the lines themselves are longer (the studio's eval, 2026-12-05, 1,074). What follows says "the director" for the sequence as a whole; each command, rung and build
-// number below is the artist's turn:
+// the artist for a build (`generate` or `edit`, artistAsk) after the writer, for each correction the writer chooses
+// (`correct`, artistCorrectAsk) after the critic's REVISE or REDRAW, and to `finish` the build (finishAsk) when the
+// critic accepts, the corrections reach five, or they stop. The artist answers a build `drew b<n> <rungs>`, a
+// correction `edited b<n>e<k> …` or `redrew b<n>e<k> …` (correctedAnswer), either `failed: <line>`, and a finish
+// `kept b<n>` with the user's command's ladder as data (finishAnswer), from which the director writes the reply's
+// pipeline lines (reportLines) after its own: a call's answer is at most CALL_MAX_ANSWER_CHARS, 1,000, and the lines
+// themselves are longer (the studio's eval, 2026-12-05, 1,074). What follows says "the director" for the sequence as a
+// whole; each command, rung and build number below is the artist's turn:
 //
 //   the analyst (R27, R28) — after the two checks that run nothing (two images attached; no text), the director's first
 //   consult for every message: `classify`, the channel's builds from their records (R23, by name, never a path), its
@@ -31,10 +33,16 @@
 //   caption and shape), the edits and redo-edit with `instruct` and the image (a redo-edit with the base's
 //   instruction) → the build number n from the channel listing, in the turn that then runs generate(prompt, aspect,
 //   pipeline, seed, out=/channel/, name=b<n>) or edit(image, instruction, pipeline, seed, …) — seed n, or a redo's
-//   base's seed — each carrying the request, the case and a redo's base for the record → the critic consulted once
-//   with /channel/b<n>-preview.png, the message and the analyst's lines (R30) → on REVISE exactly one edit(name=b<n>e)
-//   → the reply through reply_with_files: b<n>.png and b<n>.json, or b<n>e.png and b<n>e.json after an edit, its text
-//   how the request was read (R31), the critic's SEEN line, the rung used and the others.
+//   base's seed — each carrying the request, the case and a redo's base for the record → the critic with
+//   /channel/b<n>-preview.png (and an edit's source preview), the message and the analyst's lines, its ITEM lines
+//   among them, marking each met or not met (R30) → on REVISE or REDRAW, up to five corrections (R37 (c) as amended
+//   2026-12-07): the writer consulted again with every look and correction so far chooses the next — an edit of the
+//   original (or of a correction it names) or a redraw from the caption, its rung, why — the artist makes it as
+//   b<n>e, b<n>e2 … b<n>e5 on a seed of its own, and the critic looks at every one, stopping at the first ACCEPT →
+//   the reply through reply_with_files: every picture drawn with its record, the headline last (the accepted one, or
+//   the closest, said plainly to be not what was asked), its text how the request was read (R31), the critic's SEEN
+//   line, the verdict after the corrections, the rung used and the others; for a corrected build the director first
+//   notes which picture it showed in /channel/b<n>-shown.json, so a later message's history says it (noteShown).
 //
 // Each command's rung (R14) comes from its offer's `ladder` (the welcome's `context.modules`, R4): a ladder id named in
 // the message wins, else the writer's QUALITY word from the default (a redo's base's rung when the word is the
@@ -51,8 +59,9 @@
 // runs; else the reply's second line says the switch.
 //
 // Its memory is the channel's own build records (R23): before the analyst's consult it reads the newest eight
-// `b<n>.json` and `b<n>e.json` at the channel root, each with the request that started it (R29), and the analyst's
-// consult carries them as a `History` block; the writer receives only the one earlier build the analyst names.
+// `b<n>.json` and `b<n>e.json` to `b<n>e5.json` at the channel root, each with the request that started it (R29), and
+// each corrected build's shown note, and the analyst's consult carries them as a `History` block, the picture shown
+// first among its build's; the writer receives only the one earlier build the analyst names.
 // Nothing is kept in the container: the records outlive a restart and every conversation.
 //
 // Everything follows from the gather's own consult: each consult's text opens with its step (`classify`, `caption`,
@@ -70,7 +79,7 @@
 // message's turn could run before the first build's generate, both taking b1, the second's write-back replacing the
 // first's files.)
 
-import { TurnBudget, type DeliveryHandler } from '../../../src/agent-sdk/index.js';
+import { HarnessRequestError, TurnBudget, type DeliveryHandler } from '../../../src/agent-sdk/index.js';
 import {
   CALL_MAX_ANSWER_CHARS,
   type Attachment,
@@ -95,6 +104,10 @@ const ACCEPT = /\bACCEPT\b/;
 /** The critic's REVISE, which wins over an ACCEPT beside it. Matches "REVISE: add steam"; rejects "REVISED". Tester:
  * https://regex101.com/?regex=%5CbREVISE%3A&testString=REVISE%3A%20add%20steam%0AREVISED */
 const REVISE = /\bREVISE:/;
+/** The critic's REDRAW (R37 (c) as amended 2026-12-07): an edit cannot make what is missing, so draw it again; it wins
+ * over a REVISE or an ACCEPT beside it. Matches "REDRAW: put the ball left"; rejects "REDRAWN". Tester:
+ * https://regex101.com/?regex=%5CbREDRAW%3A&testString=REDRAW%3A%20put%20the%20ball%20left%0AREDRAWN */
+const REDRAW = /\bREDRAW:/;
 
 /** What a command's string argument admits (R5: `^[^-][\s\S]{0,1999}$`): its length bound. */
 const TEXT_MAX = 2000;
@@ -257,11 +270,12 @@ export function listingPage(content: string): { entries: ListedFile[]; next?: st
   return { entries, ...(typeof page.next_after === 'string' ? { next: page.next_after } : {}) };
 }
 
-/** A file a build's commands write at the channel root — `b<n>.png`, `b<n>-preview.png`, `b<n>.json` and the critic's
- * edit's `b<n>e…` three — its n. An upload is never one: it lives in its own `upload-<16 hex>/` folder. Matches
- * "b12.png", "b3e-preview.png" and "b6e.json"; rejects "ab1.png", "b1.png.txt", "B1.png" and "b1x.json". Tester:
- * https://regex101.com/?regex=%5Eb(%5Cd%2B)e%3F(%3F%3A-preview)%3F%5C.(%3F%3Apng%7Cjson)%24&testString=b12.png%0Ab3e-preview.png%0Ab6e.json%0Aab1.png%0Ab1.png.txt%0AB1.png%0Ab1x.json */
-const BUILD_FILE = /^b(\d+)e?(?:-preview)?\.(?:png|json)$/;
+/** A file a build's commands write at the channel root — `b<n>.png`, `b<n>-preview.png`, `b<n>.json` and each
+ * correction's `b<n>e…` and `b<n>e<k>…` three — its n. An upload is never one: it lives in its own `upload-<16 hex>/`
+ * folder. Matches "b12.png", "b3e-preview.png", "b6e.json" and "b6e4.png"; rejects "ab1.png", "b1.png.txt", "B1.png"
+ * and "b1x.json". Tester:
+ * https://regex101.com/?regex=%5Eb%28%5Cd%2B%29%28%3F%3Ae%5B2-5%5D%3F%29%3F%28%3F%3A-preview%29%3F%5C.%28%3F%3Apng%7Cjson%29%24&testString=b12.png%0Ab3e-preview.png%0Ab6e.json%0Ab6e4.png%0Aab1.png%0Ab1.png.txt%0AB1.png%0Ab1x.json */
+const BUILD_FILE = /^b(\d+)(?:e[2-5]?)?(?:-preview)?\.(?:png|json)$/;
 
 /** Every entry of a channel folder from the page after `after` on, the listing followed to its end, one page a call. */
 async function listFolder(context: Context, path: string, after?: string): Promise<ListedFile[]> {
@@ -274,28 +288,46 @@ async function listFolder(context: Context, path: string, after?: string): Promi
 /** Every entry at the channel root, the listing followed to its end. */
 const channelFiles = (context: Context): Promise<ListedFile[]> => listFolder(context, '/channel');
 
-/** The most build records the analyst's consult carries (R23, R27): the newest. */
+/** The newest build records the analyst's consult carries whatever the message names (R23, R27); the records of the
+ * builds it names ride past them (historyFiles). */
 const HISTORY_MAX = 8;
 /** A record the listing gives as larger than this is no build's (the engine's is a few hundred bytes, a caption at most
  * 2,000 characters): it is left out unread. */
 const RECORD_MAX_BYTES = 65_536;
 
-/** A build's record at the channel root, the build's (`b<n>.json`) or its critic's edit's (`b<n>e.json`): its n and
- * its `e`. Matches "b10.json" and "b2e.json"; rejects "b1.json.txt", "ab1.json" and "b1-preview.json". Tester:
- * https://regex101.com/?regex=%5Eb(%5Cd%2B)(e%3F)%5C.json%24&testString=b10.json%0Ab2e.json%0Ab1.json.txt%0Aab1.json%0Ab1-preview.json */
-const RECORD_FILE = /^b(\d+)(e?)\.json$/;
+/** A build's record at the channel root, the build's (`b<n>.json`) or a correction's (`b<n>e.json`, then `b<n>e2` to
+ * `b<n>e5`, R37 (c) as amended 2026-12-07): its n, its `e` and the correction's number after it. Matches "b10.json",
+ * "b2e.json" and "b2e3.json"; rejects "b1.json.txt", "ab1.json", "b1e6.json" and "b1-preview.json". Tester:
+ * https://regex101.com/?regex=%5Eb(%5Cd%2B)(e(%5B2-5%5D)%3F)%3F%5C.json%24&testString=b10.json%0Ab2e.json%0Ab2e3.json%0Ab1.json.txt%0Aab1.json%0Ab1e6.json%0Ab1-preview.json */
+const RECORD_FILE = /^b(\d+)(e([2-5])?)?\.json$/;
+
+/** A record's correction rank from RECORD_FILE's groups: 0 for the build, 1 for `e`, k for `e<k>`. */
+const correctionRank = (e: string | undefined, k: string | undefined): number => {
+  if (e === undefined) return 0;
+  return k === undefined ? 1 : Number(k);
+};
 
 /** The newest records among the channel root's files (R23), newest first: by number — the highest the newest, since a
- * build takes one past the highest (nextBuild) — and a critic's edit's before its build's; at most HISTORY_MAX. */
-function historyFiles(files: readonly ListedFile[]): ListedFile[] {
+ * build takes one past the highest (nextBuild) — and a later correction before an earlier, each before its build's;
+ * at most HISTORY_MAX, and past them every record of each build number `named` holds (the build's and its
+ * corrections', b3 or b3e naming build 3), in the same order. *(Amended 2026-12-07 after the A14 run at 3350bd23:
+ * from the thirteenth build on, "In b3.png, make the glaze red" reached the analyst with no b3 in the history, and it
+ * read it as a redo or as an edit of the newest build; amended 2026-12-08 by its short review, R1-DESIGN-001: the
+ * named record alone left b3 marked not shown with no line for b3e, the picture shown.)* */
+function historyFiles(files: readonly ListedFile[], named: ReadonlySet<number>): ListedFile[] {
   return files
     .map((file) => ({ file, head: RECORD_FILE.exec(file.name) }))
     .filter((r): r is { file: ListedFile; head: RegExpExecArray } => r.head !== null)
-    .map(({ file, head }) => ({ file, n: Number(head[1]), edit: head[2] === 'e' ? 1 : 0 }))
+    .map(({ file, head }) => ({ file, n: Number(head[1]), edit: correctionRank(head[2], head[3]) }))
     .sort((a, b) => b.n - a.n || b.edit - a.edit)
-    .slice(0, HISTORY_MAX)
+    .filter((r, i) => i < HISTORY_MAX || named.has(r.n))
     .map((r) => r.file);
 }
+
+/** The numbers of the builds `message` names (namedImages): 3 for "b3.png", "b3" or "b3e2" (parseInt stops at the
+ * first non-digit). */
+const namedBuilds = (message: string): Set<number> =>
+  new Set(namedImages(message).map((png) => Number.parseInt(png.slice('b'.length), 10)));
 
 /** White space, any run of it: matches "\n\n  " in "a\n\n  b"; rejects "ab". Tester:
  * https://regex101.com/?regex=%5Cs%2B&testString=a%0A%0A%20%20b%0Aab&flags=g */
@@ -340,9 +372,95 @@ const fieldOf = (record: Readonly<Record<string, unknown>>, key: string): string
   return typeof value === 'string' ? oneLine(value) : '';
 };
 
-/** A critic's correction's build, `b<n>e`, and its own build `b<n>`: matches "b2e" (b2) and "b10e"; rejects "b2" and
- * "b2ee". Tester: https://regex101.com/?regex=%5E(b%5Cd%2B)e%24&testString=b2e%0Ab10e%0Ab2%0Ab2ee */
-const CRITIC_BUILD = /^(b\d+)e$/;
+/** Whether a history line says its picture was the one the user was shown (recordLine). */
+export type ShownMark = 'shown' | 'not-shown' | 'none';
+
+/** The file in which the director notes which picture a corrected build's reply showed (R37 (c) as amended
+ * 2026-12-07, R1-DESIGN-001): `b<n>-shown.json`, `{"build":"b<n>","shown":"<picture>"}`. Matches "b3-shown.json" and
+ * "b10-shown.json"; rejects "b3.json", "b3e-shown.json" and "b3-shown.json.txt". Tester:
+ * https://regex101.com/?regex=%5Eb(%5Cd%2B)-shown%5C.json%24&testString=b3-shown.json%0Ab10-shown.json%0Ab3.json%0Ab3e-shown.json%0Ab3-shown.json.txt */
+const SHOWN_FILE = /^b(\d+)-shown\.json$/;
+
+/** The shown file's name for build n. */
+export const shownFile = (n: number): string => `b${String(n)}-shown.json`;
+
+/** The shown file's text for build n and its shown picture: what readShown reads back. */
+export const shownText = (n: number, picture: string): string =>
+  JSON.stringify({ build: `b${String(n)}`, shown: picture });
+
+/** Build n's shown file read back: the picture it names, which must be b<n> or one of its corrections, or why not. */
+export function readShown(n: number, content: string): { ok: true; picture: string } | { ok: false; reason: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return { ok: false, reason: 'it is not JSON' };
+  }
+  const picture =
+    typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>)['shown'] : undefined;
+  if (typeof picture !== 'string') return { ok: false, reason: 'it names no shown picture' };
+  const build = `b${String(n)}`;
+  if (picture !== build && CRITIC_BUILD.exec(picture)?.[1] !== build)
+    return { ok: false, reason: `its picture ${picture.slice(0, SHOWN)} is neither ${build} nor a correction of it` };
+  return { ok: true, picture };
+}
+
+/** A record file's build number and picture name: "b3e2.json" gives 3 and b3e2. */
+function pictureOfRecord(file: string): { readonly n: number; readonly picture: string } | undefined {
+  const head = RECORD_FILE.exec(file);
+  return head === null ? undefined : { n: Number(head[1]), picture: file.slice(0, -'.json'.length) };
+}
+
+/**
+ * The shown picture of each build among `chosen` whose shown file the root lists (R37 (c) as amended 2026-12-07), by
+ * build number: the files read at once; one that does not read or parse is logged `director.shown_unreadable` at warn
+ * and left out — its build's lines then say as they did before the director noted it.
+ */
+async function shownPictures(
+  context: Context,
+  root: readonly ListedFile[],
+  chosen: readonly ListedFile[],
+): Promise<Map<number, string>> {
+  const builds = new Set(chosen.flatMap((f) => pictureOfRecord(f.name)?.n ?? []));
+  const files = root.filter((f) => builds.has(Number(SHOWN_FILE.exec(f.name)?.[1] ?? Number.NaN)));
+  const reads = await Promise.all(files.map((file) => readRecord(context, file)));
+  return new Map(
+    files.flatMap((file, i): Array<[number, string]> => {
+      const n = Number(SHOWN_FILE.exec(file.name)?.[1]);
+      const read = reads[i] as RecordRead;
+      const got = read.ok ? readShown(n, read.line) : read;
+      if (got.ok) return [[n, got.picture]];
+      context.log.warn('director.shown_unreadable', { file: file.name, reason: got.reason });
+      return [];
+    }),
+  );
+}
+
+/** `chosen` with each build's shown picture moved to the head of its build's records, the rest in their order. */
+function shownFirst(chosen: readonly ListedFile[], shown: ReadonlyMap<number, string>): ListedFile[] {
+  const isShown = (f: ListedFile): boolean => {
+    const p = pictureOfRecord(f.name);
+    return p !== undefined && shown.get(p.n) === p.picture;
+  };
+  return chosen
+    .map((file, i) => ({ file, i, n: pictureOfRecord(file.name)?.n ?? 0, first: isShown(file) ? 0 : 1 }))
+    .sort((a, b) => b.n - a.n || a.first - b.first || a.i - b.i)
+    .map((r) => r.file);
+}
+
+/** A record's shown mark: from its build's shown file when there is one; else a correction's `shown` and a build's
+ * none, as the lines said before the director noted it. */
+function shownMark(file: string, shown: ReadonlyMap<number, string>): ShownMark | undefined {
+  const p = pictureOfRecord(file);
+  const picture = p === undefined ? undefined : shown.get(p.n);
+  if (p === undefined || picture === undefined) return undefined;
+  return picture === p.picture ? 'shown' : 'not-shown';
+}
+
+/** A correction's build, `b<n>e` or `b<n>e<k>` for k from 2 to 5 (R37 (c) as amended 2026-12-07), and its own build
+ * `b<n>`: matches "b2e" (b2), "b10e" and "b2e5"; rejects "b2", "b2ee" and "b2e6". Tester:
+ * https://regex101.com/?regex=%5E(b%5Cd%2B)e%5B2-5%5D%3F%24&testString=b2e%0Ab10e%0Ab2e5%0Ab2%0Ab2ee%0Ab2e6 */
+const CRITIC_BUILD = /^(b\d+)e[2-5]?$/;
 
 /** An edit's source as a history line names it: a build by its name alone, an upload as `the uploaded image <file>`;
  * undefined for a source that is neither, which no edit of the director's has. */
@@ -358,11 +476,15 @@ function sourceWords(source: string): string | undefined {
  * name only, never a path or a pipeline, and how each was made in words — `b<n>: drawn from scratch — caption:
  * <prompt>` or `b<n>: made by editing <b<k>, or the uploaded image <file>> — instruction: <instruction>`, then
  * ` — the user asked: <request>` when the record holds the request that started it (R29); a critic's correction
- * `b<n>e: the critic's correction of b<n>, made by editing … — instruction: … — this is the picture the user was shown
- * for b<n>`. Parsed strictly: JSON, an object, `command` generate or edit, the fields its command writes, each a string
- * with something in it, and an edit's source a build's image or an upload; anything else is why it is left out.
+ * `b<n>e: the critic's correction of b<n>, made by editing … — instruction: …`. Then, for a build the critic corrected
+ * (R37 (c) as amended 2026-12-07, after the short review's R1-DESIGN-001), whether this is the picture the user was
+ * shown: `shown` says ` — this is the picture the user was shown for b<n>`, `not-shown` says ` — not the picture the
+ * user was shown for b<n>`, and none says nothing — a correction's `shown` by default, the one correction the loop
+ * made before it went to five. Parsed strictly: JSON, an object, `command` generate or edit, the fields its command
+ * writes, each a string with something in it, and an edit's source a build's image or an upload; anything else is why
+ * it is left out.
  */
-export function recordLine(name: string, content: string): RecordRead {
+export function recordLine(name: string, content: string, shown?: ShownMark): RecordRead {
   const read = recordObject(content);
   if (!read.ok) return read;
   const { record, command } = read;
@@ -371,17 +493,28 @@ export function recordLine(name: string, content: string): RecordRead {
   if (missing !== undefined) return { ok: false, reason: `it has no ${missing}` };
   const build = name.slice(0, -'.json'.length);
   const asked = field('request') === '' ? '' : ` — the user asked: ${field('request')}`;
+  const own = CRITIC_BUILD.exec(build)?.[1];
+  const mark = shown ?? (own === undefined ? 'none' : 'shown');
+  const family = own ?? build;
+  const shownWords: Record<ShownMark, string> = {
+    shown: ` — this is the picture the user was shown for ${family}`,
+    'not-shown': ` — not the picture the user was shown for ${family}`,
+    none: '',
+  };
+  const said = shownWords[mark];
   if (command === 'generate')
-    return { ok: true, line: `${build}: drawn from scratch — caption: ${field('prompt')}${asked}` };
+    return {
+      ok: true,
+      line:
+        own === undefined
+          ? `${build}: drawn from scratch — caption: ${field('prompt')}${asked}${said}`
+          : `${build}: the critic's correction of ${own}, drawn again from scratch — caption: ${field('prompt')}${said}`,
+    };
   const source = sourceWords(field('source'));
   if (source === undefined) return { ok: false, reason: `its source ${field('source')} is no build's image or upload` };
   const made = `made by editing ${source} — instruction: ${field('instruction')}`;
-  const own = CRITIC_BUILD.exec(build)?.[1];
-  if (own === undefined) return { ok: true, line: `${build}: ${made}${asked}` };
-  return {
-    ok: true,
-    line: `${build}: the critic's correction of ${own}, ${made} — this is the picture the user was shown for ${own}`,
-  };
+  if (own === undefined) return { ok: true, line: `${build}: ${made}${asked}${said}` };
+  return { ok: true, line: `${build}: the critic's correction of ${own}, ${made}${said}` };
 }
 
 /**
@@ -428,16 +561,19 @@ function readRecord(context: Context, file: ListedFile): Promise<RecordRead> {
 }
 
 /**
- * The channel's builds as history lines (R23), newest first, from the root's files: the records read at once, then
+ * The channel's builds as history lines (R23), newest first, from the root's files — the newest eight and each build
+ * `message` names: the records read at once, then
  * each parsed in order; one that does not parse is logged `director.record_unreadable` at warn and left out, never the
  * build's failure — the history is the analyst's help, not the build's input.
  */
-async function history(context: Context, root: readonly ListedFile[]): Promise<string[]> {
-  const files = historyFiles(root);
+async function history(context: Context, root: readonly ListedFile[], message: string): Promise<string[]> {
+  const chosen = historyFiles(root, namedBuilds(message));
+  const shown = await shownPictures(context, root, chosen);
+  const files = shownFirst(chosen, shown);
   const reads = await Promise.all(files.map((file) => readRecord(context, file)));
   return files.flatMap((file, i) => {
     const read = reads[i] as RecordRead;
-    const parsed = read.ok ? recordLine(file.name, read.line) : read;
+    const parsed = read.ok ? recordLine(file.name, read.line, shownMark(file.name, shown)) : read;
     if (parsed.ok) return [parsed.line];
     context.log.warn('director.record_unreadable', { file: file.name, reason: parsed.reason });
     return [];
@@ -561,11 +697,11 @@ export function captionHeader(
   return { aspect: shaped.aspect, quality: after.quality, stated: after.stated, caption: after.rest };
 }
 
-/** A build's image named in the message as a whole lowercase word: `b<n>`, `b<n>e`, `b<n>.png` or `b<n>e.png` (R13), a
- * sentence's full stop after it allowed. Matches "b1.png" in "In b1.png, make it red" and "b2e" in "edit b2e."; rejects
- * "ab1", "b1x", "B1" and "b1.jpg". Tester:
- * https://regex101.com/?regex=(%3F%3C!%5Cw)b(%5Cd%2B)(e%3F)(%3F%3A%5C.png)%3F(%3F!%5Cw%7C%5C.%5BA-Za-z0-9%5D)&testString=In%20b1.png%2C%20make%20it%20red%0Aedit%20b2e.%0Aab1%20b1x%20b1.jpg&flags=g */
-const NAMED_IMAGE = /(?<!\w)b(\d+)(e?)(?:\.png)?(?!\w|\.[A-Za-z0-9])/g;
+/** A build's image named in the message as a whole lowercase word: `b<n>`, `b<n>e`, `b<n>e<k>` (k 2 to 5), each perhaps
+ * with `.png` (R13), a sentence's full stop after it allowed. Matches "b1.png" in "In b1.png, make it red", "b2e" in
+ * "edit b2e." and "b2e3"; rejects "ab1", "b1x", "B1", "b2e6" and "b1.jpg". Tester:
+ * https://regex101.com/?regex=%28%3F%3C%21%5Cw%29b%28%5Cd%2B%29%28e%5B2-5%5D%3F%7C%29%28%3F%3A%5C.png%29%3F%28%3F%21%5Cw%7C%5C.%5BA-Za-z0-9%5D%29&testString=In%20b1.png%2C%20make%20it%20red%0Aedit%20b2e.%0Ab2e3%0Aab1%20b1x%20b2e6%20b1.jpg&flags=g */
+const NAMED_IMAGE = /(?<!\w)b(\d+)(e[2-5]?|)(?:\.png)?(?!\w|\.[A-Za-z0-9])/g;
 
 /** The channel-root files the message names as build images, in the text's order (R13): `b1` and `b1.png` are both
  * `b1.png`. */
@@ -805,7 +941,7 @@ const isCase = (value: string): value is Case => (CASES as readonly string[]).in
  * the CHANGE for every case but new. Read from its answer, the values are as it wrote them; checked against the
  * channel (`checkedAnalysis`), an IMAGE is its `/channel` path and a BASE its build's name.
  */
-export type Analysis =
+export type Analysis = (
   | { readonly case: 'new' }
   | { readonly case: 'edit-build' | 'edit-upload'; readonly image: string; readonly change: string }
   | {
@@ -814,10 +950,19 @@ export type Analysis =
       readonly change: string;
       /** `other` when the user asked for the base's job on another model or pipeline, naming none (R32). */
       readonly model?: 'other';
-    };
+    }
+) & {
+  /** Each thing the user asked for, one line each, its placement words the request's own (R28 as amended 2026-12-07,
+   * the owner's "Analyst: lists each thing you asked for on its own line"): an edit's changes, a new picture's hard
+   * constraints. Present only when the analyst listed one or more; carried verbatim to the writer and the critic. */
+  readonly items?: readonly string[];
+};
 
-/** The analyst's answer's lines' keys (R28, R32). */
-type Key = 'CASE' | 'IMAGE' | 'BASE' | 'CHANGE' | 'MODEL';
+/** The most items the analyst lists (its answerSchema's `item_1` to `item_5`). */
+const ITEMS_MAX = 5;
+
+/** The analyst's answer's lines' keys (R28, R32), an item's `ITEM <k>`. */
+type Key = 'CASE' | 'IMAGE' | 'BASE' | 'CHANGE' | 'MODEL' | `ITEM ${string}`;
 
 /** The lines each case takes beside CASE (R28); MODEL, which a redo may carry (R32), is read by modelOf. */
 const CASE_KEYS: Readonly<Record<Case, readonly Key[]>> = {
@@ -828,10 +973,12 @@ const CASE_KEYS: Readonly<Record<Case, readonly Key[]>> = {
   'redo-edit': ['BASE', 'CHANGE'],
 };
 
-/** An answer line's key, read as tolerantly as the writer's `SHAPE:` (any case, Markdown emphasis or a code span).
- * Matches "CASE: new", "**Image:** /channel/b1.png" and "Model: other"; rejects "CASES: new". Tester:
- * https://regex101.com/?regex=%5E%5B*_%60%5D*(case%7Cimage%7Cbase%7Cchange%7Cmodel)%5B*_%60%5D*%5Cs*%3A&testString=CASE%3A%20new%0A**Image%3A**%20%2Fchannel%2Fb1.png%0AModel%3A%20other%0ACASES%3A%20new&flags=i */
-const ANALYSIS_KEY = /^[*_`]*(case|image|base|change|model)[*_`]*\s*:/i;
+/** An answer line's key, read as tolerantly as the writer's `SHAPE:` (any case, Markdown emphasis or a code span), an
+ * item's number captured: `ITEM_2` as the answerSchema's field writes it, or `ITEM 2`. Matches "CASE: new",
+ * "**Image:** /channel/b1.png", "Model: other", "ITEM_2: x" and "item 10: x"; rejects "CASES: new" and "ITEMS: x".
+ * Tester:
+ * https://regex101.com/?regex=%5E%5B%2A_%60%5D%2A%28case%7Cimage%7Cbase%7Cchange%7Cmodel%7Citem%5B%20_%5D%3F%28%5Cd%7B1%2C2%7D%29%29%5B%2A_%60%5D%2A%5Cs%2A%3A&testString=CASE%3A%20new%0A%2A%2AImage%3A%2A%2A%20%2Fchannel%2Fb1.png%0AModel%3A%20other%0AITEM_2%3A%20x%0Aitem%2010%3A%20x%0ACASES%3A%20new%0AITEMS%3A%20x&flags=i */
+const ANALYSIS_KEY = /^[*_`]*(case|image|base|change|model|item[ _]?(\d{1,2}))[*_`]*\s*:/i;
 
 /** The analyst's reasoning lines (R33, R34: its `REASON` and the `FACT_…` fields before it), read as tolerantly as the
  * keys: the director ignores them, so they reach neither the writer, nor the critic, nor the reply. Matches
@@ -881,12 +1028,15 @@ function answerLines(
   if (stray !== undefined)
     return {
       ok: false,
-      why: `the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE or MODEL: ${stray.line.slice(0, SHOWN)}`,
+      why: `the analyst's answer has a line that is not CASE, IMAGE, BASE, CHANGE, MODEL or ITEM: ${stray.line.slice(0, SHOWN)}`,
     };
   const entries = keyed.map(({ line, key }) => {
     const head = key as RegExpExecArray;
-    const name = (head[1] ?? '').toUpperCase() as Key;
-    return { name, value: oneLine(unwrapped(line.slice(head[0].length), name !== 'CHANGE')) };
+    const name: Key =
+      head[2] === undefined ? ((head[1] ?? '').toUpperCase() as Key) : `ITEM ${String(Number(head[2]))}`;
+    // CHANGE and an item are free text, whose last character may be a mark of its own.
+    const free = name === 'CHANGE' || name.startsWith('ITEM');
+    return { name, value: oneLine(unwrapped(line.slice(head[0].length), !free)) };
   });
   const twice = entries.find((e, i) => entries.findIndex((o) => o.name === e.name) !== i);
   if (twice !== undefined) return { ok: false, why: `the analyst's answer has more than one ${twice.name} line` };
@@ -928,6 +1078,31 @@ function modelOf(
 }
 
 /**
+ * The analyst's items (R28 as amended 2026-12-07): its ITEM lines in their numbers' order, numbered on from 1 — each
+ * with something in it and a number from 1 to ITEMS_MAX — or what is wrong.
+ */
+function itemsOf(
+  values: ReadonlyMap<Key, string>,
+): { readonly ok: true; readonly items: readonly string[] } | { readonly ok: false; readonly why: string } {
+  const given = [...values]
+    .filter(([key]) => key.startsWith('ITEM '))
+    .map(([key, value]) => ({ k: Number(key.slice('ITEM '.length)), value }))
+    .sort((a, b) => a.k - b.k);
+  const outside = given.find((g) => g.k < 1 || g.k > ITEMS_MAX);
+  if (outside !== undefined)
+    return { ok: false, why: `the analyst's ITEM ${String(outside.k)} line is not numbered 1 to ${String(ITEMS_MAX)}` };
+  const empty = given.find((g) => g.value === '');
+  if (empty !== undefined) return { ok: false, why: `the analyst's ITEM ${String(empty.k)} line is empty` };
+  return { ok: true, items: given.map((g) => g.value) };
+}
+
+/** An analysis with its items, when there are any. */
+const withItems = <T extends object>(
+  analysis: T,
+  items: readonly string[],
+): T & { readonly items?: readonly string[] } => (items.length === 0 ? analysis : { ...analysis, items });
+
+/**
  * The analyst's answer read strictly (R28): exactly the lines its case takes — `CASE:` one of the five; `IMAGE:` for
  * edit-build and edit-upload, and on a redo allowed and left unread; `BASE:` for redo-generate and redo-edit; `CHANGE:`
  * for all but new, where one is allowed and left unread; `MODEL:` (R32), `other` or `none`, on a redo, and on any
@@ -950,21 +1125,28 @@ export function analysisOf(answer: string): AnalysisRead {
   if (problem !== undefined) return refusedRead(problem);
   const model = modelOf(kase, values.get('MODEL'));
   if (!model.ok) return refusedRead(model.why);
+  const listed = itemsOf(values);
+  if (!listed.ok) return refusedRead(listed.why);
+  const { items } = listed;
   const change = values.get('CHANGE') ?? '';
-  if (kase === 'new') return { ok: true, analysis: { case: kase } };
+  if (kase === 'new') return { ok: true, analysis: withItems({ case: kase }, items) };
   if (kase === 'edit-build' || kase === 'edit-upload')
-    return { ok: true, analysis: { case: kase, image: values.get('IMAGE') ?? '', change } };
+    return { ok: true, analysis: withItems({ case: kase, image: values.get('IMAGE') ?? '', change }, items) };
   const base = values.get('BASE') ?? '';
-  return { ok: true, analysis: { case: kase, base, change, ...(model.other ? { model: 'other' as const } : {}) } };
+  return {
+    ok: true,
+    analysis: withItems({ case: kase, base, change, ...(model.other ? { model: 'other' as const } : {}) }, items),
+  };
 }
 
 /** The analysis as R28's lines, in R28's order: CASE, then IMAGE or BASE, then CHANGE, then a redo's `MODEL: other`
- * when it asks for another model (R32). */
+ * when it asks for another model (R32), then each item as `ITEM <k>: <text>`, verbatim (R28 as amended 2026-12-07). */
 export function analysisLines(analysis: Analysis): string[] {
-  if (analysis.case === 'new') return [`CASE: ${analysis.case}`];
+  const items = (analysis.items ?? []).map((item, i) => `ITEM ${String(i + 1)}: ${item}`);
+  if (analysis.case === 'new') return [`CASE: ${analysis.case}`, ...items];
   const param = 'image' in analysis ? `IMAGE: ${analysis.image}` : `BASE: ${analysis.base}`;
   const model = 'model' in analysis && analysis.model === 'other' ? ['MODEL: other'] : [];
-  return [`CASE: ${analysis.case}`, param, `CHANGE: ${analysis.change}`, ...model];
+  return [`CASE: ${analysis.case}`, param, `CHANGE: ${analysis.change}`, ...model, ...items];
 }
 
 /** The history block's header (R23), the line before one line per build. */
@@ -998,10 +1180,17 @@ export interface AnalystAsk {
 const attachedLine = (path: string): string =>
   `${ATTACHED_HEADER} ${path}${ATTACHED_SAID}${IMAGE_FILE.test(path) ? 'image' : 'file'} with the request below`;
 
-/** The history block's closing line (R35), from two builds on: the oldest listed, by the name its line opens with, so
- * "the first one" is copied, not counted (the real analyst read it as the newest, the list's first line). */
+/** The build a history line is of: its name, a correction's (`b2e`, `b2e5`) cut to its build's (`b2`). Tester:
+ * https://regex101.com/?regex=e%5Cd*%24&testString=b2e%0Ab2e5%0Ab12 */
+const lineBuild = (line: string): string => (line.split(':')[0] ?? '').replace(/e\d*$/, '');
+
+/** The history block's closing line (R35), from two lines on: the oldest listed build, by its name, so "the first
+ * one" is copied, not counted (the real analyst read it as the newest, the list's first line). The oldest build's lines
+ * end the list, but among them the shown picture moves first (`shownFirst`), so the last line may be a correction's,
+ * `b2e`: the line names its build, `b2`, never a correction (the fixture suite at 734ec352c named `b2e` the first
+ * build, and the analyst then read "b2.png" as not in the history). */
 const oldestLine = (history: readonly string[]): string[] =>
-  history.length < 2 ? [] : [`${OLDEST_LISTED}${history.at(-1)?.split(':')[0] ?? ''}`];
+  history.length < 2 ? [] : [`${OLDEST_LISTED}${lineBuild(history.at(-1) ?? '')}`];
 
 /**
  * The analyst's consult (R27, as amended after the A26 run of 2026-11-05): its step, `classify`; the channel's builds;
@@ -1043,19 +1232,19 @@ export function analystAttachedOf(text: string): string[] {
   );
 }
 
-/** A build's image as the analyst may name it, its `/channel/` optional: matches "/channel/b2.png", "b2e.png" and "b2";
- * rejects "b2.jpg" and "/channel/x/b2.png". Tester:
- * https://regex101.com/?regex=%5E(%3F%3A%5C%2Fchannel%5C%2F)%3F(b%5Cd%2Be%3F)(%3F%3A%5C.png)%3F%24&testString=%2Fchannel%2Fb2.png%0Ab2e.png%0Ab2%0Ab2.jpg%0A%2Fchannel%2Fx%2Fb2.png */
-const BUILD_IMAGE = /^(?:\/channel\/)?(b\d+e?)(?:\.png)?$/;
+/** A build's image as the analyst may name it, its `/channel/` optional: matches "/channel/b2.png", "b2e.png",
+ * "b2e4.png" and "b2"; rejects "b2.jpg" and "/channel/x/b2.png". Tester:
+ * https://regex101.com/?regex=%5E%28%3F%3A%5C%2Fchannel%5C%2F%29%3F%28b%5Cd%2B%28%3F%3Ae%5B2-5%5D%3F%29%3F%29%28%3F%3A%5C.png%29%3F%24&testString=%2Fchannel%2Fb2.png%0Ab2e.png%0Ab2e4.png%0Ab2%0Ab2.jpg%0A%2Fchannel%2Fx%2Fb2.png */
+const BUILD_IMAGE = /^(?:\/channel\/)?(b\d+(?:e[2-5]?)?)(?:\.png)?$/;
 /** An upload's file as the analyst may name it, its `/channel/` optional: matches
  * "/channel/upload-0123456789abcdef/mug.png" and "upload-0123456789abcdef/a b.JPG"; rejects
  * "/channel/upload-0123/x.png". Tester:
  * https://regex101.com/?regex=%5E(%3F%3A%5C%2Fchannel%5C%2F)%3F(upload-%5B0-9a-f%5D%7B16%7D)%5C%2F(%5B%5E%2F%5D%2B)%24&testString=%2Fchannel%2Fupload-0123456789abcdef%2Fmug.png%0Aupload-0123456789abcdef%2Fa%20b.JPG%0A%2Fchannel%2Fupload-0123%2Fx.png */
 const UPLOAD_IMAGE = /^(?:\/channel\/)?(upload-[0-9a-f]{16})\/([^/]+)$/;
-/** A build as the analyst may name it for BASE: matches "b2", "/channel/b2e.json" and "b2.png"; rejects "the first
- * mug". Tester:
- * https://regex101.com/?regex=%5E(%3F%3A%5C%2Fchannel%5C%2F)%3F(b%5Cd%2Be%3F)(%3F%3A%5C.png%7C%5C.json)%3F%24&testString=b2%0A%2Fchannel%2Fb2e.json%0Ab2.png%0Athe%20first%20mug */
-const BUILD_NAME = /^(?:\/channel\/)?(b\d+e?)(?:\.png|\.json)?$/;
+/** A build as the analyst may name it for BASE: matches "b2", "/channel/b2e.json", "b2e2" and "b2.png"; rejects "the
+ * first mug". Tester:
+ * https://regex101.com/?regex=%5E%28%3F%3A%5C%2Fchannel%5C%2F%29%3F%28b%5Cd%2B%28%3F%3Ae%5B2-5%5D%3F%29%3F%29%28%3F%3A%5C.png%7C%5C.json%29%3F%24&testString=b2%0A%2Fchannel%2Fb2e.json%0Ab2e2%0Ab2.png%0Athe%20first%20mug */
+const BUILD_NAME = /^(?:\/channel\/)?(b\d+(?:e[2-5]?)?)(?:\.png|\.json)?$/;
 
 /** An image of the channel: a build's at the root (`name` its file), or an upload's in its folder. */
 type ImageRef =
@@ -1099,7 +1288,8 @@ export interface Correction {
     | 'director.change_from_model_word'
     | 'director.edit_attached'
     | 'director.edit_kind_from_image'
-    | 'director.image_build_shown';
+    | 'director.image_build_shown'
+    | 'director.upload_named_build';
   readonly fields: Readonly<Record<string, string>>;
 }
 
@@ -1136,6 +1326,27 @@ function onlyModelPhrase(change: string): boolean {
   return match?.index === 0 && match[0].length === bare.length;
 }
 
+/** A CHANGE that only asks for a better or quicker picture, no thing in it (R36): matches "better picture",
+ * "higher-quality image", "best possible picture" and "higher quality" (an article and a full stop already cut);
+ * rejects "better picture of a red mug", "brighter picture" and "better, higher-quality picture". A CHANGE that is
+ * already the fill is left as it is (correctedModel). Tester:
+ * https://regex101.com/?regex=%5E(%3F%3Abetter%7Cbest%7Chighest%7Chigher%7Chigh%7Cfaster%7Cfastest%7Cquicker%7Cquickest%7Cquick%7Cfast)(%3F%3A%5B-%20%5Dquality%7C%20possible)%3F(%3F%3A%20picture%7C%20image)%3F%24&testString=better%20picture%0Ahigher-quality%20image%0Abest%20possible%20picture%0Ahigher%20quality%0Abetter%20picture%20of%20a%20red%20mug%0Abrighter%20picture%0Abetter%2C%20higher-quality%20picture&flags=i */
+const QUALITY_PICTURE =
+  /^(?:better|best|highest|higher|high|faster|fastest|quicker|quickest|quick|fast)(?:[- ]quality| possible)?(?: picture| image)?$/i;
+
+/** Whether a CHANGE only asks for a better or quicker picture (QUALITY_PICTURE), an article before it and a full stop
+ * after it aside: the analyst's own words for a word on the model, which vary with the history it reads (the gate of
+ * release 0.2.11 saw `none`, `a better picture` and `a better model` for one message), so the director fills it from
+ * the message's word as it fills those two, and the writer's QUALITY reads one wording. */
+function onlyQualityPicture(change: string): boolean {
+  return QUALITY_PICTURE.test(
+    change
+      .trim()
+      .replace(/[.!]$/, '')
+      .replace(/^(?:a|an|the) /i, ''),
+  );
+}
+
 /** The CHANGE a word on the model asks for (R36), in the words of the writer's QUALITY rule. */
 function changeFromModelWord(word: string): string {
   if (/^(?:best|highest)$/i.test(word)) return 'the best possible picture';
@@ -1145,7 +1356,7 @@ function changeFromModelWord(word: string): string {
 
 /** A redo's `MODEL: other` read against the message's own words (correctedRedo, R35, R36): dropped with no word about a
  * model, and a `CHANGE: none` beside it — or a CHANGE that only repeats a word on the model, which is no change to the
- * picture (D169) — filled from the message's word on the model; each correction made is returned for the log, a
+ * picture (D169), or only asks for a better or quicker picture (onlyQualityPicture, 2026-12-08) — filled from the message's word on the model; each correction made is returned for the log, a
  * replaced CHANGE named as `analystChange`. */
 function correctedModel(
   analysis: RedoAnalysis,
@@ -1155,13 +1366,14 @@ function correctedModel(
   if (analysis.model !== 'other') return { analysis, corrections: [] };
   if (!MODEL_WORD.test(message))
     return {
-      analysis: { case: kind, base, change },
+      analysis: withItems({ case: kind, base, change }, analysis.items ?? []),
       corrections: [{ event: 'director.model_other_no_word', fields: { base, message } }],
     };
   const none = change.toLowerCase() === 'none';
-  const word = none || onlyModelPhrase(change) ? MODEL_QUALITY.exec(message) : null;
+  const word = none || onlyModelPhrase(change) || onlyQualityPicture(change) ? MODEL_QUALITY.exec(message) : null;
   if (word === null) return { analysis, corrections: [] };
   const filled = changeFromModelWord(word[1] ?? '');
+  if (filled === change) return { analysis, corrections: [] };
   return {
     analysis: { ...analysis, change: filled },
     corrections: [
@@ -1374,14 +1586,61 @@ function baseRecordOf(
   return { ok: true, record: { command, pipeline, seed, prompt: field('prompt'), aspect: aspect as Aspect } };
 }
 
+/** The build picture an upload's IMAGE is named as, `b<n>.png` or a correction's, when the root holds it; else undefined. */
+function namedBuildOf(
+  image: string,
+  held: ReadonlySet<string>,
+): { readonly upload: string; readonly build: string } | undefined {
+  const ref = imageRef(image);
+  if (ref?.kind !== 'upload') return undefined;
+  const build = imageRef(ref.name);
+  if (build?.kind !== 'build' || build.name !== ref.name || !held.has(build.name)) return undefined;
+  return { upload: pathOf(ref), build: pathOf(build) };
+}
+
 /**
- * An edit's IMAGE checked (R28): its reading corrected first from the image and the root's listing (correctedEdit: the
- * case its image's kind's, a `b<n>e` the channel does not hold its build `b<n>`, each logged at info), then an image of
- * the channel, a PNG or JPEG, that it holds; a refusal names the IMAGE line as the analyst wrote it.
+ * An upload's IMAGE no upload folder holds, while the root holds a build's picture of its file name, is that build's,
+ * an edit-build (R35: what the channel's facts settle, the director settles): asked "In b2.png, add a small white
+ * seagull …", the real analyst wrote b2.png into the upload's folder, `/channel/upload-…/b2.png`, saying b2.png was not
+ * in the history (the fixture suite at c437a922f, release 0.2.11's gate). `held` the root's file names, `uploads` the
+ * upload paths the channel holds (the director lists only the folder an IMAGE names, and only when it would matter).
+ * Any other IMAGE is left as it is: a build's, an upload the channel holds, a name that is no build's picture the root
+ * holds — for correctedEdit and then the check. Pure, so the suites and the analyst eval take it as the director does.
+ */
+export function uploadNamedBuild(
+  analysis: EditAnalysis,
+  held: ReadonlySet<string>,
+  uploads: ReadonlySet<string>,
+): { readonly analysis: EditAnalysis; readonly corrections: readonly Correction[] } {
+  const named = namedBuildOf(analysis.image, held);
+  if (named === undefined || uploads.has(named.upload)) return { analysis, corrections: [] };
+  return {
+    analysis: { ...analysis, case: 'edit-build', image: named.build },
+    corrections: [
+      {
+        event: 'director.upload_named_build',
+        fields: { image: analysis.image, analyst: analysis.case, taken: named.build },
+      },
+    ],
+  };
+}
+
+/**
+ * An edit's IMAGE checked (R28): its reading corrected first from the image and the channel's files — an upload named
+ * as a build's picture that no folder holds is that build's (uploadNamedBuild), then the case its image's kind's and a
+ * `b<n>e` the channel does not hold its build `b<n>` (correctedEdit), each logged at info — then an image of the
+ * channel, a PNG or JPEG, that it holds; a refusal names the IMAGE line as the analyst wrote it.
  */
 async function checkedImage(context: Context, given: EditAnalysis, root: readonly ListedFile[]): Promise<Checked> {
-  const corrected = correctedEdit(given, new Set(root.filter((f) => f.type === 'file').map((f) => f.name)));
-  corrected.corrections.forEach((c) => {
+  const held = new Set(root.filter((f) => f.type === 'file').map((f) => f.name));
+  const upload = imageRef(given.image);
+  const listed =
+    upload?.kind === 'upload' && namedBuildOf(given.image, held) !== undefined && (await holds(context, root, upload))
+      ? [pathOf(upload)]
+      : [];
+  const named = uploadNamedBuild(given, held, new Set(listed));
+  const corrected = correctedEdit(named.analysis, held);
+  [...named.corrections, ...corrected.corrections].forEach((c) => {
     context.log.info(c.event, c.fields);
   });
   const { analysis } = corrected;
@@ -1494,9 +1753,54 @@ const ANALYST_HEADER = 'The analyst read the request as:';
 const EARLIER_CAPTION = 'Earlier caption: ';
 const EARLIER_SHAPE = 'Earlier shape: ';
 const EARLIER_INSTRUCTION = 'Earlier instruction: ';
+const EARLIER_PREFIXES = [EARLIER_CAPTION, EARLIER_SHAPE, EARLIER_INSTRUCTION] as const;
 /** The line before the message in the writer's consult, by its step. */
 const WRITE_CAPTION = 'Write the caption for this request: ';
 const WRITE_INSTRUCTION = 'Write the edit instruction for this request: ';
+
+/** The line, after the analyst's lines, that lists the items naming no side (A71 at 8e4f860ac: the writer copied "to
+ * the side" into its instruction twice). */
+const SIDES_KEY = 'Sides: ';
+/** "Aside", a side named by no word, but "aside from" (none). Matches "the dog moved aside"; rejects "aside from the
+ * tree" and "asides". Tester:
+ * https://regex101.com/?regex=%5Cbaside%5Cb(%3F!%20from)&testString=the%20dog%20moved%20aside%0Aaside%20from%20the%20tree%0Aasides&flags=i */
+const ASIDE = /\baside\b(?! from)/i;
+/** A side named by its word: matches "the dog moved aside to the right"; rejects "a bright lamp" and "leftover".
+ * Tester: https://regex101.com/?regex=%5Cb(%3F%3Aleft%7Cright)%5Cb&testString=the%20dog%20moved%20aside%20to%20the%20right%0Aa%20bright%20lamp%0Aleftover&flags=i */
+const NAMED_SIDE = /\b(?:left|right)\b/i;
+
+/** The items, by number from 1, that put a thing at a side naming none: "to the side", "off to the side", "in the
+ * corner" (placementOf's either side) or "aside". */
+export function sidelessItems(items: readonly string[]): number[] {
+  return items.flatMap((item, i) =>
+    placementOf(item)?.across === 'side' || (ASIDE.test(item) && !NAMED_SIDE.test(item)) ? [i + 1] : [],
+  );
+}
+
+/** The writer's Sides line (R29 as amended 2026-12-08), or none when every item names its side or none places a thing:
+ * the items naming no side, and that the writer chooses one for each and writes it in words — the team's rail, the
+ * choice the writer's. */
+export function sidesLines(analysis: Analysis): string[] {
+  const open = sidelessItems(analysis.items ?? []).map((k) => `ITEM ${String(k)}`);
+  if (open.length === 0) return [];
+  const which =
+    open.length === 1
+      ? `${open.join('')} puts a thing at a side and names none`
+      : `${open.slice(0, -1).join(', ')} and ${open.at(-1) ?? ''} each put a thing at a side and name none`;
+  return [
+    `${SIDES_KEY}${which}. Choose the side yourself — away from where the thing is now, or else the first thing to the left and the next to the right — and write it in words, for example "to the left third of the frame", in place of "to the side" or "aside"; never leave it open.`,
+  ];
+}
+
+/** The lines before a consult's request with its Sides line taken off the end, when it ends with one; and that line. */
+function withoutSides(lines: readonly string[]): { readonly lines: readonly string[]; readonly sides: string[] } {
+  const last = lines.at(-1);
+  return last?.startsWith(SIDES_KEY) === true ? { lines: lines.slice(0, -1), sides: [last] } : { lines, sides: [] };
+}
+
+/** Whether a consult's Sides line is the one its analysis gives, there exactly when an item names no side. */
+const sidesFit = (analysis: Analysis, sides: readonly string[]): boolean =>
+  JSON.stringify(sides) === JSON.stringify(sidesLines(analysis));
 
 /** The writer's consult, as the director writes it and reads it back: the plan and the user's message. */
 export interface WriterAsk extends Plan {
@@ -1510,7 +1814,7 @@ const stepOf = (analysis: Analysis): 'caption' | 'instruct' =>
 /**
  * The writer's consult (R29): its step, with a redo's `seed=<n>`, `pipeline=<id>` and, on another model (R32),
  * `from=<id>` after it for the build's turn; an instruction's `Image: <path>`; the analyst's lines after their header;
- * a redo's earlier caption and shape, or instruction; then the message, last.
+ * a redo's earlier caption and shape, or instruction; the Sides line when an item names no side; then the message, last.
  */
 export function writerAsk(ask: WriterAsk): string {
   const step = stepOf(ask.analysis);
@@ -1533,6 +1837,7 @@ export function writerAsk(ask: WriterAsk): string {
     ANALYST_HEADER,
     ...analysisLines(ask.analysis),
     ...earlier,
+    ...sidesLines(ask.analysis),
     `${step === 'caption' ? WRITE_CAPTION : WRITE_INSTRUCTION}${ask.message}`,
   ].join('\n');
 }
@@ -1585,6 +1890,15 @@ function lineAt(text: string, prefix: string): number {
   return at === -1 ? -1 : at + 1;
 }
 
+/** Whether a writer consult's lines after its analyst header, its last Sides line taken off, are the director's: every
+ * line from the first earlier one an earlier line, each once, and no Sides line left. */
+function linesFit(lines: readonly string[], firstEarlier: number): boolean {
+  const earlier = firstEarlier === -1 ? [] : lines.slice(firstEarlier);
+  const prefixes = earlier.map((l) => EARLIER_PREFIXES.find((p) => l.startsWith(p)));
+  const known = prefixes.every((p, k) => p !== undefined && prefixes.indexOf(p) === k);
+  return known && !lines.some((l) => l.startsWith(SIDES_KEY));
+}
+
 /** Whether a writer consult's notes fit its reading: a redo carries its base's seed and earlier lines, any other case
  * neither; `from` rides exactly on a redo on another model (R32). */
 function notesFit(analysis: Analysis, notes: ReturnType<typeof stepNotes>, hasEarlier: boolean): boolean {
@@ -1596,7 +1910,8 @@ function notesFit(analysis: Analysis, notes: ReturnType<typeof stepNotes>, hasEa
 
 /**
  * The writer's consult read back (writerAsk's inverse), strictly: the step line and its notes, an instruction's image,
- * the analyst's lines (which must read as an analysis of the step's case), a redo's earlier lines, then the message
+ * the analyst's lines (which must read as an analysis of the step's case), a redo's earlier lines, the Sides line
+ * exactly when its analysis gives one, then the message
  * after the first line that opens `Write the …` — every line before it is one line of the director's. Throws on a text
  * the director did not write.
  */
@@ -1610,13 +1925,15 @@ export function writerAskOf(text: string): WriterAsk {
   const write = step === 'caption' ? WRITE_CAPTION : WRITE_INSTRUCTION;
   const at = lineAt(text, write);
   if (at === -1) fail();
-  const lines = text.slice(0, at).split('\n').slice(1, -1);
+  const { lines: kept, sides } = withoutSides(text.slice(0, at).split('\n').slice(1, -1));
+  const lines = [...kept];
   const image = step === 'instruct' ? IMAGE_LINE.exec(lines.shift() ?? '')?.[1] : undefined;
   if (step === 'instruct' && image === undefined) fail();
   if (lines.shift() !== ANALYST_HEADER) fail();
   const firstEarlier = lines.findIndex((l) => l.startsWith('Earlier '));
+  if (!linesFit(lines, firstEarlier)) fail();
   const read = analysisOf((firstEarlier === -1 ? lines : lines.slice(0, firstEarlier)).join('\n'));
-  if (!read.ok || stepOf(read.analysis) !== step) return fail();
+  if (!read.ok || stepOf(read.analysis) !== step || !sidesFit(read.analysis, sides)) return fail();
   const notes = stepNotes(head[2] ?? '');
   const earlier = earlierOf(firstEarlier === -1 ? [] : lines.slice(firstEarlier));
   if (!notesFit(read.analysis, notes, firstEarlier !== -1)) fail();
@@ -1670,30 +1987,70 @@ export function rungTokens(look: Omit<Look, 'n'>): string {
 const EDITED_IMAGE = 'Edited image: ';
 
 /**
- * The critic's consult (R13, R30): the step, build and rungs; the exact preview path and what the user asked for; then
- * the analyst's lines after their header and, for an edit's build, the image it edited — so the critic checks the
- * picture against the analyst's reading, and the reply's turn reads the case back.
+ * The critic's consult's second line, up to the message (R30, R37 (c) as amended 2026-12-07): the picture to judge, by
+ * its preview, and — for a picture made by editing a build's image — that image's preview second, so the critic sees
+ * what changed; an upload has no preview, and a picture drawn again has no source.
  */
-export const lookAsk = (n: number, message: string, rungs: string, analysis: Analysis, edited?: string): string =>
+function lookLead(picture: string, source: string | undefined): string {
+  const judged = `/channel/${picture}-preview.png`;
+  if (source === undefined) return `Call look_at once with exactly ${judged} and nothing else. The user asked for: `;
+  return `Call look_at once with exactly ${judged} and ${source}, in that order, and nothing else: judge the first; the second is the picture it was edited from, to see what changed. The user asked for: `;
+}
+
+/** A build's image's preview (the engine writes `<name>-preview.png` beside it), or undefined for an upload. */
+function previewOf(path: string | undefined): string | undefined {
+  const name = path === undefined ? undefined : BUILD_IMAGE.exec(path)?.[1];
+  return name === undefined ? undefined : `/channel/${name}-preview.png`;
+}
+
+/** The picture a consult's look is of: the last correction's, else the build's own (R37 (c) as amended 2026-12-07). */
+const pictureOf = (n: number, tries: Tries | undefined): string => tries?.tried.at(-1)?.name ?? `b${String(n)}`;
+
+/** The image the picture a look is of was edited from: the build's edited image for the build's own look, a correction's
+ * image for an edit, none for a picture drawn again. */
+const sourceOf = (edited: string | undefined, tries: Tries | undefined): string | undefined => {
+  const last = tries?.tried.at(-1);
+  return last === undefined ? edited : last.base;
+};
+
+/**
+ * The critic's consult (R13, R30): the step, build and rungs; the exact previews and what the user asked for; then the
+ * analyst's lines after their header (its items among them); for an edit's build, the image it edited; and once a
+ * correction has been made (R37 (c) as amended 2026-12-07), the looks before and the corrections so far — the last
+ * correction is the picture judged — so the critic checks the picture against the analyst's reading, and the turn
+ * after reads everything back.
+ */
+export const lookAsk = (
+  n: number,
+  message: string,
+  rungs: string,
+  analysis: Analysis,
+  edited?: string,
+  tries?: Tries,
+): string =>
   [
     `look b${String(n)} ${rungs}`,
-    `Call look_at once with exactly /channel/b${String(n)}-preview.png and nothing else. The user asked for: ${message}`,
+    `${lookLead(pictureOf(n, tries), previewOf(sourceOf(edited, tries)))}${message}`,
     ANALYST_HEADER,
     ...analysisLines(analysis),
     ...(edited === undefined ? [] : [`${EDITED_IMAGE}${edited}`]),
+    ...(tries === undefined ? [] : triesLines(tries)),
   ].join('\n');
 
-/** The critic's consult's body read back (lookAsk's inverse): the message, the analysis and the edited image. */
+/** The critic's consult's body read back (lookAsk's inverse): the message, the analysis, the edited image and, once a
+ * correction has been made, the looks and corrections so far. */
 export interface LookBody {
   readonly message: string;
   readonly analysis: Analysis;
   readonly edited?: string;
+  readonly tries?: Tries;
 }
 
 /**
- * The critic's consult read back, strictly: the message runs from its second line's `The user asked for: ` to the
- * last line that is the analyst's header — the lines after it are the director's, and the message may hold any text,
- * that header too — then the analyst's lines and, last, an edit's image. Throws on a text the director did not write.
+ * The critic's consult read back, strictly: the message runs from its second line's lead to the last line that is the
+ * analyst's header — the lines after it are the director's, and the message may hold any text, that header too — then
+ * the analyst's lines, an edit's image and, last, the looks and corrections, each look before the picture judged.
+ * Throws on a text the director did not write.
  */
 export function lookBodyOf(text: string): LookBody {
   // Unreachable: the critic is consulted only by lookAsk, and a guessed case would say another reading.
@@ -1701,19 +2058,25 @@ export function lookBodyOf(text: string): LookBody {
     throw new Error(`the critic's gather is not the director's consult: ${text.slice(0, SHOWN)}`);
   };
   const n = lookOf([{ text }]).n;
-  const lead = `Call look_at once with exactly /channel/b${String(n)}-preview.png and nothing else. The user asked for: `;
   const start = text.indexOf('\n') + 1;
   const marker = `\n${ANALYST_HEADER}\n`;
   const end = text.lastIndexOf(marker);
-  if (!text.startsWith(lead, start) || end < start + lead.length) fail();
+  if (end < start) fail();
   const tail = text.slice(end + marker.length).split('\n');
-  const edited = tail.at(-1)?.startsWith(EDITED_IMAGE) === true ? tail.pop()?.slice(EDITED_IMAGE.length) : undefined;
-  const read = analysisOf(tail.join('\n'));
+  const kept = takeTries(tail);
+  const tries = kept.tries.tried.length === 0 && kept.tries.looked.length === 0 ? undefined : kept.tries;
+  if (tries !== undefined && !triesFit(n, tries, 0)) fail();
+  const rest = kept.rest;
+  const edited = rest.at(-1)?.startsWith(EDITED_IMAGE) === true ? rest.pop()?.slice(EDITED_IMAGE.length) : undefined;
+  const lead = lookLead(pictureOf(n, tries), previewOf(sourceOf(edited, tries)));
+  if (!text.startsWith(lead, start) || end < start + lead.length) fail();
+  const read = analysisOf(rest.join('\n'));
   if (!read.ok) return fail();
   return {
     message: text.slice(start + lead.length, end),
     analysis: read.analysis,
     ...(edited === undefined ? {} : { edited }),
+    ...(tries === undefined ? {} : { tries }),
   };
 }
 
@@ -1721,14 +2084,16 @@ export function lookBodyOf(text: string): LookBody {
  * https://regex101.com/?regex=%5E(%3F%3Adefault%7Cfaster%7Chigher%7Chighest%7Cnone)%24&testString=none%0Ahigh */
 const QUALITY_TOKEN = /^(?:default|faster|higher|highest|none)$/;
 
-/** A consult's step line: `look b<n>` (the critic's) or `finish b<n>` (the artist's, R37) and one or more `key=value`
- * tokens. Matches "look b1 edit=x s=9 quality=none" and "finish b1 edit=x s=9 quality=none"; rejects "look b1". Tester:
- * https://regex101.com/?regex=%5E(%3F%3Alook%7Cfinish)%20b(%5Cd%2B)((%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B)%2B)%24&testString=look%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Afinish%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Alook%20b1 */
-const STEP_TOKENS = /^(look|finish) b(\d+)((?: [a-z]+=\S+)+)$/;
+/** A consult's step line: `look b<n>` (the critic's), `finish b<n>` (the artist's, R37) or `correct b<n>` (the
+ * writer's and the artist's, R37 (c) as amended 2026-12-07) and one or more `key=value` tokens. Matches
+ * "look b1 edit=x s=9 quality=none", "finish b1 edit=x s=9 quality=none" and "correct b1 edit=x s=9 quality=none";
+ * rejects "look b1". Tester:
+ * https://regex101.com/?regex=%5E%28look%7Cfinish%7Ccorrect%29%20b%28%5Cd%2B%29%28%28%3F%3A%20%5Ba-z%5D%2B%3D%5CS%2B%29%2B%29%24&testString=look%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Afinish%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Acorrect%20b1%20edit%3Dx%20s%3D9%20quality%3Dnone%0Alook%20b1 */
+const STEP_TOKENS = /^(look|finish|correct) b(\d+)((?: [a-z]+=\S+)+)$/;
 
 /** A `look` or `finish` line read back (rungTokens' inverse): undefined when it is not `step`'s, or its tokens lack
  * the edit rung, the seconds or a quality word. */
-function stepLineOf(line: string, step: 'look' | 'finish'): Look | undefined {
+function stepLineOf(line: string, step: 'look' | 'finish' | 'correct'): Look | undefined {
   const head = STEP_TOKENS.exec(line);
   if (head?.[1] !== step) return undefined;
   const tokens = (head[3] ?? '')
@@ -1778,20 +2143,372 @@ export function lookOf(requests: readonly { readonly text: string }[]): Look {
   return look;
 }
 
-/** The critic's verdict: REVISE with its instruction, ACCEPT, or none — an answer with neither word. */
+/** The critic's verdict: REDRAW or REVISE with its instruction, ACCEPT, or none — an answer with none of the words. */
 export type Verdict =
-  { readonly kind: 'revise'; readonly instruction: string } | { readonly kind: 'accept' } | { readonly kind: 'none' };
+  | { readonly kind: 'revise' | 'redraw'; readonly instruction: string }
+  | { readonly kind: 'accept' }
+  | { readonly kind: 'none' };
 
 export function verdictOf(answer: string): Verdict {
-  const revise = REVISE.exec(answer);
-  if (revise !== null) {
-    // The instruction is the rest of the REVISE line: sliced, never a capturing regex over the whole answer.
-    const rest = answer.slice(revise.index + revise[0].length);
+  for (const [kind, word] of [
+    ['redraw', REDRAW],
+    ['revise', REVISE],
+  ] as const) {
+    const found = word.exec(answer);
+    if (found === null) continue;
+    // The instruction is the rest of the line: sliced, never a capturing regex over the whole answer.
+    const rest = answer.slice(found.index + found[0].length);
     const instruction = commandText(rest.split('\n')[0] ?? '');
-    // A REVISE with nothing an editor can do is no instruction: the image stands, and the reply says so.
-    return instruction === '' ? { kind: 'none' } : { kind: 'revise', instruction };
+    // A REVISE or REDRAW with nothing to do is no instruction: the image stands, and the reply says so.
+    return instruction === '' ? { kind: 'none' } : { kind, instruction };
   }
   return ACCEPT.test(answer) ? { kind: 'accept' } : { kind: 'none' };
+}
+
+/** The critic's mark on one item (R30 as amended 2026-12-07): `ITEM <k>: met` or `ITEM <k>: not met`, any case, in
+ * emphasis, perhaps after a list's dash, on its own line or after other words on one (the studio's critic on b19,
+ * 2026-12-08, wrote every mark on one line). Matches "ITEM 1: met — left", "- **Item 2:** NOT MET", "ITEM_3: not met"
+ * and "centred. ITEM 4: not met"; rejects "ITEM 1: mostly met", "ITEM: met", "ITEM1x: met" and "problem 1: met". Tester:
+ * https://regex101.com/?regex=%28%3F%3C%21%5Cw%29item%5B%20_%5D%3F%28%5Cd%7B1%2C2%7D%29%5B%20%5Ct%2A_%60%5D%2A%3A%5B%20%5Ct%2A_%60%5D%2A%28not%20met%7Cmet%29%5Cb&testString=ITEM%201%3A%20met%20%E2%80%94%20left%0A-%20**Item%202%3A**%20NOT%20MET%0AITEM_3%3A%20not%20met%0Acentred.%20ITEM%204%3A%20not%20met%0AITEM%201%3A%20mostly%20met%0AITEM%3A%20met%0AITEM1x%3A%20met%0Aproblem%201%3A%20met&flags=gi */
+const ITEM_MARK = /(?<!\w)item[ _]?(\d{1,2})[ \t*_`]*:[ \t*_`]*(not met|met)\b/gi;
+
+/** The critic's marks on the `count` items: the numbers it said met and not met, each once (its first mark), in order;
+ * a number outside 1 to `count` is not an item of this request and is left out. */
+export function itemMarks(answer: string, count: number): { readonly met: number[]; readonly unmet: number[] } {
+  const marks = new Map<number, boolean>();
+  for (const m of answer.matchAll(ITEM_MARK)) {
+    const k = Number(m[1]);
+    if (k >= 1 && k <= count && !marks.has(k)) marks.set(k, (m[2] ?? '').toLowerCase() === 'met');
+  }
+  const sorted = [...marks].sort(([a], [b]) => a - b);
+  return {
+    met: sorted.filter(([, met]) => met).map(([k]) => k),
+    unmet: sorted.filter(([, met]) => !met).map(([k]) => k),
+  };
+}
+
+/** What one look of the critic decided (R30, R37 (c) as amended 2026-12-07): its verdict and its marks on the items. */
+export interface Judgement {
+  readonly verdict: Verdict;
+  readonly met: readonly number[];
+  readonly unmet: readonly number[];
+}
+
+/** Where an item says a thing goes in the whole picture (R48 (j)): across — left, right, centre, or either side — and
+ * down — top, bottom or middle; either may be left open, never both. */
+export interface Placement {
+  readonly across?: 'left' | 'right' | 'centre' | 'side';
+  readonly down?: 'top' | 'bottom' | 'middle';
+}
+
+/** An item's words, lower case, in order, and its commas, semicolons and full stops, each a token of its own:
+ * "the bottom-left corner, small" gives the, bottom, left, corner, ",", small. Matches "bottom" and "," in
+ * "bottom-left, small"; rejects "-" and "2". Tester:
+ * https://regex101.com/?regex=%5Ba-z%5D%2B%7C%5B%2C%3B.%5D&testString=bottom-left%2C%20small%0A-%0A2&flags=g */
+const TOKEN = /[a-z]+|[,;.]/g;
+/** The words that open a placing phrase ("in the bottom-left corner", "to the side", "at the far right"). */
+const PLACING = new Set(['at', 'on', 'in', 'to', 'toward', 'towards', 'into', 'near', 'along', 'by']);
+/** The words a placing phrase may hold before its place; "either", "both" and "each" make it two places at once. */
+const BEFORE_PLACE = new Set(['the', 'a', 'one', 'far', 'very', 'extreme']);
+const TWO_PLACES = new Set(['either', 'both', 'each']);
+/** A place's words: the two sides, the heights, the centre, and the parts a place is named by. */
+const SIDES = new Set(['left', 'right']);
+const TOPS = new Set(['top', 'upper']);
+const HEIGHTS = new Set([...TOPS, 'bottom', 'lower']);
+const CENTRES = new Set(['centre', 'center', 'middle']);
+const PARTS = new Set(['side', 'sides', 'corner', 'edge', 'half', 'part', 'third', 'hand']);
+const PLACE_WORDS = new Set([...SIDES, ...HEIGHTS, ...CENTRES, ...PARTS]);
+/** What may follow a place for it to be a place in the picture, not a word about a thing ("the top shelf"): the item's
+ * end, a comma or stop, "of", "and", "with", or another placing phrase. */
+const AFTER_PLACE = new Set([',', ';', '.', 'of', 'and', 'with', ...PLACING]);
+/** The picture's own words: a place "of" one of these is a place in the whole picture. */
+const WHOLE_WORDS = new Set([
+  'picture',
+  'image',
+  'frame',
+  'photo',
+  'photograph',
+  'scene',
+  'canvas',
+  'view',
+  'shot',
+  'room',
+  'sky',
+  'background',
+  'composition',
+]);
+/** Words that say a thing is not there: no box can show an absence, so the critic's mark decides. */
+const ABSENT_WORDS = new Set([
+  'no',
+  'not',
+  'without',
+  'remove',
+  'removed',
+  'gone',
+  'nothing',
+  'erase',
+  'erased',
+  'missing',
+]);
+/** Words that say which way a thing faces or moves, not where it is: a "to", "toward" or "into" phrase after one,
+ * straight or past "off", "away", "over" or "back", is a direction ("looking to the right", "running off to the
+ * left"), where "on" or "in" is still a place ("a man running on the left"). */
+const DIRECTION_WORDS = new Set([
+  'looking',
+  'looks',
+  'facing',
+  'faces',
+  'turned',
+  'turning',
+  'turns',
+  'pointing',
+  'points',
+  'leaning',
+  'leans',
+  'leading',
+  'leads',
+  'panned',
+  'panning',
+  'gazing',
+  'glancing',
+  'heading',
+  'moving',
+  'walking',
+  'running',
+  'flying',
+  'blowing',
+  'drifting',
+]);
+const DIRECTION_OPENERS = new Set(['to', 'toward', 'towards', 'into']);
+/** Of those, the ones that look or point "at" a place: "looking at the top" is a direction too. */
+const GAZE_WORDS = new Set(['looking', 'looks', 'gazing', 'glancing', 'pointing', 'points']);
+/** A pose of hair or a head: any placing phrase after one is the pose's way ("hair swept to the left", "head tilted
+ * to the side", "hair parted on the left"). */
+const POSE_WORDS = new Set(['parted', 'swept', 'tilted', 'tilting']);
+const DIRECTION_FILLERS = new Set(['off', 'away', 'over', 'back']);
+/** The parts "hand" names a place before: "the left-hand side", "the right-hand corner"; "his left hand" is no place. */
+const HAND_PARTS = new Set(['side', 'corner', 'edge']);
+/** Words that say a thing is centred, outside a placing phrase ("a centred mug"). */
+const CENTRED = new Set(['centred', 'centered']);
+
+/** One placing phrase: its place words, whether it names two places at once ("on either side", "on the left and
+ * right"), and whether it is a place of another thing ("the right side of the desk"). */
+interface Phrase {
+  readonly words: readonly string[];
+  readonly two: boolean;
+  readonly relative: boolean;
+}
+
+/** The thing "of" names after a place: the last word before the next comma, stop, "and", "with" or placing word. */
+function ofNoun(rest: readonly string[]): string | undefined {
+  const end = rest.findIndex((w) => AFTER_PLACE.has(w) && w !== 'of');
+  return (end === -1 ? rest : rest.slice(0, end)).at(-1);
+}
+
+/** Whether the placing word at token i says a direction, not a place: after a pose word, any opener; after a word of
+ * facing or moving, straight or past "off", "away", "over" or "back", "to", "toward" or "into", or "at" after a word
+ * of looking or pointing. */
+function directionAt(tokens: readonly string[], i: number): boolean {
+  const before = tokens.slice(0, i);
+  const word = before.at(before.findLastIndex((w) => !DIRECTION_FILLERS.has(w))) ?? '';
+  const opener = tokens[i] ?? '';
+  if (POSE_WORDS.has(word)) return true;
+  if (!DIRECTION_WORDS.has(word)) return false;
+  return DIRECTION_OPENERS.has(opener) || (opener === 'at' && GAZE_WORDS.has(word));
+}
+
+/** The placing phrase opened at token i, or undefined when none is: a direction ("looking to the right"), no place
+ * words after the opener, a place followed by a word about a thing, "on top" with no article, "upper" or "lower" with
+ * no part after it, or "hand" with no side, corner or edge after it ("in his left hand"). */
+function phraseAt(tokens: readonly string[], i: number): Phrase | undefined {
+  if (directionAt(tokens, i)) return undefined;
+  const rest = tokens.slice(i + 1);
+  const lead = rest.findIndex((w) => !BEFORE_PLACE.has(w) && !TWO_PLACES.has(w));
+  if (lead === -1) return undefined;
+  const after = rest.slice(lead);
+  const end = after.findIndex((w) => !PLACE_WORDS.has(w));
+  const words = end === -1 ? after : after.slice(0, end);
+  const next = end === -1 ? undefined : after[end];
+  if (words.length === 0 || (next !== undefined && !AFTER_PLACE.has(next))) return undefined;
+  const bare = tokens[i] === 'on' && lead === 0 && words[0] === 'top';
+  const loose = words.some((w, k) => (w === 'upper' || w === 'lower') && !PLACE_WORDS.has(words[k + 1] ?? ''));
+  const hand = words.some((w, k) => w === 'hand' && !HAND_PARTS.has(words[k + 1] ?? ''));
+  // "Side by side": two things beside each other, no place in the picture (the short review of b3ee6dfb8).
+  const paired = tokens[i] === 'by' && tokens[i - 1] === 'side';
+  if (bare || loose || hand || paired) return undefined;
+  const of = next === 'of' ? ofNoun(after.slice(end + 1)) : undefined;
+  return {
+    words,
+    // "on the left and right", "along the top and bottom": a second place straight after "and".
+    two:
+      rest.slice(0, lead).some((w) => TWO_PLACES.has(w)) || (next === 'and' && PLACE_WORDS.has(after[end + 1] ?? '')),
+    relative: of !== undefined && !WHOLE_WORDS.has(of),
+  };
+}
+
+/** The one value of those found, undefined for none, or 'both' for more than one ("on the left … on the right": no
+ * side to check). */
+function oneOf<T extends string>(found: readonly T[]): T | 'both' | undefined {
+  const distinct = [...new Set(found)];
+  return distinct.length > 1 ? 'both' : distinct[0];
+}
+
+/** The side across the phrases name: left or right, else either side for a side or a corner unnamed ("in the
+ * corner": a corner is at a side, whichever), else the centre. */
+function acrossOf(words: readonly string[], side: 'left' | 'right' | undefined): Placement['across'] {
+  if (side !== undefined) return side;
+  if (words.includes('side') || words.includes('corner')) return 'side';
+  return words.some((w) => CENTRES.has(w)) ? 'centre' : undefined;
+}
+
+/**
+ * Where an item says a thing goes in the picture (R48 (j)), read from its placing phrases — a placing word, then the
+ * place: "in the bottom-left corner", "to the side", "at the far right", "in the upper right", "at the middle left" —
+ * or "centred"; undefined when it says no place in the whole picture: no placing phrase, a place of another thing
+ * ("on the right side of the desk"), two places at once ("on either side", "on the left and right", "on the left and …
+ * on the right"), a thing that is not there ("no tree on the left", "the ball not on the left"), a direction ("a man
+ * looking to the right"), or a side word in another sense ("in his right hand", "the top shelf", "a door left open").
+ * "In the corner" is either side, its height open. Reads "a red ball in the bottom-left corner" as left and bottom, "the Space Needle off to the side" as
+ * either side, "a vase at the top centre" as top and centre, "the boat at the middle left" as left and middle.
+ */
+export function placementOf(item: string): Placement | undefined {
+  const tokens = item.toLowerCase().match(TOKEN) ?? [];
+  if (tokens.some((w) => ABSENT_WORDS.has(w))) return undefined;
+  const phrases = tokens.flatMap((w, i) =>
+    PLACING.has(w) ? [phraseAt(tokens, i)].filter((p) => p !== undefined) : [],
+  );
+  if (phrases.some((p) => p.two || p.relative)) return undefined;
+  const words = phrases.flatMap((p) => p.words);
+  if (words.length === 0) return tokens.some((w) => CENTRED.has(w)) ? { across: 'centre' } : undefined;
+  const side = oneOf(words.filter((w): w is 'left' | 'right' => SIDES.has(w)));
+  const height = oneOf(
+    words.filter((w) => HEIGHTS.has(w)).map((w): 'top' | 'bottom' => (TOPS.has(w) ? 'top' : 'bottom')),
+  );
+  if (side === 'both' || height === 'both') return undefined;
+  const across = acrossOf(words, side);
+  const middle = side !== undefined && words.some((w) => CENTRES.has(w)) ? 'middle' : undefined;
+  const down = height ?? middle;
+  if (across === undefined && down === undefined) return undefined;
+  return { ...(across === undefined ? {} : { across }), ...(down === undefined ? {} : { down }) };
+}
+
+/** A thing's box in a picture, in 0 to 1000 of its width and height from its top-left corner. */
+export interface Box {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+/** The fixed bounds of a box's centre (R48 (i)), in 0 to 1000: left under 400, right over 600; top under 450, bottom
+ * over 550. */
+const LEFT_UNDER = 400;
+const RIGHT_OVER = 600;
+const TOP_UNDER = 450;
+const BOTTOM_OVER = 550;
+/** A box's coordinates' range. */
+const BOX_MAX = 1000;
+/** A box's centre is halfway across it. */
+const HALF = 2;
+
+/** The critic's box for an item: `BOX <k>: [x0, y0, x1, y1]` or `BOX <k>: none`, any case, in emphasis, after other
+ * words on a line too, as its marks are; the bracket's numbers are read by boxRead. Matches "BOX 1: [10, 20, 300, 400]",
+ * "- **Box 2:** [0,0,1000,1000]" and "BOX 3: none"; rejects "BOX: [1, 2, 3, 4]" and "inbox 1: [1, 2, 3, 4]". Tester:
+ * https://regex101.com/?regex=(%3F%3C!%5Cw)box%5B%20_%5D%3F(%5Cd%7B1%2C2%7D)%5B%20%5Ct*_%60%5D*%3A%5B%20%5Ct*_%60%5D*(%5C%5B%5B%5E%5C%5D%5Cn%5D*%5C%5D%7Cnone%5Cb)&testString=BOX%201%3A%20%5B10%2C%2020%2C%20300%2C%20400%5D%0A-%20**Box%202%3A**%20%5B0%2C0%2C1000%2C1000%5D%0ABOX%203%3A%20none%0ABOX%3A%20%5B1%2C%202%2C%203%2C%204%5D%0Ainbox%201%3A%20%5B1%2C%202%2C%203%2C%204%5D&flags=gi */
+const BOX_LINE = /(?<!\w)box[ _]?(\d{1,2})[ \t*_`]*:[ \t*_`]*(\[[^\]\n]*\]|none\b)/gi;
+/** One coordinate: up to four digits, perhaps a fraction. Matches "300" and "12.5"; rejects "-3" and "1e3". Tester:
+ *
+ * https://regex101.com/?regex=%5E%5Cd%7B1%2C4%7D(%3F%3A%5C.%5Cd%2B)%3F%24&testString=300%0A12.5%0A-3%0A1e3&flags=gm */
+const COORDINATE = /^\d{1,4}(?:\.\d+)?$/;
+/** A box's four coordinates. */
+const CORNERS = 4;
+
+/** One `BOX <k>:` line's box: null for `none` and for a box that is no box — not four coordinates, a corner past
+ * 1,000, or x0 over x1 or y0 over y1 ("[300, 600]", a centre alone, is none). */
+function boxRead(said: string): Box | null {
+  if (said.toLowerCase() === 'none') return null;
+  const parts = said
+    .slice(1, -1)
+    .split(',')
+    .map((part) => part.trim());
+  if (parts.length !== CORNERS || !parts.every((part) => COORDINATE.test(part))) return null;
+  const [x0, y0, x1, y1] = parts.map(Number) as [number, number, number, number];
+  return x1 <= BOX_MAX && y1 <= BOX_MAX && x0 <= x1 && y0 <= y1 ? { x0, y0, x1, y1 } : null;
+}
+
+/** The critic's boxes on the `count` items, each by its first `BOX <k>:` line (boxRead); an item with no line, or a
+ * number outside 1 to `count`, is not in the map. */
+export function boxesOf(answer: string, count: number): ReadonlyMap<number, Box | null> {
+  return [...answer.matchAll(BOX_LINE)].reduce((boxes, m) => {
+    const k = Number(m[1]);
+    return k < 1 || k > count || boxes.has(k) ? boxes : boxes.set(k, boxRead(m[2] ?? 'none'));
+  }, new Map<number, Box | null>());
+}
+
+/** A box centre's side across, by the fixed bounds. */
+function sideAt(x: number): 'left' | 'right' | 'centre' {
+  if (x < LEFT_UNDER) return 'left';
+  return x > RIGHT_OVER ? 'right' : 'centre';
+}
+
+/** A box centre's height, by the fixed bounds. */
+function heightAt(y: number): 'top' | 'bottom' | 'middle' {
+  if (y < TOP_UNDER) return 'top';
+  return y > BOTTOM_OVER ? 'bottom' : 'middle';
+}
+
+/** Whether a box's centre is where a placement says, by the fixed bounds: a corner needs both its side and its top or
+ * bottom; either side is left or right, never the centre. */
+export function placedAt(placement: Placement, box: Box): boolean {
+  const across = sideAt((box.x0 + box.x1) / HALF);
+  const down = heightAt((box.y0 + box.y1) / HALF);
+  const acrossMet =
+    placement.across === undefined ||
+    placement.across === across ||
+    (placement.across === 'side' && across !== 'centre');
+  return acrossMet && (placement.down === undefined || placement.down === down);
+}
+
+/** The director's marks on the items that say where a thing goes (R48 (j)), by number: met only when the critic's box
+ * is there (placedAt) and the critic did not mark it not met for what else it says — the thing itself, its look, its
+ * size or distance, which no box settles; no box, or `none`, is not met. */
+function placementMarks(answer: string, items: readonly string[], saidUnmet: readonly number[]): Map<number, boolean> {
+  const boxes = boxesOf(answer, items.length);
+  return new Map(
+    items.flatMap((item, i): [number, boolean][] => {
+      const placement = placementOf(item);
+      if (placement === undefined) return [];
+      const k = i + 1;
+      const box = boxes.get(k);
+      const there = box !== undefined && box !== null && placedAt(placement, box);
+      return [[k, there && !saidUnmet.includes(k)]];
+    }),
+  );
+}
+
+/**
+ * The critic's answer as the director takes it (R30, R37 (c) as amended 2026-12-07, R48 (j)): its verdict and its
+ * marks, but an item that says where a thing goes in the picture is met only when the critic's box is there by the
+ * fixed bounds (placementMarks): its box vetoes its words, which never decide a place (they contradicted its box: debt
+ * D381), and its "not met" still stands for what else the item says. An ACCEPT beside an item not met is a REVISE
+ * asking for exactly those items (an unmet item accepted would be delivered as the fix); a REVISE or REDRAW stands.
+ */
+export function judgementOf(answer: string, items: readonly string[]): Judgement {
+  const verdict = verdictOf(answer);
+  const said = itemMarks(answer, items.length);
+  const placed = placementMarks(answer, items, said.unmet);
+  const markOf = (k: number): boolean | undefined => {
+    const director = placed.get(k);
+    if (director !== undefined) return director;
+    if (said.met.includes(k)) return true;
+    return said.unmet.includes(k) ? false : undefined;
+  };
+  const numbers = items.map((_, i) => i + 1);
+  const met = numbers.filter((k) => markOf(k) === true);
+  const unmet = numbers.filter((k) => markOf(k) === false);
+  if (verdict.kind !== 'accept' || unmet.length === 0) return { verdict, met, unmet };
+  const asked = unmet.map((k) => items[k - 1] ?? '').join('; ');
+  return { verdict: { kind: 'revise', instruction: commandText(`Make these true: ${asked}`) }, met, unmet };
 }
 
 /** The critic's `SEEN:` sentence: matches "SEEN: a blue mug"; rejects "seen it". Tester:
@@ -1844,16 +2561,16 @@ interface OtherRung {
 
 /**
  * The reply's line when the message named a rung of the other command's ladder (R24): it is the other command's, and
- * the build ran on its own ladder's rung. A generate's critic's edit takes a named edit rung as its target (R14), so
- * when that edit ran on it the line says so; otherwise it says how to ask for it — an edit of the image the reply
+ * the build ran on its own ladder's rung. A correction may edit on a named edit rung (R14), so when one ran on it the
+ * line says so; otherwise it says how to ask for it — an edit of the image the reply
  * returns, or a new picture.
  */
-function otherLine(other: OtherRung, used: string, edited: { readonly used: string } | undefined): string {
+function otherLine(other: OtherRung, used: string, edits: readonly string[]): string {
   const { value } = other;
   if (other.command === 'edit')
     return `${value} is a generate pipeline: it draws a picture from scratch and cannot change one, so this edit was made with ${used}. To use ${value}, ask for a new picture, naming no image and attaching none.`;
   const head = `${value} is an edit pipeline: it changes an image and cannot draw one from scratch, so this picture was drawn with ${used}`;
-  return edited?.used === value
+  return edits.includes(value)
     ? `${head}; the critic's edit used ${value}.`
     : `${head}. To use ${value}, ask for an edit of an image: In ${other.image}, …`;
 }
@@ -1911,12 +2628,10 @@ interface ReportProps {
   readonly ladder: OfferedLadder;
   readonly used: string;
   readonly seconds: string;
-  /** The critic's edit, when one ran. */
-  readonly edited?: { readonly used: string; readonly seconds: string; readonly instruction: string };
   readonly quality: Quality | 'none';
   /** The target when another rung ran. */
   readonly asked?: string;
-  /** Every rung refused on the way, the build's and the critic's edit's. */
+  /** Every rung refused on the way, the build's and each correction's. */
   readonly refused: readonly Refusal[];
 }
 
@@ -1949,9 +2664,6 @@ function reportLines(props: ReportProps): string[] {
       : [];
   return [
     `Made with ${used.value} (${String(used.steps)} steps) in ${props.seconds} s; it holds about ${String(used.peakGiB)} GiB of memory.`,
-    ...(props.edited === undefined
-      ? []
-      : [`Then edited with ${props.edited.used} in ${props.edited.seconds} s: ${props.edited.instruction}`]),
     ...props.refused.map((r) => `${r.value} was refused (${r.reason}), so the next rung was tried.`),
     ...askedLines(ladder, asked),
     ...(props.quality === 'none' ? ['The writer gave no quality line, so the default was used.'] : []),
@@ -2128,34 +2840,260 @@ export function artistAskOf(text: string): ArtistAsk {
   return { ...plan, image, work: { command, editing: { instruction, ...said } } };
 }
 
-/** The critic's verdict as the artist's `finish` consult carries it (R37 (c)). */
-const VERDICTS = ['accept', 'none', 'revise'] as const;
+// ---------------------------------------------------------------------------------------------------------------------
+// The correction loop (R37 (c) as amended 2026-12-07, the owner: "the critic looks again after every correction",
+// "let's make it 5", and "Workflows that otherwise might be a fixed simple state machine can be highly flexible with AI
+// agents interacting with each other dynamically"). The script holds only the rails: at most CORRECTIONS_MAX
+// corrections; the critic's look after every one, so no picture is ever delivered as the fix unchecked; each
+// correction's image the build's original unless the writer deliberately names an earlier correction; the time each
+// turn may take; and the honest reply. Every choice inside them — what to change, edit or draw again, on which rung,
+// from which picture — is the writer's, consulted again with the critic's itemised verdict, what was tried and the
+// team's lessons (its memory), and the artist runs exactly what it chose.
 
-/** The artist's `finish` consult (R37 (c)): the critic's look line's build and rungs, its verdict and SEEN line, and
- * the build's body — the message, the analyst's reading and an edit's image — for the record and the reply. */
+/** The most corrections a build gets (the owner, 2026-12-07: "it should not stop at 2 - let's make it 5"). */
+export const CORRECTIONS_MAX = 5;
+
+/**
+ * The most agent posts one build makes, each consult a question and its answer: the analyst, the writer, the artist
+ * and the critic; CORRECTIONS_MAX corrections of three consults each (the writer, the artist, the critic's look); the
+ * artist's finish; and the reply. Past the channel's default of 32 a fifth correction and the reply were refused
+ * `budget_exceeded` (release 0.2.11's gate, 2026-12-08), so each build sizes its conversation to this through the
+ * team's allowance (modules/image_generation/team.json: one `build` unit) before the analyst is consulted.
+ */
+export const BUILD_POSTS_MAX = 2 * 4 + 2 * 3 * CORRECTIONS_MAX + 2 + 1;
+
+/** Correction k's files' name (k from 1): `b<n>e`, then `b<n>e2` to `b<n>e5`. */
+export const correctionName = (n: number, k: number): string => `b${String(n)}e${k === 1 ? '' : String(k)}`;
+
+/** The seeds' step between builds: more than CORRECTIONS_MAX, so build n's corrections never meet build n + 1's. */
+const SEED_SPAN = 10;
+
+/** Correction k's seed: never the build's own (n, or a redo's base's, an earlier build's number) and never another
+ * correction's, so no correction repeats a call exactly. */
+export const correctionSeed = (n: number, k: number): number => (n * SEED_SPAN + k) % SEED_MAX;
+
+/** How a correction is made (the writer's MOVE): an edit of an image, or the picture drawn again from a caption. */
+export type Approach = 'edit' | 'redraw';
+
+/** One correction made: its picture, how and on what rung, its seed, the image an edit ran on, the instruction or
+ * caption, the writer's kind of miss and why, and every rung refused on the way. */
+interface Attempt {
+  readonly name: string;
+  readonly approach: Approach;
+  readonly rung: string;
+  readonly seconds: string;
+  readonly seed: number;
+  readonly base?: string;
+  readonly text: string;
+  readonly kind: string;
+  readonly why: string;
+  readonly refused: readonly Refusal[];
+}
+
+/** One of the critic's looks: the picture, the verdict, its SEEN line and the items it marked met and not met. */
+interface Looked {
+  readonly name: string;
+  readonly verdict: Verdict;
+  readonly seen?: string;
+  readonly met: readonly number[];
+  readonly unmet: readonly number[];
+}
+
+/** The looks and the corrections so far, each in order: look i is of the build (i = 0) or of correction i. */
+export interface Tries {
+  readonly looked: readonly Looked[];
+  readonly tried: readonly Attempt[];
+}
+
+const LOOKED_KEY = 'Looked: ';
+const TRIED_KEY = 'Tried: ';
+
+/** A look as its line: one JSON object, so a SEEN line or an instruction of any text rides on one line. */
+const lookedLine = (l: Looked): string =>
+  `${LOOKED_KEY}${JSON.stringify({
+    name: l.name,
+    verdict: l.verdict.kind,
+    ...('instruction' in l.verdict ? { instruction: l.verdict.instruction } : {}),
+    ...(l.seen === undefined ? {} : { seen: l.seen }),
+    met: l.met,
+    unmet: l.unmet,
+  })}`;
+
+/** A correction as its line, one JSON object. */
+const triedLine = (a: Attempt): string =>
+  `${TRIED_KEY}${JSON.stringify({
+    name: a.name,
+    approach: a.approach,
+    rung: a.rung,
+    s: a.seconds,
+    seed: a.seed,
+    ...(a.base === undefined ? {} : { base: a.base }),
+    text: a.text,
+    kind: a.kind,
+    why: a.why,
+    refused: a.refused.map((r) => `${r.value}:${r.reason}`),
+  })}`;
+
+/** The looks' lines, then the corrections'. */
+const triesLines = (tries: Tries): string[] => [...tries.looked.map(lookedLine), ...tries.tried.map(triedLine)];
+
+/** One line's JSON object after `key`, or undefined when the line is not that key's or holds no object. */
+function objectAfter(line: string, key: string): Readonly<Record<string, unknown>> | undefined {
+  if (!line.startsWith(key)) return undefined;
+  try {
+    const value: unknown = JSON.parse(line.slice(key.length));
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isNumbers = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((v) => typeof v === 'number' && Number.isSafeInteger(v));
+const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
+
+/** A look's line read back (lookedLine's inverse), or undefined when it is not one. */
+function lookedOf(line: string): Looked | undefined {
+  const o = objectAfter(line, LOOKED_KEY);
+  if (o === undefined) return undefined;
+  const { name, verdict, instruction, seen, met, unmet } = o;
+  if (!isText(name) || !isNumbers(met) || !isNumbers(unmet) || (seen !== undefined && !isText(seen))) return undefined;
+  let read: Verdict | undefined;
+  if (verdict === 'accept' || verdict === 'none') read = { kind: verdict };
+  else if ((verdict === 'revise' || verdict === 'redraw') && isText(instruction)) read = { kind: verdict, instruction };
+  if (read === undefined) return undefined;
+  return { name, verdict: read, ...(seen === undefined ? {} : { seen }), met, unmet };
+}
+
+/** A correction's line read back (triedLine's inverse), or undefined when it is not one. */
+function triedOf(line: string): Attempt | undefined {
+  const o = objectAfter(line, TRIED_KEY);
+  if (o === undefined) return undefined;
+  const { name, approach, rung, s, seed, base, text, kind, why, refused } = o;
+  const texts = [name, rung, s, text, kind, why].every(isText);
+  if (!texts || (approach !== 'edit' && approach !== 'redraw') || !isTexts(refused)) return undefined;
+  if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || (base !== undefined && !isText(base)))
+    return undefined;
+  return {
+    name: name as string,
+    approach,
+    rung: rung as string,
+    seconds: s as string,
+    seed,
+    ...(base === undefined ? {} : { base }),
+    text: text as string,
+    kind: kind as string,
+    why: why as string,
+    refused: refused.map((r) => ({ value: r.slice(0, r.indexOf(':')), reason: r.slice(r.indexOf(':') + 1) })),
+  };
+}
+
+/** The looks' and corrections' lines at the end of `lines`, taken off it: what is left, and the tries in order. A line
+ * with either key that does not read is left, for the caller's strict read to refuse. */
+function takeTries(lines: readonly string[]): { readonly rest: string[]; readonly tries: Tries } {
+  const isTry = (line: string): boolean => triedOf(line) !== undefined || lookedOf(line) !== undefined;
+  const from = lines.findLastIndex((line) => !isTry(line)) + 1;
+  const tail = lines.slice(from);
+  return {
+    rest: lines.slice(0, from),
+    tries: {
+      looked: tail.flatMap((line) => lookedOf(line) ?? []),
+      tried: tail.flatMap((line) => triedOf(line) ?? []),
+    },
+  };
+}
+
+/**
+ * Whether the tries are the director's own for build n: correction k named correctionName(n, k) and seeded
+ * correctionSeed(n, k), never more than CORRECTIONS_MAX; look 0 of b<n> and look i of correction i; and `extra` more
+ * looks than corrections — 0 in the critic's and the artist's finish consult (the look being made, or given on its own
+ * lines, is the last), 1 in a correct consult (every look made).
+ */
+function triesFit(n: number, tries: Tries, extra: 0 | 1): boolean {
+  const { looked, tried } = tries;
+  if (looked.length !== tried.length + extra || tried.length > CORRECTIONS_MAX) return false;
+  const named = tried.every((a, i) => a.name === correctionName(n, i + 1) && a.seed === correctionSeed(n, i + 1));
+  return named && looked.every((l, i) => l.name === (i === 0 ? `b${String(n)}` : tried[i - 1]?.name));
+}
+
+/** The critic's verdict as the artist's `finish` consult carries it (R37 (c)). */
+const VERDICTS = ['accept', 'none', 'redraw', 'revise'] as const;
+
+/** The artist's `finish` consult (R37 (c)): the critic's look line's build and rungs, its last verdict, SEEN line and
+ * marks on the items, why the corrections stopped before the cap when they did, and the build's body — the message,
+ * the analyst's reading, an edit's image and the looks and corrections before the last look — for the reply. */
 export interface FinishAsk {
   readonly look: Look;
   readonly verdict: Verdict;
   readonly seen?: string;
+  readonly marks?: { readonly met: readonly number[]; readonly unmet: readonly number[] };
+  readonly stopped?: string;
   readonly body: LookBody;
 }
 
+const ITEMS_KEY = 'Items: ';
+const STOPPED_KEY = 'Stopped: ';
+
 /**
- * The artist's `finish` consult: `finish b<n> <tokens>` (the look line's), the verdict, a REVISE's instruction, the
- * critic's SEEN line, an edit's image, the message, then the analyst's lines, last.
+ * The artist's `finish` consult: `finish b<n> <tokens>` (the look line's), the verdict, a REVISE's or REDRAW's
+ * instruction, the critic's SEEN line, its marks, an edit's image, why the corrections stopped, the looks and
+ * corrections, the message, then the analyst's lines, last.
  */
 export function finishAsk(ask: FinishAsk): string {
   const { look, verdict, body } = ask;
   return [
     `finish b${String(look.n)} ${rungTokens(look)}`,
     `${VERDICT_KEY}${verdict.kind}`,
-    ...(verdict.kind === 'revise' ? [`${INSTRUCTION_KEY}${JSON.stringify(verdict.instruction)}`] : []),
+    ...('instruction' in verdict ? [`${INSTRUCTION_KEY}${JSON.stringify(verdict.instruction)}`] : []),
     ...(ask.seen === undefined ? [] : [`${SEEN_KEY}${JSON.stringify(ask.seen)}`]),
+    ...(ask.marks === undefined ? [] : [`${ITEMS_KEY}${JSON.stringify(ask.marks)}`]),
     ...(body.edited === undefined ? [] : [`${IMAGE_KEY}${body.edited}`]),
+    ...(ask.stopped === undefined ? [] : [`${STOPPED_KEY}${JSON.stringify(ask.stopped)}`]),
+    ...(body.tries === undefined ? [] : triesLines(body.tries)),
     `${MESSAGE_KEY}${JSON.stringify(body.message)}`,
     ANALYST_HEADER,
     ...analysisLines(body.analysis),
   ].join('\n');
+}
+
+/** The finish consult's marks line read back, or undefined when it is not one. */
+function marksOf(line: string | undefined): FinishAsk['marks'] {
+  const o = objectAfter(line ?? '', ITEMS_KEY);
+  return o !== undefined && isNumbers(o['met']) && isNumbers(o['unmet'])
+    ? { met: o['met'], unmet: o['unmet'] }
+    : undefined;
+}
+
+/** The finish consult's optional lines from `at`, each in finishAsk's order when present, and the line after them. */
+function finishOptionals(
+  lines: readonly string[],
+  at: number,
+): {
+  readonly seen?: string;
+  readonly marks?: NonNullable<FinishAsk['marks']>;
+  readonly edited?: string;
+  readonly stopped?: string;
+  readonly next: number;
+} {
+  let next = at;
+  const take = <T>(value: T | undefined): T | undefined => {
+    if (value !== undefined) next += 1;
+    return value;
+  };
+  const seen = take(jsonValue(lines[next], SEEN_KEY));
+  const marks = take(marksOf(lines[next]));
+  const edited = take(lines[next]?.startsWith(IMAGE_KEY) === true ? lines[next]?.slice(IMAGE_KEY.length) : undefined);
+  const stopped = take(jsonValue(lines[next], STOPPED_KEY));
+  return {
+    ...(seen === undefined ? {} : { seen }),
+    ...(marks === undefined ? {} : { marks }),
+    ...(edited === undefined ? {} : { edited }),
+    ...(stopped === undefined ? {} : { stopped }),
+    next,
+  };
 }
 
 /** The artist's `finish` consult read back (finishAsk's inverse), strictly. Throws on a text the director did not
@@ -2172,22 +3110,33 @@ export function finishAskOf(text: string): FinishAsk {
   if (kind === undefined || !(VERDICTS as readonly string[]).includes(kind)) return fail();
   at += 1;
   let verdict: Verdict = kind === 'accept' ? { kind: 'accept' } : { kind: 'none' };
-  if (kind === 'revise') {
+  if (kind === 'revise' || kind === 'redraw') {
     const instruction = jsonValue(lines[at], INSTRUCTION_KEY) ?? fail();
-    verdict = { kind: 'revise', instruction };
+    verdict = { kind, instruction };
     at += 1;
   }
-  const seen = jsonValue(lines[at], SEEN_KEY);
-  if (seen !== undefined) at += 1;
-  const edited = lines[at]?.startsWith(IMAGE_KEY) === true ? lines[at]?.slice(IMAGE_KEY.length) : undefined;
-  if (edited !== undefined) at += 1;
-  const message = jsonValue(lines[at], MESSAGE_KEY) ?? fail();
-  const analysis = analysisAfter(lines, at + 1) ?? fail();
+  const { seen, marks, edited, stopped, next } = finishOptionals(lines, at);
+  at = next;
+  const message = lines.findIndex((l, i) => i >= at && l.startsWith(MESSAGE_KEY));
+  if (message === -1) return fail();
+  const kept = takeTries(lines.slice(at, message));
+  if (kept.rest.length > 0) return fail();
+  const tries = kept.tries.looked.length + kept.tries.tried.length === 0 ? undefined : kept.tries;
+  if (tries !== undefined && !triesFit(look.n, tries, 0)) return fail();
+  const said = jsonValue(lines[message], MESSAGE_KEY) ?? fail();
+  const analysis = analysisAfter(lines, message + 1) ?? fail();
   return {
     look,
     verdict,
     ...(seen === undefined ? {} : { seen }),
-    body: { message, analysis, ...(edited === undefined || edited === '' ? {} : { edited }) },
+    ...(marks === undefined ? {} : { marks }),
+    ...(stopped === undefined ? {} : { stopped }),
+    body: {
+      message: said,
+      analysis,
+      ...(edited === undefined || edited === '' ? {} : { edited }),
+      ...(tries === undefined ? {} : { tries }),
+    },
   };
 }
 
@@ -2218,32 +3167,6 @@ export function drewOf(answer: string): Drew {
   return { ok: true, n, rungs };
 }
 
-/** The artist's answer to a `finish` consult, as the director reads it (R37 (d)): the build's files' name, the critic's
- * edit's rung and seconds when it ran, why it failed when it did, the rungs its edit refused, and the ladder of the
- * command the user asked for, from which the director writes the reply's pipeline lines. */
-export interface Finished {
-  readonly name: string;
-  readonly edited?: { readonly used: string; readonly seconds: string };
-  readonly failed?: string;
-  readonly refused: readonly Refusal[];
-  readonly ladder: OfferedLadder;
-}
-
-/** The finish answer's first line, each of its three forms. Matches "kept b3", "edited b3e edit=x s=9" and
- * "unedited b3"; rejects "kept b3e" and "edited b3 edit=x s=9". Testers:
- * https://regex101.com/?regex=%5Ekept%20(b%5Cd%2B)%24&testString=kept%20b3%0Akept%20b3e
- * https://regex101.com/?regex=%5Eedited%20(b%5Cd%2Be)%20edit%3D(%5CS%2B)%20s%3D(%5CS%2B)%24&testString=edited%20b3e%20edit%3Dx%20s%3D9%0Aedited%20b3%20edit%3Dx%20s%3D9
- * https://regex101.com/?regex=%5Eunedited%20(b%5Cd%2B)%24&testString=unedited%20b3%0Aunedited%20b3e */
-const KEPT = /^kept (b\d+)$/;
-const EDITED_HEAD = /^edited (b\d+e) edit=(\S+) s=(\S+)$/;
-const UNEDITED = /^unedited (b\d+)$/;
-const EDIT_FAILED = 'edit failed: ';
-/** The critic's edit ran on no rung (R14): none was left after the refusals the answer lists, or — with none refused —
- * none fits the edit ladder's budget. The director words it as the build's own (noRungLeft), from the answer's data:
- * the words list every refusal again, which the answer's 1,000 characters cannot hold twice. Matches "edit left none"
- * and "edit fits none budget=50.1"; rejects "edit fits none". Tester:
- * https://regex101.com/?regex=%5Eedit%20(%3F%3Aleft%20none%7Cfits%20none%20budget%3D(%5Cd%2B(%3F%3A%5C.%5Cd%2B)%3F))%24&testString=edit%20left%20none%0Aedit%20fits%20none%20budget%3D50.1%0Aedit%20fits%20none */
-const EDIT_NONE = /^edit (?:left none|fits none budget=(\d+(?:\.\d+)?))$/;
 /** A rung the critic's edit refused: matches "refused qwen-image-edit-2511 insufficient_resources"; rejects
  * "refused x". Tester:
  * https://regex101.com/?regex=%5Erefused%20(%5CS%2B)%20(%5Ba-z_%5D%2B)%24&testString=refused%20qwen-image-edit-2511%20insufficient_resources%0Arefused%20x */
@@ -2299,78 +3222,537 @@ function ladderOf(lines: readonly string[]): OfferedLadder | undefined {
   return { argument: 'pipeline', default: fallback, budgetGiB: Number(head[2]), rungs: offered };
 }
 
-/** The artist's finish answer (R37 (d)): its head — `kept b<n>`, `edited b<n>e edit=<rung> s=<seconds>`, or
- * `unedited b<n>` and `edit failed: <the command's line, cut to 120>`, `edit left none` or `edit fits none budget=<b>` — then a `refused <rung> <reason>` line for each rung the edit refused, then
- * the user's command's ladder (ladderLines). */
-export function finishAnswer(head: readonly string[], refused: readonly Refusal[], ladder: OfferedLadder): string {
-  return [...head, ...refused.map((r) => `refused ${r.value} ${r.reason}`), ...ladderLines(ladder)].join('\n');
+// ---------------------------------------------------------------------------------------------------------------------
+// The writer's correction (R37 (c) as amended 2026-12-07): consulted again with everything a choice needs.
+
+/** What a correction starts from besides the pictures, from the build records: the caption, shape and generate rung
+ * the picture was drawn with — the build's own, or for an edit of a drawn build that build's — and an edit build's own
+ * instruction. */
+interface Basis {
+  readonly caption?: string;
+  readonly aspect?: Aspect;
+  readonly pipeline?: string;
+  readonly instruction?: string;
+}
+
+/** The writer's `correct` consult: the build's look line, its body with every look made so far — the job's own memory:
+ * each correction's approach, rung, seed, image and the critic's marks on it — the basis, and the team's notes. */
+export interface CorrectAsk {
+  readonly look: Look;
+  readonly body: LookBody & { readonly tries: Tries };
+  readonly basis: Basis;
+  /**
+   * The team's notes from earlier jobs, one line each: the seam the team-notes plan (IMG-1, after the daemon's team
+   * notes store, M0; .qa/investigations/2026-12-07-teams-flexibility-audit.md) fills. Empty until then: the director
+   * passes none, and the consult then carries no Note: line.
+   */
+  readonly notes: readonly string[];
+}
+
+const BASIS_KEY = 'Basis: ';
+const NOTE_KEY = 'Note: ';
+const RUNGS_KEY = 'Rungs: ';
+/** The line before the message in the writer's `correct` consult, which ends it. */
+const CORRECT_REQUEST = 'Correct the picture for this request: ';
+
+/**
+ * What the team knows of the rungs' ability to make a kind of change, given to the writer with every correction:
+ * measured on the studio, never guessed — the probe of 2026-12-08 (docs/plans/image-generation.md A72;
+ * evals/image-correction/results/37de32c93…-probe/): the UFO request of 2026-12-07 on b18, once on each edit rung and
+ * once as a redraw, each picture looked at.
+ */
+export const RUNG_NOTES =
+  'Asked to move a centred UFO and the Space Needle to the side (one try each, 2026-12-08): firered-image-edit-1-1 moved both and kept the scene; joyai-image-edit moved both but turned the ground to dust; hidream-o1 moved both but redrew the skyline; longcat-image-edit and qwen-image-edit-2511 moved only the UFO; qwen-image-edit-2511-lightning, the default edit, moved nothing; omnigen-v1 barely moved them and broke the Needle. A redraw on hidream-i1-full placed both as asked but lost the skyline.';
+
+/**
+ * The writer's `correct` consult: its step and the look line's tokens; an edit's image; the basis; every look and
+ * correction so far; the team's notes; the rung notes; the analyst's lines; the Sides line when an item names no side;
+ * then the message, last.
+ */
+export function correctAsk(ask: CorrectAsk): string {
+  const { look, body } = ask;
+  return [
+    `correct b${String(look.n)} ${rungTokens(look)}`,
+    ...(body.edited === undefined ? [] : [`${IMAGE_KEY}${body.edited}`]),
+    `${BASIS_KEY}${JSON.stringify(ask.basis)}`,
+    ...triesLines(body.tries),
+    ...ask.notes.map((note) => `${NOTE_KEY}${oneLine(note)}`),
+    `${RUNGS_KEY}${RUNG_NOTES}`,
+    ANALYST_HEADER,
+    ...analysisLines(body.analysis),
+    ...sidesLines(body.analysis),
+    `${CORRECT_REQUEST}${body.message}`,
+  ].join('\n');
+}
+
+/** A basis line read back, or undefined when it is not one. */
+function basisOf(line: string | undefined): Basis | undefined {
+  const o = objectAfter(line ?? '', BASIS_KEY);
+  if (o === undefined) return undefined;
+  const { caption, aspect, pipeline, instruction } = o;
+  if (![caption, pipeline, instruction].every((v) => v === undefined || isText(v))) return undefined;
+  if (aspect !== undefined && (!isText(aspect) || !ASPECTS.includes(aspect))) return undefined;
+  return {
+    ...(caption === undefined ? {} : { caption: caption as string }),
+    ...(aspect === undefined ? {} : { aspect: aspect as Aspect }),
+    ...(pipeline === undefined ? {} : { pipeline: pipeline as string }),
+    ...(instruction === undefined ? {} : { instruction: instruction as string }),
+  };
+}
+
+/** The writer's `correct` consult read back (correctAsk's inverse), strictly. Throws on a text the director did not
+ * write. */
+export function correctAskOf(text: string): CorrectAsk {
+  // Unreachable: the writer is consulted to correct only by correctAsk, and a guessed build would correct another.
+  const fail = (): never => {
+    throw new Error(`the writer's correct consult is not the director's: ${text.slice(0, SHOWN)}`);
+  };
+  const at = lineAt(text, CORRECT_REQUEST);
+  if (at === -1) return fail();
+  const lines = text.slice(0, at).split('\n').slice(0, -1);
+  const look = stepLineOf(lines[0] ?? '', 'correct') ?? fail();
+  let next = 1;
+  const edited = lines[next]?.startsWith(IMAGE_KEY) === true ? lines[next]?.slice(IMAGE_KEY.length) : undefined;
+  if (edited !== undefined) next += 1;
+  const basis = basisOf(lines[next]) ?? fail();
+  const header = lines.indexOf(ANALYST_HEADER, next + 1);
+  if (header === -1) return fail();
+  const notes = lines.slice(next + 1, header).filter((l) => !l.startsWith(RUNGS_KEY));
+  const said = notes.filter((l) => l.startsWith(NOTE_KEY)).map((l) => l.slice(NOTE_KEY.length));
+  const kept = takeTries(notes.filter((l) => !l.startsWith(NOTE_KEY)));
+  if (kept.rest.length > 0 || !triesFit(look.n, kept.tries, 1)) return fail();
+  const { lines: analyst, sides } = withoutSides(lines.slice(header + 1));
+  if (analyst.some((l) => l.startsWith(SIDES_KEY))) fail();
+  const read = analysisOf(analyst.join('\n'));
+  if (!read.ok || !sidesFit(read.analysis, sides)) return fail();
+  return {
+    look,
+    body: {
+      message: text.slice(at + CORRECT_REQUEST.length),
+      analysis: read.analysis,
+      ...(edited === undefined || edited === '' ? {} : { edited }),
+      tries: kept.tries,
+    },
+    basis,
+    notes: said,
+  };
+}
+
+/** The writer's choice for the next correction: edit or draw again; the rung, `same`, `better`, `best` or a ladder id;
+ * the image an edit starts from, `original` or an earlier correction it judged better; a redraw's shape; its kind of
+ * miss and why; and the instruction or caption. */
+export interface Move {
+  readonly approach: Approach;
+  readonly rung: string;
+  readonly base: string;
+  readonly aspect?: Aspect;
+  readonly kind: string;
+  readonly why: string;
+  readonly text: string;
+}
+
+/** A move's line's key, read as tolerantly as the analyst's. Matches "MOVE: edit", "**Rung:** better" and "why: x";
+ * rejects "MOVES: edit". Tester:
+ * https://regex101.com/?regex=%5E%5B*_%60%5D*(kind%7Cmove%7Crung%7Cbase%7Cshape%7Cwhy)%5B*_%60%5D*%5Cs*%3A&testString=MOVE%3A%20edit%0A**Rung%3A**%20better%0Awhy%3A%20x%0AMOVES%3A%20edit&flags=i */
+const MOVE_KEY = /^[*_`]*(kind|move|rung|base|shape|why)[*_`]*\s*:/i;
+/** A rung's token: matches "better" and "qwen-image-edit-2511"; rejects "a better one". Tester:
+ * https://regex101.com/?regex=%5E%5Ba-z0-9%5D%5Ba-z0-9.-%5D*%24&testString=better%0Aqwen-image-edit-2511%0Aa%20better%20one */
+const RUNG_TOKEN = /^[a-z0-9][a-z0-9.-]*$/;
+/** A move's base: `original`, or a correction by its name, perhaps as its file. Matches "original", "b3e" and
+ * "b3e2.png"; rejects "b3". Tester:
+ * https://regex101.com/?regex=%5E(%3F%3Aoriginal%7C(b%5Cd%2Be%5B2-5%5D%3F)(%3F%3A%5C.png)%3F)%24&testString=original%0Ab3e%0Ab3e2.png%0Ab3 */
+const MOVE_BASE = /^(?:original|(b\d+e[2-5]?)(?:\.png)?)$/;
+
+/** The writer's correction read (R37 (c) as amended 2026-12-07): MOVE (edit or redraw) and the instruction or
+ * caption are required; RUNG `same`, BASE `original` and KIND `other` when not given, WHY empty; each key once. What
+ * is wrong is said, never guessed past. */
+export function moveOf(
+  answer: string,
+): { readonly ok: true; readonly move: Move } | { readonly ok: false; readonly why: string } {
+  const lines = answer
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !FENCE.test(l));
+  const keyed = lines.map((line) => ({ line, key: MOVE_KEY.exec(line) }));
+  const values = new Map<string, string>();
+  const names = keyed.flatMap(({ key }) => (key === null ? [] : [(key[1] ?? '').toLowerCase()]));
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  keyed.forEach(({ line, key }) => {
+    if (key !== null) values.set((key[1] ?? '').toLowerCase(), oneLine(unwrapped(line.slice(key[0].length), true)));
+  });
+  if (twice !== undefined) return { ok: false, why: `its ${twice.toUpperCase()} line is given twice` };
+  const approach = values.get('move')?.toLowerCase();
+  if (approach !== 'edit' && approach !== 'redraw')
+    return { ok: false, why: `its MOVE line, ${values.get('move') ?? 'none'}, is neither edit nor redraw` };
+  const rung = (values.get('rung') ?? 'same').toLowerCase();
+  if (!RUNG_TOKEN.test(rung)) return { ok: false, why: `its RUNG line, ${rung}, is no rung` };
+  const base = MOVE_BASE.exec((values.get('base') ?? 'original').toLowerCase());
+  if (base === null)
+    return { ok: false, why: `its BASE line, ${values.get('base') ?? ''}, is neither original nor a correction` };
+  const shape = values.get('shape')?.toLowerCase();
+  if (shape !== undefined && !ASPECTS.includes(shape))
+    return { ok: false, why: `its SHAPE line, ${shape}, is none of ${ASPECTS.join(', ')}` };
+  const text = commandText(
+    oneLine(
+      keyed
+        .filter(({ key }) => key === null)
+        .map(({ line }) => line)
+        .join(' '),
+    ),
+  );
+  if (text === '') return { ok: false, why: `it gives no ${approach === 'edit' ? 'instruction' : 'caption'}` };
+  return {
+    ok: true,
+    move: {
+      approach,
+      rung,
+      base: base[1] ?? 'original',
+      ...(shape === undefined ? {} : { aspect: shape as Aspect }),
+      kind: (values.get('kind') ?? 'other').toLowerCase(),
+      why: values.get('why') ?? '',
+      text,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The artist's correction: exactly what the writer chose.
+
+/** What the artist is asked to make: the writer's move, its rung token measured from `from` (the rung the last picture
+ * of that approach ran on), an edit's image as a path and a redraw's shape. */
+interface Order {
+  readonly approach: Approach;
+  readonly rung: string;
+  readonly from?: string;
+  readonly image?: string;
+  readonly aspect?: Aspect;
+  readonly text: string;
+  readonly kind: string;
+  readonly why: string;
+}
+
+/** The artist's `correct` consult: the look line, the order, and the body with every look made so far. */
+export interface ArtistCorrect {
+  readonly look: Look;
+  readonly order: Order;
+  readonly body: LookBody & { readonly tries: Tries };
+}
+
+const ORDER_KEY = 'Order: ';
+
+/** The artist's `correct` consult: `correct b<n> <tokens>`, the order, an edit's image, the looks and corrections, the
+ * message, then the analyst's lines, last. */
+function artistCorrectAsk(ask: ArtistCorrect): string {
+  const { look, body } = ask;
+  return [
+    `correct b${String(look.n)} ${rungTokens(look)}`,
+    `${ORDER_KEY}${JSON.stringify(ask.order)}`,
+    ...(body.edited === undefined ? [] : [`${IMAGE_KEY}${body.edited}`]),
+    ...triesLines(body.tries),
+    `${MESSAGE_KEY}${JSON.stringify(body.message)}`,
+    ANALYST_HEADER,
+    ...analysisLines(body.analysis),
+  ].join('\n');
+}
+
+/** An order's line read back, or undefined when it is not one: an edit with its image, a redraw with none. */
+function orderOf(line: string | undefined): Order | undefined {
+  const o = objectAfter(line ?? '', ORDER_KEY);
+  if (o === undefined) return undefined;
+  const { approach, rung, from, image, aspect, text, kind, why } = o;
+  if (![rung, text, kind, why].every(isText) || ![from, image].every((v) => v === undefined || isText(v)))
+    return undefined;
+  if ((approach !== 'edit' && approach !== 'redraw') || (approach === 'edit') !== (image !== undefined))
+    return undefined;
+  if (aspect !== undefined && (!isText(aspect) || !ASPECTS.includes(aspect))) return undefined;
+  return {
+    approach,
+    rung: rung as string,
+    ...(from === undefined ? {} : { from: from as string }),
+    ...(image === undefined ? {} : { image: image as string }),
+    ...(aspect === undefined ? {} : { aspect: aspect as Aspect }),
+    text: text as string,
+    kind: kind as string,
+    why: why as string,
+  };
+}
+
+/** The artist's `correct` consult read back (artistCorrectAsk's inverse), strictly. Throws on a text the director did
+ * not write. */
+export function artistCorrectOf(text: string): ArtistCorrect {
+  // Unreachable: the artist is asked to correct only by artistCorrectAsk, and a guessed order would draw another.
+  const fail = (): never => {
+    throw new Error(`the artist's correct consult is not the director's: ${text.slice(0, SHOWN)}`);
+  };
+  const lines = text.split('\n');
+  const look = stepLineOf(lines[0] ?? '', 'correct') ?? fail();
+  const order = orderOf(lines[1]) ?? fail();
+  let at = 2;
+  const edited = lines[at]?.startsWith(IMAGE_KEY) === true ? lines[at]?.slice(IMAGE_KEY.length) : undefined;
+  if (edited !== undefined) at += 1;
+  const message = lines.findIndex((l, i) => i >= at && l.startsWith(MESSAGE_KEY));
+  if (message === -1) return fail();
+  const kept = takeTries(lines.slice(at, message));
+  if (kept.rest.length > 0 || !triesFit(look.n, kept.tries, 1)) return fail();
+  const said = jsonValue(lines[message], MESSAGE_KEY) ?? fail();
+  const analysis = analysisAfter(lines, message + 1) ?? fail();
+  return {
+    look,
+    order,
+    body: {
+      message: said,
+      analysis,
+      ...(edited === undefined || edited === '' ? {} : { edited }),
+      tries: kept.tries,
+    },
+  };
+}
+
+/**
+ * The rung an order aims at on its ladder (R14 as the writer words it): `same` the `from` rung (the ladder's default
+ * when the ladder does not hold it), `better` the next fitting rung above it (the highest fitting when none is above),
+ * `best` the highest fitting rung, an id that rung; undefined for an id the ladder does not hold. The rung that runs is
+ * then chooseRung's, stepping down past refusals as every build does.
+ */
+export function orderTarget(ladder: OfferedLadder, rung: string, from: string | undefined): string | undefined {
+  const held = (value: string | undefined): boolean => ladder.rungs.some((r) => r.value === value);
+  const anchor = from !== undefined && held(from) ? from : ladder.default;
+  const fitting = ladder.rungs.filter((r) => r.fits);
+  const top = (fitting.at(-1) ?? ladder.rungs.at(-1))?.value;
+  if (rung === 'same') return anchor;
+  if (rung === 'best') return top;
+  if (rung === 'better') {
+    const at = ladder.rungs.findIndex((r) => r.value === anchor);
+    return (ladder.rungs.slice(at + 1).find((r) => r.fits) ?? { value: top }).value;
+  }
+  return held(rung) ? rung : undefined;
+}
+
+/** The artist's answer to a correction: `edited b<n>e<k> edit=<rung> s=<seconds> seed=<seed>` or `redrew … generate=…`,
+ * then a `refused <rung> <reason>` line for each rung refused on the way. Matches "edited b3e edit=x s=9 seed=31" and
+ * "redrew b3e2 generate=y s=40 seed=32"; rejects "edited b3 edit=x s=9 seed=31". Tester:
+ * https://regex101.com/?regex=%5E(edited%7Credrew)%20(b%5Cd%2Be%5B2-5%5D%3F)%20(edit%7Cgenerate)%3D(%5CS%2B)%20s%3D(%5CS%2B)%20seed%3D(%5Cd%2B)%24&testString=edited%20b3e%20edit%3Dx%20s%3D9%20seed%3D31%0Aredrew%20b3e2%20generate%3Dy%20s%3D40%20seed%3D32%0Aedited%20b3%20edit%3Dx%20s%3D9%20seed%3D31 */
+const MADE_HEAD = /^(edited|redrew) (b\d+e[2-5]?) (edit|generate)=(\S+) s=(\S+) seed=(\d+)$/;
+
+/** The artist's answer when it made a correction (MADE_HEAD's form): its head, then each rung refused on the way. */
+export function correctedAnswer(
+  approach: Approach,
+  name: string,
+  rung: string,
+  seconds: string,
+  seed: number,
+  refused: readonly Refusal[],
+): string {
+  const [verb, command] = approach === 'edit' ? ['edited', 'edit'] : ['redrew', 'generate'];
+  return [
+    `${verb} ${name} ${command}=${rung} s=${seconds} seed=${String(seed)}`,
+    ...refused.map((r) => `refused ${r.value} ${r.reason}`),
+  ].join('\n');
+}
+
+/** A correction the artist made, as the director reads its answer: the rung, the seconds and every rung refused; or the
+ * line it failed with. */
+export type Corrected =
+  | { readonly ok: true; readonly rung: string; readonly seconds: string; readonly refused: readonly Refusal[] }
+  | { readonly ok: false; readonly said: string };
+
+/** The artist's correction answer read for correction `name` with `seed` by `approach`. Throws on any other answer. */
+export function correctedOf(answer: string, name: string, seed: number, approach: Approach): Corrected {
+  if (answer.startsWith(FAILED) && answer.length > FAILED.length)
+    return { ok: false, said: answer.slice(FAILED.length) };
+  const fail = (): never => {
+    throw new Error(`the artist's correction answer is not one it gives for ${name}: ${answer.slice(0, SHOWN)}`);
+  };
+  const [first = '', ...rest] = answer.split('\n');
+  const head = MADE_HEAD.exec(first) ?? fail();
+  const verb = approach === 'edit' ? ['edited', 'edit'] : ['redrew', 'generate'];
+  if (head[1] !== verb[0] || head[3] !== verb[1] || head[2] !== name || Number(head[6]) !== seed) return fail();
+  const refused = rest.map((l) => {
+    const m = REFUSED_LINE.exec(l) ?? fail();
+    return { value: m[1] ?? '', reason: m[2] ?? '' };
+  });
+  return { ok: true, rung: head[4] ?? '', seconds: head[5] ?? '', refused };
+}
+
+/** A build's record read straight from its path, as a redo's base is (R29), or why it cannot be. */
+async function recordAt(
+  context: Context,
+  name: string,
+): Promise<{ readonly ok: true; readonly record: BaseRecord } | { readonly ok: false; readonly reason: string }> {
+  const read = await recordText(context, `/channel/${name}.json`);
+  return read.ok ? baseRecordOf(read.line) : read;
+}
+
+/** A drawn record's caption, shape and rung. */
+const drawnBasis = (record: BaseRecord): Basis =>
+  record.command === 'generate' ? { caption: record.prompt, aspect: record.aspect, pipeline: record.pipeline } : {};
+
+/**
+ * The basis of build n's corrections, from the records: its own when it was drawn; for an edit, its instruction and,
+ * when it edited a build that was drawn, that build's caption, shape and rung. A record that cannot be read is logged
+ * `director.record_unreadable` at warn and gives nothing: the writer then has no caption to draw again from.
+ */
+async function correctionBasis(context: Context, n: number, edited: string | undefined): Promise<Basis> {
+  const unread = (file: string, reason: string): Basis => {
+    context.log.warn('director.record_unreadable', { file, reason });
+    return {};
+  };
+  const own = await recordAt(context, `b${String(n)}`);
+  if (!own.ok) return unread(`b${String(n)}.json`, own.reason);
+  if (own.record.command === 'generate') return drawnBasis(own.record);
+  const source = edited === undefined ? undefined : BUILD_IMAGE.exec(edited)?.[1];
+  const from = source === undefined ? undefined : await recordAt(context, source);
+  if (from === undefined) return { instruction: own.record.instruction };
+  const drawn = from.ok ? drawnBasis(from.record) : unread(`${source ?? ''}.json`, from.reason);
+  return { instruction: own.record.instruction, ...drawn };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The finish and the reply.
+
+/** The artist's answer to a `finish` consult, as the director reads it (R37 (d)): the ladder of the command the user
+ * asked for, from which the director writes the reply's pipeline lines. The finish runs nothing since 2026-12-07: the
+ * corrections are the writer's and the artist's `correct`. */
+export interface Finished {
+  readonly ladder: OfferedLadder;
+}
+
+/** The finish answer's first line. Matches "kept b3"; rejects "kept b3e". Tester:
+ * https://regex101.com/?regex=%5Ekept%20(b%5Cd%2B)%24&testString=kept%20b3%0Akept%20b3e */
+const KEPT = /^kept (b\d+)$/;
+
+/** The artist's finish answer (R37 (d)): its head `kept b<n>`, then the user's command's ladder (ladderLines). */
+export function finishAnswer(head: readonly string[], ladder: OfferedLadder): string {
+  return [...head, ...ladderLines(ladder)].join('\n');
 }
 
 /** The artist's finish answer read (R37 (d)), for build `b`. Throws on any other answer, or one for another build. */
 export function finishedOf(answer: string, b: string): Finished {
-  const fail = (): never => {
-    throw new Error(`the artist's finish answer is not one it gives for ${b}: ${answer.slice(0, SHOWN)}`);
-  };
   const lines = answer.split('\n');
-  const first = lines[0] ?? '';
-  const kept = KEPT.exec(first);
-  const edited = EDITED_HEAD.exec(first);
-  const unedited = UNEDITED.exec(first);
-  const second = lines[1] ?? '';
-  const none = EDIT_NONE.exec(second);
-  if (unedited !== null && !second.startsWith(EDIT_FAILED) && none === null) fail();
-  const rest = lines.slice(unedited === null ? 1 : 2);
-  const refusals = rest.findIndex((l) => !l.startsWith('refused '));
-  const refused = rest.slice(0, refusals === -1 ? rest.length : refusals).map((l) => {
-    const m = REFUSED_LINE.exec(l);
-    return m === null ? fail() : { value: m[1] ?? '', reason: m[2] ?? '' };
-  });
-  const ladder = ladderOf(rest.slice(refused.length)) ?? fail();
-  if (kept !== null && kept[1] === b) return { name: b, refused, ladder };
-  if (edited !== null && edited[1] === `${b}e`)
-    return { name: `${b}e`, edited: { used: edited[2] ?? '', seconds: edited[3] ?? '' }, refused, ladder };
-  if (unedited === null || unedited[1] !== b) return fail();
-  if (none === null) return { name: b, failed: second.slice(EDIT_FAILED.length), refused, ladder };
-  // "left none" lists the refusals it ran out of; "fits none" has none to list.
-  if ((none[1] === undefined) !== refused.length > 0) return fail();
-  const budgetGiB = none[1] === undefined ? 0 : Number(none[1]);
-  return { name: b, failed: noRungLeft('edit', { budgetGiB }, refused), refused, ladder };
+  const ladder = KEPT.exec(lines[0] ?? '')?.[1] === b ? ladderOf(lines.slice(1)) : undefined;
+  if (ladder === undefined)
+    throw new Error(`the artist's finish answer is not one it gives for ${b}: ${answer.slice(0, SHOWN)}`);
+  return { ladder };
 }
 
-/** The reply's critic line: its SEEN line, or what it did, and a missing verdict or a failed edit said on it. */
-function criticLine(ask: FinishAsk, done: Finished): string {
-  const { seen } = ask;
-  if (ask.verdict.kind === 'accept') return seen ?? 'The critic accepted the image.';
-  if (ask.verdict.kind === 'none')
-    return `${seen ?? 'The critic looked at the image'} — the critic gave no verdict, so the image stands as drawn.`;
-  if (done.failed === undefined) return seen ?? 'The critic asked for an edit.';
-  return `${seen ?? 'The critic asked for an edit'} — the edit failed (${done.failed}), so this is the image as first drawn.`;
-}
+/** The critic's last look, from the finish consult's own lines: of the last correction, or of the build. */
+const lastLook = (ask: FinishAsk): Looked => ({
+  name: pictureOf(ask.look.n, ask.body.tries),
+  verdict: ask.verdict,
+  ...(ask.seen === undefined ? {} : { seen: ask.seen }),
+  met: ask.marks?.met ?? [],
+  unmet: ask.marks?.unmet ?? [],
+});
+
+/** Every look, in order: the build's, then each correction's. */
+const looksOf = (ask: FinishAsk): Looked[] => [...(ask.body.tries?.looked ?? []), lastLook(ask)];
+
+/** Whether the build went into the correction loop: a correction made, the critic's REVISE or REDRAW standing, or the
+ * corrections stopped. A build the critic accepted at once, or gave no verdict on, replies as before. */
+const corrected = (ask: FinishAsk): boolean =>
+  (ask.body.tries?.tried.length ?? 0) > 0 ||
+  ask.stopped !== undefined ||
+  ask.verdict.kind === 'revise' ||
+  ask.verdict.kind === 'redraw';
 
 /**
- * The reply's text (R15, R37 (e)), byte for byte as the director wrote it before the artist: how the request was read
- * (R31); R32's switch line; R24's line when the message named a rung of the other command's; the critic's line; then
- * the artist's lines.
+ * The picture the reply leads with (R37 (c) as amended 2026-12-07): the one the critic accepted; else the closest
+ * attempt — the picture with the most items the critic marked met, the earliest of equals, so the build's own picture
+ * when no mark tells them apart.
+ */
+function headlineOf(ask: FinishAsk): string {
+  const looks = looksOf(ask);
+  const last = looks.at(-1) as Looked;
+  if (last.verdict.kind === 'accept') return last.name;
+  return looks.reduce((best, l) => (l.met.length > best.met.length ? l : best), looks[0] as Looked).name;
+}
+
+/** The reply's files' names, in the order drawn, the headline moved last: the page shows the last as the picture
+ * (applications R109, R110), the others along the way. */
+function replyNames(ask: FinishAsk): string[] {
+  const drawn = [`b${String(ask.look.n)}`, ...(ask.body.tries?.tried ?? []).map((a) => a.name)];
+  const headline = headlineOf(ask);
+  return [...drawn.filter((name) => name !== headline), headline];
+}
+
+/** A count of corrections in words. */
+const corrections = (k: number): string => `${String(k)} correction${k === 1 ? '' : 's'}`;
+
+/** A SEEN line's opening, which seenOf always writes: matches "SEEN: " in "SEEN: a mug"; rejects "a mug". Tester:
+ * https://regex101.com/?regex=%5ESEEN%3A%5Cs*&testString=SEEN%3A%20a%20mug%0Aa%20mug */
+const SEEN_OPENING = /^SEEN:\s*/;
+
+/** A SEEN line's sentence, its `SEEN:` dropped, for a line that is not the reply's critic line. */
+const sentence = (seen: string | undefined): string => (seen ?? 'no SEEN line').replace(SEEN_OPENING, '');
+
+/** A look's verdict in words, and the items it marked not met. */
+function verdictWords(look: Looked): string {
+  const words: Record<Verdict['kind'], string> = {
+    accept: 'accepted',
+    none: 'no verdict',
+    revise: `asked: ${'instruction' in look.verdict ? look.verdict.instruction : ''}`,
+    redraw: `asked to draw it again: ${'instruction' in look.verdict ? look.verdict.instruction : ''}`,
+  };
+  const named = look.unmet.map((k) => `ITEM ${String(k)}`).join(', ');
+  const unmet = look.unmet.length === 0 ? '' : ` (not met: ${named})`;
+  return `${words[look.verdict.kind]}${unmet}`;
+}
+
+/** One correction's line: its picture, how it was made, on what, its seed, and the writer's why. */
+function attemptLine(a: Attempt, k: number): string {
+  const how = a.approach === 'edit' ? `edited ${imageWords(a.base ?? '')}` : 'drawn again from a caption';
+  const why = a.why === '' ? '' : ` — ${a.why}`;
+  return `Correction ${String(k)} (${a.name}): ${how} with ${a.rung} in ${a.seconds} s, seed ${String(a.seed)}${why}`;
+}
+
+/** The history: each look in order, each correction before the look of it. */
+function historyLines(ask: FinishAsk): string[] {
+  const tried = ask.body.tries?.tried ?? [];
+  return looksOf(ask).flatMap((look, i) => {
+    const attempt = tried[i - 1];
+    const seen = `The critic on ${look.name}: ${sentence(look.seen)} — ${verdictWords(look)}`;
+    return attempt === undefined ? [seen] : [attemptLine(attempt, i), seen];
+  });
+}
+
+/** The verdict line after the critic's line (R37 (c) as amended 2026-12-07): ACCEPT naming the picture after its
+ * corrections; else plainly not what was asked, the items still not met, and the closest attempt shown. */
+function statusLine(ask: FinishAsk, items: readonly string[]): string {
+  const last = lastLook(ask);
+  const k = corrections(ask.body.tries?.tried.length ?? 0);
+  if (last.verdict.kind === 'accept') return `ACCEPT: ${last.name}, after ${k}.`;
+  const unmet = last.unmet.map((n) => `ITEM ${String(n)}: ${items[n - 1] ?? ''}`).join('; ');
+  let why = `the critic gave no verdict on ${last.name} after ${k}`;
+  if ('instruction' in last.verdict)
+    why =
+      unmet === ''
+        ? `after ${k} the critic still asks: ${last.verdict.instruction}`
+        : `after ${k} the critic still finds these not met: ${unmet}`;
+  return `REVISE: not what you asked for — ${why}. The picture shown is the closest attempt, ${headlineOf(ask)}.png; it is not what you asked for.`;
+}
+
+/** What to say next when the build is not what was asked. */
+const NEXT_STEP = 'To try again: ask for it drawn again, saying where each thing should be, or name another model.';
+
+/**
+ * The reply's text (R15, R37 (e)): how the request was read (R31); R32's switch line; R24's line; the critic's line;
+ * then, for a build that went into the correction loop (R37 (c) as amended 2026-12-07), the verdict line, why the
+ * corrections stopped, the next step when it is not what was asked; then the artist's lines, the history of looks and
+ * corrections after the first.
  */
 function replyText(ask: FinishAsk, done: Finished): string {
-  const { look, body, verdict } = ask;
-  const b = `b${String(look.n)}`;
+  const { look, body } = ask;
   const used = look.generate ?? look.edit;
-  const first = criticLine(ask, done);
-  const edits =
-    done.edited === undefined || verdict.kind !== 'revise'
-      ? undefined
-      : { ...done.edited, instruction: verdict.instruction };
+  const tried = body.tries?.tried ?? [];
   const report = reportLines({
     ladder: done.ladder,
     used,
     seconds: look.seconds,
-    ...(edits === undefined ? {} : { edited: edits }),
     quality: look.quality,
     ...(look.asked === undefined ? {} : { asked: look.asked }),
-    refused: [...look.refused, ...done.refused],
+    refused: [...look.refused, ...tried.flatMap((a) => a.refused)],
   });
-  return [
+  const head = [
     readAsLine(body.analysis, body.edited),
     ...(look.instead === undefined ? [] : [switchLine(body.analysis, used, look.instead)]),
     ...(look.other === undefined
@@ -2380,14 +3762,31 @@ function replyText(ask: FinishAsk, done: Finished): string {
             {
               value: look.other,
               command: look.generate === undefined ? 'edit' : 'generate',
-              image: done.edited === undefined ? `${b}.png` : `${b}e.png`,
+              image: `${headlineOf(ask)}.png`,
             },
             used,
-            done.edited,
+            tried.filter((a) => a.approach === 'edit').map((a) => a.rung),
           ),
         ]),
-    first,
-    ...report,
+  ];
+  if (!corrected(ask)) {
+    const critic =
+      ask.verdict.kind === 'accept'
+        ? (ask.seen ?? 'The critic accepted the image.')
+        : `${ask.seen ?? 'The critic looked at the image'} — the critic gave no verdict, so the image stands as drawn.`;
+    return [...head, critic, ...report].join('\n');
+  }
+  const last = lastLook(ask);
+  const accepted = last.verdict.kind === 'accept';
+  return [
+    ...head,
+    last.seen ?? `The critic looked at ${last.name}.`,
+    statusLine(ask, body.analysis.items ?? []),
+    ...(ask.stopped === undefined ? [] : [`Corrections stopped: ${ask.stopped}.`]),
+    ...(accepted ? [] : [NEXT_STEP]),
+    ...report.slice(0, 1),
+    ...historyLines(ask),
+    ...report.slice(1),
   ].join('\n');
 }
 
@@ -2434,6 +3833,22 @@ async function consult(
 }
 
 /**
+ * Sizes the build's conversation to BUILD_POSTS_MAX agent posts through the team's allowance, one `build` unit. A refusal
+ * is said to the user and the build is not started, so no build runs short of its posts; any other failure is thrown.
+ */
+async function sizeBuild(context: Context, delivery: Delivery): Promise<boolean> {
+  try {
+    await context.size({ units: { build: 1 } });
+    return true;
+  } catch (error) {
+    if (!(error instanceof HarnessRequestError)) throw error;
+    context.log.warn('director.size_refused', { error: error.message });
+    await say(context, delivery, `the build could not be sized (${error.message}) — send your message again`);
+    return false;
+  }
+}
+
+/**
  * A user message (R27): the two checks that run nothing — two images attached, or no text — answered before anything
  * is read; then the channel listed once, its build records read (R23) and its upload folders listed, and the analyst
  * consulted first, with the message, its attachments, the history and the uploads.
@@ -2454,8 +3869,9 @@ async function started(delivery: Delivery, context: Context): Promise<void> {
     );
     return;
   }
+  if (!(await sizeBuild(context, delivery))) return;
   const root = await channelFiles(context);
-  const [past, uploads] = await Promise.all([history(context, root), uploadImages(context, root)]);
+  const [past, uploads] = await Promise.all([history(context, root, message), uploadImages(context, root)]);
   await consult(
     context,
     delivery,
@@ -2560,42 +3976,229 @@ async function instructed(delivery: Delivery, context: Context, ask: WriterAsk, 
   });
 }
 
-/** The critic's verdict (R15, R37 (c)): the artist asked to finish the build — on REVISE with the critic's one edit —
- * with everything the reply's turn needs. */
+/** Asks the artist to finish the build: the reply's pipeline lines are its (R37 (d)). */
+async function toFinish(context: Context, delivery: Delivery, ask: FinishAsk): Promise<void> {
+  await consult(context, delivery, ARTIST, finishAsk(ask), readAsLine(ask.body.analysis, ask.body.edited));
+}
+
+/** The critic's marks as a finish consult carries them: only on a reading with items. */
+const marksFor = (look: Looked, items: readonly string[]): Pick<FinishAsk, 'marks'> =>
+  items.length === 0 ? {} : { marks: { met: look.met, unmet: look.unmet } };
+
+/**
+ * The finish of a correction loop that stops before the cap (R37 (c) as amended 2026-12-07): the writer's choice
+ * unreadable or naming no picture, or a member that did not answer, or a correction that failed. The last look stands
+ * as the critic gave it, and the reply says why the corrections stopped.
+ */
+function stoppedAsk(look: Look, body: LookBody & { readonly tries: Tries }, why: string): FinishAsk {
+  const latest = body.tries.looked.at(-1) as Looked;
+  const tries = { looked: body.tries.looked.slice(0, -1), tried: body.tries.tried };
+  const rest = {
+    message: body.message,
+    analysis: body.analysis,
+    ...(body.edited === undefined ? {} : { edited: body.edited }),
+  };
+  return {
+    look,
+    verdict: latest.verdict,
+    ...(latest.seen === undefined ? {} : { seen: latest.seen }),
+    ...marksFor(latest, body.analysis.items ?? []),
+    stopped: why,
+    body: { ...rest, ...(tries.tried.length === 0 ? {} : { tries }) },
+  };
+}
+
+/**
+ * The critic's verdict (R15, R30, R37 (c) as amended 2026-12-07), read with its marks on the items: an ACCEPT, no
+ * verdict, or the fifth correction judged asks the artist to finish; a REVISE or REDRAW before the cap consults the
+ * writer again to choose the next correction, with every look and correction so far and the basis from the records.
+ */
 async function judged(delivery: Delivery, context: Context, ask: string, answer: string): Promise<void> {
   const look = lookOf([{ text: ask }]);
   const body = lookBodyOf(ask);
   const seen = seenOf(answer);
+  const items = body.analysis.items ?? [];
+  const { verdict, met, unmet } = judgementOf(answer, items);
+  const latest: Looked = {
+    name: pictureOf(look.n, body.tries),
+    verdict,
+    ...(seen === undefined ? {} : { seen }),
+    met,
+    unmet,
+  };
+  const tries = body.tries ?? { looked: [], tried: [] };
+  const again = (verdict.kind === 'revise' || verdict.kind === 'redraw') && tries.tried.length < CORRECTIONS_MAX;
+  if (!again) {
+    await toFinish(context, delivery, {
+      look,
+      verdict,
+      ...(seen === undefined ? {} : { seen }),
+      ...marksFor(latest, items),
+      body,
+    });
+    return;
+  }
+  const basis = await correctionBasis(context, look.n, body.edited);
+  const every = { ...body, tries: { looked: [...tries.looked, latest], tried: tries.tried } };
+  await consult(
+    context,
+    delivery,
+    WRITER,
+    correctAsk({ look, body: every, basis, notes: [] }),
+    readAsLine(body.analysis, body.edited),
+  );
+}
+
+/** The rung the writer's `same` and `better` are measured from (R37 (c) as amended 2026-12-07): the last correction's
+ * of that approach; else for an edit the look line's edit rung, for a redraw the build's or its edited build's
+ * generate rung. */
+function fromRung(look: Look, tried: readonly Attempt[], basis: Basis, approach: Approach): string | undefined {
+  const last = tried.filter((a) => a.approach === approach).at(-1)?.rung;
+  if (last !== undefined) return last;
+  return approach === 'edit' ? look.edit : (look.generate ?? basis.pipeline);
+}
+
+/**
+ * The writer's correction (R37 (c) as amended 2026-12-07): read strictly and checked against the rails — an edit
+ * starts from the build's original image, or a correction already made that the writer names; anything else stops
+ * the corrections, said in the reply — then logged `director.correction_chosen` at info with the writer's why, and
+ * asked of the artist exactly as chosen.
+ */
+async function chosen(delivery: Delivery, context: Context, ask: string, answer: string): Promise<void> {
+  const { look, body, basis } = correctAskOf(ask);
+  const read = moveOf(answer);
+  if (!read.ok) {
+    await toFinish(context, delivery, stoppedAsk(look, body, `the writer's correction could not be read: ${read.why}`));
+    return;
+  }
+  const { move } = read;
+  const b = `b${String(look.n)}`;
+  const original = body.edited ?? `/channel/${b}.png`;
+  const made = body.tries.tried.some((a) => a.name === move.base);
+  const chosenImage = made ? `/channel/${move.base}.png` : undefined;
+  const image = move.base === 'original' ? original : chosenImage;
+  if (move.approach === 'edit' && image === undefined) {
+    const why = `the writer chose to edit ${move.base}, which is no correction of ${b} made so far`;
+    await toFinish(context, delivery, stoppedAsk(look, body, why));
+    return;
+  }
+  const from = fromRung(look, body.tries.tried, basis, move.approach);
+  const order: Order = {
+    approach: move.approach,
+    rung: move.rung,
+    ...(from === undefined ? {} : { from }),
+    ...(move.approach === 'edit' ? { image } : { aspect: move.aspect ?? basis.aspect ?? 'square' }),
+    text: move.text,
+    kind: move.kind,
+    why: move.why,
+  };
+  context.log.info('director.correction_chosen', {
+    build: b,
+    correction: body.tries.tried.length + 1,
+    kind: move.kind,
+    approach: move.approach,
+    rung: move.rung,
+    image: order.image ?? 'none',
+    why: move.why,
+  });
   await consult(
     context,
     delivery,
     ARTIST,
-    finishAsk({ look, verdict: verdictOf(answer), ...(seen === undefined ? {} : { seen }), body }),
+    artistCorrectAsk({ look, order, body }),
     readAsLine(body.analysis, body.edited),
   );
 }
 
 /**
- * The reply: every picture the build drew, in the order drawn, each followed by its record — `b<n>.png`, `b<n>.json`,
- * then after the critic's edit `b<n>e.png`, `b<n>e.json` (applications R109, 2026-12-05: the owner asked to see the
- * pictures along the way) — never the preview; its text R15's lines.
+ * The reply's files: every picture the build drew, in replyNames' order — the build's own and its corrections as
+ * drawn, the headline moved last (applications R109, 2026-12-05: the owner asked to see the pictures along the way;
+ * R37 (e) as amended 2026-12-07) — then the headline's record; never a preview. One record, not each picture's: a
+ * build of five corrections draws six pictures, and six with their records were 12 files, past the 10 a reply returns
+ * (MAX_FILES_PER_MESSAGE), so its reply was refused whole (release 0.2.11's gate, 2026-12-08). Each record stays in the
+ * channel, where the history reads it; at most 7 files.
  */
+export function replyFiles(names: readonly string[]): string[] {
+  const headline = names.at(-1);
+  if (headline === undefined) throw new Error('a reply names at least one picture');
+  return [...names.map((name) => `/channel/${name}.png`), `/channel/${headline}.json`];
+}
+
+/** The reply: replyFiles, its text R15's lines; a refusal said with the text. */
 async function reply(delivery: Delivery, context: Context, names: readonly string[], text: string): Promise<void> {
-  const files = names.flatMap((name) => [`/channel/${name}.png`, `/channel/${name}.json`]);
+  const files = replyFiles(names);
   const posted = await context.replyWithFiles({ conversation: delivery.message.conversation, text, files });
   if (!posted.ok) await say(context, delivery, `${text} — the files were refused: ${posted.reason}`);
 }
 
 /**
+ * Notes which picture a corrected build's reply shows (R37 (c) as amended 2026-12-07, R1-DESIGN-001): the history of a
+ * later message says it, so a follow-up such as "make the mug bigger" edits the picture the user saw, not the newest
+ * correction. A refused write is logged `director.shown_unwritten` at warn and the reply still goes: the history then
+ * says what it said before the director noted it.
+ */
+async function noteShown(context: Context, n: number, picture: string): Promise<void> {
+  const written = await tool(context, 'write_file', {
+    path: `/channel/${shownFile(n)}`,
+    content: shownText(n, picture),
+  });
+  let error: unknown;
+  try {
+    error = (JSON.parse(written) as { error?: unknown }).error;
+  } catch {
+    throw new Error(`write_file answered no JSON: ${written.slice(0, SHOWN)}`);
+  }
+  if (error !== undefined)
+    context.log.warn('director.shown_unwritten', {
+      build: `b${String(n)}`,
+      reason: typeof error === 'string' ? error : JSON.stringify(error),
+    });
+}
+
+/**
  * The artist's answer (R37 (d)): to a build, the critic consulted on what it drew, or its failure said under the
- * reading; to a finish, the reply with the files it names.
+ * reading; to a correction, the critic consulted on it — every correction is looked at, so none is delivered unchecked
+ * (R37 (c) as amended 2026-12-07) — or, when it failed, the finish with why; to a finish, the reply with every picture
+ * drawn, the headline last.
  */
 async function fromArtist(delivery: Delivery, context: Context, ask: string, answer: string): Promise<void> {
   if (ask.startsWith('finish ')) {
     const finish = finishAskOf(ask);
-    const b = `b${String(finish.look.n)}`;
-    const done = finishedOf(answer, b);
-    await reply(delivery, context, done.name === b ? [b] : [b, done.name], replyText(finish, done));
+    const done = finishedOf(answer, `b${String(finish.look.n)}`);
+    if (corrected(finish)) await noteShown(context, finish.look.n, headlineOf(finish));
+    await reply(delivery, context, replyNames(finish), replyText(finish, done));
+    return;
+  }
+  if (ask.startsWith('correct ')) {
+    const { look, order, body } = artistCorrectOf(ask);
+    const k = body.tries.tried.length + 1;
+    const name = correctionName(look.n, k);
+    const seed = correctionSeed(look.n, k);
+    const made = correctedOf(answer, name, seed, order.approach);
+    if (!made.ok) {
+      await toFinish(context, delivery, stoppedAsk(look, body, made.said));
+      return;
+    }
+    const attempt: Attempt = {
+      name,
+      approach: order.approach,
+      rung: made.rung,
+      seconds: made.seconds,
+      seed,
+      ...(order.image === undefined ? {} : { base: order.image }),
+      text: order.text,
+      kind: order.kind,
+      why: order.why,
+      refused: made.refused,
+    };
+    const tries = { looked: body.tries.looked, tried: [...body.tries.tried, attempt] };
+    await consult(
+      context,
+      delivery,
+      CRITIC,
+      lookAsk(look.n, body.message, rungTokens(look), body.analysis, body.edited, tries),
+      readAsLine(body.analysis, body.edited),
+    );
     return;
   }
   const made = artistAskOf(ask);
@@ -2615,18 +4218,48 @@ async function fromArtist(delivery: Delivery, context: Context, ask: string, ans
 }
 
 /**
+ * The finish a gather no member answered asks for inside the correction loop (R37 (c) as amended 2026-12-07): the
+ * writer's or the artist's `correct`, or the critic's look at a correction; the pictures drawn are then delivered with
+ * why the corrections stopped, never lost. Undefined for any other gather, which is said as before.
+ */
+function unansweredInLoop(from: string, ask: string): FinishAsk | undefined {
+  if (from === WRITER && ask.startsWith('correct ')) {
+    const { look, body } = correctAskOf(ask);
+    return stoppedAsk(look, body, 'the writer did not answer');
+  }
+  if (from === ARTIST && ask.startsWith('correct ')) {
+    const { look, body } = artistCorrectOf(ask);
+    return stoppedAsk(look, body, 'the artist did not answer');
+  }
+  if (from !== CRITIC) return undefined;
+  const body = lookBodyOf(ask);
+  if (body.tries === undefined) return undefined;
+  const look = lookOf([{ text: ask }]);
+  return {
+    look,
+    verdict: { kind: 'none' },
+    stopped: `the critic did not answer about ${pictureOf(look.n, body.tries)}`,
+    body,
+  };
+}
+
+/**
  * The checked reading's `Read as:` line a gather's own consult carries (R31 as amended 2026-11-05): the writer's, the
  * artist's and the critic's, each read back strictly from the director's own text; none for the analyst's, which
  * comes before any reading, or for a member not in the build.
  */
 function readAsOf(from: string, ask: string): string | undefined {
   if (from === WRITER) {
+    if (ask.startsWith('correct ')) {
+      const { body } = correctAskOf(ask);
+      return readAsLine(body.analysis, body.edited);
+    }
     const written = writerAskOf(ask);
     return readAsLine(written.analysis, written.image);
   }
   if (from === ARTIST) {
-    if (ask.startsWith('finish ')) {
-      const { body } = finishAskOf(ask);
+    if (ask.startsWith('finish ') || ask.startsWith('correct ')) {
+      const { body } = ask.startsWith('finish ') ? finishAskOf(ask) : artistCorrectOf(ask);
       return readAsLine(body.analysis, body.edited);
     }
     const made = artistAskOf(ask);
@@ -2654,11 +4287,14 @@ async function director(delivery: Delivery, context: Context): Promise<void> {
   // harness refuses an empty post, and the user would be left unanswered. The writer's, the artist's and the critic's
   // consults carry the checked reading, said first (R31 as amended); the analyst's comes before any.
   if (answer.trim() === '') {
+    const stopped = unansweredInLoop(from, ask);
+    if (stopped !== undefined) return toFinish(context, delivery, stopped);
     await say(context, delivery, `${from} did not answer — send your message again`, readAsOf(from, ask));
     return;
   }
   if (from === ANALYST) return analysed(delivery, context, analystMessageOf(ask), analystAttachedOf(ask), answer);
   if (from === WRITER) {
+    if (ask.startsWith('correct ')) return chosen(delivery, context, ask, answer);
     const written = writerAskOf(ask);
     return stepOf(written.analysis) === 'instruct'
       ? instructed(delivery, context, written, answer)
@@ -2829,31 +4465,78 @@ async function made(context: Context, names: CommandNames, ladders: Ladders, ask
     : edited(context, names, ladders, plan, work.editing);
 }
 
-/** The critic's verdict, finished (R15, R37 (c)): ACCEPT or no verdict keeps the image; REVISE runs exactly one edit —
- * on the rung the look line names, stepping down as the build did, carrying the build's request, case and base. The
- * answer names the files and carries the reply's pipeline lines. */
-async function finished(context: Context, names: CommandNames, ladders: Ladders, ask: FinishAsk): Promise<string> {
-  const { look, body, verdict } = ask;
-  const b = `b${String(look.n)}`;
-  const ladder = look.generate === undefined ? ladders.edit : ladders.generate;
-  if (verdict.kind !== 'revise') return finishAnswer([`kept ${b}`], [], ladder);
-  const laddered = await runLaddered(context, names.edit, ladders.edit, (t) => chooseRung(ladders.edit, look.edit, t), {
-    image: `/channel/${b}.png`,
-    instruction: verdict.instruction,
-    seed: look.n,
-    out: '/channel/',
-    name: `${b}e`,
-    ...recordArgs(body.message, body.analysis),
+/** The build finished (R15, R37 (c)): it runs nothing — every correction was the artist's `correct` — and answers
+ * `kept b<n>` with the user's command's ladder, from which the director writes the reply's pipeline lines. */
+function finished(ladders: Ladders, ask: FinishAsk): string {
+  const ladder = ask.look.generate === undefined ? ladders.edit : ladders.generate;
+  return finishAnswer([`kept b${String(ask.look.n)}`], ladder);
+}
+
+/** What the record of correction k carries for later notes (R37 (c) as amended 2026-12-07; IMG-1 reads it): the
+ * build it corrects, the writer's approach, rung token, kind of miss and why, and the look it answered with the
+ * critic's marks — as one JSON line, the why cut so the line stays within a command's argument. */
+function correctionRecord(ask: ArtistCorrect, k: number): string {
+  const { look, order, body } = ask;
+  const answered = body.tries.looked.at(-1) as Looked;
+  return JSON.stringify({
+    k,
+    of: `b${String(look.n)}`,
+    approach: order.approach,
+    rung: order.rung,
+    kind: order.kind,
+    why: cut(order.why, EDIT_WHY_MAX * 3),
+    answered: answered.name,
+    verdict: answered.verdict.kind,
+    met: answered.met,
+    unmet: answered.unmet,
   });
-  const result = laddered.ran === undefined ? undefined : resultOf(laddered.ran.content);
-  const seconds = result === undefined ? undefined : secondsOf('EDITED', result.stdout);
-  if (laddered.ran === undefined || result === undefined || result.exit_code !== 0 || seconds === undefined) {
-    let why = `${EDIT_FAILED}${result === undefined ? '' : cut(failureLine(result), EDIT_WHY_MAX)}`;
-    if (result === undefined)
-      why = laddered.refused.length > 0 ? 'edit left none' : `edit fits none budget=${String(ladders.edit.budgetGiB)}`;
-    return finishAnswer([`unedited ${b}`, why], laddered.refused, ladder);
-  }
-  return finishAnswer([`edited ${b}e edit=${laddered.ran.rung.value} s=${seconds}`], laddered.refused, ladder);
+}
+
+/**
+ * A correction the writer chose, run exactly (R37 (c) as amended 2026-12-07): name correctionName(n, k) and seed
+ * correctionSeed(n, k), its rung the order's on its approach's ladder (orderTarget), stepping down as every build
+ * does; an edit of the order's image by its instruction, or a picture drawn again from its caption and shape; the
+ * record carrying the build's request, case and base and the correction's own facts. The answer is the rung, seconds
+ * and seed, or `failed:` and why.
+ */
+async function correction(
+  context: Context,
+  names: CommandNames,
+  ladders: Ladders,
+  ask: ArtistCorrect,
+): Promise<string> {
+  const { look, order, body } = ask;
+  const k = body.tries.tried.length + 1;
+  const name = correctionName(look.n, k);
+  const seed = correctionSeed(look.n, k);
+  const command = order.approach === 'edit' ? 'edit' : 'generate';
+  const ladder = ladders[command];
+  const target = orderTarget(ladder, order.rung, order.from);
+  if (target === undefined)
+    return `${FAILED}correction ${String(k)} (${name}) asked for ${order.rung}, which is no ${command} pipeline here`;
+  const work =
+    order.approach === 'edit'
+      ? { image: order.image ?? '', instruction: order.text }
+      : { prompt: order.text, aspect: order.aspect ?? 'square' };
+  const built = await build(context, command, names[command], ladder, (t) => chooseRung(ladder, target, t), {
+    ...work,
+    seed,
+    out: '/channel/',
+    name,
+    ...recordArgs(body.message, body.analysis),
+    correction: correctionRecord(ask, k),
+  });
+  if (!built.ok) return `${FAILED}correction ${String(k)} (${name}) failed: ${cut(built.why, FAILED_MAX)}`;
+  return correctedAnswer(order.approach, name, built.rung.value, built.seconds, seed, built.refused);
+}
+
+/** One of the artist's questions, answered: a finish, a correction or a build. */
+async function artistAnswer(context: Context, text: string): Promise<string> {
+  const names = commandNames(context.tools.definitions.map((d) => d.function.name));
+  const ladders = laddersOf(context.modules, names);
+  if (text.startsWith('finish ')) return finished(ladders, finishAskOf(text));
+  if (text.startsWith('correct ')) return correction(context, names, ladders, artistCorrectOf(text));
+  return made(context, names, ladders, artistAskOf(text));
 }
 
 /**
@@ -2867,12 +4550,7 @@ async function artist(delivery: Delivery, context: Context): Promise<void> {
     await say(context, delivery, 'the artist draws only what the director asks — send your message to the director');
     return;
   }
-  const names = commandNames(context.tools.definitions.map((d) => d.function.name));
-  const ladders = laddersOf(context.modules, names);
-  const { text } = delivery.message;
-  const answer = text.startsWith('finish ')
-    ? await finished(context, names, ladders, finishAskOf(text))
-    : await made(context, names, ladders, artistAskOf(text));
+  const answer = await artistAnswer(context, delivery.message.text);
   // A call's answer is at most CALL_MAX_ANSWER_CHARS: one longer is a defect of this script, said by name, never sent
   // to be refused (the studio's eval, 2026-12-05: a 1,074-character answer crashed the artist mid-build).
   if (answer.length > CALL_MAX_ANSWER_CHARS)

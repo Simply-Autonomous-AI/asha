@@ -1,0 +1,202 @@
+{
+  "kind": "hosted",
+  "id": "joyai-image-edit",
+  "repo": "jdopensource/JoyAI-Image-Edit-Diffusers",
+  "revision": "4b41fb25d961f37668750178ccbb380da326201c",
+  "weights": "transformer/diffusion_pytorch_model-00001-of-00007.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 5839,
+      "sha256": "b00aee59882fac1bcdd3d02f65122b3c16827c87fcec44f3705ba11fdf016760"
+    },
+    {
+      "path": "model_index.json",
+      "size": 509,
+      "sha256": "ac208770d058949f2ac2bbff992caf828197b4c0d308f55fc689b526d9b65dd7"
+    },
+    {
+      "path": "processor/added_tokens.json",
+      "size": 707,
+      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+    },
+    {
+      "path": "processor/chat_template.jinja",
+      "size": 5292,
+      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    },
+    {
+      "path": "processor/merges.txt",
+      "size": 1671853,
+      "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+    },
+    {
+      "path": "processor/preprocessor_config.json",
+      "size": 782,
+      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+    },
+    {
+      "path": "processor/special_tokens_map.json",
+      "size": 613,
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "path": "processor/tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    {
+      "path": "processor/tokenizer_config.json",
+      "size": 5465,
+      "sha256": "59b3e9b9a46fd9e8447842ca20aba3fc4eb9c22cd10969ae28812f1bc7c3fa22"
+    },
+    {
+      "path": "processor/video_preprocessor_config.json",
+      "size": 817,
+      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+    },
+    {
+      "path": "processor/vocab.json",
+      "size": 2776833,
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    {
+      "path": "scheduler/scheduler_config.json",
+      "size": 487,
+      "sha256": "b82f4ea5c214e7b156864f667147b1234d91f1a5a23199c97d6683b49b693d80"
+    },
+    {
+      "path": "text_encoder/config.json",
+      "size": 1517,
+      "sha256": "9534cdb388b5ec720b33b8e37f5cf4fcd9d06f16051be16e8e712040212741d3"
+    },
+    {
+      "path": "text_encoder/generation_config.json",
+      "size": 213,
+      "sha256": "d9363251ecc4d2f655fb0166c3cf8c42956343286371e2ff94c73a0bd62b224f"
+    },
+    {
+      "path": "text_encoder/model-00001-of-00004.safetensors",
+      "size": 4998056552,
+      "sha256": "25957be8f716e35cac06c585cae0a9781ab2291c22ed755b2e3dbe15ae2b8802"
+    },
+    {
+      "path": "text_encoder/model-00002-of-00004.safetensors",
+      "size": 4915962464,
+      "sha256": "bf5e4e71070a7f97de1967958febc07e2dd270fc42ef0c11d8a9898759af81c1"
+    },
+    {
+      "path": "text_encoder/model-00003-of-00004.safetensors",
+      "size": 4915962496,
+      "sha256": "09d28414b48233f0f5a3ad4ed09a5755fb63b0c7f2bc7c2373986b1789a4e540"
+    },
+    {
+      "path": "text_encoder/model-00004-of-00004.safetensors",
+      "size": 2704357976,
+      "sha256": "68d3cbc94351ed9c6ca4027d7cb65b6925cfd092e8109d13a719ad6d0a777553"
+    },
+    {
+      "path": "text_encoder/model.safetensors.index.json",
+      "size": 67795,
+      "sha256": "859146bff8db1d617fca8b457a5223edff963bb70076b3645f2189fe0540a147"
+    },
+    {
+      "path": "tokenizer/added_tokens.json",
+      "size": 707,
+      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+    },
+    {
+      "path": "tokenizer/chat_template.jinja",
+      "size": 5292,
+      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    },
+    {
+      "path": "tokenizer/merges.txt",
+      "size": 1671853,
+      "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+    },
+    {
+      "path": "tokenizer/special_tokens_map.json",
+      "size": 613,
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "path": "tokenizer/tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    {
+      "path": "tokenizer/tokenizer_config.json",
+      "size": 5465,
+      "sha256": "59b3e9b9a46fd9e8447842ca20aba3fc4eb9c22cd10969ae28812f1bc7c3fa22"
+    },
+    {
+      "path": "tokenizer/vocab.json",
+      "size": 2776833,
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 387,
+      "sha256": "7c2f17865df5494fe3655a111ae10c15d0fb5f46e403d443b0ce11903bbacfa1"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00001-of-00007.safetensors",
+      "size": 4970222408,
+      "sha256": "adcb100cae21cbdc71d75cd26de468531bd1c8e49e718e3d377530a0034ca33a"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00002-of-00007.safetensors",
+      "size": 4967585880,
+      "sha256": "6c76310e69fa291b954280bc728a1a2de95533455ae01f6e6b6aaa58711b10e8"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00003-of-00007.safetensors",
+      "size": 4866946400,
+      "sha256": "845645c96a41269d02e6b02de953d3c58ff2741f33a326823feaccdd65f7937f"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00004-of-00007.safetensors",
+      "size": 4967584992,
+      "sha256": "722c95c3b39233f598dc6ffef589ecb411e8531ebfe4241c0d036f93c74e1bf8"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00005-of-00007.safetensors",
+      "size": 4967609680,
+      "sha256": "0a8e110439a119ad132e1d56ba137b63c48c232ffbd974572c37140f2becbd8c"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00006-of-00007.safetensors",
+      "size": 4967585000,
+      "sha256": "ab5e2cc1b6e15c57ca9fe8126d81141b5a52e9a19a1cbbff8afb7c9e130cee7e"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00007-of-00007.safetensors",
+      "size": 2819921264,
+      "sha256": "b359f79a76e35db3b28be8470a3be1af8be23ec396861e2c641697538ffb8c55"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "size": 91220,
+      "sha256": "d89d634d3156e33d078119edb0e347b6ed9d8498d22a3f6d3ea094185c257592"
+    },
+    {
+      "path": "vae/config.json",
+      "size": 898,
+      "sha256": "73551cedb518fa7b02827664b2fb9f21f4d4fff90eeee27b00aeebc1d44564b2"
+    },
+    {
+      "path": "vae/diffusion_pytorch_model.safetensors",
+      "size": 253806966,
+      "sha256": "39ffe6326a57bbc7c8a704d862e482588e3affc858bdbfc123a91b5ac3a3a42a"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/jdopensource/JoyAI-Image-Edit-Diffusers/blob/4b41fb25d961f37668750178ccbb380da326201c/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

@@ -239,3 +239,6 @@ export class SpyFs implements StateFs {
     return this.calls.filter((c) => basename(c.split(' ')[1] ?? '') === name);
   }
 }
+
+/** A notes store's git-tree check where its tree is a test's temporary or fake one: never in a git tree. */
+export const outsideGitTree = (): Promise<void> => Promise.resolve();

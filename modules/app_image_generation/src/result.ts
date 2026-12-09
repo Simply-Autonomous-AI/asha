@@ -15,7 +15,18 @@
 
 import type { ActivityModel, Artifact, Request } from '../../../src/app-kit/activity.js';
 import { STAGES, madeSteps, newestResult, pastImages, type MadeStep } from './board.js';
-import { NO_SAY, button, dot, el, iconButton, isRecord, show, sizeWords, statePill, type PageContext } from './dom.js';
+import {
+  NO_SAY,
+  button,
+  el,
+  iconButton,
+  isRecord,
+  show,
+  sizeWords,
+  statePill,
+  stepHead,
+  type PageContext,
+} from './dom.js';
 import { madeWords, readKind, sheetOf, type SheetModel } from './models.js';
 import { ASK_PART, askAgain, fromUpload, replyParts, type Made, type ReplyParts } from './reply.js';
 import { titleOf } from './sender.js';
@@ -537,12 +548,7 @@ export function createResult(ctx: PageContext, actions: ResultActions): ResultVi
       else openSteps.delete(key);
     });
     const summary = el(doc, 'summary');
-    summary.append(
-      el(doc, 'span', 'made-n', String(n)),
-      dot(doc, step.colour),
-      el(doc, 'b', '', step.member),
-      el(doc, 'small', '', step.title),
-    );
+    summary.append(...stepHead(doc, n, { colour: step.colour, member: step.member, words: step.title }));
     const output = el(doc, 'div', 'made-io');
     output.append(...block(RESULT_WORDS.output, step.output ?? RESULT_WORDS.noOutput));
     if (step.models.length > 0) {

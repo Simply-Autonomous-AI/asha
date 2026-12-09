@@ -117,7 +117,7 @@ describe('listDemos over the repo (portal-scene-chat R16, A19)', () => {
       title: 'The Image Generation team',
       page: 'docs/patterns/d02-image-generation.md',
       team: 'image_generation',
-      boundMs: 53_670_000,
+      boundMs: 136_470_000,
       channel: 'd02-1',
       runnable: true,
       scenarios: ['d02-a', 'd02-f', 'd02-b', 'd02-d', 'd02-e'],

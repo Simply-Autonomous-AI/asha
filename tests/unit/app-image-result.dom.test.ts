@@ -127,8 +127,8 @@ const PNG_BYTES = 5120;
 const PNG: FileRef = { ...B1_PNG, size: PNG_BYTES };
 
 const BENCH = (seconds: number): string => `not yet run here (${String(seconds)} s on the M3 Ultra studio benchmark)`;
-/** The studio's reply of A5: made with hidream-i1-fast in 89 s, the eight others not yet run there. */
-const STUDIO_SECONDS = { flux: 9, turbo: 25, ovis: 228, zImage: 318, chroma: 322, qwen: 635, o1: 345, full: 478 };
+/** The studio's reply of A5: made with hidream-i1-fast in 89 s, the seven others not yet run there. */
+const STUDIO_SECONDS = { flux: 9, turbo: 25, zImage: 318, chroma: 322, qwen: 635, o1: 345, full: 478 };
 const STUDIO_REPLY = [
   'Read as: a new picture.',
   'SEEN: a blue ceramic mug on a plain table, one handle.',
@@ -137,7 +137,6 @@ const STUDIO_REPLY = [
   'Also here, faster to better:',
   `- flux-2-klein-4b: 4 steps, about 15.1 GiB, ${BENCH(STUDIO_SECONDS.flux)} — available`,
   `- z-image-turbo: 8 steps, about 30.2 GiB, ${BENCH(STUDIO_SECONDS.turbo)} — available`,
-  `- ovis-image-7b: 50 steps, about 24.6 GiB, ${BENCH(STUDIO_SECONDS.ovis)} — available`,
   `- z-image: 50 steps, about 30.2 GiB — available`,
   `- chroma1-hd: 40 steps, about 26.9 GiB, ${BENCH(STUDIO_SECONDS.chroma)} — available`,
   `- qwen-image-2512: 50 steps, about 57.7 GiB, ${BENCH(STUDIO_SECONDS.qwen)} — needs 60.1 GiB, this machine has 48 GiB`,
@@ -532,7 +531,6 @@ describe('the model sheet (low-text-round R4)', () => {
       ['BUTTON', 'mc', 'flux-2-klein-4b'],
       ['BUTTON', 'mc', 'z-image-turbo'],
       ['SPAN', 'mc cur', 'hidream-i1-fast'],
-      ['BUTTON', 'mc', 'ovis-image-7b'],
       ['BUTTON', 'mc', 'z-image'],
       ['BUTTON', 'mc', 'chroma1-hd'],
       ['BUTTON', 'mc', 'qwen-image-2512'],
@@ -567,14 +565,6 @@ describe('the model sheet (low-text-round R4)', () => {
       [
         '1 min',
         '70',
-        [
-          ['I', 'ico ico-clock'],
-          ['SPAN', 'mbar'],
-        ],
-      ],
-      [
-        '4 min',
-        '84',
         [
           ['I', 'ico ico-clock'],
           ['SPAN', 'mbar'],
@@ -622,7 +612,6 @@ describe('the model sheet (low-text-round R4)', () => {
       ['true', null, null],
       [null, 'button', null],
       [null, 'button', null],
-      [null, 'button', null],
       // It does not fit this machine: a dashed outline, and it still sends.
       [null, 'button', 'no'],
       [null, 'button', null],
@@ -634,7 +623,7 @@ describe('the model sheet (low-text-round R4)', () => {
     // Each button is named by what it shows, its id and its time, then its line's words; the name is its tooltip.
     const full = `hidream-i1-full 8 min: 50 steps, about 33.4 GiB, ${BENCH(STUDIO_SECONDS.full)} — available`;
     expect(name(pills.at(-1))).toEqual([full, full]);
-    expect(name(pills[4])).toEqual([
+    expect(name(pills[3])).toEqual([
       'z-image: 50 steps, about 30.2 GiB — available',
       'z-image: 50 steps, about 30.2 GiB — available',
     ]);
@@ -644,7 +633,7 @@ describe('the model sheet (low-text-round R4)', () => {
     const { root } = await onResult();
     const pills = kids(sheet(root));
     expect(
-      [0, 1, 4].map((n) => [
+      [0, 1, 3].map((n) => [
         pills[n]?.textContent,
         pills[n]?.getAttribute('aria-label'),
         pills[n]?.childNodes.map((node) => node.textContent),
@@ -667,7 +656,7 @@ describe('the model sheet (low-text-round R4)', () => {
 
   it('a pill sends the request as written with its model named; no pill sends its own id', async () => {
     const sent: unknown[] = [];
-    for (const n of [0, 6, 8]) {
+    for (const n of [0, 5, 7]) {
       const page = await onResult();
       act(page.root, 'Models').click();
       sheet(page.root).children[n]?.click();
@@ -714,13 +703,13 @@ describe('the model sheet (low-text-round R4)', () => {
       sheet(page.root)
         .byTag('button')
         .map((b) => b.disabled),
-    ).toEqual(Array.from({ length: 8 }, () => false));
+    ).toEqual(Array.from({ length: 7 }, () => false));
     page.emit(AT_WORK.slice(-1));
     expect(
       sheet(page.root)
         .byTag('button')
         .map((b) => b.disabled),
-    ).toEqual(Array.from({ length: 8 }, () => true));
+    ).toEqual(Array.from({ length: 7 }, () => true));
     const mute = await onResult({ capabilities: NO_SAYING });
     expect(
       sheet(mute.root)

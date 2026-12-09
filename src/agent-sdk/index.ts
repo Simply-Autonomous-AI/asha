@@ -12,6 +12,7 @@ import { access, constants, readFile, stat } from 'node:fs/promises';
 import {
   AgentEnv,
   BLACKBOARD_REFUSALS,
+  NOTES_REFUSALS,
   CALL_REFUSAL_REASONS,
   DEFAULT_MAX_TOKENS,
   AGENT_CHAT_TIMEOUT_MS,
@@ -27,6 +28,12 @@ import {
   type BlackboardPostResponse,
   type BlackboardReadResponse,
   type BlackboardRefusal,
+  type NotesReadRequest,
+  type NotesReadResponse,
+  type NotesRefusal,
+  type NotesWriteRequest,
+  type NotesWriteResponse,
+  type WelcomeNotes,
   type CallAnswerRequest,
   type CallAnswerResponse,
   type CallRefusalReason,
@@ -175,6 +182,8 @@ export interface ChannelSession {
   readonly bounds: () => SpaceBounds;
   /** Its team's spaces mounted in its container (docs/plans/model-training-team.md R29): absent from a welcome naming none. */
   readonly spaces?: readonly WelcomeSpace[];
+  /** Its team's note kinds (docs/plans/archive/team-notes.md R12): absent but for a member launched with a team declaring them. */
+  readonly notes?: WelcomeNotes;
   /** The agent's deliveries, in order, until the harness closes the stream. */
   readonly deliveries: AsyncIterable<Delivery>;
 }
@@ -499,6 +508,38 @@ function requireWelcomeSpaces(welcome: Welcome): void {
     );
 }
 
+/**
+ * The welcome's `notes` checked as data (docs/plans/archive/team-notes.md R12; helper of {@link requireWelcome}): absent, or
+ * `{kinds}` each a kind string, a scope of TEAM_NOTE_SCOPES' and a boolean `write`.
+ */
+function requireWelcomeNotes(welcome: Welcome): void {
+  const notes: unknown = (welcome as { notes?: unknown }).notes;
+  if (notes === undefined) return;
+  const valid = (k: unknown): boolean => {
+    if (typeof k !== 'object' || k === null) return false;
+    const { kind, scope, write } = k as Record<string, unknown>;
+    return typeof kind === 'string' && (scope === 'server' || scope === 'user') && typeof write === 'boolean';
+  };
+  const kinds: unknown = typeof notes === 'object' && notes !== null ? (notes as { kinds?: unknown }).kinds : undefined;
+  if (!Array.isArray(kinds) || !kinds.every(valid))
+    throw new HarnessRequestError(
+      Routes.agentChannel,
+      200,
+      `the welcome's notes are not {kinds: [{kind, scope, write}]}: ${JSON.stringify(welcome)}`,
+    );
+}
+
+/**
+ * The welcome's team fields as the session carries them (helper of HarnessClient.open): its team's spaces
+ * (model-training-team R29) and note kinds (docs/plans/archive/team-notes.md R12), each only when the welcome names it.
+ */
+function welcomeTeamFields(welcome: Pick<Welcome, 'spaces' | 'notes'>): Pick<ChannelSession, 'spaces' | 'notes'> {
+  return {
+    ...(welcome.spaces === undefined ? {} : { spaces: welcome.spaces }),
+    ...(welcome.notes === undefined ? {} : { notes: welcome.notes }),
+  };
+}
+
 /** The welcome event, narrowed from the stream's event union once its shape is checked. */
 type Welcome = Extract<AgentStreamEvent, { type: 'welcome' }>;
 
@@ -603,6 +644,7 @@ function requireWelcome(first: IteratorResult<AgentStreamEvent>): Welcome {
     );
   requireWelcomeBounds(welcome);
   requireWelcomeSpaces(welcome);
+  requireWelcomeNotes(welcome);
   const {
     nestedCalls,
     noPass,
@@ -737,6 +779,46 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
       signal: withTimeout(this.props.requestTimeoutMs, signal),
     });
     return this.blackboardAnswer(response, (body) => (body as BlackboardPostResponse).entry);
+  }
+
+  /**
+   * Reads its team's notes (docs/plans/archive/team-notes.md R12): `POST /agent/v1/notes/read`, bounded by `signal` and the
+   * request timeout. No span.
+   */
+  notesRead(request: NotesReadRequest, signal: AbortSignal): Promise<NotesAnswer<NotesReadResponse>> {
+    return this.notesCall(Routes.agentNotesRead, request, signal);
+  }
+
+  /** Writes one note (team-notes R12): `POST /agent/v1/notes/write`; the harness takes the author from the token. No span. */
+  notesWrite(request: NotesWriteRequest, signal: AbortSignal): Promise<NotesAnswer<NotesWriteResponse>> {
+    return this.notesCall(Routes.agentNotesWrite, request, signal);
+  }
+
+  /** 2xx is the value; exactly a NOTES_REFUSALS reason at its own status is data (R12); anything else throws. */
+  private async notesCall<T>(route: string, request: object, signal: AbortSignal): Promise<NotesAnswer<T>> {
+    const response = await this.props.fetch(new URL(route, this.props.environment.harnessUrl), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${this.props.environment.agentToken}` },
+      body: JSON.stringify(request),
+      signal: withTimeout(this.props.requestTimeoutMs, signal),
+    });
+    if (response.ok) return { ok: true, value: (await response.json()) as T };
+    const text = await response.text();
+    let refused: { error?: unknown; detail?: unknown };
+    try {
+      refused = JSON.parse(text) as { error?: unknown; detail?: unknown };
+    } catch (parseError) {
+      throw new HarnessRequestError(route, response.status, text, { cause: parseError });
+    }
+    const { error, detail } = refused;
+    if (
+      typeof error === 'string' &&
+      typeof detail === 'string' &&
+      Object.hasOwn(NOTES_REFUSALS, error) &&
+      NOTES_REFUSALS[error as NotesRefusal] === response.status
+    )
+      return { ok: false, reason: error as NotesRefusal, detail };
+    throw new HarnessRequestError(route, response.status, text);
   }
 
   /** 2xx is the value; exactly the routes' three refusals are data (R10); any other answer throws HarnessRequestError. */
@@ -1136,6 +1218,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
       memberTask,
       bounds,
       spaces,
+      notes,
     } = requireWelcome(await events.next());
     this.spaceBounds = bounds ?? DEFAULT_SPACE_BOUNDS;
     // The recipe's own bound on a model call (coding-agent R4), in place of this client's, from now on.
@@ -1201,7 +1284,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
       ...(folderTask === undefined ? {} : { folderTask }),
       ...(memberTask === undefined ? {} : { memberTask }),
       bounds: () => this.spaceBounds,
-      ...(spaces === undefined ? {} : { spaces }),
+      ...welcomeTeamFields({ spaces, notes }),
       deliveries: deliveries(),
     };
   }
@@ -1311,6 +1394,12 @@ export interface AgentContext {
    * as `size` is: a 503 `space_busy` throws HarnessRequestError, and the call may be made again.
    */
   readonly space: () => Promise<SpaceResponse>;
+  /**
+   * Its team's notes (docs/plans/archive/team-notes.md R12): undefined but for a member launched with a team whose team.json
+   * declares `notes`. Its read and write fill `conversation` from the delivery in hand and throw when none is; a
+   * refusal is data, `{ok: false, reason, detail}`.
+   */
+  readonly notes?: AgentNotes;
   /**
    * Says whether a relaunch resumes this agent in the production of the delivery in hand (docs/plans/film-crew.md
    * R29a): `true` once it starts and at every resume, `false` when it is done or the user stops it. The daemon keeps
@@ -1507,6 +1596,48 @@ async function requireWorkspace(dir: string): Promise<void> {
   }
 }
 
+/** A notes route's answer (docs/plans/archive/team-notes.md R12): the value, or a NOTES_REFUSALS refusal with its detail. */
+export type NotesAnswer<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: NotesRefusal; readonly detail: string };
+
+/**
+ * `context.notes` (docs/plans/archive/team-notes.md R12): its team's kinds as the welcome gave them, and a read and a write
+ * that fill `conversation` from the delivery in hand and throw when none is. Bounded by the request timeout.
+ */
+interface AgentNotes {
+  readonly kinds: WelcomeNotes['kinds'];
+  readonly read: (request: Omit<NotesReadRequest, 'conversation'>) => Promise<NotesAnswer<NotesReadResponse>>;
+  readonly write: (request: Omit<NotesWriteRequest, 'conversation'>) => Promise<NotesAnswer<NotesWriteResponse>>;
+}
+
+/**
+ * `context.notes` over a client (helper of {@link serveAgent}, team-notes R12): the welcome's kinds, and each call's
+ * `conversation` the delivery in hand's.
+ */
+function agentNotes(
+  notes: WelcomeNotes,
+  client: ServeAgentProps['client'],
+  inHand: () => Delivery | undefined,
+): AgentNotes {
+  const { notesRead, notesWrite } = client;
+  if (notesRead === undefined || notesWrite === undefined)
+    throw new Error('the welcome names team notes, and this client cannot reach them: a defect in the agent');
+  const conversation = (call: string): string => {
+    const delivery = inHand();
+    if (delivery === undefined)
+      throw new Error(`notes.${call}: no delivery is in hand, so there is no conversation to name`);
+    return delivery.message.conversation;
+  };
+  return {
+    kinds: notes.kinds,
+    read: (request) =>
+      notesRead.call(client, { ...request, conversation: conversation('read') }, new AbortController().signal),
+    write: (request) =>
+      notesWrite.call(client, { ...request, conversation: conversation('write') }, new AbortController().signal),
+  };
+}
+
 /** Reads an image's manifest, staged at app/images/<name>/image.json beside its compiled code. */
 export async function readImageManifest(file: URL): Promise<ImageManifest> {
   return parseImageManifest(JSON.parse(await readFile(file, 'utf8')), file.pathname);
@@ -1519,6 +1650,9 @@ export interface ServeAgentProps {
       moduleCall(request: ModuleCallRequest, signal: AbortSignal): Promise<ToolOutcomeLike>;
       /** `context.jobs` (resource-scheduler R32): HarnessClient's; a client without it gives one rejecting every call. */
       readonly jobs?: AgentJobs;
+      /** `context.notes`' routes (team-notes R12): HarnessClient's; required when the welcome names notes. */
+      notesRead?: HarnessClient['notesRead'];
+      notesWrite?: HarnessClient['notesWrite'];
     };
   readonly telemetry: AgentTelemetry;
   /** The base name the agent joins the channel under. */
@@ -1770,6 +1904,7 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
         return client.size({ conversation: inHand.message.conversation, units: request.units });
       },
       space: () => client.space(),
+      ...(session.notes === undefined ? {} : { notes: agentNotes(session.notes, client, () => inHand) }),
       resume: (on) => {
         if (inHand === undefined)
           throw new Error('resume: no delivery is in hand, so there is no production to resume');

@@ -369,12 +369,18 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
 
   /**
    * `POST /v1/channel/files?channel=&user=` (applications R81; agent-files R3a): the manifest's line, then the file's
-   * bytes, within `boundMs`. The upload's id, or the daemon's refusal as its reason word.
+   * bytes, streamed as they are read and never held whole, within `boundMs`. The upload's id, or the daemon's refusal
+   * as its reason word.
    */
   async upload(
     channel: string,
     user: string,
-    file: { readonly name: string; readonly size: number; readonly sha256: string; readonly bytes: Buffer },
+    file: {
+      readonly name: string;
+      readonly size: number;
+      readonly sha256: string;
+      readonly bytes: () => AsyncIterable<Uint8Array>;
+    },
     boundMs: number,
   ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
     const manifest: UploadManifestEntry[] = [{ name: file.name, size: file.size, sha256: file.sha256 }];
@@ -382,7 +388,9 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
     const response = await this.props.fetch(this.url('/v1/channel/files', query), {
       method: 'POST',
       headers: { ...this.headers(false), 'content-type': 'application/octet-stream' },
-      body: Buffer.concat([Buffer.from(`${JSON.stringify(manifest)}\n`, 'utf8'), file.bytes]),
+      body: streamOf(Buffer.from(`${JSON.stringify(manifest)}\n`, 'utf8'), file.bytes),
+      // A streamed request body (Node's fetch): sent as it is read.
+      duplex: 'half',
       signal: boundedSignal(boundMs),
     });
     if (response.status !== OK) return { ok: false, reason: (await refusalOf(response)).detail };
@@ -390,16 +398,17 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
   }
 
   /**
-   * `GET /v1/channel/files/<id>` (applications Version 1.1, R93; agent-files R12a): a file an agent returned, whole,
-   * within `boundMs`. An id that is not 32 lower-case hex characters is never put in a path: it throws. A body longer
-   * than `maxBytes` is not read past them, and is given as it stands, for the caller's own check of its size.
+   * `GET /v1/channel/files/<id>` (applications Version 1.1, R93; agent-files R12a): a file an agent returned, its body
+   * read by the caller as it arrives, the whole call within `boundMs`. An id that is not 32 lower-case hex characters is
+   * never put in a path: it throws. A body longer than `maxBytes` is not read past the chunk that passes them, for the
+   * caller's own check of its size.
    */
   async file(
     id: string,
     maxBytes: number,
     boundMs: number,
   ): Promise<
-    | { readonly ok: true; readonly bytes: Buffer }
+    | { readonly ok: true; readonly body: AsyncIterable<Uint8Array> }
     | { readonly ok: false; readonly gone: boolean; readonly status: number }
   > {
     if (!RETURNED_ID.test(id)) throw new Error('a returned file is asked for by an id that is not 32 hex characters');
@@ -411,16 +420,7 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
       await response.body?.cancel();
       return { ok: false, gone: response.status === NOT_FOUND, status: response.status };
     }
-    const chunks: Buffer[] = [];
-    let read = 0;
-    for await (const chunk of response.body) {
-      const bytes = Buffer.from(chunk as Uint8Array);
-      chunks.push(bytes);
-      read += bytes.length;
-      // Leaving the loop cancels the body's reader: a file longer than its record said is not held whole.
-      if (read > maxBytes) break;
-    }
-    return { ok: true, bytes: Buffer.concat(chunks) };
+    return { ok: true, body: upTo(response.body, maxBytes) };
   }
 
   /**
@@ -450,5 +450,38 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
     if (!Array.isArray(deleted) || !deleted.every((each) => typeof each === 'string' && RETURNED_ID.test(each)))
       return { kind: 'failed', why: 'DELETE /v1/channel/files/<id> answered 200 without its deleted ids' };
     return { kind: 'deleted', ids: deleted as string[] };
+  }
+}
+
+/** `head`, then every chunk of `rest()`, as one stream a fetch sends while it reads it. */
+function streamOf(head: Uint8Array, rest: () => AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  let chunks: AsyncIterator<Uint8Array> | undefined;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (chunks === undefined) {
+        chunks = rest()[Symbol.asyncIterator]();
+        controller.enqueue(head);
+        return;
+      }
+      const next = await chunks.next();
+      if (next.done === true) controller.close();
+      else controller.enqueue(next.value);
+    },
+    async cancel() {
+      await chunks?.return?.();
+    },
+  });
+}
+
+/**
+ * The chunks of `body` until the one that takes them past `maxBytes`: leaving the loop cancels the body's reader, so a
+ * file longer than its record said is not read whole.
+ */
+async function* upTo(body: AsyncIterable<Uint8Array>, maxBytes: number): AsyncIterable<Uint8Array> {
+  let read = 0;
+  for await (const chunk of body) {
+    read += chunk.length;
+    yield chunk;
+    if (read > maxBytes) return;
   }
 }

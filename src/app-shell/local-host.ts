@@ -223,8 +223,8 @@ export class LocalHost implements ApplicationHost {
   readonly contract = { major: CONTRACT.major, minor: CONTRACT.minor };
   readonly capabilities: readonly Capability[];
   readonly place = 'local';
-  /** The daemon's own limit for one uploaded file (shared/files.ts). */
-  readonly attachMaxBytes = 25_000_000;
+  /** No largest file (2026-12-07): the daemon takes an upload of any size its VM's disk can hold. */
+  readonly attachMaxBytes = Number.POSITIVE_INFINITY;
   readonly user: string;
 
   constructor(private readonly props: LocalHostProps) {

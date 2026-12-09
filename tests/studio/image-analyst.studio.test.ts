@@ -1,6 +1,6 @@
 // The analyst's eval, on the studio with the real model (docs/plans/image-generation.md R27, R28; A26): the real
-// image_generation team launched, and each of evals/image-analyst/cases.json's cases — A26's 30 and R32's of "another
-// model" — a channel's history (its
+// image_generation team launched, and each of evals/image-analyst/cases.json's cases — A26's 30, R32's of "another
+// model" and R28's placement family (as amended 2026-12-07), each also scored by its ITEM lines — a channel's history (its
 // builds' records, as the director's own recordLine gives them), its uploads, the message's attachments and the
 // message — sent to analyst-1 as the director's own classify consult (analystAsk), one message each; its answer scored
 // by evals/image-analyst/score.ts as the user gets it: the director's own reader, then its record-based corrections of
@@ -8,7 +8,7 @@
 // build, CHANGE by whether it is none, a redo's MODEL by whether it is other (R32), its REASON line ignored (R33). Then
 // results.json under evals/image-analyst/results/<commit>/ — per case its consult, answer and score; the totals; the
 // misses listed — written to a run-unique folder and promoted on success (PRINCIPLES §13), and the bar held: every case
-// right, 38 of 38, and every parameter right (R33, the owner, 2026-11-05). Only the chat model loads: no case calls
+// right, 41 of 41, and every parameter right (R33, the owner, 2026-11-05). Only the chat model loads: no case calls
 // generate or edit. Run on the studio: npm run eval:studio -- image-analyst
 
 import { execFileSync } from 'node:child_process';

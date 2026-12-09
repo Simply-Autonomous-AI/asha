@@ -33,7 +33,8 @@ import {
   type UploadResponse,
 } from '../shared/protocol.js';
 import { sseEvents } from '../shared/sse.js';
-import { DOWNLOAD_IDLE_MS, HEALTH_TIMEOUT_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
+import { Sha256 } from '../shared/sha256.js';
+import { DOWNLOAD_IDLE_MS, HEALTH_TIMEOUT_MS, STREAM_IDLE_MS, uploadAnswerMs } from '../shared/timing.js';
 
 /** Why the page reports a failure (R6), the daemon's PORTAL_ERROR_REASONS. */
 export type FailureReason = 'request_failed' | 'bad_status' | 'stream_cut' | 'stream_error' | 'timeout' | 'exception';
@@ -429,7 +430,7 @@ export class DaemonClient {
   }
 
   /**
-   * One upload (R8a): the manifest line and the picked files in order, as one Blob, bounded by UPLOAD_ANSWER_MS. A
+   * One upload (R8a): the manifest line and the picked files in order, as one Blob, bounded by uploadAnswerMs of its files' bytes. A
    * refusal of UPLOAD_REFUSALS (its status the table's) is returned as the CLI's line and not reported; a 401 and a
    * 503 while stopping are handled as for every route; any other answer but 200 is bad_status.
    */
@@ -441,7 +442,8 @@ export class DaemonClient {
     /** The caller's own cancel (an application's, applications R79): its abort ends the request, rethrown as it is. */
     cancel?: AbortSignal,
   ): Promise<UploadAnswer> {
-    const bound = bounded(UPLOAD_ANSWER_MS);
+    const answerMs = uploadAnswerMs(files.reduce((sum, file) => sum + file.size, 0));
+    const bound = bounded(answerMs);
     const query = new URLSearchParams({ channel, user });
     const path = `${Routes.channelFiles}?${query.toString()}`;
     let response: Response;
@@ -463,7 +465,7 @@ export class DaemonClient {
         if (bound.signal.aborted)
           throw new PortalFailure(
             'report',
-            `✗ timeout: ${Routes.channelFiles} did not answer in ${String(UPLOAD_ANSWER_MS)} ms\n`,
+            `✗ timeout: ${Routes.channelFiles} did not answer in ${String(answerMs)} ms\n`,
             'timeout',
             detailOf({ path: Routes.channelFiles }),
           );
@@ -678,6 +680,12 @@ export function nameOf(error: unknown): string {
 
 /** The sha256 of a file's bytes, in hex, by the page's own crypto (a secure context: 127.0.0.1). */
 export async function sha256Hex(blob: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  // A slice at a time (2026-12-07: a picture of any size): never the whole file in memory at once.
+  const hash = new Sha256();
+  for (let at = 0; at < blob.size; at += HASH_SLICE_BYTES)
+    hash.update(new Uint8Array(await blob.slice(at, at + HASH_SLICE_BYTES).arrayBuffer()));
+  return hash.hex();
 }
+
+/** The bytes of a file read at once while its sha256 is taken: 4 MiB. */
+const HASH_SLICE_BYTES = 4_194_304;

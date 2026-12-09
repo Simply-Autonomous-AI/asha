@@ -284,13 +284,16 @@ describe("the most the host's holds may keep, from the registry (review L1)", ()
 /** The host's worst case across its sessions may not pass this without a change to the document and this test. */
 const HOST_CEILING_BYTES = 900_000_000;
 
-/** In bytes of plaintext: the review's table (87.9 MB, 21.3 MB, 184.4 MB; 85, 149, 738 and 823 MB). */
+/**
+ * In bytes of plaintext: the review's table (87.9 MB, 21.3 MB, 184.4 MB; 85, 149, 738 and 823 MB), the owner's console
+ * session 88.2 MB since `up_s3` (the web plan direct-uploads.md R3: 153 held frames of 2,048 bytes).
+ */
 const PINNED = {
-  consoleOwner: 87_875_328,
-  consoleOperator: 21_321_232,
+  consoleOwner: 88_191_232,
+  consoleOperator: 21_323_792,
   inferenceOwner: 184_442_640,
-  oneInvited: 85_284_928,
-  allInvited: 149_248_624,
+  oneInvited: 85_295_168,
+  allInvited: 149_266_544,
   ownersOwn: 737_770_560,
-  host: 823_055_488,
+  host: 823_065_728,
 };

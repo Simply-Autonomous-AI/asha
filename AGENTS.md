@@ -102,10 +102,9 @@ One line each; the full text and history are in the linked file.
 - **Every hand-run `docker` command names asha's own VM** (`docker --context colima-asha …`)
   and never changes the current context or touches another colima profile; touch
   only what you created and labelled, and never stop colima, but by `asha --resize-vm`
-  (asha's own VM alone; the owner, 2026-11-28) and for the owner's
-  recorded exception of 2026-11-27 for two commands only: asha-vm's A5, A22 and
-  A23 may delete asha's own VM and list, read-only, the `asha.home` containers in
-  the shared one —
+  (asha's own VM alone; the owner, 2026-11-28). The one recorded exception (the
+  owner, 2026-11-27) is two commands only, asha-vm's A5, A22 and A23: delete asha's
+  own VM, and list, read-only, the `asha.home` containers in the shared one —
   [rules/containers.md](rules/containers.md).
 - **One agent at a time changes files, on `main`, in this checkout** — no agent
   branches. Never copy whole files over the checkout; re-read a shared file
@@ -120,13 +119,11 @@ One line each; the full text and history are in the linked file.
   suite, eval, recording, probe or daemon that serves a model; the steps that
   load none run anywhere. Start no model-loading run there while another runs
   or the studio's shared GPU lock is held; work loading no model may run beside
-  one when memory and CPU fit, recording its neighbours (the owner, 2026-11-26,
-  `studio-gpu-sharing` (a)); never stop
-  its permanent tenant, the other project's model server,
-  and report a timing failure red with the tenant named as a possible cause,
-  never re-run into a pass; an agent's
-  model-loading run on the dev Mac is void as evidence, but for a model
-  ladder's small rung measured there (the owner, 2026-11-25) —
+  one when memory and CPU fit, recording its neighbours (the owner, 2026-11-26);
+  never stop its permanent tenant, the other project's model server, and report
+  a timing failure red with the tenant named as a possible cause, never re-run
+  into a pass; an agent's model-loading run on the dev Mac is void as evidence,
+  but for a model ladder's small rung measured there (the owner, 2026-11-25) —
   [rules/gate-and-tests.md](rules/gate-and-tests.md#model-loading-runs-on-the-studio).
 
 ## 4 · Documentation, review, plans and debt (PRINCIPLES §17–§21)
@@ -142,7 +139,7 @@ One line each; the full text and history are in the linked file.
   [docs/project/workflows.html](./docs/project/workflows.html#review).
 - **What to work on next:** `docs/plans/priorities.md`, one ordered list across
   harness and web; a plan not on it is parked. `HANDOFF.md` is the runbook for
-  the item in flight. Older goal and hand-off documents live in git history only.
+  the item in flight.
 - **Plans (§19):** `docs/plans/index.md`, from
   `docs/plans/template.md`.
 - **Debt (§20):** `docs/plans/debt.md`.
@@ -156,9 +153,7 @@ One line each; the full text and history are in the linked file.
 
 ## 5 · Adversarial review of code changes — the `sdlc/` workflows
 
-*(The owner, 2026-10-11, amended 2026-10-12, -16, -17, -23, 2026-11-03 and
-2026-11-06; its detail moved to [sdlc/README.md](sdlc/README.md) on
-2026-10-24.)* A change to code — anything
+*(The owner, 2026-10-11; amended 2026-11-06.)* A change to code — anything
 under `src/`, `images/`, `harness-images/`, `modules/`, `portal/`, `decider/`,
 `tools/`, `tests/` or `evals/`, the `asha` launcher, or `package.json`,
 `tsconfig*.json`, `vitest*.mts` — is done when the gate is green **and** a
@@ -168,10 +163,8 @@ under `src/`, `images/`, `harness-images/`, `modules/`, `portal/`, `decider/`,
 high and medium it finds fixed and every low deferred as debt.
 **The long update loops** — `code-review-update.md` and
 `unit-tests-update.md`, up to three rounds — are **deferred to a time
-convenient for the system owner** (the owner, 2026-11-06: *"defer the long code
-reviews to whenever it is convenient for the system owner. Short code review
-skill reviews are fine to start with."*); they are not run before a change is
-reported done. `npm run reviews:owed` lists each commit whose longs are not
+convenient for the system owner** (the owner, 2026-11-06); they are not run
+before a change is reported done. `npm run reviews:owed` lists each commit whose longs are not
 yet run (`D167` in `docs/plans/debt.md`); a run's outcome is recorded in
 `sdlc/long-reviews.json`. **Read
 [sdlc/README.md](sdlc/README.md) before running or reporting one** — the

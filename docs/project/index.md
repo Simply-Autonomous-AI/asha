@@ -5,7 +5,7 @@ description: What asha is, its objectives, the rules that govern it, its licence
 
 # Project details
 
-What asha is, what it is for, and the rules every change follows. Procedures are on [Workflows](workflows.md); dated records are on [History](history.md).
+What asha is, what it is for, and the rules every change follows. Procedures are on [Workflows](workflows.md); dated records are on [History](history.md) and, for the workflow rules, [Workflow history](workflows-history.md).
 
 <div class="facts"><span>verified 2026-10-11</span><span>asha 0.1.1</span><span>© 2026 SimplyAutonomous.AI, LLC; PolyForm Noncommercial or Small Business</span><span>package: <code>private: true</code></span><span>sources: AGENTS.md, PRINCIPLES.md, package.json, git log</span></div>
 
@@ -27,7 +27,7 @@ What asha is, what it is for, and the rules every change follows. Procedures are
 
 | Fact | Value | Source |
 |---|---|---|
-| Package | `asha` 0.2.10 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
+| Package | `asha` 0.2.11 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
 | Runtime | Node.js `^24.0.0` (the range both Vitest 5 and ESLint 10 support, less Node 22, dropped 2026-11-29, and Node 26, which removed a flag 7 scripts pass; needed for `npm install`; product code stops at `@types/node` 24.0 and `lib` ES2024, [Quality](../quality/index.md#typecheck)), TypeScript 6.0.3 | [package.json](../../package.json) |
 | Status | First slice: single- and multi-agent hello world, and the `memory` recipe with four memory tiers | [AGENTS.md](../../AGENTS.md) §1 |
 | Remote | A private server, only sometimes reachable (`git remote get-url origin`) | [AGENTS.md](../../AGENTS.md) §2 |
@@ -114,5 +114,6 @@ TODO: the Terms of Service for asha (and the Privacy Policy it relies on) are to
 <a class="card" href="workflows.md"><h3>Workflows</h3><p>How a change is planned, built, reviewed and called done, with the checklists.</p></a>
 <a class="card" href="documentation.md"><h3>Documentation contract</h3><p>How these pages are written, rendered and guarded, with a template.</p></a>
 <a class="card" href="history.md"><h3>History</h3><p>How asha was built, guard proofs and corrections, newest first.</p></a>
+<a class="card" href="workflows-history.md"><h3>Workflow history</h3><p>When each workflow rule and checklist item was added, and what escaped to earn it.</p></a>
 <a class="card" href="retired-drafts.md"><h3>Retired planning drafts</h3><p>The four planning artefacts written outside the repository, and what became of each.</p></a>
 </div>

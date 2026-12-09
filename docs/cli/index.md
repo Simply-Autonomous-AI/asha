@@ -343,7 +343,6 @@ Every `›` line below is printed only with [`--verbose`](#verbose); the reply t
 | a folder, a FIFO, a device, a socket | `a directory, not a file`, `not a regular file` |
 | a file with a second name (a hard link) | `has more than one name (a hard link)` |
 | a file, or a folder on its path, swapped for a link or for another file between the check and the open | `changed while it was being opened` |
-| over 25,000,000 bytes (`MAX_ATTACHMENT_BYTES`), or one that grew past it while read | `over 25,000,000 bytes` |
 | a name the space cannot hold (`/`, a control character, `.` or `..`, over 255 bytes) | the name's rule |
 | a path on the **credential deny list** | `on the credential deny list (<entry>)` |
 | an eleventh file | `more than 10 files` |
@@ -697,8 +696,14 @@ What persisted agents and teams have saved (`docs/plans/archive/agent-persistenc
 ```
 ./asha --list-state
 ./asha --reset-state all | channel=<channel> [name=<name> [team=<team>]] [--yes]
+./asha --reset-state notes=<team> [--yes]
 ./asha --reset-state channel=<channel> [name=<name> [team=<team>]] user=<id> [--yes]
+./asha --notes team=<team> [kind=<kind>] [channel=<channel> user=<id>]
 ```
+
+**Team notes** (`docs/plans/archive/team-notes.md` R15–R17; [team notes](../architecture/memory.md#team-notes)) are saved state too. `--list-state` lists each file as `team <team>/server notes …` or `team <team>/user/<channel>/<key> notes …`, never `full`. `--reset-state all` removes every team's notes, `channel=<c>` (no `name=`) that channel's users' notes in every team, and `notes=<team>` — alone, listed and confirmed as `all` is — every note of one team, each printed `removed team <identity> notes (<n> bytes)`; `name=` removes none. An erase of `user=<u>` without `name=` also removes that user's notes file of the channel in every team, `erased user <u> from team <team> notes (<n> notes, <b> bytes)`, and a user with notes but no memory is erased, not refused. A reset or erase that would remove a team's notes is refused while a member of that team runs or its launch is in progress: `✗ team <team> is online on channel <c>; stop it first (asha --stop)`.
+
+**`--notes`** prints a team's notes through `GET /v1/notes`, or with no daemon from the files under `daemon.lock`: one line a note, `<at> server <kind> <key> <author> <text as JSON> [<evidence>]` or `<at> user <channel>/<user> <kind> <key> <author> <text as JSON> [<evidence>]`, newest first, then `total <n> notes, <b> bytes`; `no notes for team <team>` when there are none; exit 0. `channel=` and `user=` go together. Each argument is checked before any path is formed, exit 2 naming it (`✗ team: "../x" is not a team's id`); any other command line is `✗ --notes takes team=<team> [kind=<kind>] [channel=<channel> user=<id>]`, exit 2.
 
 **`--list-state`** prints one line per saved asset, `<agent|channel> <identity> <memory|workspace|board|files|transcript> <bytes> <savedAt>` (a channel's `files` counting its file table's bytes too; its `transcript` the bytes of its [transcript](#transcript) files and the newest one's time), with ` full` when a bound was reached and ` tainted` when a channel was saved while an agent that keeps memory was online on it; then `agent <identity> pending <bytes> <savedAt>` for each agent with unsaved messages (the oldest one's time); then `total <bytes> in <n> assets`. An identity whose pointer or record does not read, or a stray file where the store keeps only directories, is listed as asset `unreadable` with the bytes under it and `savedAt` `unknown` — the daemon refuses to start over it (`StateStoreCorrupt`, naming the path), and `--reset-state` of the selector that covers it removes it whole (`removed … unreadable (<n> bytes)`). Nothing saved: `nothing saved`. An identity is `<channel>/<team or ->/<name>`. Exit `0`.
 

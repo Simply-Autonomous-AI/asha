@@ -66,6 +66,13 @@ export const Routes = {
   agentTraces: '/agent/v1/traces',
   /** The caller's channel's blackboard: GET reads, POST appends (docs/plans/archive/agent-tools.md R10). */
   agentBlackboard: '/agent/v1/blackboard',
+  /**
+   * POST NotesReadRequest: a team member reads its team's notes (docs/plans/archive/team-notes.md R6): NotesReadResponse at 200,
+   * or a NotesRefused at its NOTES_REFUSALS status. Agent token only.
+   */
+  agentNotesRead: '/agent/v1/notes/read',
+  /** POST NotesWriteRequest: a declared writer adds one note (team-notes R6, R7): NotesWriteResponse, or a NotesRefused. */
+  agentNotesWrite: '/agent/v1/notes/write',
   /** A granted module tool's call (docs/plans/extension-modules.md R8): one JSON answer, never a stream. */
   agentModuleCall: '/agent/v1/modules/call',
   /**
@@ -119,6 +126,8 @@ export const Routes = {
   /** Saved state: listing, and resetting or erasing one user (docs/plans/archive/agent-persistence.md R5, R16). */
   state: '/v1/state',
   stateReset: '/v1/state/reset',
+  /** GET `?team=<team>[&kind=<kind>][&channel=<c>&user=<id>]`: a team's notes, a NotesListResponse (team-notes R17). */
+  notes: '/v1/notes',
   // The portal's control routes (docs/plans/archive/portal.md R6, R10, R14).
   /** POST: the daemon's stop, as `--stop`'s SIGTERM begins it: 202 `{pid}`, then the stop (R14). */
   stop: '/v1/stop',
@@ -450,6 +459,12 @@ export type CallMark =
        * it consulted, and that question's asker. The gather is then a call turn answering `asker`.
        */
       readonly parent?: { readonly id: string; readonly asker: string };
+      /**
+       * The addressees its caller may consult no more in this conversation (the teams audit's PAT-0, debt D41): its
+       * recipe's `maxConsultsPerCallee`, `limit`, and each handle consulted that many times in it, in the order each
+       * was first consulted. Absent when the caller's recipe names no cap or nobody has reached it.
+       */
+      readonly capped?: { readonly limit: number; readonly handles: readonly string[] };
     };
 
 /** How deep calls nest (R34): a granted callee's consult is a call of depth 2, and no deeper call is opened. */
@@ -460,6 +475,45 @@ export const CALL_MAX_DEPTH = 2;
  * R15a): its last 12, each by its answers (at most 10 of 1,000 characters), so a gather's `earlier` stays bounded.
  */
 export const GATHER_EARLIER_MAX = 12;
+
+/**
+ * The most a recipe's `maxConsultsPerCallee` may be (PAT-0): 32, a conversation's default posts budget, which 16
+ * consults of one callee already spend.
+ */
+export const MAX_CONSULTS_PER_CALLEE_LIMIT = 32;
+
+/**
+ * The consult cap's closing instruction (PAT-0; the lead's decision (b) of 2026-12-08, open to the owner's overrule):
+ * the last line of a capped gather and of a capped consult's refusal. Refused by the cap, P8's writer on
+ * qwen3-8b-q4_k_m replied with a new draft its critic never saw; this tells it to finish on what was reviewed.
+ */
+export const CONSULT_CAP_FINISH =
+  'Finish now: call reply, from what your consults have brought you; if you were revising a draft, reply with the last draft you sent for review, word for word, never a new one no one has reviewed.';
+
+/**
+ * A capped addressee's last exchange with its caller, as a capped gather and a capped consult's refusal quote it
+ * (PAT-0): what the caller last sent it and its answer, so the model has the last reviewed work in hand. `cut` when
+ * the request is a singleConsult caller's earlier one the daemon may have cut to GATHER_EARLIER_ASKED_CHARS, so the
+ * model is not told a cut draft is whole.
+ */
+export const consultCapExchange = (callee: string, sent: string, answer: string, cut: boolean): readonly string[] => [
+  cut
+    ? `The last you sent ${callee}, its first ${String(GATHER_EARLIER_ASKED_CHARS)} characters: ${sent}`
+    : `The last you sent ${callee}: ${sent}`,
+  `${callee}'s answer: ${answer}`,
+];
+
+/**
+ * What a caller's model is told when it consults an addressee its recipe's `maxConsultsPerCallee` no longer lets it
+ * consult in the conversation (PAT-0): the tool result of that consult, word for word — the refusal, the callee's last
+ * exchange when the gather in hand holds it (`exchange`, consultCapExchange's lines), and CONSULT_CAP_FINISH.
+ */
+export const consultCapText = (callee: string, limit: number, exchange: readonly string[]): string =>
+  [
+    `consult refused: ${callee} has been consulted ${String(limit)} ${limit === 1 ? 'time' : 'times'} in this conversation, the most your recipe allows (maxConsultsPerCallee ${String(limit)}); do not consult it again.`,
+    ...exchange,
+    CONSULT_CAP_FINISH,
+  ].join('\n');
 
 /**
  * How much of each request text an earlier call keeps (docs/plans/nonneural-3d-modeler.md R15a, amended 2026-10-27): enough
@@ -506,6 +560,8 @@ export const CALL_REFUSAL_REASONS = [
   'conversation_ended',
   // an ask in a conversation one of whose asks already waits for the user (R24)
   'ask_open',
+  // a consult of an addressee its caller's recipe's maxConsultsPerCallee no longer allows in the conversation (PAT-0)
+  'consult_cap',
 ] as const;
 
 /** One of CALL_REFUSAL_REASONS: why the channel refused a consult or a call's answer. */
@@ -815,6 +871,11 @@ export type AgentStreamEvent =
        * mounted in its container at `/spaces/<name>`, with the bytes and entries its file tools hold it within.
        */
       readonly spaces?: readonly WelcomeSpace[];
+      /**
+       * Present only for a member launched with a team whose team.json declares `notes` (docs/plans/archive/team-notes.md R12):
+       * each declared kind, its scope, and whether this member may write it.
+       */
+      readonly notes?: WelcomeNotes;
     }
   | { readonly type: 'delivery'; readonly delivery: Delivery }
   /** The channel file space's bounds after a `size` call raised them (R32): the latest replaces what the agent held. */
@@ -1901,8 +1962,11 @@ export interface DemosResponse {
 
 // ------------------------------------------------------------- saved state
 
-/** What a saved asset belongs to: an agent (`<channel>/<team or ->/<name>`) or a channel (`<channel>`). */
-type StateKind = 'agent' | 'channel';
+/**
+ * What a saved asset belongs to: an agent (`<channel>/<team or ->/<name>`), a channel (`<channel>`), or a team's notes
+ * file (`<team>/server` or `<team>/user/<channel>/<key>`, docs/plans/archive/team-notes.md R15).
+ */
+type StateKind = 'agent' | 'channel' | 'team';
 
 /** One saved asset, as `--list-state` prints it (docs/plans/archive/agent-persistence.md R5). */
 export interface StateAsset {
@@ -1912,7 +1976,7 @@ export interface StateAsset {
    * `unreadable`: an identity whose pointer or record does not read, or a stray file; its `savedAt` is `unknown`.
    * `transcript`: a channel's transcript files (docs/plans/archive/inspectable-logs.md R6), its `savedAt` the newest's change.
    */
-  readonly asset: AgentAsset | ChannelAsset | 'transcript' | 'unreadable';
+  readonly asset: AgentAsset | ChannelAsset | 'transcript' | 'notes' | 'unreadable';
   readonly bytes: number;
   /** When the generation holding it was promoted, ISO 8601. */
   readonly savedAt: string;
@@ -1949,7 +2013,7 @@ export type StateSelector =
  *
  * @public — part of the HTTP API's wire, for its clients (docs/architecture/index.md), though no harness code names it.
  */
-export type StateResetRequest = StateSelector & { readonly user?: string };
+export type StateResetRequest = (StateSelector & { readonly user?: string }) | { readonly notes: string };
 
 /**
  * One removed thing: an asset, or (`pending`) an agent's record of unsaved deliveries, or (`unreadable`) an identity
@@ -1963,7 +2027,7 @@ export interface StateRemoved {
    * `resume`: a channel's resume record (docs/plans/film-crew.md R29a), which goes with the channel's reset. `job`: one
    * job's record, folders, sealed output and log (resource-scheduler R30), its identity `<channel>/<job id>`.
    */
-  readonly asset: AgentAsset | ChannelAsset | 'pending' | 'resume' | 'transcript' | 'unreadable' | 'job';
+  readonly asset: AgentAsset | ChannelAsset | 'pending' | 'resume' | 'transcript' | 'notes' | 'unreadable' | 'job';
   readonly bytes: number;
 }
 
@@ -2007,6 +2071,14 @@ export type StateEraseEvent =
     }
   /** The user's lines removed from the channel's transcript (docs/plans/archive/inspectable-logs.md R6 (c)), before `erase_done`. */
   | { readonly type: 'transcript_erased'; readonly channel: string; readonly lines: number; readonly bytes: number }
+  /** The user's notes file of one team on the channel removed (docs/plans/archive/team-notes.md R16), before `erase_done`. */
+  | {
+      readonly type: 'notes_erased';
+      readonly team: string;
+      readonly channel: string;
+      readonly notes: number;
+      readonly bytes: number;
+    }
   | { readonly type: 'erase_done' }
   | { readonly type: 'error'; readonly reason: ConversationErrorReason; readonly detail: string };
 
@@ -2136,6 +2208,105 @@ export const BLACKBOARD_REFUSALS = { entry_too_large: 413, blackboard_full: 409,
 
 /** One of BLACKBOARD_REFUSALS' keys: why a blackboard write was refused. */
 export type BlackboardRefusal = keyof typeof BLACKBOARD_REFUSALS;
+
+// ------------------------------------------------------------- team notes
+
+/** A team note's scope (docs/plans/archive/team-notes.md R1, R2): one per team on this server, or one per (team, channel, user). */
+export type NoteScope = 'server' | 'user';
+
+/** Where a note was written (R5): the channel and the conversation whose delivery its writer held. */
+export interface NoteOrigin {
+  readonly channel: string;
+  readonly conversation: string;
+}
+
+/**
+ * One team note as the routes answer it (R6): `channel` and `user` only for a user note in `GET /v1/notes`, whose
+ * reader is the owner; an agent reads its own user's notes and is told neither.
+ */
+export interface TeamNote {
+  readonly id: string;
+  readonly scope: NoteScope;
+  readonly kind: string;
+  readonly key: string;
+  readonly text: string;
+  readonly evidence: readonly string[];
+  /** The writing member's name in its team. */
+  readonly author: string;
+  /** ISO 8601, the daemon's clock. */
+  readonly at: string;
+  readonly origin: NoteOrigin;
+  readonly channel?: string;
+  readonly user?: string;
+}
+
+/** `POST /agent/v1/notes/read` (R6): the conversation whose delivery the caller holds, and what to read. */
+export interface NotesReadRequest {
+  readonly conversation: string;
+  readonly kinds: readonly string[];
+  readonly keys?: readonly string[];
+  readonly scopes?: readonly NoteScope[];
+  readonly limit?: number;
+}
+
+/** Its 200: the notes, newest first (R10). */
+export interface NotesReadResponse {
+  readonly notes: readonly TeamNote[];
+}
+
+/** `POST /agent/v1/notes/write` (R6, R7): one note; its scope is its kind's. */
+export interface NotesWriteRequest {
+  readonly conversation: string;
+  readonly kind: string;
+  readonly key: string;
+  readonly text: string;
+  readonly evidence?: readonly string[];
+}
+
+/** Its 200: the note as stored, and how many of the file's oldest notes made room for it (R8). */
+export interface NotesWriteResponse {
+  readonly note: TeamNote;
+  readonly evicted: number;
+}
+
+/**
+ * The notes routes' refusals (R6), each `{error: <reason>, detail}` at its status, nothing written: a body that is not
+ * the route's, a caller that is not a member launched with its team, a team with no notes, a conversation the caller
+ * holds no delivery in, an undeclared kind, a member its kind does not name as a writer, and a 257th user.
+ */
+export const NOTES_REFUSALS = {
+  invalid_arguments: 400,
+  not_a_member: 403,
+  no_notes: 403,
+  no_delivery: 400,
+  unknown_kind: 400,
+  not_a_writer: 403,
+  notes_full: 409,
+} as const;
+
+/** One of NOTES_REFUSALS' keys: why a notes read or write was refused. */
+export type NotesRefusal = keyof typeof NOTES_REFUSALS;
+
+/** A notes route's refusal body (R6). */
+export interface NotesRefused {
+  readonly error: NotesRefusal;
+  readonly detail: string;
+}
+
+/** The welcome's `notes` (R12): each kind its team declares, its scope, and whether this member writes it. */
+export interface WelcomeNotes {
+  readonly kinds: readonly { readonly kind: string; readonly scope: NoteScope; readonly write: boolean }[];
+}
+
+/**
+ * `GET /v1/notes` (R17): the team's notes, newest first, each user note with its channel and user; and the files read
+ * and their bytes.
+ */
+export interface NotesListResponse {
+  readonly notes: readonly TeamNote[];
+  readonly files: number;
+  readonly bytes: number;
+}
 
 // ------------------------------------------------------------- applications
 

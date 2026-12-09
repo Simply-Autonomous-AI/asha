@@ -1,0 +1,537 @@
+{
+  "id": "image_generation",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "app": { "page": "image-generation", "name": "Image Generation" },
+  "files": {
+    "LICENSE-APACHE-2.0": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "NOTICE": "643c512113e51fcfe63e3bc4d4dee190748cb374f01a34d261911866aec0a8b8",
+    "analyst.json": "b4a6f96bf3eb53cbbb4a451d977c2e07f577acc2f58fc0326083402932ff17c2",
+    "artist.json": "92d182d10fc0ffa3accd1489267fa61efa2d9784f8a1c71399670c4c3796dc02",
+    "catalogue/birefnet.json": "1cf1e8e3b6f7a5746512b24df35c6fd19a593ec35d233c49bece5a796be606fd",
+    "catalogue/chroma1-hd.json": "e9ea4c7e80a22c117c87bc3604eb54748021e840af89086459d7fd3e350210b4",
+    "catalogue/firered-image-edit-1-1.json": "a07d9fc8d4274821d981deb80f9ccca987db18df7058ddc99672c9d51f665558",
+    "catalogue/flux-2-klein-4b.json": "3b3f2b1c72d91f19dac47db503e056fee982caec4fa136d518a3e9f1b92c6f7b",
+    "catalogue/hidream-i1-fast-text-encoders.json": "05ee10a1a066f209e4a31e30c97ae89798f4b1487bfa1d1ea28a1793db29872f",
+    "catalogue/hidream-i1-fast.json": "2b1a32bf493f9831d2aa75d5ce9ac992d1bf9e30162178d034f22626e0d3ac26",
+    "catalogue/hidream-i1-full-scheduler.json": "488ce4c89ce41c153f51d950a9cdffa608e3f462192abc418d0ec6125783e003",
+    "catalogue/hidream-i1-full.json": "74b8243c91d3dc450853661f8e9ee4fb0ef787d7eb6d3f8aaa774850296413bb",
+    "catalogue/hidream-o1-image.json": "f2d31081e36daf8061bef578f26afa2b1a98c806056c5f88492272c668a5385c",
+    "catalogue/joyai-image-edit.json": "a521dc4a40829b8fb8dfa57361c18cad1cfb40fbb0cefba5c47a18e0b9dde265",
+    "catalogue/llama-3.1-8b-instruct.json": "7974619f31f016a7cb9931c3d5e2c3b983f1c2a8ca453ef53958405c7529e804",
+    "catalogue/longcat-image-edit-scheduler.json": "f14846995b8498548c02fbbd5b99f63dbdacdc24572d2d4f243ad8f81a3312fc",
+    "catalogue/longcat-image-edit.json": "4b2b56a42431be6b2475721443ebe707a02d2982f77a6001aa924c7b52db0989",
+    "catalogue/omnigen-v1.json": "c658f08e436fa65b0fbcfebdc4176fe438840fdab3672b8d6d3e34bd40b02c7e",
+    "catalogue/qwen-image-2512.json": "11fe13146e1f2bb7c0f610d6149643a028e7b0009e7e040cc81cefae16d6b7dc",
+    "catalogue/qwen-image-edit-2511-common.json": "834acb76e04bc0096ae85c355f9e1ffd4823c3465466a768cbeedc523a678f2e",
+    "catalogue/qwen-image-edit-2511-lightning.json": "525450d4da6f78adb8bf269c4cf9f21f779406e427356d8f42c8fa2a48e7720a",
+    "catalogue/qwen-image-edit-2511-text-encoder.json": "4b40b77b21e464b4fa6287bfa927300c1b9e2e361bc1cc74673cf0b28a96be7a",
+    "catalogue/qwen-image-edit-2511.json": "952d5119c2aa054baf42f1c58704acbad5a58fdd22524ff500d1b264de1db783",
+    "catalogue/z-image-turbo-text-encoder.json": "04073b17559a1bb10bd7628874863d82bf9b4698427825825bd14cfec3b6092a",
+    "catalogue/z-image-turbo-vae.json": "e713ff84589d73bce1f1fdc88b118114fae4a2270f9d2bfe7034b2845fd5bb1a",
+    "catalogue/z-image-turbo.json": "a976f02e92c7ec7a790edaa7042af4dc1db964090c46c07637be423e9b8ec902",
+    "catalogue/z-image.json": "5cc52d6e24bbdce7e310924b8df5d633c990733c1e35999c81061f93a76f1284",
+    "critic.json": "df99399b42b742bace24db2a165203e91a5a6a43ddeddb6ee114980c9146539b",
+    "director.json": "81e99c9e1f4f463f72c5d7eafa7ebf3db3a29587cac9e9f24cdafcb43a898180",
+    "python/images/crops.py": "d2b9341955dd410ad5189338e7d9bc436b209a4b474932720ab048dea605ee2a",
+    "python/images/engine.py": "07045192558a66ce13c1075ba32135cdc4f368e0465f07e82defedba7fe280c7",
+    "python/images/licences.json": "d45fa86c8287cbc8e6184b5e01e675f21766170a4044db25cdaff9b4a478c91e",
+    "python/images/pipelines/__init__.py": "da6f4c98d745c7f371a9afc9f475992c9debaf056c716025b8bc85729518aa08",
+    "python/images/pipelines/chroma1_hd.py": "f777724e98fad3d0e81e6a5f2acf7f39bbadaffada09215849e84675c186c017",
+    "python/images/pipelines/common.py": "3aa4eaba5774e3608759fd4e005adec4af8c525c0962514f081ab5617bd5168f",
+    "python/images/pipelines/firered_image_edit_1_1.py": "e53561d2786b35030bcc3f42d3385662840a8fa14e570a46dbec08e32570944b",
+    "python/images/pipelines/flux_2_klein_4b.py": "47b3cb480001ace6937066b30de7d0ae364c65b028ce96f33b30edee7511a193",
+    "python/images/pipelines/hidream_i1_fast.py": "e05b870fb0fe3708a2c032a2d938a02670f1238afcf5c67fccf69ee7eba074c9",
+    "python/images/pipelines/hidream_i1_full.py": "45243156310b19c1efbe233b94da1cf17579f750658438164ae29fa07118021b",
+    "python/images/pipelines/hidream_o1.py": "96329708058d57e14e74257625ac190f6f46b90f736355cebf2a238f9a2e3bdc",
+    "python/images/pipelines/hidream_o1_edit.py": "d9dfce7224bd5942e4c258cc4a35c652e9f0d7d8dc73611ec456bdaf72741a36",
+    "python/images/pipelines/hidream_o1_generate.py": "2d6d45748dfd4ec62ffe9d922f05c4b6f9b78f9f5937988da0a209407a0b20ba",
+    "python/images/pipelines/joyai_image_edit.py": "6a3498880ec3d69ae3ad9e698b074fc7db85fcc9d1a29f6e138ceeaeb4fdd452",
+    "python/images/pipelines/longcat_image_edit.py": "b15d589ca74f5ed293b9c75f4378fa5526169e38e5b348b46655bd3f5ee06af6",
+    "python/images/pipelines/omnigen_v1.py": "21ab6c3fd196a71a48e4a41d4a1680140bc27a58eb17b3088a8bf033def06054",
+    "python/images/pipelines/qwen_image_2512.py": "1f7f8012c1ae4ca38c2c224da1df2830aa277e8516b0b25e5556a50c838a7f98",
+    "python/images/pipelines/qwen_image_edit_2511.py": "e15e13d58515dff68617cd878cfc969d2dcbf1257e73ba6f6c961a38be148ff1",
+    "python/images/pipelines/qwen_image_edit_2511_lightning.py": "2ee69f97ef6856f5133ca4f8e37b2887ecb5e99cd1a7c6743c298cc31a90220f",
+    "python/images/pipelines/z_image.py": "a3157d5e219aaecaa4c0de348d833923506c5e05fe80f47f9a4d248719444d94",
+    "python/images/pipelines/z_image_turbo.py": "8bc8e3134c40ba74580048cc8b45f6fff9aeb4900b9ebae662bbbef134aca2d0",
+    "python/images/requirements.lock": "cbcf3f2c9267aa671c2471af825cb22f2d08156c66b966e57da0d10246072bca",
+    "python/images/serve.py": "4641d1cda96f489cc5862ff8b278626e34b2d4988e761073fd9f56c1590f16c7",
+    "python/images/vendor/birefnet/BiRefNet_config.py": "e7b8c2a74f6cea6a59553d517f71d47f2c1d90e670a13416af17c25fe2f3dc52",
+    "python/images/vendor/birefnet/LICENSE": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb",
+    "python/images/vendor/birefnet/birefnet.py": "208771ae626f653d64128fbf2d6ac9f8e645c5cc5e286258a73ec3322bbfe5ef",
+    "python/images/vendor/hidream_o1/LICENSE": "05660a759293f0f326fbab96268c61919ded9460bb0d127fbb67b82dfd69c02b",
+    "python/images/vendor/hidream_o1/models/__init__.py": "9ba51e90a7ed4da84d2775b92b79994b3e18e196691d1c45fd9031b9a2982fba",
+    "python/images/vendor/hidream_o1/models/flash_scheduler.py": "f8f17306602acce96eca46bbbb51890adf833069ca4d5788b08316575c9dd448",
+    "python/images/vendor/hidream_o1/models/fm_solvers_unipc.py": "d885dbe7897502b3eec515ee79ee0dc2251977c04a2787ea6c18824204cced12",
+    "python/images/vendor/hidream_o1/models/pipeline.py": "68156223cfa6cf86e52776cf8480cd5446d311dd3313a8104adc0355bf0460a6",
+    "python/images/vendor/hidream_o1/models/qwen3_vl_transformers.py": "5614a339654a77e1af7c455a07e3665bfcf60da476b37097aa123b3c051ab17b",
+    "python/images/vendor/hidream_o1/models/utils.py": "32faef1e2b2fe4c5e75fc12dbefb89d708dfccb1cd390a2a59d2f9011c319a7e",
+    "team.json": "4d7e536b1e91846376c3a1cb03c4e61f9fe8a8452d1ca02250586a4f873e875d",
+    "writer.json": "f4d14743595562a5cb94e34d461f24665242c3fcd91df6f915a03d4600689757"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-11-03"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [
+    {
+      "id": "images",
+      "mode": "host",
+      "python": "3.14",
+      "lock": "python/images/requirements.lock",
+      "licences": "python/images/licences.json",
+      "memoryGiB": 27,
+      "serve": {
+        "entry": "python/images/serve.py"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "generate",
+      "env": "images",
+      "description": "Draw one image from a caption with the pipeline the `pipeline` argument names, one rung of the ladder below (docs/plans/image-generation.md R1, R10), writing <name>.png, <name>-preview.png and <name>.json in out (docs/plans/archive/text-to-image.md R5).",
+      "classes": [],
+      "timeoutMs": 1800000,
+      "prefix": [],
+      "fixed": [],
+      "arguments": {
+        "prompt": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "description": "The caption to draw, 1 to 2,000 characters"
+        },
+        "aspect": {
+          "type": "enum",
+          "values": [
+            "square",
+            "portrait",
+            "landscape"
+          ],
+          "description": "The image's shape"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "The sampling seed; the director uses the build number, or a redo's base's seed"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the three files go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: b<n> for a build's image, b<n>e to b<n>e5 for its corrections"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "flux-2-klein-4b",
+            "z-image-turbo",
+            "hidream-i1-fast",
+            "z-image",
+            "chroma1-hd",
+            "qwen-image-2512",
+            "hidream-o1",
+            "hidream-i1-full"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "option": "--request",
+          "description": "For the record alone: the user's message that started the build, as one line"
+        },
+        "case": {
+          "type": "enum",
+          "values": [
+            "new",
+            "edit-build",
+            "edit-upload",
+            "redo-generate",
+            "redo-edit"
+          ],
+          "option": "--case",
+          "description": "For the record alone: how the analyst read the request (image-generation R28)"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^b[1-9][0-9e]{0,16}$",
+          "option": "--base",
+          "description": "For the record alone: a redo's earlier build, b<n> or a correction of it, b<n>e to b<n>e5"
+        },
+        "correction": {
+          "type": "string",
+          "pattern": "^\\{[\\s\\S]{0,1999}$",
+          "option": "--correction",
+          "description": "For the record alone: a correction's facts as one JSON object: its number, the build, the writer's approach, rung, kind and why, and the critic's marks (image-generation R37 (c))"
+        }
+      },
+      "required": [
+        "prompt",
+        "aspect",
+        "seed",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "hidream-i1-fast",
+        "rungs": [
+          {
+            "value": "flux-2-klein-4b",
+            "peakGiB": 26.3,
+            "benchmarkSeconds": 9,
+            "steps": 4,
+            "summary": "FLUX.2 klein 4B: the fastest and smallest, 4 steps",
+            "models": [
+              "flux-2-klein-4b"
+            ]
+          },
+          {
+            "value": "z-image-turbo",
+            "peakGiB": 33.1,
+            "benchmarkSeconds": 25,
+            "steps": 9,
+            "summary": "Z-Image Turbo: distilled, 9 steps",
+            "models": [
+              "z-image-turbo",
+              "z-image-turbo-text-encoder",
+              "z-image-turbo-vae"
+            ]
+          },
+          {
+            "value": "hidream-i1-fast",
+            "peakGiB": 75.2,
+            "benchmarkSeconds": 89,
+            "steps": 16,
+            "summary": "HiDream-I1 Fast: distilled, 16 steps",
+            "models": [
+              "hidream-i1-fast",
+              "hidream-i1-fast-text-encoders",
+              "z-image-turbo-vae",
+              "llama-3.1-8b-instruct"
+            ]
+          },
+          {
+            "value": "z-image",
+            "peakGiB": 40.9,
+            "benchmarkSeconds": 318,
+            "steps": 50,
+            "summary": "Z-Image: the full model, 50 steps",
+            "models": [
+              "z-image",
+              "z-image-turbo-text-encoder",
+              "z-image-turbo-vae"
+            ]
+          },
+          {
+            "value": "chroma1-hd",
+            "peakGiB": 37.5,
+            "benchmarkSeconds": 322,
+            "steps": 40,
+            "summary": "Chroma1-HD: 40 steps",
+            "models": [
+              "chroma1-hd",
+              "z-image-turbo-vae"
+            ]
+          },
+          {
+            "value": "qwen-image-2512",
+            "peakGiB": 96.7,
+            "benchmarkSeconds": 635,
+            "steps": 50,
+            "summary": "Qwen-Image 2512: 50 steps at 1328 square",
+            "models": [
+              "qwen-image-2512",
+              "qwen-image-edit-2511-text-encoder",
+              "qwen-image-edit-2511-common"
+            ]
+          },
+          {
+            "value": "hidream-o1",
+            "peakGiB": 26.1,
+            "benchmarkSeconds": 345,
+            "steps": 50,
+            "summary": "HiDream-O1: 50 steps at about 4 megapixels",
+            "models": [
+              "hidream-o1-image"
+            ]
+          },
+          {
+            "value": "hidream-i1-full",
+            "peakGiB": 78.9,
+            "benchmarkSeconds": 478,
+            "steps": 50,
+            "summary": "HiDream-I1 Full: the quality tier, 50 steps",
+            "models": [
+              "hidream-i1-full",
+              "hidream-i1-full-scheduler",
+              "hidream-i1-fast-text-encoders",
+              "z-image-turbo-vae",
+              "llama-3.1-8b-instruct"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "edit",
+      "env": "images",
+      "description": "Edit one image, a PNG or JPEG in the channel, by an instruction with the pipeline the `pipeline` argument names, one rung of the ladder below (docs/plans/image-generation.md R1, R10), writing <name>.png, <name>-preview.png and <name>.json in out (docs/plans/archive/text-to-image.md R5).",
+      "classes": [],
+      "timeoutMs": 1800000,
+      "prefix": [],
+      "fixed": [],
+      "arguments": {
+        "image": {
+          "type": "path",
+          "mode": "read",
+          "recursive": false,
+          "description": "The image to edit: a build image, /channel/b<n>.png, or a PNG or JPEG the user attached, /channel/upload-<16 hex>/<name>"
+        },
+        "instruction": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "description": "What to change, 1 to 2,000 characters"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "The sampling seed; the director uses the build number, or a redo's base's seed"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the three files go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: b<n> for a build's image, b<n>e to b<n>e5 for its corrections"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "omnigen-v1",
+            "longcat-image-edit",
+            "hidream-o1",
+            "joyai-image-edit",
+            "firered-image-edit-1-1",
+            "qwen-image-edit-2511-lightning",
+            "qwen-image-edit-2511"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        },
+        "aspect": {
+          "type": "enum",
+          "values": [
+            "square",
+            "portrait",
+            "landscape"
+          ],
+          "option": "--aspect",
+          "description": "The edited image's shape: its input is first padded to it, centred, with its border's colour, never cut or scaled (film-crew decision 119). Without it, the edit keeps its input's shape"
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "option": "--request",
+          "description": "For the record alone: the user's message that started the build, as one line"
+        },
+        "case": {
+          "type": "enum",
+          "values": [
+            "new",
+            "edit-build",
+            "edit-upload",
+            "redo-generate",
+            "redo-edit"
+          ],
+          "option": "--case",
+          "description": "For the record alone: how the analyst read the request (image-generation R28)"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^b[1-9][0-9e]{0,16}$",
+          "option": "--base",
+          "description": "For the record alone: a redo's earlier build, b<n> or a correction of it, b<n>e to b<n>e5"
+        },
+        "correction": {
+          "type": "string",
+          "pattern": "^\\{[\\s\\S]{0,1999}$",
+          "option": "--correction",
+          "description": "For the record alone: a correction's facts as one JSON object: its number, the build, the writer's approach, rung, kind and why, and the critic's marks (image-generation R37 (c))"
+        }
+      },
+      "required": [
+        "image",
+        "instruction",
+        "seed",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "qwen-image-edit-2511-lightning",
+        "rungs": [
+          {
+            "value": "omnigen-v1",
+            "peakGiB": 25.2,
+            "benchmarkSeconds": 1021,
+            "steps": 50,
+            "summary": "OmniGen v1: the one editor for small memory, 50 steps",
+            "models": [
+              "omnigen-v1"
+            ]
+          },
+          {
+            "value": "longcat-image-edit",
+            "peakGiB": 42.4,
+            "benchmarkSeconds": 415,
+            "steps": 50,
+            "summary": "LongCat-Image-Edit: 50 steps",
+            "models": [
+              "longcat-image-edit",
+              "longcat-image-edit-scheduler",
+              "z-image-turbo-vae"
+            ]
+          },
+          {
+            "value": "hidream-o1",
+            "peakGiB": 28.6,
+            "benchmarkSeconds": 797,
+            "steps": 50,
+            "summary": "HiDream-O1: re-renders the whole picture, 50 steps",
+            "models": [
+              "hidream-o1-image"
+            ]
+          },
+          {
+            "value": "joyai-image-edit",
+            "peakGiB": 95.9,
+            "benchmarkSeconds": 921,
+            "steps": 40,
+            "summary": "JoyAI-Image-Edit: 40 steps",
+            "models": [
+              "joyai-image-edit"
+            ]
+          },
+          {
+            "value": "firered-image-edit-1-1",
+            "peakGiB": 81.4,
+            "benchmarkSeconds": 646,
+            "steps": 40,
+            "summary": "FireRed-Image-Edit 1.1: 40 steps",
+            "models": [
+              "firered-image-edit-1-1",
+              "qwen-image-edit-2511-common"
+            ]
+          },
+          {
+            "value": "qwen-image-edit-2511-lightning",
+            "peakGiB": 82.6,
+            "benchmarkSeconds": 45,
+            "steps": 4,
+            "summary": "Qwen-Image-Edit 2511 Lightning: 4 steps, the best at keeping the rest of the picture",
+            "models": [
+              "qwen-image-edit-2511",
+              "qwen-image-edit-2511-text-encoder",
+              "qwen-image-edit-2511-common",
+              "qwen-image-edit-2511-lightning"
+            ]
+          },
+          {
+            "value": "qwen-image-edit-2511",
+            "peakGiB": 81.1,
+            "benchmarkSeconds": 869,
+            "steps": 50,
+            "summary": "Qwen-Image-Edit 2511: the quality baseline, 50 steps",
+            "models": [
+              "qwen-image-edit-2511",
+              "qwen-image-edit-2511-text-encoder",
+              "qwen-image-edit-2511-common"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "crops",
+      "env": "images",
+      "description": "Cut each figure the visual critic located out of one image, a PNG or JPEG in the channel: the pixels its box covers, scaled to a long side of 768 px, as a JPEG of quality 90 of at most 1,000,000 bytes, model-free (docs/plans/film-crew.md R17a), writing <name>f<i>.jpg for each figure and <name>-crops.json in out.",
+      "classes": [],
+      "timeoutMs": 300000,
+      "prefix": [],
+      "fixed": [],
+      "arguments": {
+        "image": {
+          "type": "path",
+          "mode": "read",
+          "recursive": false,
+          "description": "The image to cut from, at its full size: /channel/<name>.png, or a PNG or JPEG in the channel"
+        },
+        "figures": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9 ;]{0,159}$",
+          "description": "The located figures, at most five joined by '; ': <person|animal> f01 <x0> <y0> <x1> <y1>, the box in the image's 0-1000 coordinates; crops refuses any other form"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "Where the crops and the manifest go: the channel root, /channel/"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "The files' name: <name>f<i>.jpg for figure i, <name>-crops.json for the manifest"
+        },
+        "pipeline": {
+          "type": "enum",
+          "values": [
+            "cpu"
+          ],
+          "description": "The pipeline to run, one of the ladder's rungs."
+        }
+      },
+      "required": [
+        "image",
+        "figures",
+        "out",
+        "name",
+        "pipeline"
+      ],
+      "ladder": {
+        "argument": "pipeline",
+        "default": "cpu",
+        "rungs": [
+          {
+            "value": "cpu",
+            "peakGiB": 2.0,
+            "benchmarkSeconds": 1,
+            "steps": 1,
+            "summary": "Model-free: crops on the CPU",
+            "models": []
+          }
+        ]
+      }
+    }
+  ],
+  "notice": "The image_generation pack does not screen what it makes. No classifier checks your prompt, an edit's instruction or its input image before the model draws, or the image before it is written to the channel. You are responsible for what you ask it to make and for how you use what it makes."
+}

@@ -68,7 +68,9 @@ const json = (path: string, body: unknown, headers: Record<string, string> = {})
   });
 
 /** A stand-in for the supervisor's saved-state routes: only the operations a test names, each a vi.fn. */
-function stateOf(ops: Partial<Pick<StateOperations, 'list' | 'reset' | 'prepareErase'>>): Partial<AgentSupervisor> {
+function stateOf(
+  ops: Partial<Pick<StateOperations, 'list' | 'reset' | 'prepareErase' | 'resetNotes'>>,
+): Partial<AgentSupervisor> {
   return { state: ops as StateOperations };
 }
 
@@ -172,6 +174,56 @@ describe('POST /v1/state/reset without user: a reset, answered as JSON (R5)', ()
     });
     expect(reset.mock.calls).toStrictEqual([[{ channel: 'lab', name: 'hewo' }]]);
     expect(h.logger.entries).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ POST /v1/state/reset with notes (team-notes R15)
+
+describe('POST /v1/state/reset with notes: one team notes reset (docs/plans/archive/team-notes.md R15)', () => {
+  const REMOVED: StateRemoved[] = [{ kind: 'team', identity: 't1/server', asset: 'notes', bytes: 239 }];
+
+  it('{notes: t1}: resetNotes gets the team alone, and 200 answers what it removed; 409 as the supervisor said it', async () => {
+    const answers = [
+      { ok: true as const, removed: REMOVED },
+      {
+        ok: false as const,
+        reason: 'online' as const,
+        detail: 'team t1 is online on channel lab; stop it first (asha --stop)',
+      },
+    ];
+    const resetNotes = vi.fn<StateOperations['resetNotes']>(() =>
+      Promise.resolve(present(answers.shift(), 'an answer')),
+    );
+    const reset = vi.fn<StateOperations['reset']>();
+    h = await serverHarness(stateOf({ reset, resetNotes }));
+    expect(await answered(await json(Routes.stateReset, { notes: 't1' }))).toEqual({
+      status: 200,
+      type: JSON_TYPE,
+      body: { removed: REMOVED },
+    });
+    expect(await answered(await json(Routes.stateReset, { notes: 't1' }))).toEqual({
+      status: 409,
+      type: JSON_TYPE,
+      body: { error: 'team t1 is online on channel lab; stop it first (asha --stop)', reason: 'online' },
+    });
+    expect([resetNotes.mock.calls, reset.mock.calls]).toEqual([[['t1'], ['t1']], []]);
+  });
+
+  it.each([
+    ['a path for a team', { notes: '../x' }, 'notes: "../x" is not a team\'s id'],
+    ['a team of capitals', { notes: 'T1' }, 'notes: "T1" is not a team\'s id'],
+    ['a team that is a number', { notes: 5 }, "notes: 5 is not a team's id"],
+    ['notes beside all', { notes: 't1', all: true }, 'notes names nothing else'],
+    ['notes beside a channel', { notes: 't1', channel: 'lab' }, 'notes names nothing else'],
+  ])('%s: 400 naming why, and nothing is asked', async (_label, body, error) => {
+    const resetNotes = vi.fn<StateOperations['resetNotes']>();
+    h = await serverHarness(stateOf({ resetNotes }));
+    expect(await answered(await json(Routes.stateReset, body))).toEqual({
+      status: 400,
+      type: JSON_TYPE,
+      body: { error },
+    });
+    expect(resetNotes.mock.calls).toEqual([]);
   });
 });
 

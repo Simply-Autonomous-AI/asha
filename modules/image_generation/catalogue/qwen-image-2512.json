@@ -1,0 +1,82 @@
+{
+  "kind": "hosted",
+  "id": "qwen-image-2512",
+  "repo": "Qwen/Qwen-Image-2512",
+  "revision": "25468b98e3276ca6700de15c6628e51b7de54a26",
+  "weights": "transformer/diffusion_pytorch_model-00001-of-00009.safetensors",
+  "files": [
+    {
+      "path": "README.md",
+      "size": 19306,
+      "sha256": "db371596007403d9588e0d78d9798ecafa59bf7772fbdc12952e581b1562920b"
+    },
+    {
+      "path": "model_index.json",
+      "size": 443,
+      "sha256": "caf5f49ee3d897fff6a8e8d6353b084c8d1da3e40ba2f32e9bc554eb0ee4b4e9"
+    },
+    {
+      "path": "transformer/config.json",
+      "size": 339,
+      "sha256": "247c94f9b923a7d6b6035ca76d27b556bd0efd1a8c7672f31f037644fcce340e"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00001-of-00009.safetensors",
+      "size": 4989364312,
+      "sha256": "1abb592dfb6701994f11dbbe1228d99fef1246e2cdd119a73e030da7c2b4d795"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00002-of-00009.safetensors",
+      "size": 4984214160,
+      "sha256": "f725018bd0b6b54a1529b38f20d38840b69aceefe843b443949e0e035799e88b"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00003-of-00009.safetensors",
+      "size": 4946470000,
+      "sha256": "3de6b71c7d756b4ead46c475f02bc27ff9efe64c43ce2b6790afb9fea81d821b"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00004-of-00009.safetensors",
+      "size": 4984213736,
+      "sha256": "c6877663a33e453e3e7fb73d1c6d006612a3e7b29d6a9f84d697383015e2f4b8"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00005-of-00009.safetensors",
+      "size": 4946471896,
+      "sha256": "31ce58f75ddfaa3851a95397ae5b22e8e435ded5f021dd7d903e138e12586d2e"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00006-of-00009.safetensors",
+      "size": 4946451560,
+      "sha256": "e8c1521290054c832e50086e65e50222e8e9b85cefb595667bc82ee091854772"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00007-of-00009.safetensors",
+      "size": 4908690520,
+      "sha256": "33847ad316bdc789f4b0c522cd0c388a025c6254e6e5b3f9626a6afe175655d3"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00008-of-00009.safetensors",
+      "size": 4984232856,
+      "sha256": "770716dc6e0c7007c2e8fba297f075cae23b45985a4cda3ec4dae5f7b559c03c"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model-00009-of-00009.safetensors",
+      "size": 1170918840,
+      "sha256": "3f8213dfaaf5aacba65f42c33bc77bb5926506755b1503fa6fa323750088fc0c"
+    },
+    {
+      "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "size": 198887,
+      "sha256": "adeb4aa7230a3940cdfb4f6d7be4131a13cd5275d612fb9f8be90ede8d965b29"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/Qwen/Qwen-Image-2512/blob/25468b98e3276ca6700de15c6628e51b7de54a26/README.md",
+    "verified": "2026-11-05"
+  },
+  "serve": {
+    "env": "images"
+  }
+}

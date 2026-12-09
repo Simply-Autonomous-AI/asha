@@ -252,6 +252,9 @@ async function context(over: Partial<CliContext> = {}) {
       throw new Error('dependencies not expected');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: (paths, env) => {
       spawned.push({ home: paths.home, env });
       return Promise.resolve(222);
@@ -307,7 +310,12 @@ function serverFakes() {
   const dependencies: { paths: HarnessPaths; logger: Logger }[] = [];
   const daemons: StartDaemonProps[] = [];
   const stops: Parameters<RunningDaemon['requestStop']>[0][] = [];
+  /** The logger each exit guard was armed with, and how many stops had been asked for by then. */
+  const held: { logger: Logger; stops: number }[] = [];
   const over = {
+    exitWhenHeld: (logger: Logger) => {
+      held.push({ logger, stops: stops.length });
+    },
     createLogger: (paths: HarnessPaths): Logger => {
       const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
       loggers.push({ home: paths.home, logger });
@@ -333,7 +341,7 @@ function serverFakes() {
       });
     },
   } satisfies Partial<CliContext>;
-  return { loggers, dependencies, daemons, stops, over };
+  return { loggers, dependencies, daemons, stops, held, over };
 }
 
 /**
@@ -1428,13 +1436,15 @@ describe('quiet by default; --verbose for progress (R10–R13)', () => {
           checked: alive.checked,
           slept: t.clock.slept,
           unsubscribed,
+          // The exit guards armed: --server's alone arms one (src/daemon/exit-hold.ts).
+          armed: server.held.length,
         },
       };
     }
 
     /** What each command does to the daemon and its process, run in `home` (the same with and without --verbose). */
     const doubles = (name: string, home: string) => {
-      const none = { requests: [], spawned: [], killed: [], checked: [], slept: [], unsubscribed: 0 };
+      const none = { requests: [], spawned: [], killed: [], checked: [], slept: [], unsubscribed: 0, armed: 0 };
       const conversation = (user: string, message: string) =>
         postOf('/v1/conversations', { user, channel: 'main', message });
       // A command that starts the daemon: one spawn, one poll finding it up.
@@ -1461,8 +1471,11 @@ describe('quiet by default; --verbose for progress (R10–R13)', () => {
             ...started,
             requests: [healthCheck(), conversation('bob', 'hi'), healthCheck(), conversation('bob', 'hi again')],
           };
+        case '--server':
+          // The daemon (its own test checks what it starts): once stopped, its process's exit guard armed.
+          return { ...none, armed: 1 };
         default:
-          // --server is the daemon (its own test checks what it starts); --help touches nothing.
+          // --help touches nothing.
           return none;
       }
     };
@@ -5671,7 +5684,42 @@ describe("the daemon's lifetime from its environment (docs/plans/archive/idle-sh
       [daemonProps(run.home, logger, lifetime)],
       [{ source: 'signal', signal: 'SIGTERM' }],
     ]);
+    // The exit guard, armed once, with the daemon's logger, after the stop (src/daemon/exit-hold.ts).
+    expect(run.server.held).toEqual([{ logger, stops: 1 }]);
   }
+
+  it("--server arms the exit guard when its daemon's stop fails too, and the stop's failure is still thrown", async () => {
+    const server = serverFakes();
+    const failure = new Error('the reclaim failed');
+    const t = await context({
+      ...server.over,
+      startDaemon: (props) => {
+        server.daemons.push(props);
+        let fail!: (error: Error) => void;
+        const stopped = new Promise<void>((_resolve, reject) => (fail = reject));
+        return Promise.resolve({
+          port: 7777,
+          // The stop fails once asked for: the guard must be armed after that, not before.
+          requestStop: (source) => {
+            server.stops.push(source);
+            fail(failure);
+          },
+          stopped,
+          stop: () => Promise.resolve(),
+          bootEnsured: Promise.resolve(),
+        });
+      },
+      shutdownSignals: (listener) => {
+        queueMicrotask(() => {
+          listener('SIGTERM');
+        });
+        return () => undefined;
+      },
+    });
+    await expect(runCli(['--server'], t.ctx)).rejects.toBe(failure);
+    const { logger } = present(server.loggers[0], 'the logger --server made');
+    expect(server.held).toEqual([{ logger, stops: 1 }]);
+  });
 
   it('without the variables --server never stops for idleness, and unloads models after 15 idle minutes (R4)', async () => {
     const run = await serve({});
@@ -5706,12 +5754,14 @@ describe("the daemon's lifetime from its environment (docs/plans/archive/idle-sh
     [{ ASHA_EXIT_WITH_PID: '1' }, 'ASHA_EXIT_WITH_PID=1 names no running process of this user', [1]],
   ])('--server refuses %j before anything starts, naming it, and exits 1', async (env, message, asked) => {
     const run = await serve(env);
-    expect([run.code, run.err, run.lifetimes, run.loggers, run.asked]).toEqual([
+    expect([run.code, run.err, run.lifetimes, run.loggers, run.asked, run.server.held]).toEqual([
       EXIT.failed,
       [`✗ ${message}\n`],
       [],
       [],
       asked,
+      // No daemon started: no guard is armed.
+      [],
     ]);
   });
 

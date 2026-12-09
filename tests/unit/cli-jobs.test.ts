@@ -48,6 +48,9 @@ async function context(daemon?: (url: string, init: RequestInit | undefined) => 
       throw new Error('the container runtime asked for by --cancel-job');
     },
     shutdownSignals: () => () => undefined,
+    exitWhenHeld: () => {
+      throw new Error('exitWhenHeld not expected');
+    },
     spawnServer: () => Promise.reject(new Error('spawnServer not expected')),
     kill: () => undefined,
     isAlive: (pid) => pid === 222,
