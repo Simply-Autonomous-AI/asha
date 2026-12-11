@@ -35,7 +35,13 @@ import {
 } from './relay-sessions.js';
 import type { RelayFiles, RelaySettings, RelayStatus, SharedPerson } from './relay-settings.js';
 import { sharedUserOf } from './channel-content.js';
-import { PublishScheduler, RelayConnection, type OpenSocket, type RelayClock } from './relay-socket.js';
+import {
+  PublishScheduler,
+  RelayConnection,
+  type OpenSocket,
+  type RefusalCode,
+  type RelayClock,
+} from './relay-socket.js';
 import { reported, transition, type HostEvent, type HostState } from './relay-state.js';
 
 /** R17: reconnect delays double from 1 s to 5 minutes, with jitter. */
@@ -323,6 +329,14 @@ export class Relay {
     this.relayOff = false;
   }
 
+  /**
+   * Whether a doorbell connection is held now. A method, not a read of the field inline: after an `await`, the field
+   * may have been cleared by `lost` or `closeDoorbell`, which the type checker's narrowing from before it cannot see.
+   */
+  private holdsDoorbell(): boolean {
+    return this.connection !== undefined;
+  }
+
   private wantsDoorbell(): boolean {
     return !this.stopped && (this.state === 'standing_by' || this.state === 'in_session');
   }
@@ -409,7 +423,7 @@ export class Relay {
           answer.kind === 'failed' ||
           answer.kind === 'clock_skew'
         )
-          this.retry();
+          this.retry('mint');
         return;
       }
       await this.open();
@@ -425,7 +439,13 @@ export class Relay {
     let connection: RelayConnection;
     try {
       connection = await RelayConnection.connect(
-        { open: this.deps.open, clock: this.deps.clock, random: randomBytes },
+        {
+          open: this.deps.open,
+          clock: this.deps.clock,
+          random: randomBytes,
+          logger: this.deps.logger,
+          role: 'doorbell',
+        },
         grant.hosts,
         grant.token,
       );
@@ -433,7 +453,7 @@ export class Relay {
       this.deps.logger.warn('cloud.relay_connect_failed', {
         detail: error instanceof Error ? error.message : String(error),
       });
-      this.retry();
+      this.retry('connect_failed');
       return;
     }
     if (!this.wantsDoorbell()) {
@@ -454,11 +474,17 @@ export class Relay {
     const subscribed = await connection.subscribe(bell, grant.token, (event) => {
       void this.notice(event);
     });
+    if (this.connection !== connection) {
+      // Lost while subscribing (its loss logged, and its reconnect scheduled, by `lost`), or closed by `live off`, a
+      // cap or a stop: nothing of the doorbell that replaced it to close. A doorbell still wanted with none held and no
+      // reconnect scheduled (`live off` then `live on` while this subscribe waited, whose `connect` this one's held off)
+      // is made again.
+      this.deps.logger.info('cloud.doorbell_subscribe_ended', { outcome: subscribed.ok ? 'ok' : subscribed.code });
+      if (!this.holdsDoorbell() && !this.timers.has('reconnect')) this.retry('subscribe_ended');
+      return;
+    }
     if (!subscribed.ok) {
-      this.deps.logger.warn('cloud.doorbell_refused', { code: subscribed.code });
-      this.closeDoorbell();
-      if (subscribed.code === 'capped') this.cappedUntil('server', nextUtcMidnight(this.deps.clock.now()));
-      else this.retry();
+      this.unsubscribed(subscribed.code);
       return;
     }
     this.failures = 0;
@@ -466,6 +492,18 @@ export class Relay {
     this.later('reconnect', RECONNECT_BEFORE_MS, () => {
       this.reconnect();
     });
+  }
+
+  /**
+   * The doorbell subscribe failed on a connection still held: `no_answer` (AppSync said nothing within 10 s) is not a
+   * refusal; any other code is AppSync's own answer. The doorbell is closed, then capped or made again.
+   */
+  private unsubscribed(code: RefusalCode): void {
+    if (code === 'no_answer') this.deps.logger.warn('cloud.doorbell_unanswered', {});
+    else this.deps.logger.warn('cloud.doorbell_refused', { code });
+    this.closeDoorbell();
+    if (code === 'capped') this.cappedUntil('server', nextUtcMidnight(this.deps.clock.now()));
+    else this.retry(code === 'no_answer' ? 'unanswered' : 'refused');
   }
 
   private newSessions(connection: RelayConnection): HostSessions {
@@ -625,14 +663,18 @@ export class Relay {
     });
   }
 
-  /** The connection was lost: sessions end with it (their tabs start new ones), and the doorbell is made again. */
+  /**
+   * The connection was lost (logged by it, `cloud.relay_connection_lost`): sessions end with it (their tabs start new
+   * ones), and the doorbell is made again, its subscription with it.
+   */
   private lost(): void {
+    this.deps.logger.info('cloud.doorbell_lost', { sessions: this.openSessions });
     this.closeAll('closed');
     this.connection = undefined;
     this.sessions = undefined;
     this.scheduler = undefined;
     this.subscribedAt = undefined;
-    this.retry();
+    this.retry('lost');
   }
 
   /** Before AppSync's 24 hours: a new connection and subscription, the old one closed. */
@@ -642,12 +684,14 @@ export class Relay {
     void this.connect();
   }
 
-  /** R17: 1 s doubling to 5 minutes, with up to a quarter more at random. */
-  private retry(): void {
+  /** R17: 1 s doubling to 5 minutes, with up to a quarter more at random; logged with what it follows. */
+  private retry(after: 'mint' | 'connect_failed' | 'refused' | 'unanswered' | 'lost' | 'subscribe_ended'): void {
     if (!this.wantsDoorbell()) return;
     const base = Math.min(MAX_RECONNECT_MS, FIRST_RECONNECT_MS * DOUBLING ** this.failures);
     this.failures += 1;
-    this.later('reconnect', Math.round(base * (1 + JITTER_SHARE * this.deps.random())), () => {
+    const delayMs = Math.round(base * (1 + JITTER_SHARE * this.deps.random()));
+    this.deps.logger.info('cloud.relay_reconnect_scheduled', { after, delayMs, failures: this.failures });
+    this.later('reconnect', delayMs, () => {
       void this.connect();
     });
   }

@@ -115,6 +115,13 @@ function productionIo(ctx: Ctx, noBrowser: boolean): ConnectorIo {
       link: (store, record) => {
         const clock = { now: ctx.now, elapsed: () => performance.now(), schedule: timerSchedule };
         let current = record;
+        const log = new JsonLinesLogger({
+          file: join(home, 'connector', 'connector.log'),
+          echo: (line) => {
+            ctx.stderr(`${line}\n`);
+          },
+          clock: () => new Date(ctx.now()),
+        });
         return new ConnectorSession({
           record: () => current,
           saveRecord: async (record) => {
@@ -123,17 +130,15 @@ function productionIo(ctx: Ctx, noBrowser: boolean): ConnectorIo {
           },
           api,
           connect: (hosts, token) =>
-            RelayConnection.connect({ open: openRelaySocket, clock, random: randomBytes }, hosts, token),
+            RelayConnection.connect(
+              { open: openRelaySocket, clock, random: randomBytes, logger: log, role: 'connector' },
+              hosts,
+              token,
+            ),
           clock,
           random: randomBytes,
           newKey: () => newHostSessionKey(),
-          log: new JsonLinesLogger({
-            file: join(home, 'connector', 'connector.log'),
-            echo: (line) => {
-              ctx.stderr(`${line}\n`);
-            },
-            clock: () => new Date(ctx.now()),
-          }),
+          log,
         });
       },
       start: startConnectorServer,

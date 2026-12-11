@@ -11,6 +11,7 @@ import { RunModelService, runModelServiceProps } from './run-models/service.js';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import type { Server } from 'node:http';
+import type { Agent } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { availableParallelism, homedir, tmpdir, totalmem, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -267,6 +268,13 @@ export interface DaemonDependencies {
    * opens its stand-in of the Event API on loopback.
    */
   readonly relaySocket?: OpenSocket;
+  /**
+   * The agent a direct upload's GET and Cloud Connect 4's PUT are sent with (upload-proxy.ts). Production gives none —
+   * `productionDependencies` leaves it out — and the daemon then takes the proxy its environment names, as curl reads
+   * it; only the relay's integration test (tests/integration/cloud-relay-paths.test.ts) gives one, which takes the stand-in
+   * bucket's name to loopback and trusts its certificate (the web plan direct-uploads.md, `amend-sdk`).
+   */
+  readonly uploadAgent?: (target: URL) => Agent | undefined;
 }
 
 /**
@@ -1677,7 +1685,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       },
       // Cloud Connect 4's uploads: through the proxy the daemon's environment names (https_proxy, no_proxy, as curl
       // reads them), or straight to the bucket where it names none (upload-proxy.ts).
-      uploadAgent: uploadAgents(process.env),
+      uploadAgent: dependencies.uploadAgent ?? uploadAgents(process.env),
       // Cloud Connect 4's thumbnails: the image of the tree's images/thumbnailer by its exact digest tag, and the one
       // container per file, both only in a home that has agreed to the thumbnailer's notice (licence-agreement R11).
       thumbnails: thumbnailHooks({

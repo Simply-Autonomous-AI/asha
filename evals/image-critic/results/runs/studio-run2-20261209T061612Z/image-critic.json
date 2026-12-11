@@ -1,0 +1,11 @@
+{
+  "id": "image-critic",
+  "description": "The image team's critic's vision models, best first: a rung is earned by evals/image-critic alone, every placement item of the box set on the truth's side at every repeat.",
+  "eval": "evals/image-critic",
+  "evalRuns": 48,
+  "minContextSize": 8192,
+  "rungs": [
+    { "model": "qwen3.8-27b-q8_0", "passed": null },
+    { "model": "qwen3-vl-8b-instruct-q4_k_m", "passed": null }
+  ]
+}

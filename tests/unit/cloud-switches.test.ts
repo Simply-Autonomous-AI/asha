@@ -38,7 +38,7 @@ const ALL_ON: Switches = {
   inference: true,
   thumbs: true,
   manage: true,
-  s3up: true,
+  s3put: true,
   channels: 'on',
 };
 const ALL_OFF: Switches = {
@@ -50,13 +50,13 @@ const ALL_OFF: Switches = {
   inference: false,
   thumbs: false,
   manage: false,
-  s3up: false,
+  s3put: false,
   channels: 'off',
 };
 
 describe('the switches kind (R12, R13)', () => {
-  it("is the last registered kind but the page's reads: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
-    expect(FRAME_KINDS.at(-2)).toEqual({
+  it("is the last registered kind but the page's reads and trace: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
+    expect(FRAME_KINDS.at(-3)).toEqual({
       kind: 'switches',
       direction: 'host>tab',
       burst: 4,
@@ -65,7 +65,7 @@ describe('the switches kind (R12, R13)', () => {
       whenFull: 'drop-oldest',
       roles: null,
     });
-    expect(kindOf('switches')).toBe(FRAME_KINDS.at(-2));
+    expect(kindOf('switches')).toBe(FRAME_KINDS.at(-3));
   });
 
   it("brings the host's kinds to 11.99 frames a second, inside the registry's 12, with no problem found", () => {
@@ -77,14 +77,14 @@ describe('the switches kind (R12, R13)', () => {
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
-  it('is written as k and its ten fields, thumbs, manage and s3up among them, within its size, and caps is written as before', () => {
+  it('is written as k and its ten fields, thumbs, manage and s3put among them, within its size, and caps is written as before', () => {
     const plain = writeHostFrame({ kind: 'switches', switches: ALL_OFF });
     expect(plain.toString('utf8')).toBe(
-      '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3up":false,"channels":"off"}',
+      '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3put":false,"channels":"off"}',
     );
-    // The longest it can be, every flag on and the mode `watch`: 161 of its 256 bytes (files-delete-rename A2; 149 before
-    // direct-uploads R2's `s3up`).
-    expect(writeHostFrame({ kind: 'switches', switches: { ...ALL_ON, channels: 'watch' } })).toHaveLength(161);
+    // The longest it can be, every flag on and the mode `watch`: 162 of its 256 bytes (files-delete-rename A2; 149 before
+    // direct-uploads R2's `s3up`, 161 with it, and one more since it became `s3put` on 2026-12-09).
+    expect(writeHostFrame({ kind: 'switches', switches: { ...ALL_ON, channels: 'watch' } })).toHaveLength(162);
     expect(
       writeHostFrame({ kind: 'caps', caps: { telemetry: true, memory: 'os', unified: false } }).toString('utf8'),
     ).toBe('{"k":"caps","telemetry":true,"memory":"os","unified":false}');
@@ -95,8 +95,8 @@ describe('the switches kind (R12, R13)', () => {
     ['a flag that is no boolean', { ...ALL_ON, apps: 'on' }],
     ['thumbs that is no boolean', { ...ALL_ON, thumbs: 1 }],
     ['manage that is no boolean', { ...ALL_ON, manage: 'yes' }],
-    ['s3up that is no boolean', { ...ALL_ON, s3up: 1 }],
-    ['s3up missing', { ...ALL_ON, s3up: undefined }],
+    ['s3put that is no boolean', { ...ALL_ON, s3put: 1 }],
+    ['s3put missing', { ...ALL_ON, s3put: undefined }],
     ['a field more', { ...ALL_ON, teams: true }],
     [
       'a field missing',
@@ -155,7 +155,7 @@ function sources(over: Partial<SwitchSources> = {}): SwitchSources {
     inference: () => true,
     thumbs: () => Promise.resolve(true),
     manage: () => true,
-    s3up: () => true,
+    s3put: () => true,
     ...over,
   };
 }
@@ -183,7 +183,7 @@ describe('the reader (R12, R14)', () => {
     expect(logger.entries).toEqual([]);
   });
 
-  it('says s3up exactly when the mint offered uploads and named a bucket and the mode is on (direct-uploads R2, A2)', async () => {
+  it('says s3put exactly when the mint offered uploads and named a bucket and the mode is on (direct-uploads R2, A2)', async () => {
     const bucket = 'sa-beta-data-123456789012.s3.us-west-2.amazonaws.com';
     const cases: readonly [boolean, string | undefined, 'on' | 'watch' | 'off'][] = [
       [true, bucket, 'on'],
@@ -205,14 +205,14 @@ describe('the reader (R12, R14)', () => {
     await expect(
       switchesReader(
         sources({
-          s3up: directReady(
+          s3put: directReady(
             () => ({ uploads: true, bucket }),
             () => Promise.resolve('watch'),
           ),
         }),
         logger,
       )(),
-    ).resolves.toEqual({ ...ALL_ON, channels: 'watch', s3up: false });
+    ).resolves.toEqual({ ...ALL_ON, channels: 'watch', s3put: false });
     expect(logger.entries).toEqual([]);
   });
 

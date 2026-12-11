@@ -1,11 +1,12 @@
-// The direct upload's two host routes and its GET (the web repository's plan direct-uploads.md, The flow, steps 7 and
-// 9; R11, R12, R13; the contract the lead pinned on 2026-12-07): `POST /hosts/uploads/fetch {upload, received}` and
-// `POST /hosts/uploads/done {upload}`, signed with the host token and the request signature as every host route is
-// (artifacts-cloud.ts), each bounded at 30 s and never following a redirect; and one `GET` of the object from the
-// pre-signed address the fetch route returned, over HTTPS, through the proxy the environment names (upload-proxy.ts),
-// from the byte `received` on (`Range: bytes=<received>-`) when it resumes, ended by 60 s without a byte. The caller
-// checks the address is on the one bucket host the relay's mint named before it is asked for (artifacts-cloud.ts's
-// `addressProblem`). Every answer is data; no line here holds an address, a path or a signature.
+// The direct upload's host route and its GET (the web repository's plan direct-uploads.md, the amendment of 2026-12-09
+// `amend-sdk`, step 6; R11, R13): `POST /hosts/uploads/fetch {upload}`, signed with the host token and the request
+// signature as every host route is (artifacts-cloud.ts), bounded at 30 s and never following a redirect; and one plain
+// `GET` of the whole object from
+// the pre-signed address the fetch route returned, over HTTPS, through the proxy the environment names
+// (upload-proxy.ts), ended by 60 s without a byte. A failed GET is asked again whole, from byte 0, on a new address
+// (app-uploads-s3.ts): there is no range and no resume. The caller checks the address is on the one bucket host the
+// relay's mint named before it is asked for (artifacts-cloud.ts's `addressProblem`). Every answer is data; no line here
+// holds an address, a path or a signature.
 
 import type { IncomingMessage } from 'node:http';
 import { request, type Agent } from 'node:https';
@@ -16,18 +17,17 @@ import type { RequestSigner } from './client.js';
 import { MS_PER_SECOND, objectOf } from './fields.js';
 
 const FETCH_PATH = '/hosts/uploads/fetch';
-const DONE_PATH = '/hosts/uploads/done';
-/** Each route call's bound (R12's 30 s, as every host route's). */
+/** The route call's bound (R12's 30 s, as every host route's). */
 const ROUTE_MS = 30_000;
 /** A GET with no byte for this long ends its try (R12). */
 export const IDLE_MS = 60_000;
 const MAX_ANSWER_BYTES = 65_536;
 const MAX_URL = 4_096;
-const HTTP = { ok: 200, partial: 206, notFound: 404, tooMany: 429 } as const;
+const HTTP = { ok: 200, notFound: 404, tooMany: 429 } as const;
 
 /** What the fetch route answered. */
 export type FetchAnswer =
-  /** A pre-signed GET of 120 s, and the object's ciphertext bytes. */
+  /** A pre-signed GET of 120 s, and the object's bytes: the file's own, as the page signed its PUT. */
   | { readonly kind: 'granted'; readonly url: string; readonly bytes: number }
   /** 404: no such upload under this host, or no object (R13). */
   | { readonly kind: 'gone' }
@@ -36,12 +36,13 @@ export type FetchAnswer =
   /** No answer, or one outside the contract: a line for the log. */
   | { readonly kind: 'failed'; readonly detail: string };
 
-export type DoneAnswer = { readonly kind: 'ok' } | { readonly kind: 'failed'; readonly detail: string };
-
-/** The two host routes, as the direct uploads call them; tests give a fake (PRINCIPLES §10). */
+/**
+ * The host route, as the direct uploads call it; tests give a fake (PRINCIPLES §10). There is no other: the host never
+ * deletes an upload's object, which stays in the account's own storage area until the bucket expires it after 30 days
+ * (the owner, 2026-12-09).
+ */
 export interface UploadsCloud {
-  fetch(upload: string, received: number, signal: AbortSignal): Promise<FetchAnswer>;
-  done(upload: string, signal: AbortSignal): Promise<DoneAnswer>;
+  fetch(upload: string, signal: AbortSignal): Promise<FetchAnswer>;
 }
 
 /** How one GET ended. */
@@ -53,9 +54,9 @@ export type GetOutcome =
   /** The sink threw: the caller's reason to stop, returned as it was thrown. */
   | { readonly kind: 'stopped'; readonly error: unknown };
 
-/** One GET of a pre-signed address from byte `from`, each chunk handed to `sink` in order. */
+/** One GET of a pre-signed address, the whole object, each chunk handed to `sink` in order. */
 export interface ObjectGet {
-  get(url: string, from: number, sink: (chunk: Buffer) => void, signal: AbortSignal): Promise<GetOutcome>;
+  get(url: string, sink: (chunk: Buffer) => void, signal: AbortSignal): Promise<GetOutcome>;
 }
 
 function grantedOf(json: Readonly<Record<string, unknown>> | undefined): FetchAnswer {
@@ -79,10 +80,6 @@ function fetchAnswer(status: number, json: Readonly<Record<string, unknown>> | u
   return { kind: 'failed', detail: `the fetch route answered ${String(status)}` };
 }
 
-function doneAnswer(status: number): DoneAnswer {
-  return status === HTTP.ok ? { kind: 'ok' } : { kind: 'failed', detail: `the done route answered ${String(status)}` };
-}
-
 export interface HttpsUploadsCloudProps {
   readonly fetch: typeof fetch;
   readonly schedule: Schedule;
@@ -90,18 +87,13 @@ export interface HttpsUploadsCloudProps {
   readonly host: () => Promise<{ readonly cloud: string; readonly signer: RequestSigner; readonly token: string }>;
 }
 
-/** The production client of the two routes: `fetch` to the bound cloud, bounded at 30 s, no redirect. */
+/** The production client of the route: `fetch` to the bound cloud, bounded at 30 s, no redirect. */
 export class HttpsUploadsCloud implements UploadsCloud {
   constructor(private readonly props: HttpsUploadsCloudProps) {}
 
-  async fetch(upload: string, received: number, signal: AbortSignal): Promise<FetchAnswer> {
-    const answer = await this.call(FETCH_PATH, JSON.stringify({ upload, received }), signal);
+  async fetch(upload: string, signal: AbortSignal): Promise<FetchAnswer> {
+    const answer = await this.call(FETCH_PATH, JSON.stringify({ upload }), signal);
     return 'detail' in answer ? { kind: 'failed', detail: answer.detail } : fetchAnswer(answer.status, answer.json);
-  }
-
-  async done(upload: string, signal: AbortSignal): Promise<DoneAnswer> {
-    const answer = await this.call(DONE_PATH, JSON.stringify({ upload }), signal);
-    return 'detail' in answer ? { kind: 'failed', detail: answer.detail } : doneAnswer(answer.status);
   }
 
   private async call(
@@ -145,33 +137,17 @@ export class HttpsUploadsCloud implements UploadsCloud {
   }
 }
 
-/**
- * `Content-Range: bytes <first>-<last>/<total>`, as S3 answers a range. Matches `"bytes 48-121/122"`; rejects
- * `"bytes 48-121"`.
- * https://regex101.com/?regex=%5Ebytes%20(%5Cd%2B)-%5Cd%2B%5C%2F%5Cd%2B%24&testString=bytes%2048-121%2F122
- */
-const CONTENT_RANGE = /^bytes (\d+)-\d+\/\d+$/;
-
-/** Why an answer to a GET from `from` is not the object from that byte, or undefined when it is. */
-function answerProblem(res: IncomingMessage, from: number): string | undefined {
-  const status = res.statusCode ?? 0;
-  if (from === 0) return status === HTTP.ok ? undefined : `S3 answered ${String(status)}`;
-  if (status !== HTTP.partial) return `S3 answered ${String(status)} to a resumed GET`;
-  const range = CONTENT_RANGE.exec(res.headers['content-range'] ?? '');
-  return range?.[1] === String(from) ? undefined : 'S3 answered a range that does not start at the byte asked';
-}
-
 export interface HttpsObjectGetProps {
   /** The agent an address is sent with: Node's own, or a proxy's tunnel where the environment names one. */
   readonly agentFor: (target: URL) => Agent | undefined;
   readonly schedule: Schedule;
 }
 
-/** The production GET: node's HTTPS client, `Range` on a resume, no redirect followed, 60 s without a byte ends it. */
+/** The production GET: node's HTTPS client, the whole object only, no redirect followed, 60 s without a byte ends it. */
 export class HttpsObjectGet implements ObjectGet {
   constructor(private readonly props: HttpsObjectGetProps) {}
 
-  get(url: string, from: number, sink: (chunk: Buffer) => void, signal: AbortSignal): Promise<GetOutcome> {
+  get(url: string, sink: (chunk: Buffer) => void, signal: AbortSignal): Promise<GetOutcome> {
     return new Promise<GetOutcome>((resolve) => {
       let settled = false;
       let cancelIdle = (): void => undefined;
@@ -182,13 +158,12 @@ export class HttpsObjectGet implements ObjectGet {
         resolve(outcome);
       };
       const agent = this.props.agentFor(new URL(url));
-      const headers = from > 0 ? { range: `bytes=${String(from)}-` } : {};
-      const options = { method: 'GET', headers, signal, ...(agent === undefined ? {} : { agent }) };
+      const options = { method: 'GET', signal, ...(agent === undefined ? {} : { agent }) };
       const req = request(url, options, (res: IncomingMessage) => {
-        const problem = answerProblem(res, from);
-        if (problem !== undefined) {
+        const status = res.statusCode ?? 0;
+        if (status !== HTTP.ok) {
           res.resume();
-          end({ kind: 'dropped', detail: problem });
+          end({ kind: 'dropped', detail: `S3 answered ${String(status)}` });
           req.destroy();
           return;
         }

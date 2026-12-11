@@ -93,25 +93,25 @@ Downloaded by the user's machine when it stages `images/coding/` or `images/suit
 
 ## Files the coding team's images vendor
 
-Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 16 more bring Python 3 and pip, and zsh with its libcap2 (added 2026-11-28). Read on 2026-11-26 (zsh and libcap2 on 2026-11-28) from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
+Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 16 more bring Python 3 and pip, and zsh with its libcap2 (added 2026-11-28). Read on 2026-11-26 (zsh and libcap2 on 2026-11-28; libffi again on 2026-12-06, and libffi, pyc, the four python3 files, sqlite-libs and xz-libs on 2026-12-10, when the mirror had dropped the earlier revisions) from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
 
 | File | Package | Version | Licence | Source |
 |---|---|---|---|---|
 | `gdbm-1.26-r0.apk` | gdbm | 1.26-r0 | GPL-3.0-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libbz2-1.0.8-r6.apk` | libbz2 | 1.0.8-r6 | bzip2-1.0.6 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libcap2-2.78-r0.apk` | libcap2 | 2.78-r0 | BSD-3-Clause OR GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `libffi-3.8.2-r0.apk` | libffi | 3.8.2-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `libffi-3.8.3-r0.apk` | libffi | 3.8.3-r0 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `libpanelw-6.6_p20260516-r0.apk` | libpanelw | 6.6_p20260516-r0 | X11 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `mpdecimal-4.0.1-r0.apk` | mpdecimal | 4.0.1-r0 | BSD-2-Clause | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `py3-pip-26.1.2-r1.apk` | py3-pip | 26.1.2-r1 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `py3-pip-pyc-26.1.2-r1.apk` | py3-pip-pyc | 26.1.2-r1 | MIT | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `pyc-3.14.10-r2.apk` | pyc | 3.14.10-r2 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `python3-3.14.10-r2.apk` | python3 | 3.14.10-r2 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `python3-ndbm-3.14.10-r3.apk` | python3-ndbm | 3.14.10-r3 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `python3-pyc-3.14.10-r2.apk` | python3-pyc | 3.14.10-r2 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `python3-pycache-pyc0-3.14.10-r2.apk` | python3-pycache-pyc0 | 3.14.10-r2 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `sqlite-libs-3.53.4-r0.apk` | sqlite-libs | 3.53.4-r0 | blessing | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
-| `xz-libs-5.8.4-r0.apk` | xz-libs | 5.8.4-r0 | GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `pyc-3.14.11-r0.apk` | pyc | 3.14.11-r0 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `python3-3.14.11-r0.apk` | python3 | 3.14.11-r0 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `python3-ndbm-3.14.11-r0.apk` | python3-ndbm | 3.14.11-r0 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `python3-pyc-3.14.11-r0.apk` | python3-pyc | 3.14.11-r0 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `python3-pycache-pyc0-3.14.11-r0.apk` | python3-pycache-pyc0 | 3.14.11-r0 | PSF-2.0 | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `sqlite-libs-3.54.1-r0.apk` | sqlite-libs | 3.54.1-r0 | blessing | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
+| `xz-libs-5.8.5-r0.apk` | xz-libs | 5.8.5-r0 | GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 | `zsh-5.9-r7.apk` | zsh | 5.9-r7 | MIT-Modern-Variant AND GPL-2.0-only | <https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz> |
 
 ## Files the coding team's member image vendors for the unit suite

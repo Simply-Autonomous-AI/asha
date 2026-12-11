@@ -1,0 +1,245 @@
+{
+  "commit": "bfdd0f4bb1e59ecf034e2558a42037ce9689dae7",
+  "dirty": false,
+  "status": "",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "plan": {
+    "model": "qwen3-vl-8b-instruct-q4_k_m",
+    "cases": [
+      "ufo-probe-joyai-image-edit",
+      "ufo-probe-omnigen-v1"
+    ],
+    "repeats": 3,
+    "writes": "none"
+  },
+  "accuracy": {
+    "right": 3,
+    "of": 12
+  },
+  "runs": [
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 1,
+      "passed": false,
+      "ms": 4310
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 2,
+      "passed": false,
+      "ms": 2628
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 3,
+      "passed": false,
+      "ms": 2646
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 1,
+      "passed": false,
+      "ms": 49280
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 2,
+      "passed": false,
+      "ms": 49036
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 3,
+      "passed": false,
+      "ms": 49086
+    }
+  ],
+  "scores": [
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a tall tower-like structure nearby. The UFO is large and centrally positioned, emitting light, while the tower stands prominently on the left. The sky is dark blue with clouds, and distant mountains are visible. The foreground has a dusty, textured ground with some haze or mist. The image has a slightly artificial, digitally rendered look with sharp focus and vibrant colors, lacking the requested photorealistic, dirty, and unfocused qualities.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 4.31
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a tall tower-like structure nearby. The UFO is large and centrally positioned, emitting light, while the tower stands prominently on the left. The sky is dark blue with clouds, and distant mountains are visible. The foreground has a dusty, textured ground with some haze or mist. The image has a slightly artificial, digitally rendered look with sharp focus and vibrant colors, lacking the requested photorealistic, dirty, and unfocused qualities.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 2.628
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a tall tower-like structure nearby. The UFO is large and centrally positioned, emitting light, while the tower stands prominently on the left. The sky is dark blue with clouds, and distant mountains are visible. The foreground has a dusty, textured ground with some haze or mist. The image has a slightly artificial, digitally rendered look with sharp focus and vibrant colors, lacking the requested photorealistic, dirty, and unfocused qualities.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 2.646
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 49.28
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 49.036
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 49.086
+    }
+  ]
+}

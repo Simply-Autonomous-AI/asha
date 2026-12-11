@@ -10,10 +10,27 @@
 // carry an `id`, a `channel` and an `authorization` object and are answered `subscribe_success` or `subscribe_error`,
 // `publish_success` (with `failed`) or `publish_error`; a delivery is a `data` message with the subscription's `id`.
 //
+// AppSync sends a `ka` every 60 s (the protocol page above, read again 2026-12-09: "The keep-alive interval is 60
+// seconds"). A route that drops a flow without a word (seen from the owner's machines, the infra suite's D48: losses
+// after 139 s and more, each found only when AppSync next sent) leaves the client hearing nothing, so the watchdog's
+// bound is `connectionTimeoutMs` (300 s) only until the first `ka`; from then it is 2.5 times the longest silence heard
+// between two messages, and never under 150 s (2.5 keep-alives), so a dead connection is found within 150 s of its last
+// message, not 300 s, and a cadence slower than the page states, up to 150 s, stretches the bound rather than cutting
+// the connection (a cadence slower than 150 s would cut it at its first long gap: each loss logs the keep-alives heard
+// and the longest silence, so a real cadence shows in the log).
+// No client frame keeps the route warm: AppSync bills a ping as an operation (its pricing page, read 2026-12-09:
+// "WebSockets operations, like client connection, subscription requests, and ping requests, are considered
+// operations"), a recurring cost the owner has not approved.
+//
+// Every connection's open, close asked for and loss is logged (`cloud.relay_connection_opened`, `_closed`, `_lost`)
+// with which socket it is, the close's code and reason, the failure's detail, and its opened, last-heard and longest
+// silence times, so a loss is diagnosable from the log alone.
+//
 // Every wait is bounded (PRINCIPLES §11). Nothing here retries a subscribe (R52). A publish refused as throttled or
 // `meter_unavailable` is retried with growing random delays and counted (R41); `capped`, `already_subscribed` and every
 // other refusal is handed to its session and never retried.
 
+import type { Logger } from '../log.js';
 import type { Schedule } from '../refusal-log/index.js';
 import type { FrameKind } from './relay-frames.js';
 
@@ -30,12 +47,22 @@ export interface RelayClock {
   readonly schedule: Schedule;
 }
 
+/** A close as the socket tells it (WHATWG's CloseEvent): its code and reason; a fake in a test may give neither. */
+export interface SocketClose {
+  readonly data?: unknown;
+  readonly code?: number;
+  readonly reason?: string;
+}
+
 /** The part of Node's `WebSocket` the client uses. */
 export interface SocketLike {
   readonly readyState: number;
   send(data: string): void;
   close(): void;
-  addEventListener(type: 'open' | 'close' | 'error', listener: () => void): void;
+  addEventListener(type: 'open', listener: () => void): void;
+  addEventListener(type: 'close', listener: (event: SocketClose) => void): void;
+  /** An error's `data` is its detail (relay-websocket.ts's client gives a string). */
+  addEventListener(type: 'error', listener: (event: { readonly data?: unknown }) => void): void;
   addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
 }
 
@@ -45,6 +72,12 @@ export type OpenSocket = (url: string, protocols: string[]) => SocketLike;
 const ANSWER_TIMEOUT_MS = 10_000;
 /** AppSync's own bound on the silence between keep-alives, used until `connection_ack` gives its value. */
 const DEFAULT_CONNECTION_TIMEOUT_MS = 300_000;
+/** AppSync's keep-alive interval, as its protocol page states it (read 2026-12-09). */
+const KEEP_ALIVE_MS = 60_000;
+/** The watchdog's bound, as a multiple of the longest silence heard once a `ka` has come (the owner's 2-3x). */
+const SILENCE_SHARE = 2.5;
+/** The least the watchdog waits once a `ka` has come: 2.5 keep-alives. */
+const SILENCE_FLOOR_MS = KEEP_ALIVE_MS * SILENCE_SHARE;
 const OPEN = 1;
 const ID_BYTES = 12;
 
@@ -85,11 +118,49 @@ export function refusalCode(errors: unknown): RefusalCode {
   return words.some((word) => UNAUTHORIZED.test(word)) ? 'unauthorized' : 'other';
 }
 
+/** Which connection a log line is about: the host's doorbell (its sessions ride on it) or a connector's session. */
+type SocketRole = 'doorbell' | 'connector';
+
 export interface ConnectionDeps {
   readonly open: OpenSocket;
   readonly clock: RelayClock;
   /** Random bytes, for message ids. */
   readonly random: (size: number) => Buffer;
+  /** Where the connection's open, close and loss are logged. */
+  readonly logger: Logger;
+  /** Which connection this is, for the log's `socket` field. */
+  readonly role: SocketRole;
+}
+
+/** What a log line of an acknowledged connection carries, besides a loss's own fields. */
+interface ConnectionFacts {
+  readonly socket: SocketRole;
+  readonly openedAt: string;
+  readonly lastHeardAt: string;
+  readonly openMs: number;
+  readonly sinceHeardMs: number;
+  readonly longestSilenceMs: number;
+  readonly keepAlives: number;
+  readonly silenceBoundMs: number;
+  readonly subscriptions: number;
+  readonly waiting: number;
+}
+
+/** How a connection was lost: told to its `onLost` listeners, and logged as `cloud.relay_connection_lost`. */
+export interface ConnectionLoss {
+  /** `closed`: the socket closed (by AppSync or the route); `silent`: nothing heard within the watchdog's bound. */
+  readonly why: 'closed' | 'silent';
+  /** The close's code (1006 for a connection that ended with no Close frame), or null when the socket gave none. */
+  readonly code: number | null;
+  readonly reason: string | null;
+  /** The socket's error detail, when it failed before it closed. */
+  readonly detail: string | null;
+  /** When the handshake was acknowledged, and when AppSync was last heard, ISO 8601. */
+  readonly openedAt: string;
+  readonly lastHeardAt: string;
+  /** Since the acknowledgement, and since AppSync was last heard, ms. */
+  readonly openMs: number;
+  readonly sinceHeardMs: number;
 }
 
 interface Message {
@@ -127,16 +198,33 @@ export class RelayConnection {
   private readonly deliveries = new Map<string, (event: unknown) => void>();
   /** Each subscribed channel's id, for its `unsubscribe`. */
   private readonly subscribed = new Map<string, string>();
-  private readonly lostListeners: (() => void)[] = [];
+  private readonly lostListeners: ((loss: ConnectionLoss) => void)[] = [];
   private cancelWatchdog: (() => void) | undefined;
+  /** The bound `connection_ack` named, or AppSync's 300 s until it does. */
+  private ackTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private silenceMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private closed = false;
+  /** Set at `connection_ack`: only an acknowledged connection is logged as closed or lost. */
+  private acked = false;
+  /** When the connection was asked for and acknowledged, and last heard, by the wall clock and the monotonic one. */
+  private readonly askedAt: number;
+  private openedAt = 0;
+  private openedElapsed = 0;
+  private heardAt = 0;
+  private heardElapsed = 0;
+  /** The longest silence between two messages from AppSync, ms, and the keep-alives heard. */
+  private longestSilenceMs = 0;
+  private keepAlives = 0;
+  /** The socket's error detail, kept for the close that follows it. */
+  private detail: string | null = null;
 
   private constructor(
     private readonly socket: SocketLike,
-    private readonly httpHost: string,
+    private readonly hosts: RelayHosts,
     private readonly deps: ConnectionDeps,
-  ) {}
+  ) {
+    this.askedAt = deps.clock.elapsed();
+  }
 
   /** Opens the connection with `token` at the handshake; rejects when AppSync does not acknowledge it within 10 s. */
   static connect(deps: ConnectionDeps, hosts: RelayHosts, token: string): Promise<RelayConnection> {
@@ -144,7 +232,11 @@ export class RelayConnection {
       'base64url',
     );
     const socket = deps.open(`wss://${hosts.realtime}/event/realtime`, ['aws-appsync-event-ws', `header-${header}`]);
-    return new RelayConnection(socket, hosts.http, deps).handshake();
+    return new RelayConnection(socket, hosts, deps).handshake();
+  }
+
+  private get httpHost(): string {
+    return this.hosts.http;
   }
 
   private handshake(): Promise<RelayConnection> {
@@ -174,42 +266,137 @@ export class RelayConnection {
           return;
         }
         if (message.type === 'connection_ack') {
-          const timeout = message.connectionTimeoutMs;
-          if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0) this.silenceMs = timeout;
-          this.touch();
+          this.acknowledged(message.connectionTimeoutMs);
           settle(undefined);
         } else if (message.type === 'connection_error' || message.type === 'error')
           settle(new Error('AppSync refused the connection'));
       });
-      const lost = (): void => {
-        settle(new Error('the connection to AppSync closed before it was acknowledged'));
-        this.lose();
-      };
-      this.socket.addEventListener('close', lost);
-      this.socket.addEventListener('error', lost);
+      // An error's detail is kept for the close that follows it (the WebSocket closes after every error); before the
+      // acknowledgement either ends the handshake, its cause in the message.
+      this.socket.addEventListener('error', (event) => {
+        this.detail = typeof event.data === 'string' ? event.data : this.detail;
+        settle(
+          new Error(`the connection to AppSync failed before it was acknowledged (${this.detail ?? 'no detail'})`),
+        );
+      });
+      this.socket.addEventListener('close', (event) => {
+        settle(
+          new Error(`the connection to AppSync closed before it was acknowledged (${closeText(event, this.detail)})`),
+        );
+        this.lose('closed', event);
+      });
     });
   }
 
-  /** Any message shows the connection is alive; a silence longer than its bound is a lost connection. */
-  private touch(): void {
+  /** `connection_ack`: the connection is open, its bound read, and logged. */
+  private acknowledged(timeout: unknown): void {
+    if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0) this.ackTimeoutMs = timeout;
+    this.silenceMs = this.ackTimeoutMs;
+    this.acked = true;
+    this.openedAt = this.deps.clock.now();
+    this.openedElapsed = this.deps.clock.elapsed();
+    this.heardAt = this.openedAt;
+    this.heardElapsed = this.openedElapsed;
+    this.watch();
+    this.deps.logger.info('cloud.relay_connection_opened', {
+      socket: this.deps.role,
+      realtime: this.hosts.realtime,
+      handshakeMs: this.openedElapsed - this.askedAt,
+      connectionTimeoutMs: typeof timeout === 'number' ? timeout : null,
+      silenceBoundMs: this.silenceMs,
+    });
+  }
+
+  /** Any message shows the connection is alive: the silence before it measured, and the watchdog set again. */
+  private heard(message: Message): void {
+    const now = this.deps.clock.elapsed();
+    this.longestSilenceMs = Math.max(this.longestSilenceMs, now - this.heardElapsed);
+    this.heardElapsed = now;
+    this.heardAt = this.deps.clock.now();
+    if (message.type === 'ka') this.keepAlives += 1;
+    if (this.keepAlives > 0)
+      this.silenceMs = Math.min(
+        this.ackTimeoutMs,
+        Math.max(SILENCE_FLOOR_MS, Math.ceil(this.longestSilenceMs * SILENCE_SHARE)),
+      );
+    this.watch();
+  }
+
+  /** A silence longer than the bound is a lost connection. */
+  private watch(): void {
     this.cancelWatchdog?.();
     this.cancelWatchdog = this.deps.clock.schedule(() => {
-      this.lose();
+      this.lose('silent', {});
       this.socket.close();
     }, this.silenceMs);
   }
 
   private receive(message: Message): void {
-    this.touch();
+    // A connection closed or lost hears nothing more: no watchdog is set again for it.
+    if (this.closed) return;
+    this.heard(message);
     if (message.id === undefined) return;
     if (message.type === 'data') this.deliveries.get(message.id)?.(eventOf(message.event));
     else this.waiting.get(message.id)?.(message);
   }
 
-  private lose(): void {
+  /** The times since the acknowledgement and since AppSync was last heard. */
+  private times(): Pick<ConnectionLoss, 'openedAt' | 'lastHeardAt' | 'openMs' | 'sinceHeardMs'> {
+    const now = this.deps.clock.elapsed();
+    return {
+      openedAt: new Date(this.openedAt).toISOString(),
+      lastHeardAt: new Date(this.heardAt).toISOString(),
+      openMs: now - this.openedElapsed,
+      sinceHeardMs: now - this.heardElapsed,
+    };
+  }
+
+  /** What every log line of an acknowledged connection carries: which socket, its times, its silences and its load. */
+  private facts(): ConnectionFacts {
+    return {
+      socket: this.deps.role,
+      ...this.times(),
+      longestSilenceMs: this.longestSilenceMs,
+      keepAlives: this.keepAlives,
+      silenceBoundMs: this.silenceMs,
+      subscriptions: this.subscribed.size,
+      waiting: this.waiting.size,
+    };
+  }
+
+  /** The connection is lost (closed by AppSync or the route, or silent): logged once, and its listeners told once. */
+  private lose(why: ConnectionLoss['why'], event: SocketClose): void {
+    if (this.closed) return;
     this.closed = true;
     this.cancelWatchdog?.();
     this.cancelWatchdog = undefined;
+    const loss: ConnectionLoss = {
+      why,
+      code: event.code ?? null,
+      reason: event.reason ?? null,
+      detail: this.detail,
+      ...this.times(),
+    };
+    // Only an acknowledged connection is lost: one that never was is its handshake's rejection, logged by its caller.
+    if (this.acked) {
+      const facts = this.facts();
+      this.deps.logger.warn('cloud.relay_connection_lost', {
+        socket: facts.socket,
+        openedAt: facts.openedAt,
+        lastHeardAt: facts.lastHeardAt,
+        openMs: facts.openMs,
+        sinceHeardMs: facts.sinceHeardMs,
+        longestSilenceMs: facts.longestSilenceMs,
+        keepAlives: facts.keepAlives,
+        silenceBoundMs: facts.silenceBoundMs,
+        subscriptions: facts.subscriptions,
+        waiting: facts.waiting,
+        why,
+        code: loss.code,
+        reason: loss.reason,
+        detail: loss.detail,
+      });
+    }
     const answers = [...this.waiting.values()];
     this.waiting.clear();
     this.deliveries.clear();
@@ -217,12 +404,12 @@ export class RelayConnection {
       answer(undefined);
     });
     this.lostListeners.splice(0).forEach((listener) => {
-      listener();
+      listener(loss);
     });
   }
 
-  /** Called once when the connection is lost, closed by AppSync, or silent past its bound. */
-  onLost(listener: () => void): void {
+  /** Called once when the connection is lost, closed by AppSync, or silent past its bound; told how. */
+  onLost(listener: (loss: ConnectionLoss) => void): void {
     this.lostListeners.push(listener);
   }
 
@@ -286,14 +473,34 @@ export class RelayConnection {
     );
   }
 
-  /** Closes the socket; the lost listeners are not called for a close asked for. */
+  /** Closes the socket, logged when it was open; the lost listeners are not called for a close asked for. */
   close(): void {
     if (this.closed) return;
+    if (this.acked) {
+      const facts = this.facts();
+      this.deps.logger.info('cloud.relay_connection_closed', {
+        socket: facts.socket,
+        openedAt: facts.openedAt,
+        lastHeardAt: facts.lastHeardAt,
+        openMs: facts.openMs,
+        sinceHeardMs: facts.sinceHeardMs,
+        longestSilenceMs: facts.longestSilenceMs,
+        keepAlives: facts.keepAlives,
+        silenceBoundMs: facts.silenceBoundMs,
+        subscriptions: facts.subscriptions,
+        waiting: facts.waiting,
+      });
+    }
     this.closed = true;
     this.lostListeners.length = 0;
     this.cancelWatchdog?.();
     this.socket.close();
   }
+}
+
+/** A close's code and reason, and the error before it, for a handshake's rejection. */
+function closeText(event: SocketClose, detail: string | null): string {
+  return `code ${event.code === undefined ? 'none' : String(event.code)}, reason ${JSON.stringify(event.reason ?? '')}, detail ${detail ?? 'none'}`;
 }
 
 /** A subscribe's or a publish's answer as an outcome. */

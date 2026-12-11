@@ -119,14 +119,14 @@ describe('the `host_bye` kind (R54)', () => {
     });
     expect(FRAME_KINDS.filter((each) => each.kind === 'host_bye')).toHaveLength(1);
     // Last of the kinds before the console's two (docs/plans/archive/console-live-fields.md R5), the applications' two (R62) and
-    // the upload's two (R80; the web plan direct-uploads.md R3).
+    // the upload's one (the web plan direct-uploads.md R3).
     expect(FRAME_KINDS.slice(-9, -3).map((each) => each.kind)).toEqual([
       'host_bye',
       'apps',
       'app_job',
       'app_req',
       'app_res',
-      'up_part',
+      'up_s3',
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });

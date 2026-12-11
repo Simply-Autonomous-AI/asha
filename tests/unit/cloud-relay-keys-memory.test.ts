@@ -182,9 +182,12 @@ describe('a session run to its close (R13; A7)', () => {
     expect(unsubscribed).toEqual([IN]);
     expect(changes).toEqual([1, 0]);
     expect(calls).toEqual([]);
-    // Each drop is logged with its reason (the web plan cloud-connect-live-channels A10): the repeated counter, the unknown
-    // kind and the three that fail authentication, then the close.
+    // The open and the heartbeat answered (upload-10mb-failure instrumentation), then each drop logged with its reason
+    // (the web plan cloud-connect-live-channels A10): the repeated counter, the unknown kind and the three that fail
+    // authentication, then the close.
     expect(logger.entries.map((entry) => entry.event)).toEqual([
+      'cloud.session_opened',
+      'cloud.heartbeat_answered',
       ...Array<string>(5).fill('cloud.frame_dropped'),
       'cloud.session_closed',
     ]);
@@ -254,16 +257,36 @@ describe("the relay's source (R13; A7)", () => {
       'relay-sessions.ts cloud.frame_sent {frame, kind, queued}',
       // R20 as amended 2026-12-06: a kind's name and its bound, and the caller's id, which carry no key.
       'relay-sessions.ts cloud.frames_flooded {cal, kind, limit}',
+      // upload-10mb-failure instrumentation: a heartbeat answered, its session's tag (a hash of its id) and age.
+      'relay-sessions.ts cloud.heartbeat_answered {ageMs, cal, queued, session}',
       'relay-sessions.ts cloud.host_bye_unsent {code, why}',
+      // The page's own trace lines, printable ASCII its writer holds to no name, byte or token (the web's trace).
+      'relay-sessions.ts cloud.page_trace {about, ageMs, cal, lines, session}',
       // Review L1 of 00b42c194: a sample the frame writer refuses, its error alone.
       'relay-sessions.ts cloud.sample_send_failed {error}',
-      'relay-sessions.ts cloud.session_closed {open, reason}',
+      // upload-10mb-failure instrumentation: the close with the session's age, time open, last frame and frames read, and
+      // for a close `replaced` the session that replaced it.
+      'relay-sessions.ts cloud.session_closed {ageMs, byAgeMs, byLastFrameAgoMs, bySession, cal, frames, lastFrameAgoMs, open, openMs, reason, session}',
+      'relay-sessions.ts cloud.session_opened {cal, purpose, replaces, ringToOpenMs, role, session}',
+      'relay-sessions.ts cloud.session_publish_stopped {cal, code, session}',
       // The optional sample fields a page reads (cloud-relay.md, Telemetry): names, never a key.
       'relay-sessions.ts cloud.session_reads {cal, sample}',
+      // The owner, 2026-12-09 (resilient to dropped connections): a connection's open, close and loss — which socket,
+      // the Event API's real-time host name, times, counts and bounds, the close's code and reason as AppSync or the
+      // route gave them, and the socket's error message (node's, or relay-websocket.ts's own refusal) — never a token,
+      // which travels only in the handshake's subprotocol and each request's authorization.
+      'relay-socket.ts cloud.relay_connection_closed {keepAlives, lastHeardAt, longestSilenceMs, openMs, openedAt, silenceBoundMs, sinceHeardMs, socket, subscriptions, waiting}',
+      'relay-socket.ts cloud.relay_connection_lost {code, detail, keepAlives, lastHeardAt, longestSilenceMs, openMs, openedAt, reason, silenceBoundMs, sinceHeardMs, socket, subscriptions, waiting, why}',
+      'relay-socket.ts cloud.relay_connection_opened {connectionTimeoutMs, handshakeMs, realtime, silenceBoundMs, socket}',
+      // The same: the doorbell's loss, its subscribe's end, and each reconnect scheduled, as counts, codes and delays.
+      'relay.ts cloud.doorbell_lost {sessions}',
       'relay.ts cloud.doorbell_refused {code}',
+      'relay.ts cloud.doorbell_subscribe_ended {outcome}',
+      'relay.ts cloud.doorbell_unanswered {}',
       'relay.ts cloud.relay_capped {scope, until}',
       'relay.ts cloud.relay_connect_failed {detail}',
       'relay.ts cloud.relay_off {}',
+      'relay.ts cloud.relay_reconnect_scheduled {after, delayMs, failures}',
       'relay.ts cloud.relay_settings_unreadable {error}',
       'relay.ts cloud.relay_status_failed {error}',
       'relay.ts cloud.relay_token_failed {error}',

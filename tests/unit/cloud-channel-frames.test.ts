@@ -29,6 +29,8 @@ interface Vectors {
   readonly uploadKinds: readonly FrameKind[];
   /** The page's word of the sample fields it reads (cloud-relay.md, Telemetry). */
   readonly readsKinds: readonly FrameKind[];
+  /** The page's trace (upload-10mb-failure instrumentation). */
+  readonly traceKinds: readonly FrameKind[];
   readonly valid: readonly Record<string, unknown>[];
   readonly invalid: readonly Record<string, unknown>[];
   /** What an older harness sends: the website takes it, this side never writes it (console-live-fields R9). */
@@ -101,13 +103,14 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       'app_job',
       'app_req',
       'app_res',
-      'up_part',
-      // The web plan direct-uploads.md R3.
+      // The web plan direct-uploads.md R3 (`up_part` before it until 2026-12-09, `amend-sdk`).
       'up_s3',
       // docs/plans/cloud-connect-all.md R12, pinned in cloud-switches.test.ts.
       'switches',
       // cloud-relay.md, Telemetry: the page's word that it reads a sample's others.
       'reads',
+      // upload-10mb-failure instrumentation: the page's trace, logged by the host.
+      'trace',
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
@@ -125,7 +128,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.appRequestKinds);
-    expect(FRAME_KINDS.slice(-6, -2).map((each) => each.kind)).toEqual(['app_req', 'app_res', 'up_part', 'up_s3']);
+    expect(FRAME_KINDS.slice(-6, -3).map((each) => each.kind)).toEqual(['app_req', 'app_res', 'up_s3']);
     // direct-uploads R3: app_res's burst rises from 3 to 5 for a direct upload's two answers, its rate unchanged.
     expect(FRAME_KINDS.find((each) => each.kind === 'app_res')).toEqual({
       kind: 'app_res',
@@ -138,7 +141,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
     });
   });
 
-  it("holds the shared file's two upload kinds exactly, last before the switches (applications R80; direct-uploads R3)", () => {
+  it("holds the shared file's one upload kind exactly, last before the switches, and no up_part (direct-uploads R3, amend-sdk)", () => {
     const added = FRAME_KINDS.filter((each) => each.kind === 'up_part' || each.kind === 'up_s3').map(
       ({ kind, direction, burst, everySeconds, maxBytes, whenFull, roles }) => ({
         kind,
@@ -151,7 +154,11 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.uploadKinds);
-    expect(FRAME_KINDS.slice(-4, -2).map((each) => each.kind)).toEqual(['up_part', 'up_s3']);
+    expect(FRAME_KINDS.slice(-4, -3).map((each) => each.kind)).toEqual(['up_s3']);
+    expect(readTabFrame(Buffer.from(JSON.stringify({ k: 'up_part', uid: 'u1', seq: 0, data: 'AAAA' })))).toEqual({
+      ok: false,
+      why: 'unknown-kind',
+    });
     expect(FRAME_KINDS.find((each) => each.kind === 'up_s3')).toEqual({
       kind: 'up_s3',
       direction: 'tab>host',
@@ -163,7 +170,45 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
     });
   });
 
-  it("holds the shared file's reads kind exactly, last (cloud-relay.md, Telemetry)", () => {
+  it("holds the shared file's trace kind exactly, last (upload-10mb-failure instrumentation)", () => {
+    const added = FRAME_KINDS.filter((each) => each.kind === 'trace').map(
+      ({ kind, direction, burst, everySeconds, maxBytes, whenFull, roles }) => ({
+        kind,
+        direction,
+        burst,
+        everySeconds,
+        maxBytes,
+        whenFull,
+        roles,
+      }),
+    );
+    expect(added).toEqual(VECTORS.traceKinds);
+    expect(FRAME_KINDS.at(-1)).toEqual({
+      kind: 'trace',
+      direction: 'tab>host',
+      burst: 2,
+      everySeconds: 10,
+      maxBytes: 2_048,
+      whenFull: 'drop-oldest',
+      roles: ['owner', 'operator'],
+    });
+    const lines = ['ended publish_refused no_answer 10000 ms'];
+    expect(readTabFrame(Buffer.from(JSON.stringify({ k: 'trace', about: 'left', lines })))).toEqual({
+      ok: true,
+      frame: { kind: 'trace', about: 'left', lines },
+      kind: FRAME_KINDS.at(-1),
+    });
+    // Sixteen full lines are 2,008 bytes, inside the kind's 2,048; an inference session does not know it (CC6's R36).
+    const full = JSON.stringify({ k: 'trace', about: 'upload', lines: Array<string>(16).fill('a'.repeat(120)) });
+    expect(full).toHaveLength(2_008);
+    expect(readTabFrame(Buffer.from(full)).ok).toBe(true);
+    expect(readTabFrame(Buffer.from(JSON.stringify({ k: 'trace', about: 'left', lines })), 'inference')).toEqual({
+      ok: false,
+      why: 'unknown-kind',
+    });
+  });
+
+  it("holds the shared file's reads kind exactly, last but the trace (cloud-relay.md, Telemetry)", () => {
     const added = FRAME_KINDS.filter((each) => each.kind === 'reads').map(
       ({ kind, direction, burst, everySeconds, maxBytes, whenFull, roles }) => ({
         kind,
@@ -176,7 +221,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.readsKinds);
-    expect(FRAME_KINDS.at(-1)).toEqual({
+    expect(FRAME_KINDS.at(-2)).toEqual({
       kind: 'reads',
       direction: 'tab>host',
       burst: 1,
@@ -207,12 +252,13 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
     expect(added).toEqual(VECTORS.appKinds);
   });
 
-  it("with Cloud Connect 4's two kinds, Cloud Connect 5's host_bye, the console's two, the applications' two, the upload's two, the switches' one and reads makes 8.33 frames a second from the tab and 11.99 from the host, inside 12", () => {
+  it("with Cloud Connect 4's two kinds, Cloud Connect 5's host_bye, the console's two, the applications' two, the upload's one, the switches' one, reads and trace makes 4.43 frames a second from the tab and 11.99 from the host, inside 12", () => {
     const rate = (direction: string): number =>
       FRAME_KINDS.filter((each) => each.direction === direction).reduce((sum, each) => sum + 1 / each.everySeconds, 0);
-    // 3.28 until an `app_req` every 30 s (applications R62): 3.32; an `up_part` every 0.25 s (R80): 7.32; an `up_s3`
-    // a second (direct-uploads R3): 8.32; a `reads` a minute (cloud-relay.md, Telemetry): 8.33.
-    expect(rate('tab>host')).toBeCloseTo(8.3333333333, 9);
+    // 3.28 until an `app_req` every 30 s (applications R62): 3.32; an `up_s3` a second (direct-uploads R3): 4.32; a
+    // `reads` a minute (cloud-relay.md, Telemetry): 4.33; a `trace` every 10 s (upload-10mb-failure instrumentation):
+    // 4.43. An `up_part` every 0.25 s (R80) added 4 until it was retired on 2026-12-09.
+    expect(rate('tab>host')).toBeCloseTo(4.4333333333, 9);
     // 11.67 with Cloud Connect 4's, one `host_bye` a minute (CC5's R54), one `apps` a minute and one `app_job` every 4 s
     // (console-live-fields R5): 11.95; one `app_res` every 30 s (applications R62): 11.98; one `switches` every 120 s
     // (cloud-connect-all R12): 11.99.
@@ -344,7 +390,7 @@ describe('writing a host frame', () => {
   });
 });
 
-describe("a direct upload's frame, up_s3, and its answers (the web plan direct-uploads.md R3 to R5; A2)", () => {
+describe("a direct upload's frame, up_s3, and its answers (the web plan direct-uploads.md R3 to R5, amend-sdk)", () => {
   const KEY = Buffer.alloc(32, 0x5a);
   const head = { app: 'image-generation', name: 'mug.png', size: 200_000_000, sha256: 'a'.repeat(64) };
   const check = { k: 'up_s3', uid: 'u7Kq2Zr9', form: 'check', ...head };
@@ -352,8 +398,6 @@ describe("a direct upload's frame, up_s3, and its answers (the web plan direct-u
     ...check,
     form: 'ready',
     upload: '0123456789abcdef0123456789abcdef',
-    key: KEY.toString('base64'),
-    partBytes: 8_388_608,
   };
   const read = (value: Record<string, unknown>): ReturnType<typeof readTabFrame> =>
     readTabFrame(Buffer.from(JSON.stringify(value)));
@@ -378,7 +422,7 @@ describe("a direct upload's frame, up_s3, and its answers (the web plan direct-u
       kind,
       frame: {
         kind: 'up_s3',
-        up: { form: 'ready', uid: 'u7Kq2Zr9', head, s3Upload: ready.upload, key: KEY, partBytes: 8_388_608 },
+        up: { form: 'ready', uid: 'u7Kq2Zr9', head, s3Upload: ready.upload },
       },
     });
     expect(read({ k: 'up_s3', uid: 'u7Kq2Zr9', form: 'cancel' })).toEqual({
@@ -387,19 +431,18 @@ describe("a direct upload's frame, up_s3, and its answers (the web plan direct-u
       frame: { kind: 'up_s3', up: { form: 'cancel', uid: 'u7Kq2Zr9' } },
     });
     // The largest ready a 255-character name makes is inside the kind's 2,048 bytes.
-    expect(
-      Buffer.byteLength(JSON.stringify({ ...ready, name: 'n'.repeat(255), size: 53_676_605_440_000 })),
-    ).toBeLessThan(2_048);
+    expect(Buffer.byteLength(JSON.stringify({ ...ready, name: 'n'.repeat(255), size: 5_368_709_120 }))).toBeLessThan(
+      2_048,
+    );
   });
 
   it.each([
     ['a fourth key on a ready', { ...ready, extra: 1 }],
     ['a fourth key on a cancel', { k: 'up_s3', uid: 'u7Kq2Zr9', form: 'cancel', app: 'image-generation' }],
     ['a check with a ready field', { ...check, partBytes: 8_388_608 }],
-    ['a key of 31 bytes', { ...ready, key: Buffer.alloc(31, 0x5a).toString('base64') }],
-    ['a key unpadded', { ...ready, key: KEY.toString('base64').replace('=', '') }],
-    ['a partBytes the rule does not give for the size', { ...ready, partBytes: 8_388_609 }],
-    ['a size of 53,676,605,440,001', { ...ready, size: 53_676_605_440_001, partBytes: 5_367_660_544 }],
+    ['a key on a ready, as the encrypted form sent it', { ...ready, key: KEY.toString('base64') }],
+    ['a partBytes on a ready', { ...ready, partBytes: 8_388_608 }],
+    ['a size of 5,368,709,121, one byte past one PUT', { ...ready, size: 5_368_709_121 }],
     ['a size of 0', { ...check, size: 0 }],
     ['an upper-case upload', { ...ready, upload: ready.upload.toUpperCase() }],
     ['an upload of 31', { ...ready, upload: ready.upload.slice(1) }],

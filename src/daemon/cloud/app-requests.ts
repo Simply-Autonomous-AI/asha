@@ -64,9 +64,9 @@ export interface AppRequest {
 }
 
 /**
- * Why an `app_req` or an upload is refused (R62, R80): a closed set, the website's words for each. `too-large`,
- * `not-an-image`, `incomplete` and `mismatch` are an upload's (app-uploads.ts); `fetch-failed` and `gone` a direct
- * upload's (app-uploads-s3.ts; the web plan direct-uploads.md R5).
+ * Why an `app_req` or an upload is refused (R62, R80): a closed set, the website's words for each. `not-an-image`,
+ * `mismatch`, `fetch-failed` and `gone` are an upload's (app-uploads-s3.ts; the web plan direct-uploads.md R5);
+ * `too-large` and `incomplete` were `up_part`'s until it was retired on 2026-12-09, and stay words a website reads.
  */
 const APP_REFUSALS = [
   'unknown-app',

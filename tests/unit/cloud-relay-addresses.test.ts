@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseGrant } from '../../src/daemon/cloud/relay-api.js';
 import { RelayConnection, type SocketLike } from '../../src/daemon/cloud/relay-socket.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 
 const RSA = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = RSA.publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -183,6 +184,8 @@ describe('the two names the mint returns (R23; A9)', () => {
         open: socket,
         clock: { now: () => 0, elapsed: () => 0, schedule: () => () => undefined },
         random: () => Buffer.alloc(12),
+        logger: new RecordingLogger(),
+        role: 'doorbell',
       },
       { http: API, realtime: REALTIME },
       'a.b.c',

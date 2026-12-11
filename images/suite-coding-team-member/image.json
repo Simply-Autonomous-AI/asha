@@ -144,10 +144,10 @@
     },
     {
       "name": "libffi",
-      "version": "3.8.2-r0",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libffi-3.8.2-r0.apk",
-      "sha256": "231d78957b26072bee17deab6cfc26c6ad3336ab52435f479ad63a2af1e6d1d4",
-      "file": "libffi-3.8.2-r0.apk",
+      "version": "3.8.3-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libffi-3.8.3-r0.apk",
+      "sha256": "14553e261afcc113fef929b8bc18daa00b6e3291feec774e8503843068ebe3fd",
+      "file": "libffi-3.8.3-r0.apk",
       "licence": {
         "id": "MIT",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -276,10 +276,10 @@
     },
     {
       "name": "pyc",
-      "version": "3.14.10-r2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/pyc-3.14.10-r2.apk",
-      "sha256": "5c47c16789e3616d20dccca602780c8a46040cb1e8baa9482360022576460f0d",
-      "file": "pyc-3.14.10-r2.apk",
+      "version": "3.14.11-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/pyc-3.14.11-r0.apk",
+      "sha256": "595ea6cbec4f76409209d3ea2d5b79e8bdc3433c90d8c063def09baec07bb31f",
+      "file": "pyc-3.14.11-r0.apk",
       "licence": {
         "id": "PSF-2.0",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -287,10 +287,10 @@
     },
     {
       "name": "python3",
-      "version": "3.14.10-r2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-3.14.10-r2.apk",
-      "sha256": "5b3b31cb75a51d0b4956d128f3d737be654740590c0262c4fbd6aae2dfb2afb4",
-      "file": "python3-3.14.10-r2.apk",
+      "version": "3.14.11-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-3.14.11-r0.apk",
+      "sha256": "430933ea0553f69f602f227f6784f80c3656277372b09db084c6a905dd403872",
+      "file": "python3-3.14.11-r0.apk",
       "licence": {
         "id": "PSF-2.0",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -298,10 +298,10 @@
     },
     {
       "name": "python3-ndbm",
-      "version": "3.14.10-r3",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-ndbm-3.14.10-r3.apk",
-      "sha256": "3c38ca3d623a6a4e32f81245d469c315ef63bfd4944d50b8f7abc00429273019",
-      "file": "python3-ndbm-3.14.10-r3.apk",
+      "version": "3.14.11-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-ndbm-3.14.11-r0.apk",
+      "sha256": "f9ebeb83bc4def02b624853f09919ef076084aee09f9e4e63b3a76217e3297ef",
+      "file": "python3-ndbm-3.14.11-r0.apk",
       "licence": {
         "id": "PSF-2.0",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -309,10 +309,10 @@
     },
     {
       "name": "python3-pyc",
-      "version": "3.14.10-r2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-pyc-3.14.10-r2.apk",
-      "sha256": "80fcdbdacd8e4698481dddb0aa8f94b4bb11be489a0f7f9764cab5c31f0b9015",
-      "file": "python3-pyc-3.14.10-r2.apk",
+      "version": "3.14.11-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-pyc-3.14.11-r0.apk",
+      "sha256": "289e56763f7c401234e2213ac312a13dd6bac3733226acc627667575ce39e879",
+      "file": "python3-pyc-3.14.11-r0.apk",
       "licence": {
         "id": "PSF-2.0",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -320,10 +320,10 @@
     },
     {
       "name": "python3-pycache-pyc0",
-      "version": "3.14.10-r2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-pycache-pyc0-3.14.10-r2.apk",
-      "sha256": "6c9c1ec8d5be14c19e333a33a09839fc397a814822868661e886eaa5d94398de",
-      "file": "python3-pycache-pyc0-3.14.10-r2.apk",
+      "version": "3.14.11-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-pycache-pyc0-3.14.11-r0.apk",
+      "sha256": "d464278303936046ceeff9e568d37afee41e2cceb9ac52a57571f77e5ef95f56",
+      "file": "python3-pycache-pyc0-3.14.11-r0.apk",
       "licence": {
         "id": "PSF-2.0",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -353,10 +353,10 @@
     },
     {
       "name": "sqlite-libs",
-      "version": "3.53.4-r0",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.53.4-r0.apk",
-      "sha256": "b39d8d73c1208838a436f2d481ba605b52a095f8d6ff781556eafc81cd1a13e9",
-      "file": "sqlite-libs-3.53.4-r0.apk",
+      "version": "3.54.1-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r0.apk",
+      "sha256": "eca7a0df6fcb81a895c2700bc862ee24ba96610f894eee9ba1ca2601473e07e9",
+      "file": "sqlite-libs-3.54.1-r0.apk",
       "licence": {
         "id": "blessing",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"
@@ -364,10 +364,10 @@
     },
     {
       "name": "xz-libs",
-      "version": "5.8.4-r0",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/xz-libs-5.8.4-r0.apk",
-      "sha256": "9be375832e747afe14f98e400e8b55d8f6fde25e41663090c81600628daab093",
-      "file": "xz-libs-5.8.4-r0.apk",
+      "version": "5.8.5-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/xz-libs-5.8.5-r0.apk",
+      "sha256": "1aeb4822fb375c07d32d35170993a31a1c533b270ee6f408eb0c117b65782476",
+      "file": "xz-libs-5.8.5-r0.apk",
       "licence": {
         "id": "GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"

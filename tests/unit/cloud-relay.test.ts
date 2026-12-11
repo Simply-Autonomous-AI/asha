@@ -105,6 +105,8 @@ class FakeAppSync implements SocketLike {
   readonly sent: Record<string, unknown>[] = [];
   private readonly listeners = new Map<string, ((event: { readonly data: unknown }) => void)[]>();
   subscribeErrors: Record<string, unknown>[] | undefined;
+  /** Subscribes left unanswered, as a connection the route has dropped leaves them. */
+  holdSubscribes = false;
 
   constructor(readonly url: string) {
     queueMicrotask(() => {
@@ -118,7 +120,7 @@ class FakeAppSync implements SocketLike {
     const id = message['id'];
     // A bound longer than any test runs: the keep-alive watchdog is the socket test's.
     if (message['type'] === 'connection_init') this.say({ type: 'connection_ack', connectionTimeoutMs: 1e12 });
-    if (message['type'] === 'subscribe')
+    if (message['type'] === 'subscribe' && !this.holdSubscribes)
       this.say(
         this.subscribeErrors === undefined
           ? { type: 'subscribe_success', id }
@@ -140,6 +142,13 @@ class FakeAppSync implements SocketLike {
   say(message: unknown): void {
     queueMicrotask(() => {
       this.emit('message', JSON.stringify(message));
+    });
+  }
+  /** The route dropped the connection: a close with `code` and no Close frame's reason. */
+  drop(code: number): void {
+    this.readyState = 3;
+    (this.listeners.get('close') ?? []).forEach((listener) => {
+      listener({ data: undefined, code, reason: '' } as { readonly data: unknown });
     });
   }
   /** Delivers an event on the subscription to `channel`. */
@@ -257,6 +266,7 @@ interface RelayWorld {
   settings: RelaySettings;
   host: BoundHost | undefined;
   subscribeErrors: Record<string, unknown>[] | undefined;
+  holdSubscribes: boolean;
 }
 
 function relayWorld(answers: ((clock: FakeClock) => RelayTokenAnswer)[] = [grantAnswer]): RelayWorld {
@@ -273,6 +283,7 @@ function relayWorld(answers: ((clock: FakeClock) => RelayTokenAnswer)[] = [grant
     settings: { hostId: HOST_ID, live: true, telemetry: false, sharing: false } as RelaySettings,
     host: HOST as BoundHost | undefined,
     subscribeErrors: undefined as Record<string, unknown>[] | undefined,
+    holdSubscribes: false,
   };
   const relay = new Relay({
     clock,
@@ -294,6 +305,7 @@ function relayWorld(answers: ((clock: FakeClock) => RelayTokenAnswer)[] = [grant
     open: (url) => {
       const socket = new FakeAppSync(url);
       socket.subscribeErrors = w.subscribeErrors;
+      socket.holdSubscribes = w.holdSubscribes;
       w.sockets.push(socket);
       return socket;
     },
@@ -688,6 +700,211 @@ describe('the doorbell (R15, R17, R40, R42)', () => {
     expect(w.logger.events('warn')).toEqual(['cloud.doorbell_refused']);
     await w.clock.advance(FIRST_RECONNECT_MS);
     expect(w.asked).toHaveLength(2);
+  });
+});
+
+describe('a doorbell lost, found and made again (the owner, 2026-12-09: resilient to dropped connections)', () => {
+  const T0 = '2026-11-28T12:00:00.000Z';
+  const CONNECTION_EVENTS = [
+    'cloud.relay_connection_lost',
+    'cloud.relay_connection_closed',
+    'cloud.doorbell_lost',
+    'cloud.doorbell_refused',
+    'cloud.doorbell_unanswered',
+    'cloud.doorbell_subscribe_ended',
+    'cloud.relay_reconnect_scheduled',
+  ];
+  const connectionLog = (w: RelayWorld): unknown[] =>
+    w.logger.entries.filter((entry) => CONNECTION_EVENTS.includes(entry.event));
+
+  it('logs a doorbell dropped with 1006 while idle, and subscribes it again on a new connection 1 s later', async () => {
+    const w = relayWorld();
+    await w.relay.start();
+    await settle();
+    await w.clock.advance(30_000);
+    // The wall clock steps an hour: the times written stay the wall clock's, every duration the monotonic clock's.
+    w.clock.shift = 3_600_000;
+    (w.sockets[0] as FakeAppSync).drop(1006);
+    await settle();
+    expect(connectionLog(w)).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.relay_connection_lost',
+        fields: {
+          socket: 'doorbell',
+          openedAt: T0,
+          lastHeardAt: T0,
+          openMs: 30_000,
+          sinceHeardMs: 30_000,
+          longestSilenceMs: 0,
+          keepAlives: 0,
+          silenceBoundMs: 1e12,
+          subscriptions: 1,
+          waiting: 0,
+          why: 'closed',
+          code: 1006,
+          reason: '',
+          detail: null,
+        },
+      },
+      { level: 'info', event: 'cloud.doorbell_lost', fields: { sessions: 0 } },
+      {
+        level: 'info',
+        event: 'cloud.relay_reconnect_scheduled',
+        fields: { after: 'lost', delayMs: FIRST_RECONNECT_MS, failures: 1 },
+      },
+    ]);
+    await w.clock.advance(FIRST_RECONNECT_MS - 1);
+    expect(w.sockets).toHaveLength(1);
+    await w.clock.advance(1);
+    expect(w.sockets).toHaveLength(2);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+    expect(w.relay.checkinState()).toBe('listening');
+  });
+
+  it('retries a doorbell whose subscribe was dropped with 1006 once, after 1 s, and logs no refusal', async () => {
+    const w = relayWorld();
+    w.holdSubscribes = true;
+    // Not awaited: `start` waits on the doorbell's subscribe, which is held.
+    const started = w.relay.start();
+    await settle();
+    (w.sockets[0] as FakeAppSync).drop(1006);
+    await settle();
+    expect(w.logger.events('warn')).toEqual(['cloud.relay_connection_lost']);
+    expect(connectionLog(w).slice(1)).toEqual([
+      { level: 'info', event: 'cloud.doorbell_lost', fields: { sessions: 0 } },
+      {
+        level: 'info',
+        event: 'cloud.relay_reconnect_scheduled',
+        fields: { after: 'lost', delayMs: FIRST_RECONNECT_MS, failures: 1 },
+      },
+      { level: 'info', event: 'cloud.doorbell_subscribe_ended', fields: { outcome: 'lost' } },
+    ]);
+    w.holdSubscribes = false;
+    await w.clock.advance(FIRST_RECONNECT_MS);
+    expect(w.sockets).toHaveLength(2);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+    expect(w.relay.checkinState()).toBe('listening');
+    await started;
+  });
+
+  it('logs a doorbell subscribe AppSync leaves unanswered for 10 s as unanswered, not refused, and retries it', async () => {
+    const w = relayWorld();
+    w.holdSubscribes = true;
+    // Not awaited: `start` waits on the doorbell's subscribe, which is held.
+    const started = w.relay.start();
+    await settle();
+    await w.clock.advance(9_999);
+    expect(w.logger.events('warn')).toEqual([]);
+    await w.clock.advance(1);
+    expect(w.logger.events('warn')).toEqual(['cloud.doorbell_unanswered']);
+    expect(connectionLog(w).map((entry) => (entry as { event: string }).event)).toEqual([
+      'cloud.doorbell_unanswered',
+      'cloud.relay_connection_closed',
+      'cloud.relay_reconnect_scheduled',
+    ]);
+    expect(connectionLog(w).at(-1)).toEqual({
+      level: 'info',
+      event: 'cloud.relay_reconnect_scheduled',
+      fields: { after: 'unanswered', delayMs: FIRST_RECONNECT_MS, failures: 1 },
+    });
+    w.holdSubscribes = false;
+    await w.clock.advance(FIRST_RECONNECT_MS);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+    await started;
+  });
+
+  it('finds a doorbell lost 150 s after its last keep-alive, not at the bound connection_ack named, and makes it again', async () => {
+    const w = relayWorld();
+    await w.relay.start();
+    await settle();
+    await w.clock.advance(60_000);
+    (w.sockets[0] as FakeAppSync).say({ type: 'ka' });
+    await w.clock.advance(149_999);
+    expect(w.logger.events('warn')).toEqual([]);
+    await w.clock.advance(1);
+    expect(connectionLog(w)).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.relay_connection_lost',
+        fields: {
+          socket: 'doorbell',
+          openedAt: T0,
+          lastHeardAt: '2026-11-28T12:01:00.000Z',
+          openMs: 210_000,
+          sinceHeardMs: 150_000,
+          longestSilenceMs: 60_000,
+          keepAlives: 1,
+          silenceBoundMs: 150_000,
+          subscriptions: 1,
+          waiting: 0,
+          why: 'silent',
+          code: null,
+          reason: null,
+          detail: null,
+        },
+      },
+      { level: 'info', event: 'cloud.doorbell_lost', fields: { sessions: 0 } },
+      {
+        level: 'info',
+        event: 'cloud.relay_reconnect_scheduled',
+        fields: { after: 'lost', delayMs: FIRST_RECONNECT_MS, failures: 1 },
+      },
+    ]);
+    await w.clock.advance(FIRST_RECONNECT_MS);
+    expect(w.sockets).toHaveLength(2);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+  });
+  it('closes nothing of a doorbell made after one whose subscribe outlived it, and makes one again when none was (live off and on while it waited)', async () => {
+    const w = relayWorld();
+    w.holdSubscribes = true;
+    // Not awaited: `start` waits on the doorbell's subscribe, which is held.
+    const started = w.relay.start();
+    await settle();
+    w.settings = { ...w.settings, live: false };
+    await w.clock.advance(SETTINGS_POLL_MS);
+    w.settings = { ...w.settings, live: true };
+    w.holdSubscribes = false;
+    await w.clock.advance(SETTINGS_POLL_MS);
+    // `live on` came while the first subscribe still waited, so it made no doorbell of its own.
+    expect(w.sockets).toHaveLength(1);
+    expect((w.sockets[0] as FakeAppSync).readyState).toBe(3);
+    await w.clock.advance(10_000 - 2 * SETTINGS_POLL_MS);
+    expect(connectionLog(w).slice(-2)).toEqual([
+      { level: 'info', event: 'cloud.doorbell_subscribe_ended', fields: { outcome: 'no_answer' } },
+      {
+        level: 'info',
+        event: 'cloud.relay_reconnect_scheduled',
+        fields: { after: 'subscribe_ended', delayMs: FIRST_RECONNECT_MS, failures: 1 },
+      },
+    ]);
+    expect(w.logger.events('warn')).toEqual([]);
+    await w.clock.advance(FIRST_RECONNECT_MS);
+    expect(w.sockets).toHaveLength(2);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+    expect((w.sockets[1] as FakeAppSync).readyState).toBe(1);
+    expect(w.relay.checkinState()).toBe('listening');
+    await started;
+  });
+
+  it("closes nothing of the doorbell that replaced a lost one when the lost one's subscribe ends", async () => {
+    const w = relayWorld();
+    w.holdSubscribes = true;
+    const started = w.relay.start();
+    await settle();
+    (w.sockets[0] as FakeAppSync).drop(1006);
+    w.holdSubscribes = false;
+    await w.clock.advance(FIRST_RECONNECT_MS);
+    expect((w.sockets[1] as FakeAppSync).subscriptions()).toEqual([BELL]);
+    await w.clock.advance(10_000);
+    expect((w.sockets[1] as FakeAppSync).readyState).toBe(1);
+    expect(connectionLog(w).map((entry) => (entry as { event: string }).event)).toEqual([
+      'cloud.relay_connection_lost',
+      'cloud.doorbell_lost',
+      'cloud.relay_reconnect_scheduled',
+      'cloud.doorbell_subscribe_ended',
+    ]);
+    await started;
   });
 });
 

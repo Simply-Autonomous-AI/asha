@@ -33,16 +33,16 @@ export interface SwitchSources {
   /** Whether the relay answers the owner's delete and rename: it was given a files hook (files-delete-rename R8). */
   readonly manage: () => boolean | Promise<boolean>;
   /**
-   * Whether the host takes a direct upload (the web plan direct-uploads.md R2): the mint's answer carried `uploads: true`
-   * and a `bucket`, and the channels' mode in force is `on`.
+   * Whether the host takes an image uploaded to S3 by one presigned PUT (the web plan direct-uploads.md, `amend-sdk`,
+   * step 10): the mint's answer carried `uploads: true` and a `bucket`, and the channels' mode in force is `on`.
    */
-  readonly s3up: () => boolean | Promise<boolean>;
+  readonly s3put: () => boolean | Promise<boolean>;
 }
 
-const FLAGS = ['telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage', 's3up'] as const;
+const FLAGS = ['telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage', 's3put'] as const;
 
 /**
- * direct-uploads R2: `s3up` is on exactly when the mint offered `uploads` and named a bucket, and the channels' mode in
+ * direct-uploads, `amend-sdk` step 10: `s3put` is on exactly when the mint offered `uploads` and named a bucket, and the channels' mode in
  * force is `on`.
  */
 export function directReady(
@@ -109,7 +109,7 @@ export function switchesReader(sources: SwitchSources, logger: Logger): () => Pr
       inference: on('inference'),
       thumbs: on('thumbs'),
       manage: on('manage'),
-      s3up: on('s3up'),
+      s3put: on('s3put'),
       channels: 'value' in mode ? mode.value : 'off',
     };
   };

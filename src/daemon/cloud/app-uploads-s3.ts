@@ -1,35 +1,34 @@
 // An application's image uploaded straight to S3 by the website, then fetched by this host (the web repository's plan
-// direct-uploads.md; R2 to R5, R11, R12, R14, R15, R25; the contract the lead pinned on 2026-12-07). Beside `up_part`
-// (app-uploads.ts, applications R80, R81), which stays for a page or a stage without the direct path.
+// direct-uploads.md, as amended 2026-12-09, `amend-sdk`, and the owner's answer `sse-only` to `upload-encryption-sdk`;
+// R4, R11, R12, R14, R15, R25). Since that amendment every image the website attaches comes this way: `up_part` is
+// retired, and a frame of that kind is dropped as unknown.
 //
 // The tab's `up_s3` frame has exactly three forms, read here with their exact keys:
 //
 // - `{k, uid, form: 'check', app, name, size, sha256}`: every refusal of R81 that does not read the bytes (the role,
 //   the channels mode on and a user stored, one upload open a session, the application ready, the disk's room for
 //   `size`), answered `app_res {rid: uid, ok: true, go: true}` or that refusal. No spool file is held for it.
-// - `{k, uid, form: 'ready', upload, key, app, name, size, sha256, partBytes}`: `upload` the S3 upload's id (32 lower
-//   hex, never the daemon's id the answer carries), `key` the upload's own AES-256 key as padded base64, `partBytes` the
-//   part rule's (part-rule.ts). The host asks the fetch route for a pre-signed GET, takes the object only from the
-//   bucket host the relay's mint named (R11), opens it part by part into one spool file as it arrives
-//   (upload-crypto.ts), the plaintext's sha256 taken as it goes, and answers `not-an-image` when the first part opens
-//   to anything but a PNG, JPEG or WebP, `mismatch` when a tag fails or the length or sha256 differ, `fetch-failed`
-//   when the object cannot be had within R12's tries, and `gone` when the route answers 404. Otherwise it posts the
-//   file to the daemon over loopback exactly as R81 does and answers `{rid: uid, ok: true, upload, name}`, `upload`
-//   the daemon's id, as `up_part`'s success does. Whatever the outcome once the fetch has begun, it tells the done
-//   route, which deletes the object (R14): nothing of the upload stays in the cloud, and nothing goes to Cloud Connect
-//   4's uploader.
+// - `{k, uid, form: 'ready', upload, app, name, size, sha256}`: `upload` the S3 upload's id (32 lower hex, never the
+//   daemon's id the answer carries). The page has sent the whole file in one presigned `PUT` (the AWS SDK's, with the
+//   file's SHA-256 as its checksum and S3's own encryption at rest); no key and no part size travel. The host asks the
+//   fetch route for a presigned GET, takes it only on the bucket host the relay's mint named (R11), and reads the whole
+//   object with one plain GET into a new spool file, its sha256 taken as the bytes pass. It answers `not-an-image` when
+//   the first bytes are not a PNG, JPEG or WebP, `mismatch` when the length or the sha256 differ, `fetch-failed` when
+//   the object cannot be had within R12's tries, and `gone` when the route answers 404. Otherwise it posts the file to
+//   the daemon over loopback exactly as R81 does and answers `{rid: uid, ok: true, upload, name}`, `upload` the daemon's
+//   id. The host fetches the object once and never deletes it: it stays in the account's own storage area until the
+//   bucket expires it after 30 days (the owner, 2026-12-09), and nothing of it goes to Cloud Connect 4's uploader.
 // - `{k, uid, form: 'cancel'}`: the session's check for that `uid` forgotten.
 //
 // R12's bounds: the whole fetch 10 minutes and a minute for each whole 10 MiB of the object, a GET 60 s without a byte;
-// a dropped GET asked again after 5, 30 and 120 s, each time for a new address and from the byte it ended at; the done
-// call after 5, 30 and 120 s again when it fails. R25: an upload is acted on once. A `ready` for an upload being
+// a failed GET asked again whole after 5, 30 and 120 s, each time for a new address and into a new spool file. R25: an upload is acted on once. A `ready` for an upload being
 // fetched (a session that reconnected, with a new `sid`) joins it and is answered with the rest; one for an upload
 // already ended is answered its outcome again with no second fetch or post; the daemon's id is spendable by one `say`
-// of a session that was answered it (applications R82). `K` lives in this process's memory from the `ready` until the
-// outcome and is then overwritten; it is never written, logged or sent to any route. Each upload's line holds its
-// caller, application, size, part count and outcome, never its name, key, address or object key (R15).
+// of a session that was answered it (applications R82). Each try's line `cloud.app_upload_s3_fetch` and the upload's
+// line `cloud.app_upload_s3` hold its caller, application, size, time and outcome, never its name, address or object
+// key (R15).
 
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 
 import type { Logger } from '../log.js';
 import type { Schedule } from '../refusal-log/index.js';
@@ -49,13 +48,16 @@ import {
 import type { AppAnswer } from './app-requests.js';
 import { addressProblem } from './artifacts-cloud.js';
 import { byCodeUnit } from '../../shared/order.js';
-import { partRule } from './part-rule.js';
 import type { Spool, SpoolFile } from './spool.js';
-import { ObjectOpener, UploadOpenFailed, uploadKeyOf } from './upload-crypto.js';
 import type { ObjectGet, UploadsCloud } from './uploads-cloud.js';
 
 /** `up_s3`'s largest plaintext (R3). */
 export const UP_S3_BYTES = 2_048;
+/**
+ * The largest file: the most one S3 `PUT` takes, 5 GiB ("up to 5 GB", docs.aws.amazon.com/AmazonS3/latest/userguide/
+ * upload-objects.html, read 2026-12-09). S3's own bound, not a product cap.
+ */
+const MAX_UP_S3_SIZE = 5_368_709_120;
 /** The whole fetch's bound (R12): 10 minutes, and a minute for each whole 10 MiB of the object's bytes. */
 const FETCH_BASE_MS = 600_000;
 const FETCH_STEP_MS = 60_000;
@@ -63,12 +65,14 @@ const FETCH_STEP_BYTES = 10_485_760;
 const FIRST_RETRY_MS = 5_000;
 const SECOND_RETRY_MS = 30_000;
 const THIRD_RETRY_MS = 120_000;
-/** When a dropped GET is asked again, and a failed done call (R12): after 5, 30 and 120 s. */
+/** When a failed GET is asked again (R12): after 5, 30 and 120 s. */
 export const RETRY_MS: readonly number[] = [FIRST_RETRY_MS, SECOND_RETRY_MS, THIRD_RETRY_MS];
 /** The outcomes kept for R25's second `ready`: the newest this many. */
 const OUTCOMES_KEPT = 256;
+/** The bytes `isImageStart` reads: a WebP's `RIFF`, its length and `WEBP`. */
+const IMAGE_START_BYTES = 12;
 /**
- * An S3 upload's id as the begin route makes it: 32 lower-case hex. Matches 32 `"0"`s; rejects 31 and `"A"`.
+ * An S3 upload's id as the sign route makes it: 32 lower-case hex. Matches 32 `"0"`s; rejects 31 and `"A"`.
  * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B32%7D%24&testString=00000000000000000000000000000000
  */
 const S3_UPLOAD = /^[0-9a-f]{32}$/;
@@ -92,8 +96,6 @@ export type UpS3 =
       readonly head: UploadHead;
       /** The S3 upload's id: never the daemon's upload id. */
       readonly s3Upload: string;
-      readonly key: Buffer;
-      readonly partBytes: number;
     }
   | { readonly form: 'cancel'; readonly uid: string };
 
@@ -104,15 +106,15 @@ function keysAre(value: Fields, keys: readonly string[]): boolean {
 }
 
 const CHECK_KEYS = ['k', 'uid', 'form', 'app', 'name', 'size', 'sha256'];
-const READY_KEYS = [...CHECK_KEYS, 'upload', 'key', 'partBytes'];
+const READY_KEYS = [...CHECK_KEYS, 'upload'];
 
-/** The head of a check or a ready: up_part's, with a size the part rule takes. */
+/** The head of a check or a ready: `headOf`'s, with a size from 1 to {@link MAX_UP_S3_SIZE}. */
 function s3HeadOf(value: Fields): UploadHead | undefined {
   const head = headOf(value);
-  return head === undefined || partRule(head.size) === undefined ? undefined : head;
+  return head === undefined || head.size < 1 || head.size > MAX_UP_S3_SIZE ? undefined : head;
 }
 
-/** An `up_s3` of one of its three exact forms (R3), `k` included; undefined for any other key or a bad value. */
+/** An `up_s3` of one of its three exact forms, `k` included; undefined for any other key or a bad value. */
 export function readUpS3(value: Fields): UpS3 | undefined {
   const { k, uid, form } = value;
   if (k !== 'up_s3' || typeof uid !== 'string' || !UID.test(uid)) return undefined;
@@ -123,18 +125,16 @@ export function readUpS3(value: Fields): UpS3 | undefined {
   }
   if (form !== 'ready' || !keysAre(value, READY_KEYS)) return undefined;
   const head = s3HeadOf(value);
-  const { upload, partBytes } = value;
-  const key = uploadKeyOf(value['key']);
-  if (head === undefined || key === undefined || typeof upload !== 'string' || !S3_UPLOAD.test(upload))
-    return undefined;
-  const rule = partRule(head.size);
-  if (rule === undefined || partBytes !== rule.partBytes) return undefined;
-  return { form, uid, head, s3Upload: upload, key, partBytes: rule.partBytes };
+  const { upload } = value;
+  if (head === undefined || typeof upload !== 'string' || !S3_UPLOAD.test(upload)) return undefined;
+  return { form, uid, head, s3Upload: upload };
 }
 
 export interface DirectUploadsDeps {
   readonly logger: Logger;
   readonly schedule: Schedule;
+  /** The monotonic clock in ms (the relay clock's `elapsed`), for the times the lines record. */
+  readonly elapsed: () => number;
   readonly control: UploadsControl;
   readonly spool: Spool;
   readonly cloud: UploadsCloud;
@@ -144,11 +144,13 @@ export interface DirectUploadsDeps {
    * the direct path is off and a `check` or a `ready` is answered `failed`.
    */
   readonly bucket: () => string | undefined;
-  /** Whether the session has an `up_part` upload open (R81's one a session). */
-  readonly upPartOpen: (sid: string) => boolean;
 }
 
-type Answer = (answer: AppAnswer) => void;
+/**
+ * Hands an answer to the session's queue: true when the session was there to take it, false when it had gone (an answer
+ * that reached no page is logged so, upload-10mb-failure instrumentation, 2026-12-09).
+ */
+type Answer = (answer: AppAnswer) => boolean;
 
 /** A session's `ready`, joined to one fetch: its `uid` and its answer. */
 interface Joined {
@@ -161,11 +163,10 @@ interface Job {
   readonly s3Upload: string;
   readonly uid: string;
   readonly head: UploadHead;
-  readonly key: Buffer;
-  readonly partBytes: number;
   readonly cal: string;
   readonly user: string;
-  readonly parts: number;
+  /** When its `ready` began it, by `elapsed`. */
+  readonly began: number;
   readonly joined: Map<string, Joined>;
 }
 
@@ -177,45 +178,58 @@ interface Outcome {
   spent: boolean;
 }
 
-/** The first part opened to something that is not an image: the fetch stops (R5). */
+/** The first bytes are not an image's: the GET stops (R5). */
 class NotAnImage extends Error {}
+/** More bytes came than the page signed for: the GET stops. */
+class TooLong extends Error {}
 
-/** How one try of the fetch ended. */
+/** How one try of the fetch ended: the whole object in its spool file, a drop, or the end of the upload. */
 type Tried =
-  | { readonly kind: 'complete' }
+  | { readonly kind: 'complete'; readonly file: SpoolFile }
   | { readonly kind: 'drop'; readonly detail: string }
   | { readonly kind: 'end'; readonly answer: Refusal };
 
-/** Where a job's bytes go: its opener, into its spool file and the plaintext's hash, the first part checked (R5). */
+/** A try's outcome as its line says it: `ok`, `dropped` with why, or the refusal's reason. */
+function triedFields(tried: Tried, bounded: boolean): { readonly outcome: string; readonly detail?: string } {
+  if (tried.kind === 'complete') return { outcome: 'ok' };
+  if (tried.kind === 'end') return { outcome: tried.answer.reason };
+  return { outcome: 'dropped', detail: bounded ? 'the fetch passed its bound' : tried.detail };
+}
+
+/** One try's bytes: into its spool file and the sha256, the first bytes checked, the length bounded by `size`. */
 class Taking {
-  readonly opener: ObjectOpener;
-  private readonly hash = createHash('sha256');
-  /** Whether the first part has opened to an image's first bytes. */
-  private imageStart = false;
+  private readonly hash: Hash = createHash('sha256');
+  private start = Buffer.alloc(0);
+  private checked = false;
+  private length = 0;
 
-  constructor(job: Job, file: SpoolFile) {
-    this.opener = new ObjectOpener(job.key, job.uid, job.head.size, job.partBytes, (plain) => {
-      file.append(plain);
-      this.hash.update(plain);
-    });
-  }
+  constructor(
+    private readonly file: SpoolFile,
+    private readonly size: number,
+  ) {}
 
-  get checked(): boolean {
-    return this.imageStart;
-  }
-
-  /** One chunk of ciphertext opened into the spool; throws NotAnImage once the first part opens to anything else. */
+  /** One chunk written; throws TooLong past `size` and NotAnImage once the first bytes are not an image's. */
   take(chunk: Buffer): void {
-    this.opener.push(chunk);
-    const first = this.imageStart ? undefined : this.opener.firstBytes();
-    if (first === undefined) return;
-    if (!isImageStart(first)) throw new NotAnImage();
-    this.imageStart = true;
+    if (this.length + chunk.length > this.size) throw new TooLong();
+    if (!this.checked) {
+      this.start = Buffer.concat([this.start, chunk.subarray(0, IMAGE_START_BYTES - this.start.length)]);
+      if (this.start.length === IMAGE_START_BYTES) {
+        if (!isImageStart(this.start)) throw new NotAnImage();
+        this.checked = true;
+      }
+    }
+    this.file.append(chunk);
+    this.hash.update(chunk);
+    this.length += chunk.length;
   }
 
-  /** The plaintext's sha256, once every byte is in. */
-  sha256(): string {
-    return this.hash.digest('hex');
+  /** Every byte in: why it is not the image the page named, or undefined when it is. */
+  problem(uid: string, sha256: string): Refusal | undefined {
+    if (!this.checked && !isImageStart(this.start))
+      return refusal(uid, 'not-an-image', 'only a PNG, JPEG or WebP image can be attached');
+    return this.length !== this.size || this.hash.digest('hex') !== sha256
+      ? refusal(uid, 'mismatch', 'the image did not arrive as it was sent')
+      : undefined;
   }
 }
 
@@ -263,47 +277,65 @@ export class DirectUploads {
       if (this.checks.get(uploader.sid) === frame.uid) this.checks.delete(uploader.sid);
       return;
     }
+    const logged = this.logged(uploader.cal, answer);
     if (frame.form === 'check') {
-      void this.check(uploader, frame.uid, frame.head, answer);
+      void this.check(uploader, frame.uid, frame.head, logged);
       return;
     }
-    this.ready(uploader, frame, answer);
+    const job = this.begin(uploader, frame, logged);
+    if (job !== undefined) void this.run(job);
+  }
+
+  /** Every answer an upload is given, logged as it is handed to the session: its id, outcome and whether it was taken. */
+  private logged(cal: string, answer: Answer): Answer {
+    return (sent) => {
+      const queued = answer(sent);
+      this.deps.logger.info('cloud.upload_answered', {
+        cal,
+        uid: sent.rid,
+        ok: sent.ok,
+        reason: sent.ok ? null : sent.reason,
+        queued,
+      });
+      return queued;
+    };
   }
 
   /** Why the session may not begin an upload now, or undefined: the relay off, no direct path, or busy. */
-  private notNow(uploader: Uploader, uid: string, head: UploadHead): Refusal | undefined {
+  private notNow(uploader: Uploader, uid: string, head: UploadHead, began: number): Refusal | undefined {
     if (!uploader.relayOn || uploader.user === undefined || uploader.user === '') {
-      this.log(uploader.cal, head, 'relay-off');
+      this.log(uploader.cal, head, began, 'relay-off');
       return refusal(uid, 'failed', 'relay is not on');
     }
     if (this.deps.bucket() === undefined) {
-      this.log(uploader.cal, head, 'direct-off');
+      this.log(uploader.cal, head, began, 'direct-off');
       return refusal(uid, 'failed', 'direct uploads are not on for this server');
     }
     const checked = this.checks.get(uploader.sid);
     const fetching = [...this.jobs.values()].some((job) => job.joined.has(uploader.sid));
-    if (this.deps.upPartOpen(uploader.sid) || (checked !== undefined && checked !== uid) || fetching)
+    if ((checked !== undefined && checked !== uid) || fetching)
       return refusal(uid, 'busy', 'another image is being uploaded');
     return undefined;
   }
 
   /** A `check` (R4): every refusal that needs no byte, and no spool file held. */
   private async check(uploader: Uploader, uid: string, head: UploadHead, answer: Answer): Promise<void> {
-    const no = this.notNow(uploader, uid, head);
+    const began = this.deps.elapsed();
+    const no = this.notNow(uploader, uid, head, began);
     if (no !== undefined) {
       answer(no);
       return;
     }
-    const room = this.room(uploader.cal, uid, head, answer);
+    const room = this.room(uploader.cal, uid, head, began, answer);
     if (room === undefined) return;
     if (!room.ok) {
-      this.log(uploader.cal, head, 'disk-full');
+      this.log(uploader.cal, head, began, 'disk-full');
       answer(diskRefusal(uid, head.size, room));
       return;
     }
     const notReady = await appReady(this.deps, uid, head.app);
     if (notReady !== undefined) {
-      this.log(uploader.cal, head, notReady.reason);
+      this.log(uploader.cal, head, began, notReady.reason);
       answer(notReady);
       return;
     }
@@ -313,33 +345,26 @@ export class DirectUploads {
 
   /**
    * The spool's room for `head`, or undefined once a spool that cannot be read was logged and answered `failed`, as
-   * up_part's path answers it (app-uploads.ts).
+   * the loopback path answers it (app-uploads.ts).
    */
   private room(
     cal: string,
     uid: string,
     head: UploadHead,
+    began: number,
     answer: Answer,
   ): ReturnType<DirectUploadsDeps['spool']['room']> | undefined {
     try {
       return this.deps.spool.room(head.size);
     } catch (error) {
       this.deps.logger.error('cloud.app_upload_s3_failed', { step: 'spool', app: head.app, error });
-      this.log(cal, head, 'failed');
+      this.log(cal, head, began, 'failed');
       answer(refusal(uid, 'failed', 'the server could not make room to take the image'));
       return undefined;
     }
   }
 
-  /** A `ready` (R5, R25): answered again, joined, or begun. */
-  private ready(uploader: Uploader, frame: Extract<UpS3, { form: 'ready' }>, answer: Answer): void {
-    const job = this.begin(uploader, frame, answer);
-    // R15: a key no fetch holds is overwritten at once; a fetch's own, at its outcome.
-    if (job === undefined) frame.key.fill(0);
-    else void this.run(job);
-  }
-
-  /** A `ready` answered again, joined to its fetch or refused, all undefined; or its new fetch. */
+  /** A `ready` answered again, joined to its fetch or refused, all undefined; or its new fetch (R5, R25). */
   private begin(uploader: Uploader, frame: Extract<UpS3, { form: 'ready' }>, answer: Answer): Job | undefined {
     const ended = this.outcomes.get(frame.s3Upload);
     if (ended !== undefined) {
@@ -353,7 +378,8 @@ export class DirectUploads {
       running.joined.set(uploader.sid, { uid: frame.uid, answer });
       return undefined;
     }
-    const no = this.notNow(uploader, frame.uid, frame.head);
+    const began = this.deps.elapsed();
+    const no = this.notNow(uploader, frame.uid, frame.head, began);
     if (no !== undefined || uploader.user === undefined) {
       answer(no ?? refusal(frame.uid, 'failed', 'relay is not on'));
       return undefined;
@@ -363,18 +389,16 @@ export class DirectUploads {
       s3Upload: frame.s3Upload,
       uid: frame.uid,
       head: frame.head,
-      key: frame.key,
-      partBytes: frame.partBytes,
       cal: uploader.cal,
       user: uploader.user,
-      parts: Math.ceil(frame.head.size / frame.partBytes),
+      began,
       joined: new Map([[uploader.sid, { uid: frame.uid, answer }]]),
     };
     this.jobs.set(job.s3Upload, job);
     return job;
   }
 
-  /** The upload's fetch to its outcome, then its answers, its line and the done route. */
+  /** The upload's fetch to its outcome, then its line and its answers. */
   private async run(job: Job): Promise<void> {
     let outcome: AppAnswer;
     try {
@@ -382,20 +406,12 @@ export class DirectUploads {
     } catch (error) {
       this.deps.logger.error('cloud.app_upload_s3_failed', { step: 'fetch', app: job.head.app, error });
       outcome = refusal(job.uid, 'failed', 'the server could not take the image');
-    } finally {
-      job.key.fill(0);
     }
     this.jobs.delete(job.s3Upload);
     const spenders = new Set(outcome.ok ? job.joined.keys() : []);
     this.remember(job.s3Upload, { answer: outcome, spenders, spent: false });
-    this.deps.logger.info('cloud.app_upload_s3', {
-      cal: job.cal,
-      app: job.head.app,
-      size: job.head.size,
-      parts: job.parts,
-      outcome: outcome.ok ? 'ok' : outcome.reason,
-    });
-    // R12: done is told whatever the outcome, so a session that cannot take its answer is logged, never thrown past it.
+    this.log(job.cal, job.head, job.began, outcome.ok ? 'ok' : outcome.reason);
+    // Each joined session is answered, one that cannot take its answer logged, never thrown past the others.
     job.joined.forEach((each) => {
       try {
         each.answer({ ...outcome, rid: each.uid });
@@ -403,7 +419,6 @@ export class DirectUploads {
         this.deps.logger.error('cloud.app_upload_s3_failed', { step: 'answer', app: job.head.app, error });
       }
     });
-    await this.done(job, 0);
   }
 
   private remember(s3Upload: string, outcome: Outcome): void {
@@ -412,52 +427,38 @@ export class DirectUploads {
     if (this.outcomes.size > OUTCOMES_KEPT && oldest.done !== true) this.outcomes.delete(oldest.value);
   }
 
-  /** The done route (R12, R13): once the outcome is known, again after 5, 30 and 120 s while it fails. */
-  private async done(job: Job, tries: number): Promise<void> {
-    const answer = await this.deps.cloud.done(job.s3Upload, new AbortController().signal);
-    if (answer.kind === 'ok') return;
-    const wait = RETRY_MS[tries];
-    if (wait === undefined) {
-      this.deps.logger.error('cloud.app_upload_s3_failed', {
-        step: 'done',
-        app: job.head.app,
-        error: new Error(answer.detail),
-      });
-      return;
-    }
-    this.deps.logger.warn('cloud.app_upload_s3_retry', { step: 'done', tries: tries + 1, detail: answer.detail });
-    await this.after(wait);
-    await this.done(job, tries + 1);
-  }
-
   /** `ms` on the schedule, or less when `signal` (the whole fetch's bound) ends first. */
-  private after(ms: number, signal?: AbortSignal): Promise<void> {
+  private after(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       const cancel = this.deps.schedule(() => {
-        signal?.removeEventListener('abort', early);
+        signal.removeEventListener('abort', early);
         resolve();
       }, ms);
       const early = (): void => {
         cancel();
         resolve();
       };
-      signal?.addEventListener('abort', early, { once: true });
+      signal.addEventListener('abort', early, { once: true });
     });
   }
 
-  /** The object fetched, opened and checked into the spool, then posted to the daemon: the upload's answer. */
+  /** The object fetched whole into a spool file and checked, then posted to the daemon: the upload's answer. */
   private async fetchAndTake(job: Job): Promise<AppAnswer> {
-    const made = this.deps.spool.create(job.head.size);
-    if (!made.ok) return diskRefusal(job.uid, job.head.size, made);
-    const ready = appReady(this.deps, job.uid, job.head.app);
-    const file = made.file;
+    const whole = new AbortController();
+    const cancel = this.deps.schedule(() => {
+      whole.abort(new Error('the fetch passed its bound'));
+    }, fetchBoundMs(job.head.size));
+    let fetched: SpoolFile | Refusal;
     try {
-      const taking = new Taking(job, file);
-      const fetched = await this.fetchAll(job, taking);
-      if (fetched !== undefined) return fetched;
-      if (taking.sha256() !== job.head.sha256)
-        return refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent');
-      const notReady = await ready;
+      fetched = await this.tries(job, whole.signal, 0);
+    } finally {
+      cancel();
+    }
+    if ('ok' in fetched) return fetched;
+    const file = fetched;
+    try {
+      // The application read ready once the bytes are in, just before they are posted to it.
+      const notReady = await appReady(this.deps, job.uid, job.head.app);
       if (notReady !== undefined) return notReady;
       return await postUpload(this.deps, job.user, job.uid, job.head, () => file.stream());
     } finally {
@@ -465,50 +466,53 @@ export class DirectUploads {
     }
   }
 
-  /** Every try of the fetch within the whole bound: undefined once the object has opened whole, else the refusal. */
-  private async fetchAll(job: Job, taking: Taking): Promise<Refusal | undefined> {
-    const whole = new AbortController();
-    const cancel = this.deps.schedule(() => {
-      whole.abort(new Error('the fetch passed its bound'));
-    }, fetchBoundMs(taking.opener.bytes));
-    try {
-      return await this.tries(job, taking, whole.signal, 0);
-    } finally {
-      cancel();
-    }
-  }
-
-  private async tries(job: Job, taking: Taking, signal: AbortSignal, drops: number): Promise<Refusal | undefined> {
-    const tried = await this.tryOnce(job, taking, signal);
-    if (tried.kind === 'complete') return undefined;
+  /** Each try within the whole bound, logged: the object's spool file once one try took it whole, else the refusal. */
+  private async tries(job: Job, signal: AbortSignal, drops: number): Promise<SpoolFile | Refusal> {
+    const began = this.deps.elapsed();
+    const tried = await this.tryOnce(job, signal);
+    const fields = triedFields(tried, passed(signal));
+    // A try that took the file is info; a dropped one, or one that ended the upload, a warning.
+    this.deps.logger[fields.outcome === 'ok' ? 'info' : 'warn']('cloud.app_upload_s3_fetch', {
+      cal: job.cal,
+      app: job.head.app,
+      size: job.head.size,
+      try: drops + 1,
+      ms: this.deps.elapsed() - began,
+      ...fields,
+    });
+    if (tried.kind === 'complete') return tried.file;
     if (tried.kind === 'end') return tried.answer;
     const wait = RETRY_MS[drops];
     const failed = refusal(job.uid, 'fetch-failed', 'the server could not fetch the image');
-    if (signal.aborted || wait === undefined) {
-      this.deps.logger.warn('cloud.app_upload_s3_retry', {
-        step: 'fetch',
-        tries: drops + 1,
-        detail: signal.aborted ? 'the fetch passed its bound' : tried.detail,
-        last: true,
-      });
-      return failed;
-    }
-    this.deps.logger.warn('cloud.app_upload_s3_retry', { step: 'fetch', tries: drops + 1, detail: tried.detail });
+    if (passed(signal) || wait === undefined) return failed;
     await this.after(wait, signal);
     // Read again after the wait: the whole bound may have passed during it.
-    return passed(signal) ? failed : this.tries(job, taking, signal, drops + 1);
+    return passed(signal) ? failed : this.tries(job, signal, drops + 1);
   }
 
-  /** One address asked for and read from the byte held: the object whole, a drop, or the end of the upload. */
-  private async tryOnce(job: Job, taking: Taking, signal: AbortSignal): Promise<Tried> {
-    // Every byte came before the stream dropped: there is no address past the end to ask for (S3 would answer 416).
-    if (taking.opener.received === taking.opener.bytes) return this.opened(job, taking);
-    const asked = await this.deps.cloud.fetch(job.s3Upload, taking.opener.received, signal);
+  /** One try: a new spool file, a new address, and one GET of the whole object into it. */
+  private async tryOnce(job: Job, signal: AbortSignal): Promise<Tried> {
+    const made = this.deps.spool.create(job.head.size);
+    if (!made.ok) return { kind: 'end', answer: diskRefusal(job.uid, job.head.size, made) };
+    const file = made.file;
+    let kept = false;
+    try {
+      const tried = await this.into(job, file, signal);
+      kept = tried.kind === 'complete';
+      return tried;
+    } finally {
+      if (!kept) this.discard(job, file);
+    }
+  }
+
+  /** An address asked for and the whole object read from it into `file`. */
+  private async into(job: Job, file: SpoolFile, signal: AbortSignal): Promise<Tried> {
+    const asked = await this.deps.cloud.fetch(job.s3Upload, signal);
     if (asked.kind === 'gone') return { kind: 'end', answer: refusal(job.uid, 'gone', 'the upload is no longer held') };
     if (asked.kind === 'limit')
       return { kind: 'end', answer: refusal(job.uid, 'fetch-failed', 'the server could not fetch the image') };
     if (asked.kind === 'failed') return { kind: 'drop', detail: asked.detail };
-    if (asked.bytes !== taking.opener.bytes)
+    if (asked.bytes !== job.head.size)
       return { kind: 'end', answer: refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent') };
     const bucket = this.deps.bucket();
     const problem = bucket === undefined ? undefined : addressProblem(asked.url, bucket);
@@ -523,9 +527,9 @@ export class DirectUploads {
       });
       return { kind: 'end', answer: refusal(job.uid, 'fetch-failed', 'the server could not fetch the image') };
     }
+    const taking = new Taking(file, job.head.size);
     const got = await this.deps.get.get(
       asked.url,
-      taking.opener.received,
       (chunk) => {
         taking.take(chunk);
       },
@@ -533,27 +537,15 @@ export class DirectUploads {
     );
     if (got.kind === 'dropped') return { kind: 'drop', detail: got.detail };
     if (got.kind === 'stopped') return { kind: 'end', answer: this.stopped(job, got.error) };
-    return this.opened(job, taking);
-  }
-
-  /** The object's every byte held: whole and an image, or `mismatch`. */
-  private opened(job: Job, taking: Taking): Tried {
-    try {
-      taking.opener.end();
-    } catch {
-      return { kind: 'end', answer: refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent') };
-    }
-    return taking.checked
-      ? { kind: 'complete' }
-      : { kind: 'end', answer: refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent') };
+    const wrong = taking.problem(job.uid, job.head.sha256);
+    return wrong === undefined ? { kind: 'complete', file } : { kind: 'end', answer: wrong };
   }
 
   /** The refusal for a reason the bytes gave to stop. */
   private stopped(job: Job, error: unknown): Refusal {
     if (error instanceof NotAnImage)
       return refusal(job.uid, 'not-an-image', 'only a PNG, JPEG or WebP image can be attached');
-    if (error instanceof UploadOpenFailed)
-      return refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent');
+    if (error instanceof TooLong) return refusal(job.uid, 'mismatch', 'the image did not arrive as it was sent');
     this.deps.logger.error('cloud.app_upload_s3_failed', { step: 'write', app: job.head.app, error });
     return refusal(job.uid, 'failed', 'the server could not write the image to its disk');
   }
@@ -566,13 +558,13 @@ export class DirectUploads {
     }
   }
 
-  /** A refusal before any fetch: its caller, application, size and outcome, never its name (R15). */
-  private log(cal: string, head: UploadHead, outcome: string): void {
+  /** An upload's line: its caller, application, size, time since it began and outcome, never its name (R15). */
+  private log(cal: string, head: UploadHead, began: number, outcome: string): void {
     this.deps.logger.info('cloud.app_upload_s3', {
       cal,
       app: head.app,
       size: head.size,
-      parts: partRule(head.size)?.parts ?? 0,
+      ms: this.deps.elapsed() - began,
       outcome,
     });
   }

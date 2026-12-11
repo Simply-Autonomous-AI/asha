@@ -76,10 +76,10 @@ describe('the inference kinds (R37)', () => {
       'app_job',
       'app_req',
       'app_res',
-      'up_part',
       'up_s3',
       'switches',
       'reads',
+      'trace',
     ]);
   });
 

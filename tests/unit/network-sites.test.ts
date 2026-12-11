@@ -284,7 +284,7 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/cloud/uploads-cloud.ts',
     symbol: 'HttpsUploadsCloud.call',
     call: 'fetch',
-    why: "a direct upload's signed POST /hosts/uploads/fetch and /hosts/uploads/done to the bound cloud, bounded at 30 s, no redirect followed (the web repository's plan direct-uploads.md, R12, R13)",
+    why: "a direct upload's signed POST /hosts/uploads/fetch {upload} to the bound cloud, bounded at 30 s, no redirect followed (the web repository's plan direct-uploads.md, amend-sdk, R12, R13)",
   },
   {
     file: 'src/daemon/cloud/uploads-cloud.ts',
@@ -294,7 +294,7 @@ const SITES: readonly (NetworkSite & {
   },
   {
     file: 'src/daemon/cloud/app-uploads-s3.ts',
-    symbol: 'DirectUploads.tryOnce',
+    symbol: 'DirectUploads.into',
     call: 'fetch',
     why: "the injected UploadsCloud's fetch, the fetch route's address asked for (HttpsUploadsCloud.call above, 30 s), within the whole fetch's bound of 10 minutes and a minute a 10 MiB (direct-uploads R12)",
   },

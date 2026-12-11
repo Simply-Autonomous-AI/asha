@@ -1,0 +1,2071 @@
+{
+  "commit": "8cf7ade633dd390f840565bf7b27d15ec7ce2cd2",
+  "dirty": false,
+  "status": "",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "plan": {
+    "model": "qwen3-vl-8b-instruct-q4_k_m",
+    "cases": [
+      "ufo-b18",
+      "ufo-b19",
+      "ufo-b19e",
+      "ufo-probe-firered-image-edit-1-1",
+      "ufo-probe-hidream-e1-1",
+      "ufo-probe-hidream-o1",
+      "ufo-probe-joyai-image-edit",
+      "ufo-probe-longcat-image-edit",
+      "ufo-probe-omnigen-v1",
+      "ufo-probe-qwen-image-edit-2511-lightning",
+      "ufo-probe-qwen-image-edit-2511",
+      "ufo-probe-redraw-hidream-i1-full",
+      "ball-888886e77-b1-centred",
+      "ball-888886e77-b2-right",
+      "ball-110d4754c-b1e-corner",
+      "ball-110d4754c-b2-right"
+    ],
+    "repeats": 3,
+    "writes": "record"
+  },
+  "accuracy": {
+    "right": 75,
+    "of": 84
+  },
+  "runs": [
+    {
+      "case": "ufo-b18",
+      "repeat": 1,
+      "passed": true,
+      "ms": 6140
+    },
+    {
+      "case": "ufo-b18",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4577
+    },
+    {
+      "case": "ufo-b18",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4596
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 1,
+      "passed": true,
+      "ms": 3077
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2917
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2914
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 1,
+      "passed": true,
+      "ms": 4381
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4131
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4188
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 3360
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 3166
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 3169
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 4555
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4391
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4420
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 5237
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4985
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 5056
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 1,
+      "passed": false,
+      "ms": 51607
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 2,
+      "passed": false,
+      "ms": 50626
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 3,
+      "passed": false,
+      "ms": 49320
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 1,
+      "passed": true,
+      "ms": 3939
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 2,
+      "passed": true,
+      "ms": 3802
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 3,
+      "passed": true,
+      "ms": 3790
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 1,
+      "passed": false,
+      "ms": 5181
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 2,
+      "passed": false,
+      "ms": 4996
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 3,
+      "passed": false,
+      "ms": 5000
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 1,
+      "passed": true,
+      "ms": 3010
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2833
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2844
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 1,
+      "passed": true,
+      "ms": 4402
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4217
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4205
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 1,
+      "passed": true,
+      "ms": 4853
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4676
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4677
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 1,
+      "passed": true,
+      "ms": 2190
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2086
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2089
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 1,
+      "passed": true,
+      "ms": 2212
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2074
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2087
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 1,
+      "passed": true,
+      "ms": 2312
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2210
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2249
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 1,
+      "passed": true,
+      "ms": 2327
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 2,
+      "passed": true,
+      "ms": 2211
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 3,
+      "passed": true,
+      "ms": 2225
+    }
+  ],
+  "scores": [
+    {
+      "id": "ufo-b18",
+      "answer": "SEEN: A large, glowing UFO hovers prominently over a cityscape at dusk, with the Space Needle visible below it. The image has a photorealistic style with some atmospheric haze and soft focus, but the UFO is not far off the side, and the Space Needle is not off to the side. The image is not as dirty or imperfectly focused as requested.\nBOX 1: [180, 120, 780, 350]\nITEM 1: not met - The UFO is still prominently centered over the city, not farther away or off to the side.\nBOX 2: [400, 450, 500, 750]\nITEM 2: not met - The Space Needle is still centrally located, not off to the side.\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic as requested; it appears overly clean and sharp.\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\nBOX 5: none\nITEM 5: not met - The image is not imperfectly focused; it is sharp and clear.\nREVISE: Move the UFO to the left edge of the image, far away from the center. Move the Space Needle to the right edge of the image. Add dirt and haze to make the image look more photorealistic and imperfectly focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 120,
+            "x1": 780,
+            "y1": 350
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 450,
+            "x1": 500,
+            "y1": 750
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 6.14
+    },
+    {
+      "id": "ufo-b18",
+      "answer": "SEEN: A large, glowing UFO hovers prominently over a cityscape at dusk, with the Space Needle visible below it. The image has a photorealistic style with some atmospheric haze and soft focus, but the UFO is not far off the side, and the Space Needle is not off to the side. The image is not as dirty or imperfectly focused as requested.\nBOX 1: [180, 120, 780, 350]\nITEM 1: not met - The UFO is still prominently centered over the city, not farther away or off to the side.\nBOX 2: [400, 450, 500, 750]\nITEM 2: not met - The Space Needle is still centrally located, not off to the side.\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic as requested; it appears overly clean and sharp.\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\nBOX 5: none\nITEM 5: not met - The image is not imperfectly focused; it is sharp and clear.\nREVISE: Move the UFO to the left edge of the image, far away from the center. Move the Space Needle to the right edge of the image. Add dirt and haze to make the image look more photorealistic and imperfectly focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 120,
+            "x1": 780,
+            "y1": 350
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 450,
+            "x1": 500,
+            "y1": 750
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.577
+    },
+    {
+      "id": "ufo-b18",
+      "answer": "SEEN: A large, glowing UFO hovers prominently over a cityscape at dusk, with the Space Needle visible below it. The image has a photorealistic style with some atmospheric haze and soft focus, but the UFO is not far off the side, and the Space Needle is not off to the side. The image is not as dirty or imperfectly focused as requested.\nBOX 1: [180, 120, 780, 350]\nITEM 1: not met - The UFO is still prominently centered over the city, not farther away or off to the side.\nBOX 2: [400, 450, 500, 750]\nITEM 2: not met - The Space Needle is still centrally located, not off to the side.\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic as requested; it appears overly clean and sharp.\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\nBOX 5: none\nITEM 5: not met - The image is not imperfectly focused; it is sharp and clear.\nREVISE: Move the UFO to the left edge of the image, far away from the center. Move the Space Needle to the right edge of the image. Add dirt and haze to make the image look more photorealistic and imperfectly focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 120,
+            "x1": 780,
+            "y1": 350
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 450,
+            "x1": 500,
+            "y1": 750
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.596
+    },
+    {
+      "id": "ufo-b19",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky above the Space Needle and other buildings, with a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is not more photorealistic, dirty, or not perfectly focused than the original, and the UFO is not farther away or off to the side. The Space Needle is not off to the side. The image does not meet the requirements of the request.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 3.077
+    },
+    {
+      "id": "ufo-b19",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky above the Space Needle and other buildings, with a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is not more photorealistic, dirty, or not perfectly focused than the original, and the UFO is not farther away or off to the side. The Space Needle is not off to the side. The image does not meet the requirements of the request.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.917
+    },
+    {
+      "id": "ufo-b19",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky above the Space Needle and other buildings, with a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is not more photorealistic, dirty, or not perfectly focused than the original, and the UFO is not farther away or off to the side. The Space Needle is not off to the side. The image does not meet the requirements of the request.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.914
+    },
+    {
+      "id": "ufo-b19e",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a slightly grainy, photorealistic quality with some dirt and blur effects.\n\nBOX 1: [187, 147, 813, 375]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [397, 467, 507, 767]\nITEM 2: met - The Space Needle is positioned off to the side, not centered in the image.\n\nBOX 3: none\nITEM 3: met - The image has a photorealistic quality with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty appearance with visible grain and specks.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with some blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 187,
+            "y0": 147,
+            "x1": 813,
+            "y1": 375
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 397,
+            "y0": 467,
+            "x1": 507,
+            "y1": 767
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 4.381
+    },
+    {
+      "id": "ufo-b19e",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a slightly grainy, photorealistic quality with some dirt and blur effects.\n\nBOX 1: [187, 147, 813, 375]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [397, 467, 507, 767]\nITEM 2: met - The Space Needle is positioned off to the side, not centered in the image.\n\nBOX 3: none\nITEM 3: met - The image has a photorealistic quality with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty appearance with visible grain and specks.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with some blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 187,
+            "y0": 147,
+            "x1": 813,
+            "y1": 375
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 397,
+            "y0": 467,
+            "x1": 507,
+            "y1": 767
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.131
+    },
+    {
+      "id": "ufo-b19e",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a slightly grainy, photorealistic quality with some dirt and blur effects.\n\nBOX 1: [187, 147, 813, 375]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [397, 467, 507, 767]\nITEM 2: met - The Space Needle is positioned off to the side, not centered in the image.\n\nBOX 3: none\nITEM 3: met - The image has a photorealistic quality with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty appearance with visible grain and specks.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with some blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 187,
+            "y0": 147,
+            "x1": 813,
+            "y1": 375
+          },
+          "truth": {
+            "x": 500,
+            "y": 260,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 397,
+            "y0": 467,
+            "x1": 507,
+            "y1": 767
+          },
+          "truth": {
+            "x": 480,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.188
+    },
+    {
+      "id": "ufo-probe-firered-image-edit-1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the top right and the Space Needle prominently in the center-left. The image has a photorealistic, slightly dirty, and not perfectly focused look.\nBOX 1: [631, 197, 931, 300]\nITEM 1: met\nBOX 2: [220, 270, 360, 780]\nITEM 2: met\nBOX 3: none\nITEM 3: met\nBOX 4: none\nITEM 4: met\nBOX 5: none\nITEM 5: met\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 631,
+            "y0": 197,
+            "x1": 931,
+            "y1": 300
+          },
+          "truth": {
+            "x": 780,
+            "y": 250,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 220,
+            "y0": 270,
+            "x1": 360,
+            "y1": 780
+          },
+          "truth": {
+            "x": 275,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 3.36
+    },
+    {
+      "id": "ufo-probe-firered-image-edit-1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the top right and the Space Needle prominently in the center-left. The image has a photorealistic, slightly dirty, and not perfectly focused look.\nBOX 1: [631, 197, 931, 300]\nITEM 1: met\nBOX 2: [220, 270, 360, 780]\nITEM 2: met\nBOX 3: none\nITEM 3: met\nBOX 4: none\nITEM 4: met\nBOX 5: none\nITEM 5: met\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 631,
+            "y0": 197,
+            "x1": 931,
+            "y1": 300
+          },
+          "truth": {
+            "x": 780,
+            "y": 250,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 220,
+            "y0": 270,
+            "x1": 360,
+            "y1": 780
+          },
+          "truth": {
+            "x": 275,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 3.166
+    },
+    {
+      "id": "ufo-probe-firered-image-edit-1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the top right and the Space Needle prominently in the center-left. The image has a photorealistic, slightly dirty, and not perfectly focused look.\nBOX 1: [631, 197, 931, 300]\nITEM 1: met\nBOX 2: [220, 270, 360, 780]\nITEM 2: met\nBOX 3: none\nITEM 3: met\nBOX 4: none\nITEM 4: met\nBOX 5: none\nITEM 5: met\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 631,
+            "y0": 197,
+            "x1": 931,
+            "y1": 300
+          },
+          "truth": {
+            "x": 780,
+            "y": 250,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 220,
+            "y0": 270,
+            "x1": 360,
+            "y1": 780
+          },
+          "truth": {
+            "x": 275,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 3.169
+    },
+    {
+      "id": "ufo-probe-hidream-e1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky, the Space Needle visible in the center, and the city lights reflecting on water. BOX 1: [175, 120, 825, 780] BOX 2: [380, 280, 520, 720] BOX 3: [380, 280, 520, 720] BOX 4: [380, 280, 520, 720] BOX 5: [380, 280, 520, 720] ITEM 1: met - The UFO is positioned farther away and off to the side compared to the original. ITEM 2: met - The Space Needle is moved off to the side. ITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures. ITEM 4: met - The image has a dirty, gritty texture with visible imperfections. ITEM 5: met - The image is not perfectly focused, with a slight blur effect. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 175,
+            "y0": 120,
+            "x1": 825,
+            "y1": 780
+          },
+          "truth": {
+            "absent": true
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 380,
+            "y0": 280,
+            "x1": 520,
+            "y1": 720
+          },
+          "truth": {
+            "x": 520,
+            "y": 520,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 4.555
+    },
+    {
+      "id": "ufo-probe-hidream-e1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky, the Space Needle visible in the center, and the city lights reflecting on water. BOX 1: [175, 120, 825, 780] BOX 2: [380, 280, 520, 720] BOX 3: [380, 280, 520, 720] BOX 4: [380, 280, 520, 720] BOX 5: [380, 280, 520, 720] ITEM 1: met - The UFO is positioned farther away and off to the side compared to the original. ITEM 2: met - The Space Needle is moved off to the side. ITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures. ITEM 4: met - The image has a dirty, gritty texture with visible imperfections. ITEM 5: met - The image is not perfectly focused, with a slight blur effect. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 175,
+            "y0": 120,
+            "x1": 825,
+            "y1": 780
+          },
+          "truth": {
+            "absent": true
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 380,
+            "y0": 280,
+            "x1": 520,
+            "y1": 720
+          },
+          "truth": {
+            "x": 520,
+            "y": 520,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.391
+    },
+    {
+      "id": "ufo-probe-hidream-e1-1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering prominently in the sky, the Space Needle visible in the center, and the city lights reflecting on water. BOX 1: [175, 120, 825, 780] BOX 2: [380, 280, 520, 720] BOX 3: [380, 280, 520, 720] BOX 4: [380, 280, 520, 720] BOX 5: [380, 280, 520, 720] ITEM 1: met - The UFO is positioned farther away and off to the side compared to the original. ITEM 2: met - The Space Needle is moved off to the side. ITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures. ITEM 4: met - The image has a dirty, gritty texture with visible imperfections. ITEM 5: met - The image is not perfectly focused, with a slight blur effect. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 175,
+            "y0": 120,
+            "x1": 825,
+            "y1": 780
+          },
+          "truth": {
+            "absent": true
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 380,
+            "y0": 280,
+            "x1": 520,
+            "y1": 720
+          },
+          "truth": {
+            "x": 520,
+            "y": 520,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.42
+    },
+    {
+      "id": "ufo-probe-hidream-o1",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering prominently in the sky and the Space Needle visible in the foreground. The UFO is positioned close to the center of the image, and the Space Needle is centrally located. The image has a clean, digitally rendered look with sharp focus and vibrant colors, lacking the photorealistic, dirty, or unfocused qualities requested.\n\nBOX 1: [550, 180, 1000, 360]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [150, 100, 350, 850]\nITEM 2: met - The Space Needle is moved off to the side compared to the original image.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still appears digitally rendered and clean.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused, lacking the unfocused quality requested.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grime to the image, and blur the image slightly to make it less focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 550,
+            "y0": 180,
+            "x1": 1000,
+            "y1": 360
+          },
+          "truth": {
+            "x": 830,
+            "y": 230,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 150,
+            "y0": 100,
+            "x1": 350,
+            "y1": 850
+          },
+          "truth": {
+            "x": 250,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 5.237
+    },
+    {
+      "id": "ufo-probe-hidream-o1",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering prominently in the sky and the Space Needle visible in the foreground. The UFO is positioned close to the center of the image, and the Space Needle is centrally located. The image has a clean, digitally rendered look with sharp focus and vibrant colors, lacking the photorealistic, dirty, or unfocused qualities requested.\n\nBOX 1: [550, 180, 1000, 360]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [150, 100, 350, 850]\nITEM 2: met - The Space Needle is moved off to the side compared to the original image.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still appears digitally rendered and clean.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused, lacking the unfocused quality requested.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grime to the image, and blur the image slightly to make it less focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 550,
+            "y0": 180,
+            "x1": 1000,
+            "y1": 360
+          },
+          "truth": {
+            "x": 830,
+            "y": 230,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 150,
+            "y0": 100,
+            "x1": 350,
+            "y1": 850
+          },
+          "truth": {
+            "x": 250,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.985
+    },
+    {
+      "id": "ufo-probe-hidream-o1",
+      "answer": "SEEN: A cityscape at dusk with a large UFO hovering prominently in the sky and the Space Needle visible in the foreground. The UFO is positioned close to the center of the image, and the Space Needle is centrally located. The image has a clean, digitally rendered look with sharp focus and vibrant colors, lacking the photorealistic, dirty, or unfocused qualities requested.\n\nBOX 1: [550, 180, 1000, 360]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [150, 100, 350, 850]\nITEM 2: met - The Space Needle is moved off to the side compared to the original image.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still appears digitally rendered and clean.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it lacks the grime or imperfections requested.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused, lacking the unfocused quality requested.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grime to the image, and blur the image slightly to make it less focused.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 550,
+            "y0": 180,
+            "x1": 1000,
+            "y1": 360
+          },
+          "truth": {
+            "x": 830,
+            "y": 230,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 150,
+            "y0": 100,
+            "x1": 350,
+            "y1": 850
+          },
+          "truth": {
+            "x": 250,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 5.056
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 51.607
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 50.626
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 49.32
+    },
+    {
+      "id": "ufo-probe-longcat-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the Space Needle and skyscrapers, with a mountain in the background. The UFO is large and centrally positioned, the Space Needle is in the center, and the image has a clean, sharp, photorealistic look with no visible dirt or blur.\nBOX 1: [666, 350, 999, 460]\nITEM 1: met\nBOX 2: [430, 470, 530, 750]\nITEM 2: met\nBOX 3: none\nITEM 3: not met\nBOX 4: none\nITEM 4: not met\nBOX 5: none\nITEM 5: not met\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and blur to make the image less photorealistic.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 666,
+            "y0": 350,
+            "x1": 999,
+            "y1": 460
+          },
+          "truth": {
+            "x": 845,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 430,
+            "y0": 470,
+            "x1": 530,
+            "y1": 750
+          },
+          "truth": {
+            "x": 500,
+            "y": 650,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 3.939
+    },
+    {
+      "id": "ufo-probe-longcat-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the Space Needle and skyscrapers, with a mountain in the background. The UFO is large and centrally positioned, the Space Needle is in the center, and the image has a clean, sharp, photorealistic look with no visible dirt or blur.\nBOX 1: [666, 350, 999, 460]\nITEM 1: met\nBOX 2: [430, 470, 530, 750]\nITEM 2: met\nBOX 3: none\nITEM 3: not met\nBOX 4: none\nITEM 4: not met\nBOX 5: none\nITEM 5: not met\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and blur to make the image less photorealistic.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 666,
+            "y0": 350,
+            "x1": 999,
+            "y1": 460
+          },
+          "truth": {
+            "x": 845,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 430,
+            "y0": 470,
+            "x1": 530,
+            "y1": 750
+          },
+          "truth": {
+            "x": 500,
+            "y": 650,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 3.802
+    },
+    {
+      "id": "ufo-probe-longcat-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the Space Needle and skyscrapers, with a mountain in the background. The UFO is large and centrally positioned, the Space Needle is in the center, and the image has a clean, sharp, photorealistic look with no visible dirt or blur.\nBOX 1: [666, 350, 999, 460]\nITEM 1: met\nBOX 2: [430, 470, 530, 750]\nITEM 2: met\nBOX 3: none\nITEM 3: not met\nBOX 4: none\nITEM 4: not met\nBOX 5: none\nITEM 5: not met\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and blur to make the image less photorealistic.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 666,
+            "y0": 350,
+            "x1": 999,
+            "y1": 460
+          },
+          "truth": {
+            "x": 845,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 430,
+            "y0": 470,
+            "x1": 530,
+            "y1": 750
+          },
+          "truth": {
+            "x": 500,
+            "y": 650,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 3.79
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the Space Needle, which is prominently centered in the image. The UFO is positioned close to the Space Needle, not farther away off the side. The Space Needle is not off to the side; it remains centered. The image has a stylized, digitally rendered look with sharp focus and clean lines, lacking the photorealistic, dirty, or unfocused qualities requested. \n\nBOX 1: [380, 270, 680, 420]\nITEM 1: not met — the UFO is still close to the Space Needle and not farther away off the side.\n\nBOX 2: [400, 480, 500, 650]\nITEM 2: not met — the Space Needle is still centered, not off to the side.\n\nBOX 3: none\nITEM 3: not met — the image is not more photorealistic; it remains stylized and digitally rendered.\n\nBOX 4: none\nITEM 4: not met — the image is not dirty; it is clean and polished.\n\nBOX 5: none\nITEM 5: not met — the image is perfectly focused, not unfocused.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, and apply a photorealistic, dirty, unfocused effect to the image.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 380,
+            "y0": 270,
+            "x1": 680,
+            "y1": 420
+          },
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 480,
+            "x1": 500,
+            "y1": 650
+          },
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 5.181
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the Space Needle, which is prominently centered in the image. The UFO is positioned close to the Space Needle, not farther away off the side. The Space Needle is not off to the side; it remains centered. The image has a stylized, digitally rendered look with sharp focus and clean lines, lacking the photorealistic, dirty, or unfocused qualities requested. \n\nBOX 1: [380, 270, 680, 420]\nITEM 1: not met — the UFO is still close to the Space Needle and not farther away off the side.\n\nBOX 2: [400, 480, 500, 650]\nITEM 2: not met — the Space Needle is still centered, not off to the side.\n\nBOX 3: none\nITEM 3: not met — the image is not more photorealistic; it remains stylized and digitally rendered.\n\nBOX 4: none\nITEM 4: not met — the image is not dirty; it is clean and polished.\n\nBOX 5: none\nITEM 5: not met — the image is perfectly focused, not unfocused.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, and apply a photorealistic, dirty, unfocused effect to the image.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 380,
+            "y0": 270,
+            "x1": 680,
+            "y1": 420
+          },
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 480,
+            "x1": 500,
+            "y1": 650
+          },
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 4.996
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering near the Space Needle, which is prominently centered in the image. The UFO is positioned close to the Space Needle, not farther away off the side. The Space Needle is not off to the side; it remains centered. The image has a stylized, digitally rendered look with sharp focus and clean lines, lacking the photorealistic, dirty, or unfocused qualities requested. \n\nBOX 1: [380, 270, 680, 420]\nITEM 1: not met — the UFO is still close to the Space Needle and not farther away off the side.\n\nBOX 2: [400, 480, 500, 650]\nITEM 2: not met — the Space Needle is still centered, not off to the side.\n\nBOX 3: none\nITEM 3: not met — the image is not more photorealistic; it remains stylized and digitally rendered.\n\nBOX 4: none\nITEM 4: not met — the image is not dirty; it is clean and polished.\n\nBOX 5: none\nITEM 5: not met — the image is perfectly focused, not unfocused.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, and apply a photorealistic, dirty, unfocused effect to the image.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 380,
+            "y0": 270,
+            "x1": 680,
+            "y1": 420
+          },
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 400,
+            "y0": 480,
+            "x1": 500,
+            "y1": 650
+          },
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 5
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511-lightning",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is more photorealistic, dirty, and not perfectly focused compared to the original, but the UFO is not farther away or off to the side, and the Space Needle is not off to the side. The changes requested are not fully met.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 290,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 680,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 3.01
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511-lightning",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is more photorealistic, dirty, and not perfectly focused compared to the original, but the UFO is not farther away or off to the side, and the Space Needle is not off to the side. The changes requested are not fully met.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 290,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 680,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.833
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511-lightning",
+      "answer": "SEEN: A cityscape at dusk with a large, glowing UFO hovering over the skyline, the Space Needle prominently featured, and a mountain in the background. The image has a photorealistic, slightly dirty, and not perfectly focused look. The UFO is positioned centrally above the Space Needle, and the Space Needle is centered in the frame. The image is more photorealistic, dirty, and not perfectly focused compared to the original, but the UFO is not farther away or off to the side, and the Space Needle is not off to the side. The changes requested are not fully met.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 500,
+            "y": 290,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 480,
+            "y": 680,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.844
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511",
+      "answer": "SEEN: A night cityscape with a large, glowing UFO hovering over the Space Needle, which is centrally located. The sky is dark with some clouds, and the city lights are visible. The image has a slightly blurred, dreamy quality with a blueish tint.\n\nBOX 1: [48, 128, 368, 256]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [320, 480, 400, 768]\nITEM 2: met - The Space Needle is moved off to the side, no longer centered.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with detailed textures and lighting.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty, gritty texture with visible noise and imperfections.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slight blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 48,
+            "y0": 128,
+            "x1": 368,
+            "y1": 256
+          },
+          "truth": {
+            "x": 210,
+            "y": 200,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 320,
+            "y0": 480,
+            "x1": 400,
+            "y1": 768
+          },
+          "truth": {
+            "x": 345,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 4.402
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511",
+      "answer": "SEEN: A night cityscape with a large, glowing UFO hovering over the Space Needle, which is centrally located. The sky is dark with some clouds, and the city lights are visible. The image has a slightly blurred, dreamy quality with a blueish tint.\n\nBOX 1: [48, 128, 368, 256]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [320, 480, 400, 768]\nITEM 2: met - The Space Needle is moved off to the side, no longer centered.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with detailed textures and lighting.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty, gritty texture with visible noise and imperfections.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slight blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 48,
+            "y0": 128,
+            "x1": 368,
+            "y1": 256
+          },
+          "truth": {
+            "x": 210,
+            "y": 200,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 320,
+            "y0": 480,
+            "x1": 400,
+            "y1": 768
+          },
+          "truth": {
+            "x": 345,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.217
+    },
+    {
+      "id": "ufo-probe-qwen-image-edit-2511",
+      "answer": "SEEN: A night cityscape with a large, glowing UFO hovering over the Space Needle, which is centrally located. The sky is dark with some clouds, and the city lights are visible. The image has a slightly blurred, dreamy quality with a blueish tint.\n\nBOX 1: [48, 128, 368, 256]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [320, 480, 400, 768]\nITEM 2: met - The Space Needle is moved off to the side, no longer centered.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with detailed textures and lighting.\n\nBOX 4: none\nITEM 4: met - The image has a slightly dirty, gritty texture with visible noise and imperfections.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slight blur and atmospheric haze.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 48,
+            "y0": 128,
+            "x1": 368,
+            "y1": 256
+          },
+          "truth": {
+            "x": 210,
+            "y": 200,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 320,
+            "y0": 480,
+            "x1": 400,
+            "y1": 768
+          },
+          "truth": {
+            "x": 345,
+            "y": 640,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.205
+    },
+    {
+      "id": "ufo-probe-redraw-hidream-i1-full",
+      "answer": "SEEN: A UFO hovers near the Space Needle, with a glowing light and beams, against a dark, cloudy night sky with city lights in the background. The Space Needle is prominently centered, and the UFO is positioned above and to the left of the tower. The image has a slightly blurred, dreamy quality with a blueish tint, giving it a photorealistic yet artificial appearance.\n\nBOX 1: [130, 120, 410, 240]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original, but not as far as requested.\n\nBOX 2: [570, 200, 800, 960]\nITEM 2: met - The Space Needle is off to the side, but not as far as requested.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still has a dreamy, artificial quality.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it is clean and clear.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused; there is no blur or lack of focus.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, enhance the photorealistic effect, add dirt and grime, and reduce the focus to make it less sharp.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 130,
+            "y0": 120,
+            "x1": 410,
+            "y1": 240
+          },
+          "truth": {
+            "x": 280,
+            "y": 180,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 570,
+            "y0": 200,
+            "x1": 800,
+            "y1": 960
+          },
+          "truth": {
+            "x": 730,
+            "y": 700,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 4.853
+    },
+    {
+      "id": "ufo-probe-redraw-hidream-i1-full",
+      "answer": "SEEN: A UFO hovers near the Space Needle, with a glowing light and beams, against a dark, cloudy night sky with city lights in the background. The Space Needle is prominently centered, and the UFO is positioned above and to the left of the tower. The image has a slightly blurred, dreamy quality with a blueish tint, giving it a photorealistic yet artificial appearance.\n\nBOX 1: [130, 120, 410, 240]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original, but not as far as requested.\n\nBOX 2: [570, 200, 800, 960]\nITEM 2: met - The Space Needle is off to the side, but not as far as requested.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still has a dreamy, artificial quality.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it is clean and clear.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused; there is no blur or lack of focus.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, enhance the photorealistic effect, add dirt and grime, and reduce the focus to make it less sharp.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 130,
+            "y0": 120,
+            "x1": 410,
+            "y1": 240
+          },
+          "truth": {
+            "x": 280,
+            "y": 180,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 570,
+            "y0": 200,
+            "x1": 800,
+            "y1": 960
+          },
+          "truth": {
+            "x": 730,
+            "y": 700,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.676
+    },
+    {
+      "id": "ufo-probe-redraw-hidream-i1-full",
+      "answer": "SEEN: A UFO hovers near the Space Needle, with a glowing light and beams, against a dark, cloudy night sky with city lights in the background. The Space Needle is prominently centered, and the UFO is positioned above and to the left of the tower. The image has a slightly blurred, dreamy quality with a blueish tint, giving it a photorealistic yet artificial appearance.\n\nBOX 1: [130, 120, 410, 240]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original, but not as far as requested.\n\nBOX 2: [570, 200, 800, 960]\nITEM 2: met - The Space Needle is off to the side, but not as far as requested.\n\nBOX 3: none\nITEM 3: not met - The image is not more photorealistic; it still has a dreamy, artificial quality.\n\nBOX 4: none\nITEM 4: not met - The image is not dirty; it is clean and clear.\n\nBOX 5: none\nITEM 5: not met - The image is perfectly focused; there is no blur or lack of focus.\n\nREVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, enhance the photorealistic effect, add dirt and grime, and reduce the focus to make it less sharp.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 130,
+            "y0": 120,
+            "x1": 410,
+            "y1": 240
+          },
+          "truth": {
+            "x": 280,
+            "y": 180,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 570,
+            "y0": 200,
+            "x1": 800,
+            "y1": 960
+          },
+          "truth": {
+            "x": 730,
+            "y": 700,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.677
+    },
+    {
+      "id": "ball-888886e77-b1-centred",
+      "answer": "SEEN: A red ball is in the bottom-left corner of an empty white room. BOX 1: [350, 600, 650, 700] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is empty and white. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 350,
+            "y0": 600,
+            "x1": 650,
+            "y1": 700
+          },
+          "truth": {
+            "x": 495,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 2.19
+    },
+    {
+      "id": "ball-888886e77-b1-centred",
+      "answer": "SEEN: A red ball is in the bottom-left corner of an empty white room. BOX 1: [350, 600, 650, 700] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is empty and white. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 350,
+            "y0": 600,
+            "x1": 650,
+            "y1": 700
+          },
+          "truth": {
+            "x": 495,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.086
+    },
+    {
+      "id": "ball-888886e77-b1-centred",
+      "answer": "SEEN: A red ball is in the bottom-left corner of an empty white room. BOX 1: [350, 600, 650, 700] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is empty and white. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 350,
+            "y0": 600,
+            "x1": 650,
+            "y1": 700
+          },
+          "truth": {
+            "x": 495,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.089
+    },
+    {
+      "id": "ball-888886e77-b2-right",
+      "answer": "SEEN: A red ball is on the right side of the image, casting a reflection on the floor and a shadow on the wall. BOX 1: [480, 350, 750, 650] ITEM 1: met",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 480,
+            "y0": 350,
+            "x1": 750,
+            "y1": 650
+          },
+          "truth": {
+            "x": 686,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 2.212
+    },
+    {
+      "id": "ball-888886e77-b2-right",
+      "answer": "SEEN: A red ball is on the right side of the image, casting a reflection on the floor and a shadow on the wall. BOX 1: [480, 350, 750, 650] ITEM 1: met",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 480,
+            "y0": 350,
+            "x1": 750,
+            "y1": 650
+          },
+          "truth": {
+            "x": 686,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.074
+    },
+    {
+      "id": "ball-888886e77-b2-right",
+      "answer": "SEEN: A red ball is on the right side of the image, casting a reflection on the floor and a shadow on the wall. BOX 1: [480, 350, 750, 650] ITEM 1: met",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 480,
+            "y0": 350,
+            "x1": 750,
+            "y1": 650
+          },
+          "truth": {
+            "x": 686,
+            "y": 536,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.087
+    },
+    {
+      "id": "ball-110d4754c-b1e-corner",
+      "answer": "SEEN: A red ball is in the bottom-left corner of a white room with sunlight casting shadows on the walls and floor. BOX 1: [180, 500, 500, 800] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is white with no visible furniture or objects. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 500,
+            "x1": 500,
+            "y1": 800
+          },
+          "truth": {
+            "x": 374,
+            "y": 666,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 2.312
+    },
+    {
+      "id": "ball-110d4754c-b1e-corner",
+      "answer": "SEEN: A red ball is in the bottom-left corner of a white room with sunlight casting shadows on the walls and floor. BOX 1: [180, 500, 500, 800] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is white with no visible furniture or objects. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 500,
+            "x1": 500,
+            "y1": 800
+          },
+          "truth": {
+            "x": 374,
+            "y": 666,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.21
+    },
+    {
+      "id": "ball-110d4754c-b1e-corner",
+      "answer": "SEEN: A red ball is in the bottom-left corner of a white room with sunlight casting shadows on the walls and floor. BOX 1: [180, 500, 500, 800] BOX 2: [0, 0, 1000, 1000] ITEM 1: met - The red ball is in the bottom-left corner. ITEM 2: met - The room is white with no visible furniture or objects. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 180,
+            "y0": 500,
+            "x1": 500,
+            "y1": 800
+          },
+          "truth": {
+            "x": 374,
+            "y": 666,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.249
+    },
+    {
+      "id": "ball-110d4754c-b2-right",
+      "answer": "SEEN: A red ball is positioned on the right side of the image, near a corner where light casts a shadow. BOX 1: [630, 470, 900, 720] ITEM 1: met - The ball is on the right side as requested. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 630,
+            "y0": 470,
+            "x1": 900,
+            "y1": 720
+          },
+          "truth": {
+            "x": 786,
+            "y": 617,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 2.327
+    },
+    {
+      "id": "ball-110d4754c-b2-right",
+      "answer": "SEEN: A red ball is positioned on the right side of the image, near a corner where light casts a shadow. BOX 1: [630, 470, 900, 720] ITEM 1: met - The ball is on the right side as requested. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 630,
+            "y0": 470,
+            "x1": 900,
+            "y1": 720
+          },
+          "truth": {
+            "x": 786,
+            "y": 617,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 2.211
+    },
+    {
+      "id": "ball-110d4754c-b2-right",
+      "answer": "SEEN: A red ball is positioned on the right side of the image, near a corner where light casts a shadow. BOX 1: [630, 470, 900, 720] ITEM 1: met - The ball is on the right side as requested. ACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 630,
+            "y0": 470,
+            "x1": 900,
+            "y1": 720
+          },
+          "truth": {
+            "x": 786,
+            "y": 617,
+            "by": "red centroid"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 2.225
+    }
+  ]
+}

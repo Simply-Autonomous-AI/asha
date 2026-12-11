@@ -254,11 +254,11 @@ function outcomes(logger: RecordingLogger): unknown[] {
 }
 
 describe('the registry with a picture read to the website (R92)', () => {
-  it('adds no kind: the tab sends at most 8.33 frames a second with up_s3 (direct-uploads R3) and reads (cloud-relay.md, Telemetry) added since, and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
+  it('adds no kind: the tab sends at most 4.43 frames a second with up_s3 (direct-uploads R3), reads (cloud-relay.md, Telemetry) and trace (upload-10mb-failure) added since and up_part retired (amend-sdk), and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
     expect(FRAME_KINDS).toHaveLength(23);
-    expect(FRAME_KINDS.slice(-4).map((each) => each.kind)).toEqual(['up_part', 'up_s3', 'switches', 'reads']);
+    expect(FRAME_KINDS.slice(-4).map((each) => each.kind)).toEqual(['up_s3', 'switches', 'reads', 'trace']);
     expect(rate('host>tab')).toBeCloseTo(11.9916666667, 9);
-    expect(rate('tab>host')).toBeCloseTo(8.3333333333, 9);
+    expect(rate('tab>host')).toBeCloseTo(4.4333333333, 9);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 

@@ -291,9 +291,9 @@ describe('the frame registry (R20, R41)', () => {
       ['ch_ack', 'owner,operator'],
       ['file_req', 'owner,operator'],
       ['app_req', 'owner'],
-      ['up_part', 'owner'],
       ['up_s3', 'owner'],
       ['reads', 'owner,operator'],
+      ['trace', 'owner,operator'],
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
@@ -386,14 +386,13 @@ describe('the frame registry (R20, R41)', () => {
   });
 
   it("holds at most a kind's burst, the receive tolerance and its rate over the silence window (R20)", () => {
-    const limits = ['file_req', 'up_part', 'ch_action', 'heartbeat', 'bye', 'inf_out'].map((name) => {
+    const limits = ['file_req', 'ch_action', 'heartbeat', 'bye', 'inf_out'].map((name) => {
       const kind = kindOf(name) ?? kindIn(name, 'inference');
       if (kind === undefined) throw new Error(`no ${name} kind`);
       return [holdLimit(kind, 150_000), holdLimit(kind, 90_000)];
     });
     expect(limits).toEqual([
       [152, 92],
-      [605, 365],
       [303, 183],
       [12, 9],
       [5, 4],

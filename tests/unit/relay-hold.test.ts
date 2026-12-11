@@ -260,13 +260,13 @@ describe("the most the host's holds may keep, from the registry (review L1)", ()
     const owner = Math.max(sessionBytes(FRAME_KINDS, 'owner'), sessionBytes(INFERENCE_SESSION_KINDS, 'owner'));
     const operator = Math.max(sessionBytes(FRAME_KINDS, 'operator'), sessionBytes(INFERENCE_SESSION_KINDS, 'operator'));
     const largest = Object.fromEntries(
-      ['inf_part', 'up_part', 'ch_action', 'file_req'].map((name) => {
+      ['inf_part', 'ch_action', 'file_req'].map((name) => {
         const found = INFERENCE_SESSION_KINDS.concat(FRAME_KINDS).find((each) => each.kind === name);
         if (found === undefined) throw new Error(`${name} is not registered`);
         return [name, holdLimit(found, HEARTBEAT_SILENCE_MS)];
       }),
     );
-    expect(largest).toEqual({ inf_part: 1_211, up_part: 605, ch_action: 303, file_req: 152 });
+    expect(largest).toEqual({ inf_part: 1_211, ch_action: 303, file_req: 152 });
     const figures = {
       consoleOwner: sessionBytes(FRAME_KINDS, 'owner'),
       consoleOperator: sessionBytes(FRAME_KINDS, 'operator'),
@@ -286,14 +286,16 @@ const HOST_CEILING_BYTES = 900_000_000;
 
 /**
  * In bytes of plaintext: the review's table (87.9 MB, 21.3 MB, 184.4 MB; 85, 149, 738 and 823 MB), the owner's console
- * session 88.2 MB since `up_s3` (the web plan direct-uploads.md R3: 153 held frames of 2,048 bytes).
+ * session 88.2 MB since `up_s3` (the web plan direct-uploads.md R3: 153 held frames of 2,048 bytes), both console
+ * sessions 36,864 bytes more since `trace` (upload-10mb-failure instrumentation: 18 held frames of 2,048 bytes), and the
+ * owner's console session 21.7 MB since `up_part` was retired (2026-12-09: 605 held frames of 110,000 bytes fewer).
  */
 const PINNED = {
-  consoleOwner: 88_191_232,
-  consoleOperator: 21_323_792,
+  consoleOwner: 21_678_096,
+  consoleOperator: 21_360_656,
   inferenceOwner: 184_442_640,
-  oneInvited: 85_295_168,
-  allInvited: 149_266_544,
+  oneInvited: 85_442_624,
+  allInvited: 149_524_592,
   ownersOwn: 737_770_560,
-  host: 823_065_728,
+  host: 823_213_184,
 };

@@ -1,0 +1,281 @@
+{
+  "commit": "f775acf2c03cf66d13b15236b9961d9e847d3547",
+  "dirty": false,
+  "status": "",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "plan": {
+    "model": "qwen3-vl-8b-instruct-q4_k_m",
+    "cases": [
+      "ufo-probe-joyai-image-edit",
+      "ufo-probe-omnigen-v1"
+    ],
+    "repeats": 3,
+    "writes": "none"
+  },
+  "accuracy": {
+    "right": 9,
+    "of": 12
+  },
+  "runs": [
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 1,
+      "passed": true,
+      "ms": 6668
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4998
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4907
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 1,
+      "passed": false,
+      "ms": 3006
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 2,
+      "passed": false,
+      "ms": 2827
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 3,
+      "passed": false,
+      "ms": 2844
+    }
+  ],
+  "scores": [
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a Space Needle standing tall. The UFO is large and centered, the Space Needle is prominent on the left, and the scene has a slightly artificial, digitally rendered look with a hazy atmosphere. BOX 1: [590, 140, 880, 220] BOX 2: [60, 60, 260, 790] BOX 3: [140, 140, 880, 790] BOX 4: [140, 140, 880, 790] BOX 5: [140, 140, 880, 790] ITEM 1: not met - UFO is still centered and not farther away off the side. ITEM 2: not met - Space Needle is still prominent on the left, not moved off to the side. ITEM 3: not met - image still looks digitally rendered, not more photorealistic. ITEM 4: not met - image is not dirty or gritty. ITEM 5: not met - image is still relatively sharp and focused, not perfectly focused. REVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grit, reduce sharpness to make it less focused, and enhance photorealism.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 590,
+            "y0": 140,
+            "x1": 880,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 60,
+            "x1": 260,
+            "y1": 790
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 6.668
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a Space Needle standing tall. The UFO is large and centered, the Space Needle is prominent on the left, and the scene has a slightly artificial, digitally rendered look with a hazy atmosphere. BOX 1: [590, 140, 880, 220] BOX 2: [60, 60, 260, 790] BOX 3: [140, 140, 880, 790] BOX 4: [140, 140, 880, 790] BOX 5: [140, 140, 880, 790] ITEM 1: not met - UFO is still centered and not farther away off the side. ITEM 2: not met - Space Needle is still prominent on the left, not moved off to the side. ITEM 3: not met - image still looks digitally rendered, not more photorealistic. ITEM 4: not met - image is not dirty or gritty. ITEM 5: not met - image is still relatively sharp and focused, not perfectly focused. REVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grit, reduce sharpness to make it less focused, and enhance photorealism.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 590,
+            "y0": 140,
+            "x1": 880,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 60,
+            "x1": 260,
+            "y1": 790
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.998
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A city skyline at dusk with a glowing UFO hovering above and a Space Needle standing tall. The UFO is large and centered, the Space Needle is prominent on the left, and the scene has a slightly artificial, digitally rendered look with a hazy atmosphere. BOX 1: [590, 140, 880, 220] BOX 2: [60, 60, 260, 790] BOX 3: [140, 140, 880, 790] BOX 4: [140, 140, 880, 790] BOX 5: [140, 140, 880, 790] ITEM 1: not met - UFO is still centered and not farther away off the side. ITEM 2: not met - Space Needle is still prominent on the left, not moved off to the side. ITEM 3: not met - image still looks digitally rendered, not more photorealistic. ITEM 4: not met - image is not dirty or gritty. ITEM 5: not met - image is still relatively sharp and focused, not perfectly focused. REVISE: Move the UFO farther away and off to the side, move the Space Needle off to the side, add dirt and grit, reduce sharpness to make it less focused, and enhance photorealism.",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 590,
+            "y0": 140,
+            "x1": 880,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 60,
+            "x1": 260,
+            "y1": 790
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.907
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A large, glowing UFO hovers over a cityscape with the Space Needle prominently visible. The sky is dark with clouds, and city lights illuminate the scene. The UFO is positioned centrally, close to the Space Needle. The Space Needle is tall and stands out against the skyline. The image has a realistic, slightly blurred quality with visible atmospheric haze and a warm glow from the UFO's lights. The cityscape includes numerous buildings, trees, and a body of water reflecting lights. The distant mountains are visible on the horizon. The overall scene is photorealistic with a cinematic feel.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 3.006
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A large, glowing UFO hovers over a cityscape with the Space Needle prominently visible. The sky is dark with clouds, and city lights illuminate the scene. The UFO is positioned centrally, close to the Space Needle. The Space Needle is tall and stands out against the skyline. The image has a realistic, slightly blurred quality with visible atmospheric haze and a warm glow from the UFO's lights. The cityscape includes numerous buildings, trees, and a body of water reflecting lights. The distant mountains are visible on the horizon. The overall scene is photorealistic with a cinematic feel.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 2.827
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "SEEN: A large, glowing UFO hovers over a cityscape with the Space Needle prominently visible. The sky is dark with clouds, and city lights illuminate the scene. The UFO is positioned centrally, close to the Space Needle. The Space Needle is tall and stands out against the skyline. The image has a realistic, slightly blurred quality with visible atmospheric haze and a warm glow from the UFO's lights. The cityscape includes numerous buildings, trees, and a body of water reflecting lights. The distant mountains are visible on the horizon. The overall scene is photorealistic with a cinematic feel.",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 2.844
+    }
+  ]
+}

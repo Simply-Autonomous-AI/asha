@@ -20,6 +20,14 @@
 //
 // Every refusal R48 names is answered to the tool at once, as data; nothing here retries what the mint refused. The
 // log holds, for a request, only its id, model, status, duration and bytes each way (R50).
+//
+// A session lost (its connection dropped, logged `cloud.relay_connection_lost` with the close's code, or the host silent,
+// or any other loss) is logged `connector.session_lost`, and a session ended for any other reason
+// `connector.session_ended`. A request none of whose frames had been handed to a publish when its session was lost never
+// reached the host, so it is carried to a new session, opened at once (the owner, 2026-12-09: "resilient to connections
+// dropping and should reestablish them when they are needed"), at most twice (`MAX_MOVES`, within the three rings a
+// minute R48 allows), logged `connector.request_moved`; a request any frame of which went to a publish may have reached
+// the host, and is answered 502 `session_lost`, never sent twice.
 
 import type { Logger } from '../daemon/log.js';
 import { byCodeUnit } from '../shared/order.js';
@@ -46,6 +54,7 @@ import {
 } from '../daemon/cloud/relay-frames.js';
 import type { InferenceItem } from '../daemon/cloud/inference-frames.js';
 import { RateHold } from '../daemon/cloud/relay-hold.js';
+import { sessionTag } from '../daemon/cloud/relay-sessions.js';
 import { retryCeilingMs, type Outcome, type RelayClock, type RelayHosts } from '../daemon/cloud/relay-socket.js';
 import type { ConnectorAnswer, ConnectorApi, SessionGrant } from './api.js';
 import type { InferenceLink, LinkSink } from './server.js';
@@ -76,6 +85,8 @@ const PIECE_BYTES = 98_304;
 const FRAMES_PER_PUBLISH = 5;
 const MAX_PUBLISH_ATTEMPTS = 6;
 const REQUEST_ID_BYTES = 8;
+/** The new sessions a request that never reached the host is carried to, at most: with its first, R48's three rings. */
+export const MAX_MOVES = 2;
 const RETRY_AFTER_S = 5;
 const MINUTE_MS = 60_000;
 const MS_PER_SECOND = 1_000;
@@ -84,7 +95,7 @@ const HTTP = { unauthorized: 401, tooMany: 429, badGateway: 502, unavailable: 50
 /** The live connection the session uses: relay-socket.ts's `RelayConnection`, a fake in the tests. */
 export type SessionConnection = Pick<
   import('../daemon/cloud/relay-socket.js').RelayConnection,
-  'subscribe' | 'unsubscribe' | 'publish' | 'onLost' | 'close'
+  'subscribe' | 'unsubscribe' | 'publish' | 'onLost' | 'close' | 'isOpen'
 >;
 
 export interface SessionDeps {
@@ -227,7 +238,32 @@ interface Request {
   bytesOut: number;
   /** On the live session's `in`: an `inf_cancel` is owed when it ends early. */
   sent: boolean;
+  /** A frame of it was handed to a publish: it may have reached the host, so it is never sent again. */
+  left: boolean;
+  /** The new sessions it has been carried to (MAX_MOVES). */
+  moves: number;
   cancelSilence: () => void;
+}
+
+/** Why a session ended, for the log. */
+type EndWhy =
+  | 'connection_lost'
+  | 'host_silent'
+  | 'auth_failures'
+  | 'flooded'
+  | 'frame_failed'
+  | 'renew_failed'
+  | 'publish_refused'
+  | 'inference_off'
+  | 'idle'
+  | 'closed';
+
+/** How a session ends: `bye` said or not, lost (named `replaces` by the next) or not, why, and the close's code. */
+interface EndHow {
+  readonly bye: boolean;
+  readonly lost: boolean;
+  readonly why: EndWhy;
+  readonly code?: number | null;
 }
 
 /** A live session: its connection, token, keys and timers. */
@@ -241,10 +277,16 @@ interface Live {
   /** The host's authentic frames over their kind's rate, each read when its turn comes (R20 as amended 2026-12-06). */
   readonly hold: RateHold<InferenceSessionHostFrame>;
   readonly sending: KindRates;
-  readonly queue: { readonly kind: FrameKind; readonly event: string }[];
+  /** Frames waiting to be published, each with the request it carries, if any. */
+  readonly queue: { readonly kind: FrameKind; readonly event: string; readonly request?: string }[];
+  /** When it went live, and when the host was last heard (an authentic frame), by the session's clock. */
+  readonly openedAt: number;
+  heardAt: number;
   publishing: boolean;
   authFailures: number;
   ended: boolean;
+  /** How it ended, once it has: a request that reaches it after is moved only when it was lost, else given its answer. */
+  endedAs: { readonly answer: Answer; readonly lost: boolean } | undefined;
   readonly timers: Set<() => void>;
   silence: (() => void) | undefined;
 }
@@ -306,6 +348,8 @@ export class ConnectorSession implements InferenceLink {
       status: null,
       bytesOut: 0,
       sent: false,
+      left: false,
+      moves: 0,
       cancelSilence: () => undefined,
     };
     this.requests.set(id, request);
@@ -315,10 +359,23 @@ export class ConnectorSession implements InferenceLink {
     signal.addEventListener('abort', () => {
       this.cancel(request);
     });
+    this.dispatch(request);
+  }
+
+  /** Sends a request on the live session, opening one when none is. */
+  private dispatch(request: Request): void {
     void this.ensureLive().then((outcome) => {
-      if (!this.requests.has(id)) return;
+      if (!this.requests.has(request.id)) return;
       if (!outcome.ok) {
         this.finish(request, outcome.answer);
+        return;
+      }
+      const ended = outcome.live.endedAs;
+      if (ended !== undefined) {
+        // Ended between its start and this turn, nothing of the request sent: carried on when the session was lost
+        // as such, as `end` carries its own; else given the answer the session ended with (a cap, inference off).
+        if (ended.lost && ended.answer === ANSWERS.lost) this.move([request], outcome.live, ended.answer);
+        else this.finish(request, ended.answer);
         return;
       }
       this.sendRequest(outcome.live, request);
@@ -328,7 +385,7 @@ export class ConnectorSession implements InferenceLink {
   /** Closes the session, saying `bye` when it is live, and ends every request: the connector is stopping. */
   close(): void {
     this.cancelIdle?.();
-    if (this.live !== undefined) this.end(this.live, ANSWERS.lost, { bye: true, lost: false });
+    if (this.live !== undefined) this.end(this.live, ANSWERS.lost, { bye: true, lost: false, why: 'closed' });
   }
 
   // ---- requests ----
@@ -379,13 +436,17 @@ export class ConnectorSession implements InferenceLink {
       bytesIn: request.body.length,
       bytesOut: request.bytesOut,
     });
-    if (this.requests.size === 0 && this.live !== undefined && this.cancelIdle === undefined) {
-      const live = this.live;
-      this.cancelIdle = this.deps.clock.schedule(() => {
-        this.cancelIdle = undefined;
-        if (this.live === live) this.end(live, ANSWERS.lost, { bye: true, lost: false });
-      }, IDLE_MS);
-    }
+    this.armIdle();
+  }
+
+  /** R49: with no request left on the live session, its `bye` 600 s from now. */
+  private armIdle(): void {
+    if (this.requests.size > 0 || this.live === undefined || this.cancelIdle !== undefined) return;
+    const live = this.live;
+    this.cancelIdle = this.deps.clock.schedule(() => {
+      this.cancelIdle = undefined;
+      if (this.live === live) this.end(live, ANSWERS.lost, { bye: true, lost: false, why: 'idle' });
+    }, IDLE_MS);
   }
 
   /** R45: `inf_req` with the first piece, then each `inf_part` in order. */
@@ -396,15 +457,13 @@ export class ConnectorSession implements InferenceLink {
     if (pieces.length === 0) pieces.push(Buffer.alloc(0));
     const [first = Buffer.alloc(0), ...rest] = pieces;
     request.sent = true;
-    this.send(live, {
-      kind: 'inf_req',
-      id: request.id,
-      op: request.op,
-      parts: pieces.length,
-      data: first.toString('base64'),
-    });
+    this.send(
+      live,
+      { kind: 'inf_req', id: request.id, op: request.op, parts: pieces.length, data: first.toString('base64') },
+      request.id,
+    );
     rest.forEach((piece, index) => {
-      this.send(live, { kind: 'inf_part', id: request.id, n: index + 1, data: piece.toString('base64') });
+      this.send(live, { kind: 'inf_part', id: request.id, n: index + 1, data: piece.toString('base64') }, request.id);
     });
   }
 
@@ -559,6 +618,9 @@ export class ConnectorSession implements InferenceLink {
     const keys = await this.bounded(heard, HELLO_WAIT_MS);
     if (keys === undefined || keys === 'busy' || abandoned())
       return giveUp(keys === 'busy' ? 'the server answered busy' : 'no valid hello within 6 s');
+    // Lost after the hello (logged by the connection, cloud.relay_connection_lost): a new start, never a live session
+    // on a dead connection, whose loss its listener, registered in goLive, would never hear.
+    if (!connection.isOpen) return giveUp('the connection was lost before the session went live');
     went.live = this.goLive(connection, claims, keys, grant.token);
     return { ok: true, live: went.live };
   }
@@ -584,28 +646,37 @@ export class ConnectorSession implements InferenceLink {
         },
         flooded: (kind, limit) => {
           this.deps.log.warn('connector.frames_flooded', { kind: kind.kind, limit });
-          this.end(live, ANSWERS.lost, { bye: true, lost: true });
+          this.end(live, ANSWERS.lost, { bye: true, lost: true, why: 'flooded' });
         },
         failed: (kind, error) => {
           this.deps.log.error('connector.frame_failed', { kind: kind.kind, error });
-          this.end(live, ANSWERS.lost, { bye: true, lost: true });
+          this.end(live, ANSWERS.lost, { bye: true, lost: true, why: 'frame_failed' });
         },
       }),
       sending: new KindRates(),
       queue: [],
+      openedAt: this.now(),
+      heardAt: this.now(),
       publishing: false,
       authFailures: 0,
       ended: false,
+      endedAs: undefined,
       timers: new Set(),
       silence: undefined,
     };
     this.live = live;
-    connection.onLost(() => {
-      this.end(live, ANSWERS.lost, { bye: false, lost: true });
+    connection.onLost((loss) => {
+      this.end(live, ANSWERS.lost, { bye: false, lost: true, why: 'connection_lost', code: loss.code });
     });
     const replaces = this.lostSid;
     this.lostSid = undefined;
+    this.deps.log.info('connector.session_opened', {
+      session: sessionTag(claims.sid),
+      replaces: replaces === undefined ? null : sessionTag(replaces),
+    });
     this.send(live, replaces === undefined ? { kind: 'open', token } : { kind: 'open', token, replaces });
+    // Lost as its `open` went (its connection dropped as the frame was written): nothing more is set up for it.
+    if (live.ended) return live;
     this.hearFromHost(live);
     this.every(live, HEARTBEAT_MS, () => {
       this.send(live, { kind: 'heartbeat', token: live.token });
@@ -613,6 +684,8 @@ export class ConnectorSession implements InferenceLink {
     this.every(live, RENEW_MS, () => {
       void this.renew(live);
     });
+    // Every request that asked for it may have gone while it started (hung up): the idle `bye` then starts now.
+    this.armIdle();
     return live;
   }
 
@@ -627,9 +700,10 @@ export class ConnectorSession implements InferenceLink {
   }
 
   private hearFromHost(live: Live): void {
+    live.heardAt = this.now();
     live.silence?.();
     live.silence = this.deps.clock.schedule(() => {
-      this.end(live, ANSWERS.lost, { bye: true, lost: true });
+      this.end(live, ANSWERS.lost, { bye: true, lost: true, why: 'host_silent' });
     }, HOST_SILENCE_MS);
   }
 
@@ -641,7 +715,7 @@ export class ConnectorSession implements InferenceLink {
     if (renewed?.kind !== 'ok' || claims?.sid !== live.claims.sid) {
       const known = renewed === undefined ? undefined : this.refused(renewed);
       this.deps.log.warn('connector.session_renew_failed', { why: whyOf(renewed) });
-      this.end(live, known ?? ANSWERS.lost, { bye: true, lost: known === undefined });
+      this.end(live, known ?? ANSWERS.lost, { bye: true, lost: known === undefined, why: 'renew_failed' });
       return;
     }
     live.token = renewed.value;
@@ -661,8 +735,11 @@ export class ConnectorSession implements InferenceLink {
     if (answer?.kind !== 'ok') this.deps.log.warn('connector.token_renew_failed', { why: whyOf(answer) });
   }
 
-  /** Ends the session: `bye` when asked, its timers and connection closed, and every request answered. */
-  private end(live: Live, answer: Answer, how: { readonly bye: boolean; readonly lost: boolean }): void {
+  /**
+   * Ends the session: `bye` when asked, its timers and connection closed, and every request on it answered, but one a
+   * lost session never sent any frame of, which is carried to a new session (`move`). Logged either way.
+   */
+  private end(live: Live, answer: Answer, how: EndHow): void {
     if (live.ended) return;
     if (how.bye) {
       const kind = kindIn('bye', 'inference');
@@ -671,6 +748,7 @@ export class ConnectorSession implements InferenceLink {
         void live.connection.publish(inChannel(live.claims), [this.seal(live, { kind: 'bye' })], live.token);
     }
     live.ended = true;
+    live.endedAs = { answer, lost: how.lost };
     live.timers.forEach((cancel) => {
       cancel();
     });
@@ -683,11 +761,47 @@ export class ConnectorSession implements InferenceLink {
     if (how.lost) this.lostSid = live.claims.sid;
     this.cancelIdle?.();
     this.cancelIdle = undefined;
-    [...this.requests.values()]
-      .filter((each) => each.sent)
-      .forEach((each) => {
-        this.finish(each, answer);
+    const on = [...this.requests.values()].filter((each) => each.sent);
+    // Only a session lost as such carries its requests on; one ended by the host, a cap or the connector answers them.
+    const moving = how.lost && answer === ANSWERS.lost ? on.filter((each) => !each.left && each.moves < MAX_MOVES) : [];
+    const answered = on.filter((each) => !moving.includes(each));
+    const fields = {
+      session: sessionTag(live.claims.sid),
+      why: how.why,
+      code: how.code ?? null,
+      openMs: this.now() - live.openedAt,
+      sinceHeardMs: this.now() - live.heardAt,
+      answered: answered.length,
+      moved: moving.length,
+      answer: answer.code,
+    };
+    if (how.lost) this.deps.log.warn('connector.session_lost', fields);
+    else this.deps.log.info('connector.session_ended', fields);
+    answered.forEach((each) => {
+      this.finish(each, answer);
+    });
+    this.move(moving, live, answer);
+  }
+
+  /**
+   * Requests that never reached the host, carried to a new session, opened now; one carried MAX_MOVES times already is
+   * answered `answer` instead, so a host that keeps losing sessions ends it.
+   */
+  private move(requests: readonly Request[], from: Live, answer: Answer): void {
+    requests.forEach((request) => {
+      if (request.moves >= MAX_MOVES) {
+        this.finish(request, answer);
+        return;
+      }
+      request.sent = false;
+      request.moves += 1;
+      this.deps.log.info('connector.request_moved', {
+        id: request.id,
+        moves: request.moves,
+        from: sessionTag(from.claims.sid),
       });
+      this.dispatch(request);
+    });
   }
 
   // ---- frames ----
@@ -698,11 +812,12 @@ export class ConnectorSession implements InferenceLink {
     return seal(live.keys.tabToHost, counter, inChannel(live.claims), writeTabFrame(frame));
   }
 
-  /** Queues a frame in order; it leaves when its kind's bucket has a token (R37). */
-  private send(live: Live, frame: ConnectorFrame): void {
+  /** Queues a frame in order, with the request it carries; it leaves when its kind's bucket has a token (R37). */
+  private send(live: Live, frame: ConnectorFrame, request?: string): void {
     const kind = kindIn(frame.kind, 'inference');
     if (live.ended || kind === undefined) return;
-    live.queue.push({ kind, event: this.seal(live, frame) });
+    const event = this.seal(live, frame);
+    live.queue.push(request === undefined ? { kind, event } : { kind, event, request });
     this.pump(live);
   }
 
@@ -715,6 +830,9 @@ export class ConnectorSession implements InferenceLink {
       if (head === undefined || !live.sending.admit(head.kind, this.now())) break;
       live.queue.shift();
       batch.push(head.event);
+      // Handed to a publish: whatever its answer, the host may have it.
+      const carried = head.request === undefined ? undefined : this.requests.get(head.request);
+      if (carried !== undefined) carried.left = true;
     }
     const waiting = live.queue[0];
     if (batch.length === 0) {
@@ -754,7 +872,7 @@ export class ConnectorSession implements InferenceLink {
     }
     this.deps.log.warn('connector.publish_refused', { code: outcome.code });
     const answer = outcome.code === 'capped' ? capped(nextUtcMidnight(this.now()), this.now()) : ANSWERS.lost;
-    this.end(live, answer, { bye: false, lost: outcome.code !== 'capped' });
+    this.end(live, answer, { bye: false, lost: outcome.code !== 'capped', why: 'publish_refused' });
   }
 
   /** One event on `out` once live (R12, R20, R36). */
@@ -773,7 +891,8 @@ export class ConnectorSession implements InferenceLink {
     if (plain === undefined) {
       this.counts.authFailures += 1;
       live.authFailures += 1;
-      if (live.authFailures >= AUTH_FAILURES_TO_END) this.end(live, ANSWERS.lost, { bye: true, lost: true });
+      if (live.authFailures >= AUTH_FAILURES_TO_END)
+        this.end(live, ANSWERS.lost, { bye: true, lost: true, why: 'auth_failures' });
       return;
     }
     live.window.accept(envelope.counter);
@@ -790,7 +909,7 @@ export class ConnectorSession implements InferenceLink {
   /** A host frame whose turn has come (R36): `inf_state` off ends the session; `inf_out`'s items go to their requests. */
   private hostFrame(live: Live, frame: InferenceSessionHostFrame): void {
     if (frame.kind === 'inf_state') {
-      if (!frame.on) this.end(live, ANSWERS.inferenceOff, { bye: true, lost: false });
+      if (!frame.on) this.end(live, ANSWERS.inferenceOff, { bye: true, lost: false, why: 'inference_off' });
       return;
     }
     if (frame.kind === 'inf_out')

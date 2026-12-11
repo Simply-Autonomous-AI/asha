@@ -447,8 +447,8 @@ function newRelay(
           thumbs: thumbnailsReady(hooks.thumbnails),
           // files-delete-rename R8: the relay above is given the uploader as its files hook.
           manage: manageReady(uploader),
-          // direct-uploads R2: the mint's `uploads` and `bucket`, and the channels' mode on.
-          s3up: directReady(
+          // direct-uploads, `amend-sdk` step 10: the mint's `uploads` and `bucket`, and the channels' mode on.
+          s3put: directReady(
             () => ({ uploads: holder.relay?.uploadsGranted === true, bucket: holder.relay?.bucket }),
             async () => {
               const settings = await readSettings();

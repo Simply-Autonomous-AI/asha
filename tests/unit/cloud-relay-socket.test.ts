@@ -16,9 +16,11 @@ import {
   RelayConnection,
   refusalCode,
   retryCeilingMs,
+  type ConnectionLoss,
   type Outcome,
   type SocketLike,
 } from '../../src/daemon/cloud/relay-socket.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 
 /** A clock whose timers run, in time order, as the test advances it. */
 class FakeClock {
@@ -92,6 +94,17 @@ class FakeSocket implements SocketLike {
       listener({ data: undefined });
     });
   }
+  /** The route dropped the connection: an error with `detail` when one is given, then a close with `code`. */
+  drop(code: number, reason = '', detail?: string): void {
+    this.readyState = 3;
+    if (detail !== undefined)
+      (this.listeners.get('error') ?? []).forEach((listener) => {
+        listener({ data: detail });
+      });
+    (this.listeners.get('close') ?? []).forEach((listener) => {
+      listener({ data: undefined, code, reason } as { readonly data: unknown });
+    });
+  }
   say(message: unknown): void {
     (this.listeners.get('message') ?? []).forEach((listener) => {
       listener({ data: JSON.stringify(message) });
@@ -105,7 +118,11 @@ const HOSTS = {
 };
 const AUTH = { Authorization: 'tok', host: HOSTS.http };
 
-function harness(): { clock: FakeClock; sockets: FakeSocket[]; connecting: Promise<RelayConnection> } {
+function harness(log = new RecordingLogger()): {
+  clock: FakeClock;
+  sockets: FakeSocket[];
+  connecting: Promise<RelayConnection>;
+} {
   const clock = new FakeClock();
   const sockets: FakeSocket[] = [];
   let ids = 0;
@@ -121,6 +138,8 @@ function harness(): { clock: FakeClock; sockets: FakeSocket[]; connecting: Promi
         ids += 1;
         return Buffer.alloc(size, ids);
       },
+      logger: log,
+      role: 'doorbell',
     },
     HOSTS,
     'tok',
@@ -128,8 +147,10 @@ function harness(): { clock: FakeClock; sockets: FakeSocket[]; connecting: Promi
   return { clock, sockets, connecting };
 }
 
-async function connected(): Promise<{ clock: FakeClock; socket: FakeSocket; connection: RelayConnection }> {
-  const { clock, sockets, connecting } = harness();
+async function connected(
+  log = new RecordingLogger(),
+): Promise<{ clock: FakeClock; socket: FakeSocket; connection: RelayConnection }> {
+  const { clock, sockets, connecting } = harness(log);
   const socket = sockets[0] as FakeSocket;
   socket.emit('open');
   socket.say({ type: 'connection_ack', connectionTimeoutMs: 300_000 });
@@ -252,6 +273,230 @@ describe('the connection to the Event API', () => {
     expect(refusalCode([{ errorType: 'BadRequestException' }])).toBe('other');
     expect(refusalCode('capped')).toBe('other');
     expect(refusalCode(undefined)).toBe('other');
+  });
+});
+
+describe("a connection's open, close and loss, each logged (the owner, 2026-12-09: resilient to dropped connections)", () => {
+  const OPENED = '1970-01-01T00:00:00.000Z';
+
+  it('logs its open, then a drop with 1006: the code, the error before it, its times and load, and tells its listeners how', async () => {
+    const log = new RecordingLogger();
+    const { clock, socket, connection } = await connected(log);
+    expect(log.entries).toEqual([
+      {
+        level: 'info',
+        event: 'cloud.relay_connection_opened',
+        fields: {
+          socket: 'doorbell',
+          realtime: HOSTS.realtime,
+          handshakeMs: 0,
+          connectionTimeoutMs: 300_000,
+          silenceBoundMs: 300_000,
+        },
+      },
+    ]);
+    const losses: ConnectionLoss[] = [];
+    connection.onLost((loss) => losses.push(loss));
+    const subscribing = connection.subscribe('/bell/a/h', 'tok', () => undefined);
+    socket.say({ type: 'subscribe_success', id: ID1 });
+    await expect(subscribing).resolves.toEqual({ ok: true });
+    await clock.advance(60_000);
+    socket.say({ type: 'ka' });
+    await clock.advance(60_000);
+    socket.say({ type: 'ka' });
+    await clock.advance(30_000);
+    const waiting = connection.publish('/out/a/h/s', ['e'], 'tok');
+    socket.drop(1006, '', 'read ECONNRESET');
+    const times = {
+      openedAt: OPENED,
+      lastHeardAt: '1970-01-01T00:02:00.000Z',
+      openMs: 150_000,
+      sinceHeardMs: 30_000,
+    };
+    expect(losses).toEqual([{ why: 'closed', code: 1006, reason: '', detail: 'read ECONNRESET', ...times }]);
+    expect(log.entries.slice(1)).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.relay_connection_lost',
+        fields: {
+          socket: 'doorbell',
+          ...times,
+          longestSilenceMs: 60_000,
+          keepAlives: 2,
+          silenceBoundMs: 150_000,
+          subscriptions: 1,
+          waiting: 1,
+          why: 'closed',
+          code: 1006,
+          reason: '',
+          detail: 'read ECONNRESET',
+        },
+      },
+    ]);
+    await expect(waiting).resolves.toEqual({ ok: false, code: 'lost' });
+    socket.drop(1006);
+    expect({ losses: losses.length, logged: log.entries.length }).toEqual({ losses: 1, logged: 2 });
+  });
+
+  it("is lost 150 s after its last message once a keep-alive has come, not at connection_ack's 300 s", async () => {
+    const log = new RecordingLogger();
+    const { clock, socket, connection } = await connected(log);
+    const losses: ConnectionLoss[] = [];
+    connection.onLost((loss) => losses.push(loss));
+    await clock.advance(60_000);
+    socket.say({ type: 'ka' });
+    await clock.advance(149_999);
+    expect(losses).toEqual([]);
+    await clock.advance(1);
+    expect(losses).toEqual([
+      {
+        why: 'silent',
+        code: null,
+        reason: null,
+        detail: null,
+        openedAt: OPENED,
+        lastHeardAt: '1970-01-01T00:01:00.000Z',
+        openMs: 210_000,
+        sinceHeardMs: 150_000,
+      },
+    ]);
+    expect(socket.closed).toBe(1);
+    expect(log.entries.at(-1)).toEqual({
+      level: 'warn',
+      event: 'cloud.relay_connection_lost',
+      fields: {
+        socket: 'doorbell',
+        openedAt: OPENED,
+        lastHeardAt: '1970-01-01T00:01:00.000Z',
+        openMs: 210_000,
+        sinceHeardMs: 150_000,
+        longestSilenceMs: 60_000,
+        keepAlives: 1,
+        silenceBoundMs: 150_000,
+        subscriptions: 0,
+        waiting: 0,
+        why: 'silent',
+        code: null,
+        reason: null,
+        detail: null,
+      },
+    });
+    // Lost: a message after it sets no watchdog again.
+    socket.say({ type: 'ka' });
+    expect(clock.pending()).toEqual([]);
+  });
+
+  it('stretches the bound to 2.5 times the longest silence heard, never past the bound connection_ack names', async () => {
+    const stretched = await connected();
+    const lost: string[] = [];
+    stretched.connection.onLost(() => lost.push('lost'));
+    await stretched.clock.advance(100_000);
+    stretched.socket.say({ type: 'ka' });
+    await stretched.clock.advance(249_999);
+    expect(lost).toEqual([]);
+    await stretched.clock.advance(1);
+    expect(lost).toEqual(['lost']);
+
+    const { clock, sockets, connecting } = harness();
+    const socket = sockets[0] as FakeSocket;
+    socket.emit('open');
+    socket.say({ type: 'connection_ack', connectionTimeoutMs: 200_000 });
+    const capped = await connecting;
+    const cut: string[] = [];
+    capped.onLost(() => cut.push('lost'));
+    await clock.advance(100_000);
+    socket.say({ type: 'ka' });
+    await clock.advance(199_999);
+    expect(cut).toEqual([]);
+    await clock.advance(1);
+    expect(cut).toEqual(['lost']);
+  });
+
+  it('waits at least 150 s once a keep-alive has come, though the silence before it was shorter, and never past the bound connection_ack names', async () => {
+    // A keep-alive 10 s in: 2.5 times 10 s is 25 s, but the floor holds the bound at 150 s.
+    const early = await connected();
+    const lost: string[] = [];
+    early.connection.onLost(() => lost.push('lost'));
+    await early.clock.advance(10_000);
+    early.socket.say({ type: 'ka' });
+    await early.clock.advance(149_999);
+    expect(lost).toEqual([]);
+    await early.clock.advance(1);
+    expect(lost).toEqual(['lost']);
+
+    // An acknowledgement naming 100 s: a keep-alive leaves the bound at 100 s, under the floor.
+    const { clock, sockets, connecting } = harness();
+    const socket = sockets[0] as FakeSocket;
+    socket.emit('open');
+    socket.say({ type: 'connection_ack', connectionTimeoutMs: 100_000 });
+    const short = await connecting;
+    const cut: string[] = [];
+    short.onLost(() => cut.push('lost'));
+    await clock.advance(60_000);
+    socket.say({ type: 'ka' });
+    await clock.advance(99_999);
+    expect(cut).toEqual([]);
+    await clock.advance(1);
+    expect(cut).toEqual(['lost']);
+  });
+
+  it("keeps connection_ack's bound while no keep-alive has come, whatever else is heard", async () => {
+    const { clock, socket, connection } = await connected();
+    const lost: string[] = [];
+    connection.onLost(() => lost.push('lost'));
+    const subscribing = connection.subscribe('/bell/a/h', 'tok', () => undefined);
+    await clock.advance(5_000);
+    socket.say({ type: 'subscribe_success', id: ID1 });
+    await expect(subscribing).resolves.toEqual({ ok: true });
+    await clock.advance(299_999);
+    expect(lost).toEqual([]);
+    await clock.advance(1);
+    expect(lost).toEqual(['lost']);
+  });
+
+  it('logs a close asked for as closed, never as a loss, and its listeners are not told', async () => {
+    const log = new RecordingLogger();
+    const { clock, socket, connection } = await connected(log);
+    const losses: ConnectionLoss[] = [];
+    connection.onLost((loss) => losses.push(loss));
+    await clock.advance(5_000);
+    connection.close();
+    socket.drop(1000);
+    expect(losses).toEqual([]);
+    expect(log.entries.slice(1)).toEqual([
+      {
+        level: 'info',
+        event: 'cloud.relay_connection_closed',
+        fields: {
+          socket: 'doorbell',
+          openedAt: OPENED,
+          lastHeardAt: OPENED,
+          openMs: 5_000,
+          sinceHeardMs: 5_000,
+          longestSilenceMs: 0,
+          keepAlives: 0,
+          silenceBoundMs: 300_000,
+          subscriptions: 0,
+          waiting: 0,
+        },
+      },
+    ]);
+  });
+
+  it("is refused, naming the close's code or the error, when dropped before its acknowledgement, and logs no loss", async () => {
+    const log = new RecordingLogger();
+    const closed = harness(log);
+    (closed.sockets[0] as FakeSocket).emit('open');
+    (closed.sockets[0] as FakeSocket).drop(1006);
+    await expect(closed.connecting).rejects.toThrow(
+      /^the connection to AppSync closed before it was acknowledged \(code 1006, reason "", detail none\)$/,
+    );
+    const failed = harness(log);
+    (failed.sockets[0] as FakeSocket).drop(1006, '', 'connect ECONNREFUSED 1.2.3.4:443');
+    await expect(failed.connecting).rejects.toThrow(
+      /^the connection to AppSync failed before it was acknowledged \(connect ECONNREFUSED 1\.2\.3\.4:443\)$/,
+    );
+    expect(log.entries).toEqual([]);
   });
 });
 

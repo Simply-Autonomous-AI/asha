@@ -179,10 +179,8 @@ describe("a sender's frames on the wire, as this repository's receivers get them
     );
     expect(rates).toEqual([
       [[1, 1]],
-      [
-        [4, 0.25],
-        [4, 0.25],
-      ],
+      // `up_part` stood beside `inf_out` at this rate until it was retired on 2026-12-09.
+      [[4, 0.25]],
     ]);
   });
 

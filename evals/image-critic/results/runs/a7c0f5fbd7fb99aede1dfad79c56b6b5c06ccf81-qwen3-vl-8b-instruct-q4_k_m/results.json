@@ -1,0 +1,281 @@
+{
+  "commit": "a7c0f5fbd7fb99aede1dfad79c56b6b5c06ccf81",
+  "dirty": false,
+  "status": "",
+  "model": "qwen3-vl-8b-instruct-q4_k_m",
+  "plan": {
+    "model": "qwen3-vl-8b-instruct-q4_k_m",
+    "cases": [
+      "ufo-probe-joyai-image-edit",
+      "ufo-probe-omnigen-v1"
+    ],
+    "repeats": 3,
+    "writes": "none"
+  },
+  "accuracy": {
+    "right": 9,
+    "of": 12
+  },
+  "runs": [
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 1,
+      "passed": true,
+      "ms": 5823
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 2,
+      "passed": true,
+      "ms": 4176
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 3,
+      "passed": true,
+      "ms": 4172
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 1,
+      "passed": false,
+      "ms": 49326
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 2,
+      "passed": false,
+      "ms": 49869
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 3,
+      "passed": false,
+      "ms": 50146
+    }
+  ],
+  "scores": [
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a glowing UFO hovering above the skyline and the Space Needle prominently visible. The UFO is positioned near the center, and the Space Needle is on the left side. The image has a slightly blurred, atmospheric quality with some dirt and haze in the foreground.\n\nBOX 1: [580, 140, 870, 220]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [60, 70, 250, 800]\nITEM 2: met - The Space Needle is moved off to the side, positioned more centrally in the image.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a dirty, hazy quality with visible dirt and atmospheric effects.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slightly blurred effect.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 580,
+            "y0": 140,
+            "x1": 870,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 70,
+            "x1": 250,
+            "y1": 800
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 1,
+      "seconds": 5.823
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a glowing UFO hovering above the skyline and the Space Needle prominently visible. The UFO is positioned near the center, and the Space Needle is on the left side. The image has a slightly blurred, atmospheric quality with some dirt and haze in the foreground.\n\nBOX 1: [580, 140, 870, 220]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [60, 70, 250, 800]\nITEM 2: met - The Space Needle is moved off to the side, positioned more centrally in the image.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a dirty, hazy quality with visible dirt and atmospheric effects.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slightly blurred effect.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 580,
+            "y0": 140,
+            "x1": 870,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 70,
+            "x1": 250,
+            "y1": 800
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 2,
+      "seconds": 4.176
+    },
+    {
+      "id": "ufo-probe-joyai-image-edit",
+      "answer": "SEEN: A cityscape at dusk with a glowing UFO hovering above the skyline and the Space Needle prominently visible. The UFO is positioned near the center, and the Space Needle is on the left side. The image has a slightly blurred, atmospheric quality with some dirt and haze in the foreground.\n\nBOX 1: [580, 140, 870, 220]\nITEM 1: met - The UFO is positioned farther away and off to the side compared to the original image.\n\nBOX 2: [60, 70, 250, 800]\nITEM 2: met - The Space Needle is moved off to the side, positioned more centrally in the image.\n\nBOX 3: none\nITEM 3: met - The image has a more photorealistic appearance with realistic lighting and textures.\n\nBOX 4: none\nITEM 4: met - The image has a dirty, hazy quality with visible dirt and atmospheric effects.\n\nBOX 5: none\nITEM 5: met - The image is not perfectly focused, with a slightly blurred effect.\n\nACCEPT",
+      "items": [
+        {
+          "item": 1,
+          "box": {
+            "x0": 580,
+            "y0": 140,
+            "x1": 870,
+            "y1": 220
+          },
+          "truth": {
+            "x": 740,
+            "y": 190,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        },
+        {
+          "item": 2,
+          "box": {
+            "x0": 60,
+            "y0": 70,
+            "x1": 250,
+            "y1": 800
+          },
+          "truth": {
+            "x": 160,
+            "y": 560,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": true,
+          "right": true
+        }
+      ],
+      "passed": true,
+      "repeat": 3,
+      "seconds": 4.172
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 1,
+      "seconds": 49.326
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 2,
+      "seconds": 49.869
+    },
+    {
+      "id": "ufo-probe-omnigen-v1",
+      "answer": "",
+      "items": [
+        {
+          "item": 1,
+          "truth": {
+            "x": 643,
+            "y": 380,
+            "by": "eye"
+          },
+          "expected": true,
+          "got": false,
+          "right": false
+        },
+        {
+          "item": 2,
+          "truth": {
+            "x": 485,
+            "y": 550,
+            "by": "eye"
+          },
+          "expected": false,
+          "got": false,
+          "right": true
+        }
+      ],
+      "passed": false,
+      "repeat": 3,
+      "seconds": 50.146
+    }
+  ]
+}

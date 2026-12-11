@@ -25,13 +25,11 @@
 // The applications' version 1 (docs/plans/applications.md R62) adds two more, last: `app_req` `{k, rid, op, app}` from
 // an owner's tab and `app_res` from the host, read and checked in app-requests.ts, each held to project 2's 3 KB.
 //
-// Uploads from the website (docs/plans/applications.md R80) add one from the tab: `up_part`, an image in pieces,
-// `{k, uid, seq, data}` (the first also `app`, `name`, `size`, `sha256`) or `{k, uid, cancel: true}`, read and checked
-// in app-uploads.ts, stating its own size (110,000 bytes); its answer is an `app_res`.
-//
-// Direct uploads (the web repository's plan direct-uploads.md R3) add one more from the tab, after `up_part`: `up_s3`,
-// the owner's alone, at most 2,048 bytes, a burst of 2 then one a second, in exactly three forms (`check`, `ready`,
-// `cancel`), read and checked in app-uploads-s3.ts; its answers are `app_res`, whose burst rises from 3 to 5 for them.
+// Uploads from the website (docs/plans/applications.md R80; the web repository's plan direct-uploads.md R3, as amended
+// 2026-12-09, `amend-sdk`) add one from the tab: `up_s3`, the owner's alone, at most 2,048 bytes, a burst of 2 then one a
+// second, in exactly three forms (`check`, `ready`, `cancel`), read and checked in app-uploads-s3.ts; its answers are
+// `app_res`, whose burst rises from 3 to 5 for them. The image itself goes to S3 in one presigned PUT and the host fetches
+// it whole. `up_part`, the image in 80,000-byte pieces over the session, is retired: a frame of that kind is unknown.
 //
 // A picture read to the website (docs/plans/applications.md, Version 1.1, R92) adds no kind: the host's kinds add up to
 // 11.98 of R41's 12 frames a second, so its request is a form of `file_req` and its answers forms of `file_info`, read
@@ -46,7 +44,6 @@ import { byCodeUnit } from '../../shared/order.js';
 import { APP_JOB_BYTES, APPS_BYTES } from './app-frames.js';
 import { readFileRead, type FileRead } from './app-reads.js';
 import { APP_REQ_BYTES, APP_RES_BYTES, readAppRequest, type AppRequest } from './app-requests.js';
-import { readUpPart, UP_PART_BYTES, type UpPart } from './app-uploads.js';
 import { readUpS3, UP_S3_BYTES, type UpS3 } from './app-uploads-s3.js';
 import { hostBodyOk, readChannelFrame, type ActionFrame, type HostChannelKind } from './channel-frames.js';
 import { loadedListOk, type LoadedModel } from './loaded-models.js';
@@ -166,11 +163,10 @@ const FILE_KINDS: readonly FrameKind[] = [
     roles: null,
   },
 ];
-/** The kinds that state their own size, past project 2's 3 KB: Cloud Connect 3's, 4's and 6's, and `up_part` (R80). */
-const SIZED_KIND_NAMES: ReadonlySet<string> = new Set([
-  ...[...CHANNEL_KINDS, ...FILE_KINDS, ...INFERENCE_KINDS].map((each) => each.kind),
-  'up_part',
-]);
+/** The kinds that state their own size, past project 2's 3 KB: Cloud Connect 3's, 4's and 6's. */
+const SIZED_KIND_NAMES: ReadonlySet<string> = new Set(
+  [...CHANNEL_KINDS, ...FILE_KINDS, ...INFERENCE_KINDS].map((each) => each.kind),
+);
 
 const ONCE_A_SESSION_SECONDS = 60;
 const HEARTBEAT_SECONDS = 20;
@@ -242,15 +238,12 @@ const APP_REQUEST_EVERY_SECONDS = 30;
  * `ready` (R62, R80; the web plan direct-uploads.md R3), with one to spare.
  */
 const APP_RES_BURST = 5;
-/** An upload's parts: a burst of 4, then one every 0.25 s (R80). */
-const UP_PART_BURST = 4;
-const UP_PART_EVERY_SECONDS = 0.25;
 
 /**
- * The applications' kinds (docs/plans/applications.md R62, R80): `app_req` from the tab, the owner's alone, at most 512
- * bytes; `app_res` from the host, at most 3,000, a burst of 5 (direct-uploads R3; 3 until 2026-12-07) then one every
- * 30 s; and `up_part` from the tab, the owner's alone, at most 110,000 bytes, a burst of 4 then one every 0.25 s. The
- * host then sends at most 11.98 frames a second and the tab 7.32, and 8.32 with `up_s3`'s one a second, inside R41's 12.
+ * The applications' kinds (docs/plans/applications.md R62): `app_req` from the tab, the owner's alone, at most 512
+ * bytes; and `app_res` from the host, at most 3,000, a burst of 5 (direct-uploads R3; 3 until 2026-12-07) then one every
+ * 30 s. The host then sends at most 11.98 frames a second and the tab 4.32 with `up_s3`'s one a second (7.32 and 8.32
+ * until `up_part`'s four a second were retired, 2026-12-09), inside R41's 12.
  */
 const APP_REQUEST_KINDS: readonly FrameKind[] = [
   {
@@ -277,17 +270,8 @@ const APP_REQUEST_KINDS: readonly FrameKind[] = [
 const UP_S3_BURST = 2;
 const UP_S3_EVERY_SECONDS = 1;
 
-/** The upload's two kinds (R80; direct-uploads R3), before the switches. */
+/** The upload's kind (R80; direct-uploads R3), before the switches. */
 const UPLOAD_KINDS: readonly FrameKind[] = [
-  {
-    kind: 'up_part',
-    direction: 'tab>host',
-    burst: UP_PART_BURST,
-    everySeconds: UP_PART_EVERY_SECONDS,
-    maxBytes: UP_PART_BYTES,
-    whenFull: 'drop-oldest',
-    roles: ['owner'],
-  },
   {
     kind: 'up_s3',
     direction: 'tab>host',
@@ -338,6 +322,34 @@ const READS_KINDS: readonly FrameKind[] = [
     burst: 1,
     everySeconds: ONCE_A_SESSION_SECONDS,
     maxBytes: READS_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ALL_ROLES,
+  },
+];
+
+/** A `trace`'s most lines and its largest plaintext: sixteen lines of 120 characters fit. */
+const TRACE_MOST_LINES = 16;
+const TRACE_BYTES = 2_048;
+const TRACE_BURST = 2;
+const TRACE_EVERY_SECONDS = 10;
+/** What a `trace` is about: why the page left the session this one replaces, or an upload that failed. */
+const TRACE_ABOUTS = ['left', 'upload'] as const;
+type TraceAbout = (typeof TRACE_ABOUTS)[number];
+
+/**
+ * The page's trace (upload-10mb-failure instrumentation, 2026-12-09): `trace` from the tab, `{k, about, lines}`, either
+ * role, a burst of 2 then one every 10 s, at most 2,048 bytes. `about` is `left` (why the page left the session this one
+ * replaces, said once the new one is live) or `upload` (an upload that failed, its steps); `lines` are 1 to 16 lines of
+ * 1 to 120 printable ASCII characters. The host logs it (`cloud.page_trace`) and acts on nothing in it; a host before it
+ * drops it as an unknown kind, counted, and the session goes on.
+ */
+const TRACE_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'trace',
+    direction: 'tab>host',
+    burst: TRACE_BURST,
+    everySeconds: TRACE_EVERY_SECONDS,
+    maxBytes: TRACE_BYTES,
     whenFull: 'drop-oldest',
     roles: ALL_ROLES,
   },
@@ -411,6 +423,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
   ...UPLOAD_KINDS,
   ...SWITCHES_KINDS,
   ...READS_KINDS,
+  ...TRACE_KINDS,
 ];
 
 /** The most frames a second a session's kinds may add up to in one direction (R41). */
@@ -515,10 +528,12 @@ export interface Switches {
    */
   readonly manage: boolean;
   /**
-   * Whether the host takes a direct upload (the web repository's plan direct-uploads.md R2): the mint's answer offered
-   * `uploads` and named the bucket, and the channels' mode is `on`. A website that does not know the field ignores it.
+   * Whether the host takes an image the website uploaded to S3 by one presigned PUT (the web repository's plan
+   * direct-uploads.md, `amend-sdk`, step 10): the mint's answer offered `uploads` and named the bucket, and the channels'
+   * mode is `on`. Named `s3up` until 2026-12-09, for the multipart contract this host no longer reads. A website that
+   * does not know the field ignores it.
    */
-  readonly s3up: boolean;
+  readonly s3put: boolean;
   /** The channels' mode in force. */
   readonly channels: 'off' | 'watch' | 'on';
 }
@@ -532,7 +547,7 @@ const SWITCH_FLAGS = [
   'inference',
   'thumbs',
   'manage',
-  's3up',
+  's3put',
 ] as const;
 const SWITCHES_KEYS = [...SWITCH_FLAGS, 'channels', 'k'].sort(byCodeUnit).join(',');
 const CHANNEL_MODES: ReadonlySet<unknown> = new Set(['off', 'watch', 'on']);
@@ -664,9 +679,9 @@ export type TabFrame =
   | ({ readonly kind: 'ch_action' } & ActionFrame)
   | ({ readonly kind: 'file_req' } & (FileRequest | FileRead))
   | ({ readonly kind: 'app_req' } & AppRequest)
-  | { readonly kind: 'up_part'; readonly part: UpPart }
   | { readonly kind: 'up_s3'; readonly up: UpS3 }
   | { readonly kind: 'reads'; readonly sample: readonly string[] }
+  | { readonly kind: 'trace'; readonly about: TraceAbout; readonly lines: readonly string[] }
   | InferenceTabFrame;
 
 /** Why a frame from the tab was dropped and counted (R20). */
@@ -708,15 +723,28 @@ function readsNamesOk(value: unknown): value is readonly string[] {
   );
 }
 
+/**
+ * A `trace` line: 1 to 120 printable ASCII characters, U+0020 to U+007E. Matches "ended no_answer 10000 ms" and " ";
+ * rejects "", "caf\u00e9" and "a\tb".
+ * https://regex101.com/?regex=%5E%5B%5Cx20-%5Cx7e%5D%7B1%2C120%7D%24&testString=ended%20no_answer%2010000%20ms
+ */
+const TRACE_LINE = /^[\x20-\x7e]{1,120}$/;
+
+/** A `trace` frame's `lines`: one to sixteen, each of its form. */
+function traceLinesOk(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= TRACE_MOST_LINES &&
+    value.every((line) => typeof line === 'string' && TRACE_LINE.test(line))
+  );
+}
+
 /** The readers of the kinds a later project added, each of its own module (applications R62, R80; CC4). */
 const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unknown>>) => TabFrame | undefined>> = {
   app_req: (value) => {
     const request = readAppRequest(value);
     return request === undefined ? undefined : { kind: 'app_req', ...request };
-  },
-  up_part: (value) => {
-    const part = readUpPart(value);
-    return part === undefined ? undefined : { kind: 'up_part', part };
   },
   up_s3: (value) => {
     const up = readUpS3(value);
@@ -725,6 +753,15 @@ const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unk
   reads: (value) => {
     const sample = value['sample'];
     return hasExactly(value, ['k', 'sample']) && readsNamesOk(sample) ? { kind: 'reads', sample } : undefined;
+  },
+  trace: (value) => {
+    const about = value['about'];
+    const lines = value['lines'];
+    return hasExactly(value, ['k', 'about', 'lines']) &&
+      TRACE_ABOUTS.some((each) => each === about) &&
+      traceLinesOk(lines)
+      ? { kind: 'trace', about: about as TraceAbout, lines }
+      : undefined;
   },
   file_req: (value) => {
     const request = value['form'] === 'read' ? readFileRead(value) : readFileRequest(value);

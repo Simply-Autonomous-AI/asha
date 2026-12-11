@@ -14,6 +14,10 @@
 // connection: `error`, then `close`, the socket destroyed. The answer's Sec-WebSocket-Accept is required but not
 // computed (handshakeProblem says why). Every wait is bounded (PRINCIPLES §11): the handshake by its caller (RelayConnection's
 // 10 s, which calls `close()`), the closing handshake by CLOSE_MS.
+//
+// `close` carries the code and reason the connection ended with, as WHATWG's CloseEvent does (RFC 6455 §7.1.5, §7.4.1):
+// the peer's Close frame's code and reason, 1005 for a Close frame with no code, and 1006 when the connection ended with
+// no Close frame received (the peer's end, a reset, a failure, or CLOSE_MS passing), so a loss is logged with its cause.
 
 import { randomBytes } from 'node:crypto';
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
@@ -41,6 +45,10 @@ const CLOSING = 2;
 const CLOSED = 3;
 const NORMAL_CLOSURE = 1000;
 const PROTOCOL_ERROR = 1002;
+/** RFC 6455 §7.4.1: a Close frame that carried no status code. */
+const NO_STATUS = 1005;
+/** RFC 6455 §7.4.1: the connection ended with no Close frame received. */
+const ABNORMAL_CLOSURE = 1006;
 const TOO_BIG = 1009;
 
 const OP_CONTINUATION = 0x0;
@@ -162,7 +170,14 @@ function handshakeProblem(res: IncomingMessage, protocols: readonly string[]): s
   return undefined;
 }
 
-type Listener = (event: { readonly data: unknown }) => void;
+/** What a listener is given: a message's or an error's `data`, and a close's `code` and `reason`. */
+export interface SocketEvent {
+  readonly data: unknown;
+  readonly code?: number;
+  readonly reason?: string;
+}
+
+type Listener = (event: SocketEvent) => void;
 type EventName = 'open' | 'close' | 'error' | 'message';
 
 /** What the client needs to make a connection: node's request for the URL's scheme, and the clock for its bound. */
@@ -184,6 +199,8 @@ export class BoundedWebSocket implements SocketLike {
   private fragmentBytes = 0;
   private cancelClose: (() => void) | undefined;
   private finished = false;
+  /** The peer's Close frame's code and reason, once one is read. */
+  private peerClose: { readonly code: number; readonly reason: string } | undefined;
 
   constructor(
     url: string,
@@ -311,7 +328,9 @@ export class BoundedWebSocket implements SocketLike {
 
   private frame(frame: Frame): void {
     if (frame.opcode === OP_CLOSE) {
-      // The peer's Close: answered when it began the handshake, and the socket ended either way.
+      // The peer's Close: its code and reason kept for `close`, answered when it began the handshake, and the socket
+      // ended either way.
+      this.peerClose = closeOf(frame.payload);
       if (this.state === OPEN) this.write(OP_CLOSE, frame.payload.subarray(0, HEADER_SHORT));
       this.finish();
     } else if (frame.opcode === OP_PING) {
@@ -371,14 +390,25 @@ export class BoundedWebSocket implements SocketLike {
     this.cancelClose = undefined;
     this.socket?.destroy();
     this.request.destroy();
-    this.emit('close');
+    const { code, reason } = this.peerClose ?? { code: ABNORMAL_CLOSURE, reason: '' };
+    this.emitEvent('close', { data: undefined, code, reason });
   }
 
   private emit(type: EventName, data?: unknown): void {
+    this.emitEvent(type, { data });
+  }
+
+  private emitEvent(type: EventName, event: SocketEvent): void {
     (this.listeners.get(type) ?? []).forEach((listener) => {
-      listener({ data });
+      listener(event);
     });
   }
+}
+
+/** A Close frame's code and reason (RFC 6455 §5.5.1): 1005 and no reason when it carries no code. */
+function closeOf(payload: Buffer): { readonly code: number; readonly reason: string } {
+  if (payload.length < HEADER_SHORT) return { code: NO_STATUS, reason: '' };
+  return { code: payload.readUInt16BE(0), reason: payload.subarray(HEADER_SHORT).toString('utf8') };
 }
 
 /** A Close frame's payload: its status code. */

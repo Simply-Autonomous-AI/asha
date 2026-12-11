@@ -26,6 +26,7 @@ import {
   HEARTBEAT_SILENCE_MS,
   HostSessions,
   MAX_PER_CALLER,
+  sessionTag,
   MAX_SESSIONS,
   OPEN_WAIT_MS,
   RINGS_PER_MINUTE,
@@ -92,6 +93,31 @@ const HST = '0f'.repeat(16);
 const CAL = 'ca'.repeat(20);
 const CAL2 = 'cb'.repeat(20);
 const CAL3 = 'cc'.repeat(20);
+
+/**
+ * A `cloud.session_closed` record's fields (upload-10mb-failure instrumentation): the reason, the sessions left, and the
+ * session's caller, tag, age, time open, last frame and frames read; the `by` fields are null but for a close `replaced`.
+ */
+function closedFields(
+  sid: string,
+  reason: string,
+  over: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    reason,
+    open: 0,
+    cal: CAL,
+    session: sessionTag(sid),
+    ageMs: 0,
+    openMs: null,
+    lastFrameAgoMs: null,
+    frames: 0,
+    bySession: null,
+    byAgeMs: null,
+    byLastFrameAgoMs: null,
+    ...over,
+  };
+}
 const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 function tabToken(clock: FakeClock, sid: string, cal: string, life = 300): string {
@@ -360,7 +386,7 @@ describe('a ring acted on (R16, R52)', () => {
     expect(w.logger.entries.at(-1)).toEqual({
       level: 'info',
       event: 'cloud.session_closed',
-      fields: { reason: 'no-open', open: 0 },
+      fields: closedFields(tab.notice.sid, 'no-open', { ageMs: OPEN_WAIT_MS }),
     });
   });
 
@@ -1060,6 +1086,108 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
   });
 });
 
+describe("the session's steps in the log (upload-10mb-failure instrumentation, 2026-12-09)", () => {
+  const events = (w: World, names: readonly string[]): unknown[] =>
+    w.logger.entries.filter((entry) => names.includes(entry.event)).map((entry) => [entry.event, entry.fields]);
+
+  it("logs the open, each heartbeat answered and a close replaced with both sessions' ages and last frames", async () => {
+    const w = world();
+    const old = await started(w);
+    await w.clock.advance(2_000);
+    old.open();
+    await w.clock.advance(10_000);
+    old.send({ k: 'heartbeat', token: tabToken(w.clock, old.notice.sid, CAL) });
+    await w.clock.advance(7_000);
+    const next = await started(w);
+    await w.clock.advance(1_500);
+    next.open({ replaces: old.notice.sid });
+    expect(events(w, ['cloud.session_opened', 'cloud.heartbeat_answered', 'cloud.session_closed'])).toEqual([
+      [
+        'cloud.session_opened',
+        {
+          cal: CAL,
+          session: sessionTag(old.notice.sid),
+          role: 'owner',
+          purpose: 'console',
+          replaces: null,
+          ringToOpenMs: 2_000,
+        },
+      ],
+      ['cloud.heartbeat_answered', { cal: CAL, session: sessionTag(old.notice.sid), queued: true, ageMs: 12_000 }],
+      [
+        'cloud.session_opened',
+        {
+          cal: CAL,
+          session: sessionTag(next.notice.sid),
+          role: 'owner',
+          purpose: 'console',
+          replaces: sessionTag(old.notice.sid),
+          ringToOpenMs: 1_500,
+        },
+      ],
+      [
+        'cloud.session_closed',
+        closedFields(old.notice.sid, 'replaced', {
+          open: 1,
+          ageMs: 20_500,
+          openMs: 18_500,
+          lastFrameAgoMs: 8_500,
+          frames: 2,
+          bySession: sessionTag(next.notice.sid),
+          byAgeMs: 1_500,
+          byLastFrameAgoMs: 0,
+        }),
+      ],
+    ]);
+    // The tag is the first 12 hex digits of the id's sha256, worked out apart from the code (`shasum -a 256`), and the
+    // two sessions' tags differ, so a close is matched to the session that replaced it.
+    expect(sessionTag('0'.repeat(32))).toBe('84e0c0eafaa9');
+    expect(sessionTag(next.notice.sid)).not.toBe(sessionTag(old.notice.sid));
+    expect(JSON.stringify(w.logger.entries)).not.toContain(old.notice.sid);
+    expect(JSON.stringify(w.logger.entries)).not.toContain(next.notice.sid);
+  });
+
+  it("logs a page's trace whole and acts on nothing in it; one of another form is dropped as a bad frame", async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(3_000);
+    // A run of 32 hex digits or more, a session id the page names in any case, is logged as its tag, never itself.
+    const sid = tab.notice.sid;
+    const lines = [
+      'left: publish_refused no_answer after 10000 ms',
+      `old session ${sid} 21000 ms, last host frame 900 ms`,
+      `upper ${sid.toUpperCase()}; longer ${sid}0`,
+    ];
+    tab.send({ k: 'trace', about: 'left', lines });
+    tab.send({ k: 'trace', about: 'left', lines: ['x'], name: 'photo.jpg' });
+    tab.send({ k: 'trace', about: 'other', lines: ['x'] });
+    const logged = [
+      'left: publish_refused no_answer after 10000 ms',
+      `old session sid:${sessionTag(sid)} 21000 ms, last host frame 900 ms`,
+      `upper sid:${sessionTag(sid)}; longer sid:${sessionTag(sid + '0')}`,
+    ];
+    expect(events(w, ['cloud.page_trace', 'cloud.frame_dropped'])).toEqual([
+      ['cloud.page_trace', { cal: CAL, session: sessionTag(sid), about: 'left', lines: logged, ageMs: 3_000 }],
+      ['cloud.frame_dropped', { reason: 'bad-frame', kind: null, cal: CAL }],
+      ['cloud.frame_dropped', { reason: 'bad-frame', kind: null, cal: CAL }],
+    ]);
+    expect(JSON.stringify(w.logger.entries)).not.toContain(sid);
+    expect(tab.frames()).toEqual([{ k: 'caps', telemetry: false, memory: 'vm_stat', unified: true }]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it("logs a publish stopped with its code before the session's close", async () => {
+    const w = world();
+    const tab = await started(w);
+    w.lanes.get(tab.outChannel)?.stop('no_answer');
+    expect(events(w, ['cloud.session_publish_stopped', 'cloud.session_closed'])).toEqual([
+      ['cloud.session_publish_stopped', { cal: CAL, session: sessionTag(tab.notice.sid), code: 'no_answer' }],
+      ['cloud.session_closed', closedFields(tab.notice.sid, 'publish-refused')],
+    ]);
+  });
+});
+
 describe('a publish refused other than capped (R49)', () => {
   it.each(['queue_full', 'throttled', 'unauthorized'] as const)(
     'closes the session for %s and asks the mint for nothing',
@@ -1074,7 +1202,7 @@ describe('a publish refused other than capped (R49)', () => {
       expect(w.logger.entries.at(-1)).toEqual({
         level: 'info',
         event: 'cloud.session_closed',
-        fields: { reason: 'publish-refused', open: 0 },
+        fields: closedFields(tab.notice.sid, 'publish-refused'),
       });
     },
   );
@@ -1296,14 +1424,13 @@ const BUNCHING = JSON.parse(
 /** Long enough after the last arrival for every waiting frame to have had its turn. */
 const DRAINED_MS = 10_000;
 
-/** The tab's `n`th frame of `kind`, from 0, which the channel hook names by its `id` or its part's `seq`. */
+/** The tab's `n`th frame of `kind`, from 0, which the channel hook names by its `id`. */
 function tabFrameOf(kind: string, n: number): Record<string, unknown> {
   if (kind === 'file_req') return { k: 'file_req', id: n + 1, form: 'list', page: 0 };
-  if (kind === 'up_part') return { k: 'up_part', uid: 'u1', seq: n + 1, data: 'AAAA' };
   throw new Error(`no tab frame of ${kind} here`);
 }
 
-/** The channel hook, told each frame by its kind and its `id` or part's `seq`, in the order the session acts. */
+/** The channel hook, told each frame by its kind and its `id` or form, in the order the session acts. */
 class OrderedChannels implements ChannelHook {
   readonly told: string[] = [];
   opened(session: ChannelSession): void {
@@ -1313,8 +1440,7 @@ class OrderedChannels implements ChannelHook {
     // What matters here is each frame and its order.
   }
   frame(_sid: string, frame: Parameters<ChannelHook['frame']>[1]): void {
-    if (frame.kind === 'up_part') this.told.push(`up_part ${'seq' in frame.part ? String(frame.part.seq) : 'cancel'}`);
-    else if (frame.kind === 'up_s3') this.told.push(`up_s3 ${frame.up.form}`);
+    if (frame.kind === 'up_s3') this.told.push(`up_s3 ${frame.up.form}`);
     else if (frame.kind === 'file_req') this.told.push(`file_req ${String(frame.id)}`);
     else this.told.push(frame.kind);
   }
@@ -1326,7 +1452,7 @@ class OrderedChannels implements ChannelHook {
 describe("the host holds a tab's authentic frame over its kind's rate, never drops it (R20 as amended 2026-12-06; H1)", () => {
   const replays = BUNCHING.streams.flatMap((stream) =>
     stream.kinds
-      .filter((kind) => kind === 'file_req' || kind === 'up_part')
+      .filter((kind) => kind === 'file_req')
       .flatMap((kind) => stream.scenarios.map((scenario) => [`${kind}: ${scenario.name}`, kind, scenario] as const)),
   );
 
@@ -1371,7 +1497,11 @@ describe("the host holds a tab's authentic frame over its kind's rate, never dro
       w.logger.entries.filter((entry) => entry.level !== 'info' || entry.event === 'cloud.session_closed'),
     ).toEqual([
       { level: 'warn', event: 'cloud.frames_flooded', fields: { kind: 'file_req', limit, cal: CAL } },
-      { level: 'info', event: 'cloud.session_closed', fields: { reason: 'flooded', open: 0 } },
+      {
+        level: 'info',
+        event: 'cloud.session_closed',
+        fields: closedFields(tab.notice.sid, 'flooded', { openMs: 0, lastFrameAgoMs: 0, frames: 156 }),
+      },
     ]);
     await w.clock.advance(DRAINED_MS);
     expect(channels.told.slice(1)).toEqual(['file_req 1', 'file_req 2', `closed ${tab.notice.sid}`]);
@@ -1411,7 +1541,7 @@ describe("the host holds a tab's authentic frame over its kind's rate, never dro
       `closed ${tab.notice.sid}`,
     ]);
     expect(w.logger.entries.filter((entry) => entry.event === 'cloud.session_closed').map((e) => e.fields)).toEqual([
-      { reason: 'bye', open: 0 },
+      closedFields(tab.notice.sid, 'bye', { ageMs: 1_000, openMs: 1_000, lastFrameAgoMs: 1_000, frames: 7 }),
     ]);
   });
 });
@@ -1584,7 +1714,14 @@ describe("Cloud Connect 6's inference sessions (R34, R36, R38, R39; A18)", () =>
     await w.clock.advance(1);
     expect(w.sessions.size).toBe(0);
     expect(h.events).toEqual([]);
-    expect(w.logger.entries.at(-1)?.fields).toEqual({ reason: 'inference-off', open: 0 });
+    expect(w.logger.entries.at(-1)?.fields).toEqual(
+      closedFields(tab.notice.sid, 'inference-off', {
+        ageMs: INFERENCE_OFF_CLOSE_MS,
+        openMs: INFERENCE_OFF_CLOSE_MS,
+        lastFrameAgoMs: INFERENCE_OFF_CLOSE_MS,
+        frames: 2,
+      }),
+    );
   });
 
   it('with no inference relay in the daemon answers off the same way (R38)', async () => {
@@ -1846,7 +1983,9 @@ describe('a throw acting on a held frame ends the session loudly (review L5)', (
     expect(failed?.level).toBe('error');
     expect(failed?.fields).toMatchObject({ kind: 'ch_action', cal: CAL });
     expect(String((failed?.fields['error'] as Error | undefined)?.message)).toBe('the relay broke');
-    expect(w.logger.entries.at(-1)?.fields).toEqual({ reason: 'frame-failed', open: 0 });
+    expect(w.logger.entries.at(-1)?.fields).toEqual(
+      closedFields(tab.notice.sid, 'frame-failed', { ageMs: 500, openMs: 500, lastFrameAgoMs: 500, frames: 6 }),
+    );
     expect(HostSessions.byeFor('frame-failed')).toBeNull();
   });
 });
@@ -1968,8 +2107,6 @@ describe("a direct upload's frame from the owner's tab (the web plan direct-uplo
     ...head,
     form: 'ready',
     upload: '0123456789abcdef0123456789abcdef',
-    key: Buffer.alloc(32, 0x5a).toString('base64'),
-    partBytes: 8_388_608,
   };
 
   it('hands each of its three forms to the channels, and drops and counts each malformed one', async () => {
@@ -1984,9 +2121,9 @@ describe("a direct upload's frame from the owner's tab (the web plan direct-uplo
     await w.clock.advance(DRAINED_MS);
     [
       { ...ready, extra: 1 },
-      { ...ready, key: Buffer.alloc(31, 0x5a).toString('base64') },
-      { ...ready, partBytes: 8_388_609 },
-      { ...ready, size: 53_676_605_440_001, partBytes: 5_367_660_544 },
+      { ...ready, key: Buffer.alloc(32, 0x5a).toString('base64') },
+      { ...ready, partBytes: 8_388_608 },
+      { ...ready, size: 5_368_709_121 },
       { ...ready, upload: ready.upload.toUpperCase() },
     ].forEach((bad) => {
       tab.send(bad);

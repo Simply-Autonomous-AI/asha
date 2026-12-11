@@ -1,0 +1,18 @@
+// The one local change of the critic eval's clone (image-generation R48 (l)): critic.json names the image-critic
+// ladder in place of its model, and module.json's sha256 for critic.json follows. Text edits, so formatting is kept.
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const critic = 'modules/image_generation/critic.json';
+const manifest = 'modules/image_generation/module.json';
+const before = readFileSync(critic, 'utf8');
+const after = before.replace(/\n  "model": "[^"]+",\n/, '\n  "modelLadder": "image-critic",\n');
+if (after === before) throw new Error(`${critic}: no "model" line to replace`);
+writeFileSync(critic, after);
+const oldSha = createHash('sha256').update(before).digest('hex');
+const newSha = createHash('sha256').update(after).digest('hex');
+const m = readFileSync(manifest, 'utf8');
+const line = `"critic.json": "${oldSha}"`;
+if (!m.includes(line)) throw new Error(`${manifest}: no ${line}`);
+writeFileSync(manifest, m.replace(line, `"critic.json": "${newSha}"`));
+console.log(`critic.json ${oldSha} -> ${newSha}`);

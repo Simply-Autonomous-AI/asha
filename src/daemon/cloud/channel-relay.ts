@@ -37,9 +37,10 @@
 //   `file_info` pieces, one a second at most, after every other frame that may leave now. A read's frames are not
 //   counted against the minute's 1 MB and never wait for it (the owner, 2026-12-05: "That limit should not apply to
 //   files."; applications Version 1.3, R108).
-// - Direct uploads (the web repository's plan direct-uploads.md, R2 to R5, R25): an owner's `up_s3` is handed to
-//   app-uploads-s3.ts with the session's user, its answers an `app_res` from the same queue, where the daemon gives the
-//   relay the direct path's parts; a `say` may carry the daemon's id of an upload either path answered this session.
+// - Uploads from the website (the web repository's plan direct-uploads.md, as amended 2026-12-09, `amend-sdk`; R25): an
+//   owner's `up_s3` is handed to app-uploads-s3.ts with the session's user, its answers an `app_res` from the same queue,
+//   where the daemon gives the relay the direct path's parts; a `say` may carry the daemon's id of an upload answered
+//   this session. `up_part` is retired.
 // - The Files tab's files with file storage off (applications Version 1.6, R121; the owner, 2026-12-05: "I don't see any
 //   of the generated images ... I should see them"): before a list's first page every listed channel's and ready
 //   application's history is read, at most once in 5 s, and its returned files recorded without an upload; an owner's
@@ -69,7 +70,7 @@ import { whyFor, type FileRequest } from './artifacts-frames.js';
 import type { AppEntry } from './app-frames.js';
 import { AppReads, viewAllowed, type FileRead, type Noted, type ReadsControl, type ViewSwitches } from './app-reads.js';
 import { AppRequests, appChannel, appResBody, type AppRequest, type AppsControl } from './app-requests.js';
-import { AppUploads, type UploadsControl, type UpPart } from './app-uploads.js';
+import type { UploadsControl } from './app-uploads.js';
 import { DirectUploads, type UpS3 } from './app-uploads-s3.js';
 import type { ObjectGet, UploadsCloud } from './uploads-cloud.js';
 import type { Spool } from './spool.js';
@@ -432,8 +433,6 @@ export class ChannelRelay implements ChannelHook {
   private readonly appJobs: AppJobs;
   private unwatchJobs: (() => void) | undefined;
   private readonly appRequests: AppRequests | undefined;
-  /** An application's uploads from the website (applications R81), where the daemon serves applications. */
-  private readonly appUploads: AppUploads | undefined;
   /** An application's direct uploads (the web plan direct-uploads.md), where the daemon gives their parts. */
   private readonly directUploads: DirectUploads | undefined;
   /** An application's pictures read to the website (applications Version 1.1, R92), where the daemon serves applications. */
@@ -462,29 +461,19 @@ export class ChannelRelay implements ChannelHook {
             launchOn: applications.launchOn,
             granted: async () => this.granted(await this.viewSwitches(applications)),
           });
-    this.appUploads =
-      applications === undefined
-        ? undefined
-        : new AppUploads({
-            logger: deps.logger,
-            schedule: deps.clock.schedule,
-            control: applications.control,
-            spool: applications.spool,
-          });
     const direct = applications?.direct;
-    const upParts = this.appUploads;
     this.directUploads =
       applications === undefined || direct === undefined
         ? undefined
         : new DirectUploads({
             logger: deps.logger,
             schedule: deps.clock.schedule,
+            elapsed: () => deps.clock.elapsed(),
             control: applications.control,
             spool: applications.spool,
             cloud: direct.cloud,
             get: direct.get,
             bucket: direct.bucket,
-            upPartOpen: (sid) => upParts?.isOpen(sid) === true,
           });
     this.appReads =
       applications === undefined
@@ -717,7 +706,6 @@ export class ChannelRelay implements ChannelHook {
     });
     this.dropAll(state);
     state.pumping?.();
-    this.appUploads?.closed(sid);
     this.directUploads?.closed(sid);
     this.appReads?.closed(sid);
     this.report();
@@ -730,7 +718,6 @@ export class ChannelRelay implements ChannelHook {
       | ({ readonly kind: 'ch_action' } & ActionFrame)
       | ({ readonly kind: 'file_req' } & (FileRequest | FileRead))
       | ({ readonly kind: 'app_req' } & AppRequest)
-      | { readonly kind: 'up_part'; readonly part: UpPart }
       | { readonly kind: 'up_s3'; readonly up: UpS3 },
   ): void {
     const state = this.states.get(sid);
@@ -741,10 +728,6 @@ export class ChannelRelay implements ChannelHook {
     if (frame.kind === 'ch_ack') return;
     if (frame.kind === 'app_req') {
       this.appRequest(state, frame);
-      return;
-    }
-    if (frame.kind === 'up_part') {
-      this.upPart(state, frame.part);
       return;
     }
     if (frame.kind === 'up_s3') {
@@ -780,22 +763,6 @@ export class ChannelRelay implements ChannelHook {
   }
 
   /**
-   * An `up_part` (applications R80, R81): handed to the uploads with the session's user, its answer an `app_res` from
-   * the session's queue. One that arrives where the daemon serves no application is dropped and counted.
-   */
-  private upPart(state: State, part: UpPart): void {
-    const uploads = this.appUploads;
-    if (uploads === undefined) {
-      this.count('no-applications', { cal: state.session.cal });
-      return;
-    }
-    const { sid, cal, role } = state.session;
-    uploads.part({ sid, cal, role, user: this.userOf(state), relayOn: this.current.mode === 'on' }, part, (answer) => {
-      this.enqueue(state, 'app_res', appResBody(answer));
-    });
-  }
-
-  /**
    * An `up_s3` (the web plan direct-uploads.md R3 to R5): handed to the direct uploads with the session's user, its
    * answers `app_res` frames from the session's queue. One that arrives where the daemon gives no direct path is dropped
    * and counted.
@@ -808,7 +775,10 @@ export class ChannelRelay implements ChannelHook {
     }
     const { sid, cal, role } = state.session;
     uploads.frame({ sid, cal, role, user: this.userOf(state), relayOn: this.current.mode === 'on' }, up, (answer) => {
+      // Whether the session is still there to take it, for the answer's log line (upload-10mb-failure instrumentation).
+      const live = this.live(state);
       this.enqueue(state, 'app_res', appResBody(answer));
+      return live;
     });
   }
 
@@ -1550,12 +1520,10 @@ export class ChannelRelay implements ChannelHook {
       this.refuse(state, id, action, 'relay_off', { reason: 'not_agreed' });
       return undefined;
     }
-    // R82: an upload only this session finished and has not yet sent, spent here; any other is a bad frame. Either path's
+    // R82: an upload only this session was answered and has not yet sent, spent here; any other is a bad frame
     // (direct-uploads R25).
     const sid = state.session.sid;
-    const spent = (upload: string): boolean =>
-      this.appUploads?.spend(sid, upload) === true || this.directUploads?.spend(sid, upload) === true;
-    if (action.upload !== undefined && !spent(action.upload)) {
+    if (action.upload !== undefined && this.directUploads?.spend(sid, action.upload) !== true) {
       this.count('bad-upload', { cal: state.session.cal, channel: action.channel });
       return undefined;
     }

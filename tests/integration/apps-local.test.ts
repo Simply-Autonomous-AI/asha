@@ -23,7 +23,7 @@ import type { RunningDaemon } from '../../src/daemon/compose.js';
 import { bundleIdOf } from '../../src/daemon/apps/index.js';
 import { AppReads, READ_CALL_MS } from '../../src/daemon/cloud/app-reads.js';
 import { AppRequests, type AppAnswer } from '../../src/daemon/cloud/app-requests.js';
-import { AppUploads } from '../../src/daemon/cloud/app-uploads.js';
+import { DirectUploads, readUpS3 } from '../../src/daemon/cloud/app-uploads-s3.js';
 import { uploadAnswerMs } from '../../src/shared/timing.js';
 import { LoopbackControl } from '../../src/daemon/cloud/channel-control.js';
 import { DiskSpool } from '../../src/daemon/cloud/spool.js';
@@ -400,8 +400,8 @@ describe('a picture read to the website, on the wall clock (Version 1.1, R93, R9
 
 // 2026-12-07, the owner: "it should not have any such limit. Some phones take photos at up to 200 MBs." A picture of
 // 200,000,000 bytes on a real daemon over the wire: posted to its upload route as the local page posts it, streamed and
-// never held by the client; uploaded from the website as the relay takes it, 2,500 `up_part` parts written to the
-// spool on the host's disk and posted from there; and read back to the website from a file route of that size through
+// never held by the client; uploaded from the website as the host takes it since 2026-12-09 (the web plan
+// direct-uploads.md, `amend-sdk`), fetched whole from the bucket into the spool on the host's disk and posted from there; and read back to the website from a file route of that size through
 // the spool in 4,445 pieces. Each arrives with its sha256, and the spool is empty after.
 describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
   const SIZE = 200_000_000;
@@ -412,7 +412,6 @@ describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
     Buffer.from('89504e470d0a1a0a', 'hex').copy(unit);
     return unit;
   })();
-  const TWO_UNITS = Buffer.concat([UNIT, UNIT]);
   async function* picture(): AsyncIterable<Uint8Array> {
     for (let at = 0; at < SIZE; at += UNIT.length) yield await Promise.resolve(UNIT);
   }
@@ -467,40 +466,70 @@ describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
     expect(runtime.copyInBounds.at(-1)).toBe(460_000);
   }, 300_000);
 
-  it('is taken from the website in 2,500 parts through the spool and posted to the daemon, the spool empty after', async () => {
+  it('is fetched whole from the bucket into the spool and posted to the daemon, the spool empty after', async () => {
     const spoolDir = join(await mkdtemp(join(tmpdir(), 'asha-int-spool-')), 'spool');
+    const bucket = 'sa-beta-data-123456789012.s3.us-west-2.amazonaws.com';
     const answers: unknown[] = [];
-    const uploads = new AppUploads({
-      logger: new RecordingLogger(),
+    const fetches: string[] = [];
+    const logger = new RecordingLogger();
+    const uploads = new DirectUploads({
+      logger,
       schedule: timerSchedule,
+      elapsed: () => performance.now(),
       control: control(),
       spool: new DiskSpool(spoolDir),
+      // The fetch route and the bucket's GET, as the cloud answers them; the GET over the wire is
+      // tests/integration/cloud-upload-fetch.test.ts's. The picture is given a megabyte at a time, never held whole.
+      cloud: {
+        fetch: (upload) => {
+          fetches.push(upload);
+          return Promise.resolve({
+            kind: 'granted',
+            url: `https://${bucket}/connect/a/hosts/h/uploads/${upload}`,
+            bytes: SIZE,
+          });
+        },
+      },
+      get: {
+        get: async (_url, sink) => {
+          for await (const chunk of picture()) sink(Buffer.from(chunk));
+          return { kind: 'complete' };
+        },
+      },
+      bucket: () => bucket,
     });
     const answered = new Promise<void>((resolve) => {
-      let seq = 0;
+      const up = readUpS3({
+        k: 'up_s3',
+        uid: 'u1',
+        form: 'ready',
+        upload: 'f'.repeat(32),
+        app: 'image-generation',
+        name: 'web.png',
+        size: SIZE,
+        sha256: PICTURE_SHA256,
+      });
+      if (up === undefined) throw new Error('the ready did not read');
       const uploader = { sid: 's1', cal: 'cal-1', role: 'owner' as const, user: 'local-user', relayOn: true };
-      const answer = (each: unknown): void => {
+      uploads.frame(uploader, up, (each) => {
         answers.push(each);
         resolve();
-      };
-      for (let at = 0; at < SIZE; at += 80_000, seq += 1) {
-        // A part may cross from one megabyte of the pattern to the next: it is cut from two of them, end to end.
-        const data = Buffer.from(TWO_UNITS.subarray(at % UNIT.length, (at % UNIT.length) + 80_000));
-        const head =
-          seq === 0 ? { head: { app: 'image-generation', name: 'web.png', size: SIZE, sha256: PICTURE_SHA256 } } : {};
-        uploads.part(uploader, { uid: 'u1', seq, data, ...head }, answer);
-      }
+        return true;
+      });
     });
-    expect(readdirSync(spoolDir)).toHaveLength(1);
     await answered;
     expect(answers).toEqual([
       { rid: 'u1', ok: true, upload: expect.stringMatching(/^[0-9a-f]{32}$/) as string, name: 'web.png' },
     ]);
+    expect(fetches).toEqual(['f'.repeat(32)]);
     // The answer is given, then the spooled file removed, a step after it.
     await vi.waitFor(() => {
-      expect([readdirSync(spoolDir), uploads.held()]).toEqual([[], 0]);
+      expect([readdirSync(spoolDir), uploads.fetching()]).toEqual([[], 0]);
     });
     expect(held('web.png')).toEqual([SIZE, PICTURE_SHA256]);
+    expect(
+      logger.entries.filter((each) => each.event === 'cloud.app_upload_s3').map((each) => each.fields['outcome']),
+    ).toEqual(['ok']);
   }, 300_000);
 
   it('is read back to the website from a file route of its size, through the spool, in 4,445 pieces', async () => {

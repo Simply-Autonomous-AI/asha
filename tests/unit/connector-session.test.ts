@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ConnectorAnswer, ConnectorApi, ConnectorRenewal, SessionGrant } from '../../src/connector/api.js';
 import type { LinkSink } from '../../src/connector/server.js';
-import { ConnectorSession, HELLO_WAIT_MS, readTabClaims } from '../../src/connector/session.js';
+import { ConnectorSession, HELLO_WAIT_MS, MAX_MOVES, readTabClaims } from '../../src/connector/session.js';
 import type { ConnectorRecord } from '../../src/connector/store.js';
 import { hstOfHostId } from '../../src/daemon/cloud/relay-api.js';
 import {
@@ -37,6 +37,7 @@ import {
   type HostFrame,
   type TabFrame,
 } from '../../src/daemon/cloud/relay-frames.js';
+import { sessionTag } from '../../src/daemon/cloud/relay-sessions.js';
 import { RelayConnection, type SocketLike } from '../../src/daemon/cloud/relay-socket.js';
 import { exportHostKey, newHostKey } from '../../src/daemon/cloud/signature.js';
 import { RecordingLogger } from '../helpers/fakes.js';
@@ -240,11 +241,20 @@ class FakeSocket implements SocketLike {
       this.answer({ type: 'subscribe_success', id: message.id });
     }
     if (message.type === 'publish' && message.id !== undefined) {
-      this.world.publish(message.channel ?? '', message.events ?? []);
+      const kinds = this.world.publish(message.channel ?? '', message.events ?? []);
+      // The route drops the connection as a session's `open` goes, before AppSync answers it.
+      if (this.world.dropOnOpen && kinds.includes('open')) {
+        this.drop(1006);
+        return;
+      }
+      // Held: AppSync has not answered yet, so the connector's next frames wait behind it.
+      if (this.world.holdPublishes) return;
+      const refusal = this.world.refuseOnce ?? this.world.publishRefusal;
+      this.world.refuseOnce = undefined;
       this.answer({
-        type: this.world.publishRefusal === undefined ? 'publish_success' : 'publish_error',
+        type: refusal === undefined ? 'publish_success' : 'publish_error',
         id: message.id,
-        errors: [{ errorType: this.world.publishRefusal }],
+        errors: [{ errorType: refusal }],
       });
     }
   }
@@ -262,6 +272,13 @@ class FakeSocket implements SocketLike {
   lose(): void {
     this.readyState = 3;
     this.emit('close', {});
+  }
+
+  /** The route dropped the connection, as `close` tells it: `code` (1006: no Close frame) and no reason. */
+  drop(code: number): void {
+    this.readyState = 3;
+    for (const listener of this.listeners.get('close') ?? [])
+      listener({ data: undefined, code, reason: '' } as { readonly data: unknown });
   }
 }
 
@@ -287,6 +304,14 @@ class World {
   hello: Hello = 'ok';
   connectHangs = false;
   publishRefusal: string | undefined;
+  /** Publishes AppSync leaves unanswered. */
+  holdPublishes = false;
+  /** The next publish only is refused with this error type. */
+  refuseOnce: string | undefined;
+  /** Every session's connection drops with 1006 as its `open` frame is published. */
+  dropOnOpen = false;
+  /** The next session's connection drops with 1006 just after its `hello` is delivered, before the connector reads on. */
+  dropAfterHello = false;
   start: () => Promise<ConnectorAnswer<SessionGrant>> = () => {
     this.sidSeq += 1;
     return Promise.resolve({
@@ -352,6 +377,8 @@ class World {
               },
               clock: this.clock,
               random: randomBytes,
+              logger: this.log,
+              role: 'connector',
             },
             hosts,
             token,
@@ -393,19 +420,33 @@ class World {
       frames: [],
     });
     this.socket.deliver(`/out/${claims.acct}/${claims.hst}/${claims.sid}`, event);
+    if (this.dropAfterHello) {
+      this.dropAfterHello = false;
+      const socket = this.socket;
+      // After the delivery's own microtask, before the connector's `await` of the hello resumes.
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          socket.drop(1006);
+        });
+      });
+    }
   }
 
-  publish(channel: string, events: readonly string[]): void {
+  /** Reads each frame the connector published as the host would; the kinds read, in order. */
+  publish(channel: string, events: readonly string[]): string[] {
     this.published.push({ at: this.clock.now(), channel, count: events.length });
     const host = this.sessions.find((each) => channel.endsWith(each.sid));
-    if (host === undefined) return;
+    if (host === undefined) return [];
+    const kinds: string[] = [];
     for (const event of events) {
       const envelope = readEnvelope(JSON.parse(event));
       const plain = envelope === undefined ? undefined : openEnvelope(host.keys.tabToHost, channel, envelope);
       const read = plain === undefined ? undefined : readTabFrame(plain, 'inference');
       if (read?.ok !== true) throw new Error('the connector published a frame the host cannot read');
       host.frames.push({ at: this.clock.now(), frame: read.frame });
+      kinds.push(read.frame.kind);
     }
+    return kinds;
   }
 
   /** The host sends a frame on the session's `out`. */
@@ -897,5 +938,425 @@ describe("the connector holds the host's authentic frame over its kind's rate, n
       ended: true,
     });
     expect(world.kinds()).toEqual(['open', 'inf_req', 'bye']);
+  });
+});
+
+describe('a session lost with 1006 (the owner, 2026-12-09: resilient to dropped connections, re-established when needed)', () => {
+  const SESSION_EVENTS = ['connector.session_opened', 'connector.session_lost', 'connector.request_moved'];
+  const sessionLog = (world: World): unknown[] =>
+    world.log.entries
+      .filter((entry) => SESSION_EVENTS.includes(entry.event))
+      .map((entry) => [entry.level, entry.event, entry.fields]);
+
+  /** The host answers request `id` on its session, whole, and the test reads the tool's answer after. */
+  async function answer(world: World, id: string): Promise<void> {
+    world.send({ kind: 'inf_state', on: true, models: ['gemma-4b'], max: 2 });
+    await world.clock.advance(SECOND);
+    world.send({
+      kind: 'inf_out',
+      items: [
+        { id, n: 0, head: { status: 200, stream: false } },
+        { id, n: 1, text: 'ok' },
+        { id, n: 2, end: {} },
+      ],
+    });
+    await world.clock.advance(SECOND);
+  }
+
+  it('carries a request no frame of which had left to a new session at once, logged, and answers it there', async () => {
+    const world = new World();
+    world.holdPublishes = true;
+    const asked = ask(world);
+    await world.clock.advance(0);
+    const first = world.host;
+    expect(world.kinds(first)).toEqual(['open']);
+    world.holdPublishes = false;
+    world.socket.drop(1006);
+    await world.clock.advance(0);
+    const second = world.host;
+    expect(second.sid).not.toBe(first.sid);
+    expect(world.calls).toEqual(['start', 'ring', 'start', 'ring']);
+    expect(world.kinds(first)).toEqual(['open']);
+    expect(world.kinds(second)).toEqual(['open', 'inf_req']);
+    expect(second.frames[0]?.frame).toEqual({ kind: 'open', token: tabToken(second.sid), replaces: first.sid });
+    expect(asked.written.failed).toBeUndefined();
+    const id = requestId(world);
+    expect(world.log.entries.find((entry) => entry.event === 'cloud.relay_connection_lost')).toEqual({
+      level: 'warn',
+      event: 'cloud.relay_connection_lost',
+      fields: {
+        socket: 'connector',
+        openedAt: '2026-11-30T12:00:00.000Z',
+        lastHeardAt: '2026-11-30T12:00:00.000Z',
+        openMs: 0,
+        sinceHeardMs: 0,
+        longestSilenceMs: 0,
+        keepAlives: 0,
+        silenceBoundMs: 300_000,
+        subscriptions: 1,
+        waiting: 1,
+        why: 'closed',
+        code: 1006,
+        reason: '',
+        detail: null,
+      },
+    });
+    expect(sessionLog(world)).toEqual([
+      ['info', 'connector.session_opened', { session: sessionTag(first.sid), replaces: null }],
+      [
+        'warn',
+        'connector.session_lost',
+        {
+          session: sessionTag(first.sid),
+          why: 'connection_lost',
+          code: 1006,
+          openMs: 0,
+          sinceHeardMs: 0,
+          answered: 0,
+          moved: 1,
+          answer: 'session_lost',
+        },
+      ],
+      ['info', 'connector.request_moved', { id, moves: 1, from: sessionTag(first.sid) }],
+      ['info', 'connector.session_opened', { session: sessionTag(second.sid), replaces: sessionTag(first.sid) }],
+    ]);
+    await answer(world, id);
+    expect(asked.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('answers 502 once, never sending it again, a request a publish carried, answered or not, and moves the one behind', async () => {
+    const world = new World();
+    const done = ask(world);
+    await world.clock.advance(0);
+    world.holdPublishes = true;
+    const inFlight = ask(world);
+    await world.clock.advance(0);
+    const behind = ask(world);
+    await world.clock.advance(0);
+    const first = world.host;
+    expect(world.kinds(first)).toEqual(['open', 'inf_req', 'inf_req']);
+    world.holdPublishes = false;
+    world.socket.drop(1006);
+    await world.clock.advance(0);
+    const lost = { status: 502, code: 'session_lost', message: 'the session with the server was lost' };
+    expect([done.written.failed, inFlight.written.failed, behind.written.failed]).toEqual([lost, lost, undefined]);
+    const second = world.host;
+    expect(world.kinds(second)).toEqual(['open', 'inf_req']);
+    const sent = (host: HostSide): string[] =>
+      host.frames.flatMap((each) => (each.frame.kind === 'inf_req' ? [each.frame.id] : []));
+    const [movedId] = sent(second);
+    expect(sent(first).includes(movedId ?? '')).toBe(false);
+    expect(sessionLog(world)).toEqual([
+      ['info', 'connector.session_opened', { session: sessionTag(first.sid), replaces: null }],
+      [
+        'warn',
+        'connector.session_lost',
+        {
+          session: sessionTag(first.sid),
+          why: 'connection_lost',
+          code: 1006,
+          openMs: 0,
+          sinceHeardMs: 0,
+          answered: 2,
+          moved: 1,
+          answer: 'session_lost',
+        },
+      ],
+      ['info', 'connector.request_moved', { id: movedId, moves: 1, from: sessionTag(first.sid) }],
+      ['info', 'connector.session_opened', { session: sessionTag(second.sid), replaces: sessionTag(first.sid) }],
+    ]);
+    await answer(world, movedId ?? '');
+    expect(behind.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('carries a request to at most two new sessions, then answers it 502, within the three rings a minute', async () => {
+    expect(MAX_MOVES).toBe(2);
+    const world = new World();
+    world.holdPublishes = true;
+    const asked = ask(world);
+    await world.clock.advance(0);
+    for (let drop = 1; drop <= MAX_MOVES; drop += 1) {
+      world.socket.drop(1006);
+      await world.clock.advance(0);
+      expect(asked.written.failed).toBeUndefined();
+      expect(world.sessions).toHaveLength(drop + 1);
+    }
+    world.socket.drop(1006);
+    await world.clock.advance(0);
+    expect(asked.written.failed).toEqual({
+      status: 502,
+      code: 'session_lost',
+      message: 'the session with the server was lost',
+    });
+    expect(world.calls).toEqual(['start', 'ring', 'start', 'ring', 'start', 'ring']);
+    expect(world.sessions.map((host) => world.kinds(host))).toEqual([['open'], ['open'], ['open']]);
+    const moves = world.log.entries
+      .filter((entry) => entry.event === 'connector.request_moved')
+      .map((entry) => entry.fields['moves']);
+    expect(moves).toEqual([1, 2]);
+    expect(world.log.entries.filter((entry) => entry.event === 'connector.session_lost').at(-1)?.fields).toEqual({
+      session: sessionTag(world.host.sid),
+      why: 'connection_lost',
+      code: 1006,
+      openMs: 0,
+      sinceHeardMs: 0,
+      answered: 1,
+      moved: 0,
+      answer: 'session_lost',
+    });
+  });
+
+  it('says bye 600 s after a session that went live once every request had hung up (review M1), sending nothing of it', async () => {
+    const world = new World();
+    world.holdPublishes = true;
+    const asked = ask(world);
+    await world.clock.advance(0);
+    const first = world.host;
+    world.holdPublishes = false;
+    world.socket.drop(1006);
+    // The tool hangs up while the new session starts.
+    asked.abort.abort();
+    await world.clock.advance(0);
+    const second = world.host;
+    expect(second.sid).not.toBe(first.sid);
+    expect(world.kinds(second)).toEqual(['open']);
+    expect(asked.written).toEqual({ text: '', ended: false });
+    expect(world.log.entries.filter((entry) => entry.event === 'connector.request')).toHaveLength(1);
+    for (let minute = 0; minute < 10; minute += 1) {
+      world.send({ kind: 'heartbeat_ack' });
+      await world.clock.advance(60 * SECOND);
+    }
+    expect(world.kinds(second).filter((kind) => kind !== 'heartbeat')).toEqual(['open', 'bye']);
+    expect(world.log.entries.filter((entry) => entry.event === 'connector.session_ended')).toEqual([
+      {
+        level: 'info',
+        event: 'connector.session_ended',
+        fields: {
+          session: sessionTag(second.sid),
+          why: 'idle',
+          code: null,
+          openMs: 600 * SECOND,
+          sinceHeardMs: 60 * SECOND,
+          answered: 0,
+          moved: 0,
+          answer: 'session_lost',
+        },
+      },
+    ]);
+  });
+
+  it('carries a request whose session was lost between its start and its turn (review M2)', async () => {
+    const world = new World();
+    const first = ask(world);
+    await world.clock.advance(0);
+    await answer(world, requestId(world));
+    expect(first.written.ended).toBe(true);
+    const lost = world.host;
+    const second = ask(world);
+    world.socket.drop(1006);
+    await world.clock.advance(0);
+    expect(world.kinds(lost).filter((kind) => kind === 'inf_req')).toHaveLength(1);
+    const now = world.host;
+    expect(now.sid).not.toBe(lost.sid);
+    expect(world.kinds(now)).toEqual(['open', 'inf_req']);
+    const id = requestId(world);
+    expect(world.log.entries.filter((entry) => entry.event === 'connector.request_moved')).toEqual([
+      { level: 'info', event: 'connector.request_moved', fields: { id, moves: 1, from: sessionTag(lost.sid) } },
+    ]);
+    await answer(world, id);
+    expect(second.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('carries a request whose every new session is lost as its open goes at most twice, then answers it 502 (review M2)', async () => {
+    const world = new World();
+    world.dropOnOpen = true;
+    const asked = ask(world);
+    await world.clock.advance(0);
+    expect(asked.written.failed).toEqual({
+      status: 502,
+      code: 'session_lost',
+      message: 'the session with the server was lost',
+    });
+    expect(world.calls).toEqual(['start', 'ring', 'start', 'ring', 'start', 'ring']);
+    expect(world.sessions.map((host) => world.kinds(host))).toEqual([['open'], ['open'], ['open']]);
+    expect(
+      world.log.entries
+        .filter((entry) => entry.event === 'connector.request_moved')
+        .map((entry) => entry.fields['moves']),
+    ).toEqual([1, 2]);
+    expect(
+      world.log.entries
+        .filter((entry) => entry.event === 'connector.session_lost')
+        .map((entry) => [entry.fields['why'], entry.fields['code']]),
+    ).toEqual([
+      ['connection_lost', 1006],
+      ['connection_lost', 1006],
+      ['connection_lost', 1006],
+    ]);
+  });
+
+  it('carries the request still queued when the host falls silent for 90 s, and answers 502 the ones that left (review M2)', async () => {
+    const world = new World();
+    const first = ask(world);
+    await world.clock.advance(0);
+    // 100 ms before the host's 90 s of silence: two inf_req go at once (their burst), the third waits a second for its turn.
+    await world.clock.advance(HOST_SILENCE_MS - 100);
+    const second = ask(world);
+    const third = ask(world);
+    const queued = ask(world);
+    await world.clock.advance(0);
+    const lost = world.host;
+    expect(world.kinds(lost)).toEqual(['open', 'inf_req', 'heartbeat', 'inf_req', 'inf_req']);
+    await world.clock.advance(100);
+    const failed = { status: 502, code: 'session_lost', message: 'the session with the server was lost' };
+    expect([first, second, third, queued].map((each) => each.written.failed)).toEqual([
+      failed,
+      failed,
+      failed,
+      undefined,
+    ]);
+    expect(world.kinds(lost)).toEqual(['open', 'inf_req', 'heartbeat', 'inf_req', 'inf_req', 'bye']);
+    expect(world.log.entries.find((entry) => entry.event === 'connector.session_lost')).toEqual({
+      level: 'warn',
+      event: 'connector.session_lost',
+      fields: {
+        session: sessionTag(lost.sid),
+        why: 'host_silent',
+        code: null,
+        openMs: HOST_SILENCE_MS,
+        sinceHeardMs: HOST_SILENCE_MS,
+        answered: 3,
+        moved: 1,
+        answer: 'session_lost',
+      },
+    });
+    const now = world.host;
+    expect(now.sid).not.toBe(lost.sid);
+    expect(world.kinds(now)).toEqual(['open', 'inf_req']);
+    await answer(world, requestId(world));
+    expect(queued.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('answers 429 a request whose session a capped publish ended, carrying nothing; another refusal carries it on (review L1)', async () => {
+    const capped = new World();
+    capped.refuseOnce = 'capped';
+    const refused = ask(capped);
+    await capped.clock.advance(0);
+    expect(refused.written.failed).toEqual({
+      status: 429,
+      code: 'capped',
+      message: 'the live budget is used up; it resumes at 2026-12-01T00:00:00.000Z',
+      retryAfter: '43200',
+    });
+    expect(capped.calls).toEqual(['start', 'ring']);
+    expect(capped.log.events('warn')).toEqual(['connector.publish_refused']);
+    // The `open` was refused before the request's turn: it reaches an ended session, and takes its answer (review L1).
+    const cappedSid = capped.host.sid;
+    expect(capped.log.entries.filter((entry) => entry.event.startsWith('connector.session'))).toEqual([
+      { level: 'info', event: 'connector.session_opened', fields: { session: sessionTag(cappedSid), replaces: null } },
+      {
+        level: 'info',
+        event: 'connector.session_ended',
+        fields: {
+          session: sessionTag(cappedSid),
+          why: 'publish_refused',
+          code: null,
+          openMs: 0,
+          sinceHeardMs: 0,
+          answered: 0,
+          moved: 0,
+          answer: 'capped',
+        },
+      },
+    ]);
+
+    const other = new World();
+    other.refuseOnce = 'UnauthorizedException';
+    const carried = ask(other);
+    await other.clock.advance(0);
+    expect(carried.written.failed).toBeUndefined();
+    expect(other.calls).toEqual(['start', 'ring', 'start', 'ring']);
+    expect(other.kinds()).toEqual(['open', 'inf_req']);
+    const [refusedHost, nowHost] = other.sessions;
+    const id = requestId(other);
+    expect(
+      other.log.entries
+        .filter((entry) => entry.event.startsWith('connector.') && entry.event !== 'connector.request')
+        .map((entry) => [entry.event, entry.fields]),
+    ).toEqual([
+      ['connector.session_opened', { session: sessionTag(refusedHost?.sid ?? ''), replaces: null }],
+      ['connector.publish_refused', { code: 'unauthorized' }],
+      [
+        'connector.session_lost',
+        {
+          session: sessionTag(refusedHost?.sid ?? ''),
+          why: 'publish_refused',
+          code: null,
+          openMs: 0,
+          sinceHeardMs: 0,
+          answered: 0,
+          moved: 0,
+          answer: 'session_lost',
+        },
+      ],
+      ['connector.request_moved', { id, moves: 1, from: sessionTag(refusedHost?.sid ?? '') }],
+      [
+        'connector.session_opened',
+        { session: sessionTag(nowHost?.sid ?? ''), replaces: sessionTag(refusedHost?.sid ?? '') },
+      ],
+    ]);
+    await answer(other, id);
+    expect(carried.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('starts again, never going live on a dead connection, when the connection drops just after the hello (review L2)', async () => {
+    const world = new World();
+    world.dropAfterHello = true;
+    const asked = ask(world);
+    await world.clock.advance(0);
+    expect(world.calls).toEqual(['start', 'ring', 'start', 'ring']);
+    expect(world.log.entries.filter((entry) => entry.event === 'connector.session_start_failed')).toEqual([
+      {
+        level: 'warn',
+        event: 'connector.session_start_failed',
+        fields: { attempt: 1, why: 'the connection was lost before the session went live' },
+      },
+    ]);
+    expect(world.log.events('warn')).toEqual(['cloud.relay_connection_lost', 'connector.session_start_failed']);
+    const [dead, live] = world.sessions;
+    expect(world.kinds(dead)).toEqual([]);
+    expect(world.kinds(live)).toEqual(['open', 'inf_req']);
+    await answer(world, requestId(world));
+    expect(asked.written).toEqual({ head: { status: 200, stream: false, hints: {} }, text: 'ok', ended: true });
+  });
+
+  it('logs a session ended for idleness as ended, not lost, carrying nothing', async () => {
+    const world = new World();
+    const asked = ask(world);
+    await world.clock.advance(0);
+    await answer(world, requestId(world));
+    expect(asked.written.ended).toBe(true);
+    const sid = world.host.sid;
+    // The host answers every heartbeat, so only the 600 s idle bound ends the session.
+    for (let minute = 0; minute < 10; minute += 1) {
+      world.send({ kind: 'heartbeat_ack' });
+      await world.clock.advance(60 * SECOND);
+    }
+    expect(world.log.entries.find((entry) => entry.event === 'connector.session_ended')).toEqual({
+      level: 'info',
+      event: 'connector.session_ended',
+      fields: {
+        session: sessionTag(sid),
+        why: 'idle',
+        code: null,
+        // The answer ended at 1 s, so the idle bound ends it at 601 s; the last heartbeat_ack came at 542 s.
+        openMs: 601 * SECOND,
+        sinceHeardMs: 59 * SECOND,
+        answered: 0,
+        moved: 0,
+        answer: 'session_lost',
+      },
+    });
+    expect(world.log.events('warn')).toEqual([]);
   });
 });

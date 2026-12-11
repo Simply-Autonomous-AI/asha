@@ -174,7 +174,7 @@ describe("the coding team's images, built (coding-team R11, A11)", () => {
     expect(lines[1]).toMatch(/^GNU bash, version 5\.3\.9\(/);
     expect(lines[2]).toMatch(/^ripgrep 15\.1\.0\b/);
     expect(lines[3]).toBe('v24.22.3');
-    expect(lines[4]).toBe('Python 3.14.10');
+    expect(lines[4]).toBe('Python 3.14.11');
     expect(lines[5]).toBe('venv');
   });
 

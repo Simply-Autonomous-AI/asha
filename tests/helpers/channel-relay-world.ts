@@ -190,7 +190,12 @@ export interface World {
   job: (job: JobView) => void;
   jobWatchers: Set<(job: JobView) => void>;
   /** An application's requests and channel (docs/plans/applications.md R62, R63, R78): absent unless a test gives one. */
-  applications: Omit<ApplicationsHook, 'spool'> | undefined;
+  applications: Omit<ApplicationsHook, 'spool' | 'direct'> | undefined;
+  /**
+   * The direct upload's fetch route, GET and pinned bucket (the web plan direct-uploads.md, `amend-sdk`): absent unless
+   * a test gives them, and then the bucket reads as unpinned and an `up_s3` is answered that uploads are not on.
+   */
+  direct: NonNullable<ApplicationsHook['direct']> | undefined;
   /** The free bytes the spool's disk reports (spool.ts): a petabyte unless a test makes it full. */
   diskFree: number;
   /** The relay's spool, in memory: its stream ends in microtasks, as the test clock's settling reads it. */
@@ -265,6 +270,7 @@ export function world(): World {
     lastAt: new Map(),
     jobWatchers: new Set(),
     applications: undefined,
+    direct: undefined,
     diskFree: 1e15,
     spool: new MemorySpool(() => w.diskFree),
     spooled: () => w.spool.files.size,
@@ -367,13 +373,24 @@ export function world(): World {
         return w.applications?.thumbnail;
       },
       spool: w.spool,
+      direct: {
+        cloud: { fetch: (upload, signal) => directOf(w).cloud.fetch(upload, signal) },
+        get: { get: (url, sink, signal) => directOf(w).get.get(url, sink, signal) },
+        bucket: () => w.direct?.bucket(),
+      },
     },
   });
   return w;
 }
 
+/** The world's direct upload hook, which a test that sends an `up_s3` sets first. */
+function directOf(w: World): NonNullable<ApplicationsHook['direct']> {
+  if (w.direct === undefined) throw new Error('this test gave the world no direct upload hook');
+  return w.direct;
+}
+
 /** The world's applications hook, which a test that sends an `app_req` or reads an application's channel sets first. */
-function applicationsOf(w: World): Omit<ApplicationsHook, 'spool'> {
+function applicationsOf(w: World): Omit<ApplicationsHook, 'spool' | 'direct'> {
   if (w.applications === undefined) throw new Error('this test gave the world no applications hook');
   return w.applications;
 }

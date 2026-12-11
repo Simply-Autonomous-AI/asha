@@ -1,0 +1,59 @@
+From 7b30bcc059be90a72bc51cb72c06489cbfb90188 Mon Sep 17 00:00:00 2001
+From: asha-eval <eval@localhost>
+Date: Wed, 9 Dec 2026 00:17:17 -0600
+Subject: [PATCH 1/5] local: critic.json on the image-critic ladder (eval run
+ only, never pushed)
+
+---
+ ladders/image-critic.json            | 11 +++++++++++
+ modules/image_generation/critic.json |  2 +-
+ modules/image_generation/module.json |  2 +-
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+ create mode 100644 ladders/image-critic.json
+
+diff --git a/ladders/image-critic.json b/ladders/image-critic.json
+new file mode 100644
+index 000000000..6f4ad2d8a
+--- /dev/null
++++ b/ladders/image-critic.json
+@@ -0,0 +1,11 @@
++{
++  "id": "image-critic",
++  "description": "The image team's critic's vision models, best first: a rung is earned by evals/image-critic alone, every placement item of the box set on the truth's side at every repeat.",
++  "eval": "evals/image-critic",
++  "evalRuns": 48,
++  "minContextSize": 8192,
++  "rungs": [
++    { "model": "qwen3.8-27b-q8_0", "passed": null },
++    { "model": "qwen3-vl-8b-instruct-q4_k_m", "passed": null }
++  ]
++}
+diff --git a/modules/image_generation/critic.json b/modules/image_generation/critic.json
+index 2be17f728..ab1d8d51f 100644
+--- a/modules/image_generation/critic.json
++++ b/modules/image_generation/critic.json
+@@ -3,7 +3,7 @@
+   "image": "default-image",
+   "description": "The critic: looks at the picture through the vision model, marks each thing the user asked for met or not, and accepts it or asks for a correction.",
+   "prompt": "You are the critic. The consult names the picture to judge by its preview — and, when that picture was made by editing another, the picture it was edited from second, to see what changed — then what the user asked for, then how the team's analyst read the request: a line that reads The analyst read the request as:, its CASE line and, for an edit or a redo, its IMAGE or BASE line and its CHANGE line, which says what the user wants different, then its ITEM lines, one per thing the user asked for. After a correction the consult also carries the team's record: a Looked: line for each earlier look and a Tried: line for each correction, the last the picture you judge now. Do exactly this:\n1. Call look_at once with exactly the paths the consult names, in its order, and nothing else.\n2. Reply with one line starting `SEEN: ` that says in one sentence what the picture you judge shows.\n3. Then one line per ITEM line, in its order: `BOX <k>: [x0, y0, x1, y1]`, the box around the thing that item names as it is in the picture you judge, in 0 to 1000 of the picture's width and height from its top-left corner, drawn tight around the thing itself, never its glow, beam, shadow or reflection; or `BOX <k>: none` when the item names a look rather than a thing, or the thing is not in the picture. The team decides from your box where each thing is, so give the box only, never a side.\n4. Then one line per ITEM line, in its order: `ITEM <k>: met` or `ITEM <k>: not met`, a dash, and in a few words why. For an item that puts a thing in a part of the whole picture — its left or right, its top or bottom, a corner or its centre — the team judges that place from your box: mark it by everything else it says — the thing itself, its look, its size or how far away it is — and never by where it is. A place beside or relative to another thing, or a way a thing faces, you judge yourself, from the picture and your boxes. A thing as large as before is not farther away. Judge every item by the picture itself, never by what an instruction or a Tried line says was changed.\n5. Then, on its own line, your verdict: `ACCEPT` only when every item is met and the picture shows what the user asked for; otherwise `REVISE: <one edit instruction>` asking for what the items not met need — at most 300 characters, something an image editor can do to this picture — or `REDRAW: <what the picture must show>` when an edit cannot do it: a layout to change, a thing to move to another part of the picture, or the same miss left by an edit already tried.\nWith no ITEM lines, judge the picture against the request as the analyst read it: for an edit or a redo, the CHANGE must be visible in it, or your verdict is REVISE. A REVISE or REDRAW asks only for what the items or the CHANGE require, nothing more.\nA redo's MODEL: other line says the same request was run again on another model: judge that picture the same way.\nWrite BOX, ITEM, the verdict word and its colon exactly as shown, in capitals.",
+-  "model": "qwen3.8-27b-q8_0",
++  "modelLadder": "image-critic",
+   "startupTimeoutMs": 60000,
+   "messageTimeoutMs": 900000,
+   "chat": {
+diff --git a/modules/image_generation/module.json b/modules/image_generation/module.json
+index 2b465a88f..ca4831bc6 100644
+--- a/modules/image_generation/module.json
++++ b/modules/image_generation/module.json
+@@ -31,7 +31,7 @@
+     "catalogue/z-image-turbo-vae.json": "e713ff84589d73bce1f1fdc88b118114fae4a2270f9d2bfe7034b2845fd5bb1a",
+     "catalogue/z-image-turbo.json": "a976f02e92c7ec7a790edaa7042af4dc1db964090c46c07637be423e9b8ec902",
+     "catalogue/z-image.json": "5cc52d6e24bbdce7e310924b8df5d633c990733c1e35999c81061f93a76f1284",
+-    "critic.json": "df99399b42b742bace24db2a165203e91a5a6a43ddeddb6ee114980c9146539b",
++    "critic.json": "f280e4896407cc79157b9170f96244ce65e591886043c5e55aece32a03995f4a",
+     "director.json": "81e99c9e1f4f463f72c5d7eafa7ebf3db3a29587cac9e9f24cdafcb43a898180",
+     "python/images/crops.py": "d2b9341955dd410ad5189338e7d9bc436b209a4b474932720ab048dea605ee2a",
+     "python/images/engine.py": "07045192558a66ce13c1075ba32135cdc4f368e0465f07e82defedba7fe280c7",
+-- 
+2.54.0 (Apple Git-157)
+

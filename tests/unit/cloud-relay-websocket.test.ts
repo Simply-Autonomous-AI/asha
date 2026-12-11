@@ -615,3 +615,74 @@ describe('BoundedWebSocket', () => {
     );
   });
 });
+
+describe("BoundedWebSocket's close: the code and reason it ended with (the owner, 2026-12-09: a loss logged with its cause)", () => {
+  /** The client's closes, each as its code and reason. */
+  function closings(client: BoundedWebSocket): unknown[] {
+    const closes: unknown[] = [];
+    client.addEventListener('close', (event) => {
+      closes.push({ code: event.code, reason: event.reason });
+      changed();
+    });
+    return closes;
+  }
+
+  function closeFrame(code: number, reason: string): Buffer {
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code, 0);
+    return serverFrame(0x8, Buffer.concat([payload, Buffer.from(reason, 'utf8')]));
+  }
+
+  it("gives the peer's Close frame's code and reason, answering it", async () => {
+    const { peer: raw, client } = await opened();
+    const closes = closings(client);
+    raw.sockets[0]?.write(closeFrame(4401, 'Unauthorized'));
+    await when(() => closes.length === 1 && raw.received.length === 1);
+    expect({ closes, answered: raw.received }).toEqual({
+      closes: [{ code: 4401, reason: 'Unauthorized' }],
+      answered: [{ opcode: 8, payload: Buffer.from([0x11, 0x31]) }],
+    });
+  });
+
+  it('gives 1005 for a Close frame with no code', async () => {
+    const { peer: raw, client } = await opened();
+    const closes = closings(client);
+    raw.sockets[0]?.write(serverFrame(0x8, Buffer.alloc(0)));
+    await when(() => closes.length === 1);
+    expect(closes).toEqual([{ code: 1005, reason: '' }]);
+  });
+
+  it('gives 1006 when the peer ends or resets the connection with no Close frame', async () => {
+    const ended = await opened();
+    const endCloses = closings(ended.client);
+    ended.peer.sockets[0]?.end();
+    await when(() => endCloses.length === 1);
+    await ended.peer.stop();
+    peer = undefined;
+    const reset = await opened();
+    const resetCloses = closings(reset.client);
+    reset.peer.sockets[0]?.resetAndDestroy();
+    await when(() => resetCloses.length === 1);
+    expect([endCloses, resetCloses]).toEqual([[{ code: 1006, reason: '' }], [{ code: 1006, reason: '' }]]);
+  });
+
+  it("gives the peer's answer to its own close, 1000, and 1006 when the peer never answers within CLOSE_MS", async () => {
+    // CLOSE_MS armed by hand and never fired, so the peer's answer always comes first, whatever the machine's load.
+    const answering = handDeps();
+    const answered = await opened(answering.deps);
+    const answeredCloses = closings(answered.client);
+    answered.client.close();
+    await when(() => answeredCloses.length === 1);
+    expect({ armed: answering.armed, cancelled: answering.cancelled }).toEqual({ armed: [CLOSE_MS], cancelled: 1 });
+    await answered.peer.stop();
+    peer = undefined;
+    const hand = handDeps();
+    const silent = await opened(hand.deps);
+    silent.peer.onClose = 'nothing';
+    const silentCloses = closings(silent.client);
+    silent.client.close();
+    hand.fire();
+    await when(() => silentCloses.length === 1);
+    expect([answeredCloses, silentCloses]).toEqual([[{ code: 1000, reason: '' }], [{ code: 1006, reason: '' }]]);
+  });
+});

@@ -43,7 +43,7 @@
 // told to the channel relay, and carries only the base kinds and the inference kinds, which go to the inference hook.
 // With inference off (or no hook) its `inf_state` says so and the session closes INFERENCE_OFF_CLOSE_MS later.
 
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 
 import type { Logger } from '../log.js';
 import {
@@ -234,13 +234,13 @@ export interface ChannelHook {
   /** Any frame was accepted from the session's tab (R33's 30 seconds). */
   heard(sid: string): void;
   /**
-   * A `ch_action`, `ch_ack`, `file_req`, or an application's `app_req`, `up_part` or `up_s3` (docs/plans/applications.md
+   * A `ch_action`, `ch_ack`, `file_req`, or an application's `app_req` or `up_s3` (docs/plans/applications.md
    * R62, R80; the web plan direct-uploads.md R3), decrypted on the session's own `in`, of its exact form and its role
    * checked (R6), at its turn in the session's hold (R20 as amended 2026-12-06).
    */
   frame(
     sid: string,
-    frame: Extract<TabFrame, { readonly kind: 'ch_action' | 'ch_ack' | 'file_req' | 'app_req' | 'up_part' | 'up_s3' }>,
+    frame: Extract<TabFrame, { readonly kind: 'ch_action' | 'ch_ack' | 'file_req' | 'app_req' | 'up_s3' }>,
   ): void;
   /** The session closed, whatever closed it: its state goes in the same step (R5, R35). */
   closed(sid: string): void;
@@ -334,6 +334,42 @@ interface Session {
    * a website before that refuses a sample with a key it does not know whole.
    */
   readsOthers: boolean;
+  /**
+   * The session's step log (upload-10mb-failure instrumentation, 2026-12-09), by the clock's `elapsed`: its ring
+   * accepted, its `open` accepted, and its last authentic frame from the tab; and the frames read. Logged at its close,
+   * so a close says how old the session was and how long the page had been silent.
+   */
+  readonly startedAt: number;
+  openedAt: number | undefined;
+  lastFrameAt: number | undefined;
+  frames: number;
+}
+
+/**
+ * A session's tag in the log: the first 12 hex digits of its id's sha256, so an open, its frames and its close, and a
+ * close `replaced` and the session that replaced it, are told apart and matched, and the id itself is not written.
+ */
+export function sessionTag(sid: string): string {
+  return createHash('sha256').update(sid).digest('hex').slice(0, SESSION_TAG_HEX);
+}
+const SESSION_TAG_HEX = 12;
+
+/**
+ * A run of 32 hex digits or more in a page's trace line: a session's id, or something as long, in either case. In
+ * "old 0123456789abcdef0123456789abcdef ended" it matches the 32 digits; it rejects "0123456789abcdef0123456789abcde"
+ * (31) and "ended".
+ * https://regex101.com/?regex=%5B0-9a-fA-F%5D%7B32%2C%7D&flags=g&testString=old%200123456789abcdef0123456789abcdef%20ended
+ */
+const ID_RUN = /[0-9a-fA-F]{32,}/g;
+
+/** A trace line with each such run written as its tag, so the log holds no session id the page named. */
+function withoutIds(line: string): string {
+  return line.replace(ID_RUN, (run) => `sid:${sessionTag(run.toLowerCase())}`);
+}
+
+/** The ms since `at`, or null where it never happened. */
+function since(now: number, at: number | undefined): number | null {
+  return at === undefined ? null : now - at;
 }
 
 type RoledRing = Ring & { readonly srol: Role };
@@ -598,6 +634,10 @@ export class HostSessions {
       purpose: ring.spur ?? 'console',
       hooked: false,
       heldAt: undefined,
+      startedAt: this.deps.clock.elapsed(),
+      openedAt: undefined,
+      lastFrameAt: undefined,
+      frames: 0,
     };
     this.sessions.set(ring.sid, session);
     this.deps.changed(this.sessions.size);
@@ -639,6 +679,11 @@ export class HostSessions {
   }
 
   private stopped(session: Session, code: RefusalCode | 'queue_full'): void {
+    this.deps.logger.warn('cloud.session_publish_stopped', {
+      cal: session.cal,
+      session: sessionTag(session.sid),
+      code,
+    });
     if (code === 'capped') {
       this.close(session, 'publish-capped');
       this.deps.publishCapped();
@@ -667,6 +712,8 @@ export class HostSessions {
       return;
     }
     session.window.accept(envelope.counter);
+    session.lastFrameAt = this.deps.clock.elapsed();
+    session.frames += 1;
     const read = readTabFrame(plain, session.purpose);
     if (!read.ok) {
       this.count('bad-frame', null, session.cal);
@@ -690,15 +737,59 @@ export class HostSessions {
       this.close(session, 'bye');
       return;
     }
-    // An `app_req`, an `up_part` and an `up_s3` have a branch of their own, here with the channel relay's kinds, so they
-    // never reach the token check below, where every kind this method does not name goes (docs/plans/applications.md,
-    // build notes).
+    if (frame.kind !== 'open' && frame.kind !== 'heartbeat') {
+      this.actUntokened(session, frame);
+      return;
+    }
+    if (frame.kind === 'open' && session.opened) {
+      this.count('bad-frame', frame.kind, session.cal);
+      return;
+    }
+    if (frame.kind === 'heartbeat' && !session.opened) {
+      this.count('before-open', frame.kind, session.cal);
+      return;
+    }
+    if (!this.acceptToken(session, frame.kind, frame.token)) return;
+    if (session.purpose === 'console') this.deps.channels?.heard(session.sid);
+    if (frame.kind === 'heartbeat') {
+      this.answerHeartbeat(session);
+      return;
+    }
+    this.markOpened(session, frame.replaces);
+    session.timers.get('open')?.();
+    session.timers.delete('open');
+    if (frame.replaces !== undefined) this.replace(session, frame.replaces);
+    if (session.purpose === 'inference') {
+      this.openInference(session);
+      return;
+    }
+    this.send(session, {
+      kind: 'caps',
+      caps: { telemetry: this.deps.telemetry(), ...this.deps.caps() },
+    });
+    this.scheduleSample(session, this.firstSampleIn(session));
+    this.deps.channels?.opened({
+      sid: session.sid,
+      cal: session.cal,
+      role: session.role,
+      send: (sent) => this.sessions.get(session.sid) === session && this.send(session, sent),
+    });
+  }
+
+  /**
+   * The kinds that carry no token. An `app_req` and an `up_s3` have a branch of their own, here with the
+   * channel relay's kinds, so they never reach the token check, where only `open` and `heartbeat` go
+   * (docs/plans/applications.md, build notes).
+   */
+  private actUntokened(
+    session: Session,
+    frame: Exclude<TabFrame, { readonly kind: 'open' | 'heartbeat' | 'bye' }>,
+  ): void {
     if (
       frame.kind === 'ch_action' ||
       frame.kind === 'ch_ack' ||
       frame.kind === 'file_req' ||
       frame.kind === 'app_req' ||
-      frame.kind === 'up_part' ||
       frame.kind === 'up_s3'
     ) {
       if (!session.opened) {
@@ -717,38 +808,45 @@ export class HostSessions {
       this.actReads(session, frame.sample);
       return;
     }
-    if (frame.kind === 'open' && session.opened) {
-      this.count('bad-frame', frame.kind, session.cal);
-      return;
-    }
-    if (frame.kind === 'heartbeat' && !session.opened) {
-      this.count('before-open', frame.kind, session.cal);
-      return;
-    }
-    if (!this.acceptToken(session, frame.kind, frame.token)) return;
-    if (session.purpose === 'console') this.deps.channels?.heard(session.sid);
-    if (frame.kind === 'heartbeat') {
-      this.send(session, { kind: 'heartbeat_ack' });
-      return;
-    }
-    session.opened = true;
-    session.timers.get('open')?.();
-    session.timers.delete('open');
-    if (frame.replaces !== undefined) this.replace(session, frame.replaces);
-    if (session.purpose === 'inference') {
-      this.openInference(session);
-      return;
-    }
-    this.send(session, {
-      kind: 'caps',
-      caps: { telemetry: this.deps.telemetry(), ...this.deps.caps() },
-    });
-    this.scheduleSample(session, this.firstSampleIn(session));
-    this.deps.channels?.opened({
-      sid: session.sid,
+    this.actTrace(session, frame);
+  }
+
+  /**
+   * The page's own account of its steps: logged whole but for any session id it names, written as its tag, and acted on
+   * in nothing (upload-10mb-failure instrumentation).
+   */
+  private actTrace(session: Session, frame: Extract<TabFrame, { readonly kind: 'trace' }>): void {
+    this.deps.logger.info('cloud.page_trace', {
       cal: session.cal,
+      session: sessionTag(session.sid),
+      about: frame.about,
+      lines: frame.lines.map(withoutIds),
+      ageMs: this.deps.clock.elapsed() - session.startedAt,
+    });
+  }
+
+  /** An accepted heartbeat: answered, and the answer logged with whether the lane took it. */
+  private answerHeartbeat(session: Session): void {
+    const queued = this.send(session, { kind: 'heartbeat_ack' });
+    this.deps.logger.info('cloud.heartbeat_answered', {
+      cal: session.cal,
+      session: sessionTag(session.sid),
+      queued,
+      ageMs: this.deps.clock.elapsed() - session.startedAt,
+    });
+  }
+
+  /** The `open` accepted: the session marked open, and logged with the session it replaces, if any. */
+  private markOpened(session: Session, replaces: string | undefined): void {
+    session.opened = true;
+    session.openedAt = this.deps.clock.elapsed();
+    this.deps.logger.info('cloud.session_opened', {
+      cal: session.cal,
+      session: sessionTag(session.sid),
       role: session.role,
-      send: (sent) => this.sessions.get(session.sid) === session && this.send(session, sent),
+      purpose: session.purpose,
+      replaces: replaces === undefined ? null : sessionTag(replaces),
+      ringToOpenMs: session.openedAt - session.startedAt,
     });
   }
 
@@ -828,7 +926,7 @@ export class HostSessions {
   private replace(session: Session, sid: string): void {
     const replaced = this.sessions.get(sid);
     if (replaced !== undefined && replaced !== session && replaced.opened && replaced.cal === session.cal)
-      this.close(replaced, 'replaced');
+      this.close(replaced, 'replaced', session);
   }
 
   /** At once, unless the `hello` was less than FIRST_SAMPLE_AFTER_HELLO_MS ago: then at that mark. */
@@ -929,7 +1027,8 @@ export class HostSessions {
     }, BYE_LANE_MS);
   }
 
-  private close(session: Session, reason: CloseReason): void {
+  /** Closes `session` for `reason`; `by` is the session that replaced it, for a close `replaced`. */
+  private close(session: Session, reason: CloseReason, by?: Session): void {
     if (this.sessions.get(session.sid) !== session) return;
     this.sessions.delete(session.sid);
     session.timers.forEach((cancel) => {
@@ -942,7 +1041,23 @@ export class HostSessions {
     if (session.hooked) this.deps.inference?.closed(session.sid);
     else if (session.opened && session.purpose === 'console') this.deps.channels?.closed(session.sid);
     if (session.heldAt !== undefined) this.deps.usage?.closed(session.sid);
-    this.deps.logger.info('cloud.session_closed', { reason, open: this.sessions.size });
+    const now = this.deps.clock.elapsed();
+    const openMs = since(now, session.openedAt);
+    const lastFrameAgoMs = since(now, session.lastFrameAt);
+    const byLastFrameAgoMs = by === undefined ? null : since(now, by.lastFrameAt);
+    this.deps.logger.info('cloud.session_closed', {
+      reason,
+      open: this.sessions.size,
+      cal: session.cal,
+      session: sessionTag(session.sid),
+      ageMs: now - session.startedAt,
+      openMs,
+      lastFrameAgoMs,
+      frames: session.frames,
+      bySession: by === undefined ? null : sessionTag(by.sid),
+      byAgeMs: by === undefined ? null : now - by.startedAt,
+      byLastFrameAgoMs,
+    });
     this.deps.changed(this.sessions.size);
     // Last, with the session's own lane, subscription and state already gone: a fault here leaves nothing of it open.
     this.sayBye(session, reason);

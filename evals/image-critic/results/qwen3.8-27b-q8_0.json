@@ -1,0 +1,313 @@
+{
+  "entry": {
+    "id": "qwen3.8-27b-q8_0",
+    "repo": "ggml-org/Qwen3.8-27B-GGUF",
+    "revision": "c1869413dece09109e55b7dcc2c77ef382b0d0bd",
+    "sha256": "995a585cfae2047a263798aefb06a9ac34b98a5a65f8216173a96511238c2893",
+    "treeDigest": "sha256-79a013db7b5c170e52effa518248c69befb13e0add58af3c93c69a7fbf165708"
+  },
+  "llamaServer": "version: 0.7.0 (build 11669, commit 620d2225c)",
+  "machine": {
+    "memoryGiB": 512,
+    "colimaGiB": 9
+  },
+  "evalSha256": "ba0c7bd118039fbaf3c46d209052337ee4b004633a27ae92a901a6dfb6782e06",
+  "recipesSha256": "6f42fcfc26724994095910eaa70d13d8bc1864dcfe1a87c619edf163c903668e",
+  "inputsSha256": "ac07d27e63f8bba51083a7ca4b4771d87dd4a23b925bcc6b9f506fe0801d48b2",
+  "cases": 16,
+  "repeats": 3,
+  "commit": "8cf7ade633dd390f840565bf7b27d15ec7ce2cd2",
+  "dirty": false,
+  "ranAt": "2026-12-09T08:53:08.836Z",
+  "passed": "48/48",
+  "runs": [
+    {
+      "case": "ufo-b18",
+      "repeat": 1,
+      "passed": true,
+      "ms": 22557
+    },
+    {
+      "case": "ufo-b18",
+      "repeat": 2,
+      "passed": true,
+      "ms": 17225
+    },
+    {
+      "case": "ufo-b18",
+      "repeat": 3,
+      "passed": true,
+      "ms": 17237
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 1,
+      "passed": true,
+      "ms": 18133
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 2,
+      "passed": true,
+      "ms": 18140
+    },
+    {
+      "case": "ufo-b19",
+      "repeat": 3,
+      "passed": true,
+      "ms": 18103
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 1,
+      "passed": true,
+      "ms": 19159
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 2,
+      "passed": true,
+      "ms": 19126
+    },
+    {
+      "case": "ufo-b19e",
+      "repeat": 3,
+      "passed": true,
+      "ms": 19138
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 17451
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 17472
+    },
+    {
+      "case": "ufo-probe-firered-image-edit-1-1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 17462
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 18232
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 18238
+    },
+    {
+      "case": "ufo-probe-hidream-e1-1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 18243
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 18310
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 18325
+    },
+    {
+      "case": "ufo-probe-hidream-o1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 18312
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 1,
+      "passed": true,
+      "ms": 15140
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 2,
+      "passed": true,
+      "ms": 15131
+    },
+    {
+      "case": "ufo-probe-joyai-image-edit",
+      "repeat": 3,
+      "passed": true,
+      "ms": 15094
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 1,
+      "passed": true,
+      "ms": 18079
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 2,
+      "passed": true,
+      "ms": 18114
+    },
+    {
+      "case": "ufo-probe-longcat-image-edit",
+      "repeat": 3,
+      "passed": true,
+      "ms": 18104
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 1,
+      "passed": true,
+      "ms": 18567
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 2,
+      "passed": true,
+      "ms": 18571
+    },
+    {
+      "case": "ufo-probe-omnigen-v1",
+      "repeat": 3,
+      "passed": true,
+      "ms": 18597
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 1,
+      "passed": true,
+      "ms": 19133
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 2,
+      "passed": true,
+      "ms": 19111
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511-lightning",
+      "repeat": 3,
+      "passed": true,
+      "ms": 19071
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 1,
+      "passed": true,
+      "ms": 19845
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 2,
+      "passed": true,
+      "ms": 19768
+    },
+    {
+      "case": "ufo-probe-qwen-image-edit-2511",
+      "repeat": 3,
+      "passed": true,
+      "ms": 19876
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 1,
+      "passed": true,
+      "ms": 17004
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 2,
+      "passed": true,
+      "ms": 16934
+    },
+    {
+      "case": "ufo-probe-redraw-hidream-i1-full",
+      "repeat": 3,
+      "passed": true,
+      "ms": 16906
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 1,
+      "passed": true,
+      "ms": 11643
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 2,
+      "passed": true,
+      "ms": 11634
+    },
+    {
+      "case": "ball-888886e77-b1-centred",
+      "repeat": 3,
+      "passed": true,
+      "ms": 11660
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 1,
+      "passed": true,
+      "ms": 9246
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 2,
+      "passed": true,
+      "ms": 9240
+    },
+    {
+      "case": "ball-888886e77-b2-right",
+      "repeat": 3,
+      "passed": true,
+      "ms": 9240
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 1,
+      "passed": true,
+      "ms": 10020
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 2,
+      "passed": true,
+      "ms": 10029
+    },
+    {
+      "case": "ball-110d4754c-b1e-corner",
+      "repeat": 3,
+      "passed": true,
+      "ms": 9982
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 1,
+      "passed": true,
+      "ms": 9236
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 2,
+      "passed": true,
+      "ms": 9255
+    },
+    {
+      "case": "ball-110d4754c-b2-right",
+      "repeat": 3,
+      "passed": true,
+      "ms": 9188
+    }
+  ]
+}

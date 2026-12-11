@@ -1,0 +1,31 @@
+From 8cf7ade633dd390f840565bf7b27d15ec7ce2cd2 Mon Sep 17 00:00:00 2001
+From: asha-eval <eval@localhost>
+Date: Wed, 9 Dec 2026 02:39:44 -0600
+Subject: [PATCH 2/5] local: the cache warm passes the machine (eval run only)
+
+---
+ tests/helpers/warm-host-cache.global.ts | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/tests/helpers/warm-host-cache.global.ts b/tests/helpers/warm-host-cache.global.ts
+index 1a2a12879..5ac38518f 100644
+--- a/tests/helpers/warm-host-cache.global.ts
++++ b/tests/helpers/warm-host-cache.global.ts
+@@ -40,10 +40,10 @@ export default async function setup(): Promise<() => Promise<void>> {
+   const cold = await coldHostCache(root, modelsDir, async (packDir, manifest) => {
+     vm ??= ensureAshaVm({ runner, machine: hostMachine, sizeSets: VM_SIZE_SETS, logger: SETUP_LOGGER });
+     const { allocatedGiB, otherVmsGiB } = await vm;
+-    return ladderBudgetGiB(
+-      { hwMemsizeBytes: totalmem(), colimaGiB: allocatedGiB, otherVmsGiB },
+-      await packTeamResidents(packDir, manifest, root),
+-    );
++    // The machine also chooses a laddered member's rung among the team's residents (image-generation R48 (l)), as the
++    // daemon's own install budget does (src/daemon/compose.ts).
++    const machine = { hwMemsizeBytes: totalmem(), colimaGiB: allocatedGiB, otherVmsGiB };
++    return ladderBudgetGiB(machine, await packTeamResidents(packDir, manifest, root, machine));
+   });
+   if (cold.length > 0)
+     throw new Error(
+-- 
+2.54.0 (Apple Git-157)
+
